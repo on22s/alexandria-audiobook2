@@ -25,6 +25,7 @@ import core
 import three_pass_run_spec
 from almanfi_failover import FailoverClient
 from cast_list import get_cast_list_path, save_cast_list
+from config_settings import GenerationConfig
 from routers import ruijerd_script_batch, script
 from tests.test_issue_3250_3098_step1_recovery import (_CancelRun, _exact_regions, _Step1CancelHarness,
                                                        worker)
@@ -601,13 +602,13 @@ class CliStep1EstimateResumeTests(unittest.TestCase):
     def run_batch(self, *, incremental=None, stops=_CancelRun, late=None, workers=1):
         """Start the book as a batch and run it; -> (worker command, sent chunks, checkpoint), if a worker ran.
 
-        late: the moment of the run at which Setup saves a cast choice, and that choice."""
+        late: the moment of the run at which Setup saves, and the settings (see set_generation)."""
         ran = []
         size_workers = ruijerd_script_batch._get_batch_script_workers
 
         def save_at(moment):
             if late and late[0] == moment:
-                self.set_generation(cast_list_incremental=late[1])
+                self.set_generation(**late[1])
 
         def size(*args, **kwargs):
             save_at("workers sized")
@@ -645,6 +646,7 @@ class CliStep1EstimateResumeTests(unittest.TestCase):
             finally:
                 core.release_pending_task_claims()
             self.batch_log = "\n".join(states["batch_script"]["logs"])
+            self.batch_rows = [row["status"] for row in states["batch_script"]["tasks"]]
             self.assertEqual(workers, len(ran), self.batch_log)
         return ran[0] if ran else None
 
@@ -672,7 +674,7 @@ class CliStep1EstimateResumeTests(unittest.TestCase):
                     _, saved = self.save_batch_progress(f"{index}_{default}", default)
                     errors = io.StringIO()
                     with contextlib.redirect_stderr(errors):
-                        ran = self.run_batch(late=(moment, not default), workers=workers,
+                        ran = self.run_batch(late=(moment, {"cast_list_incremental": not default}), workers=workers,
                                              stops=(SystemExit, _CancelRun))
                     self.assertIn(refusal, errors.getvalue() if workers else self.batch_log)
                     self.assertEqual([], ran[1] if ran else [])
@@ -684,16 +686,87 @@ class CliStep1EstimateResumeTests(unittest.TestCase):
             with self.subTest(choice=choice, late=late):
                 self.set_generation(cast_list_incremental=choice)
                 planned, saved = self.save_batch_progress(f"{choice}_{late}")
-                command, sent, resumed = self.run_batch(late=("admitted", late))
+                command, sent, resumed = self.run_batch(late=("admitted", {"cast_list_incremental": late}))
                 self.assertIn("--cast-aliases" if choice else "--no-cast-aliases", command)
                 self.assertEqual(planned - 1, len(sent))
                 self.assertEqual((saved["fingerprint"], planned), (resumed["fingerprint"], resumed["chunks_done"]))
 
-    def set_generation(self, **changes):
-        """Save these generation settings; None removes one."""
+    def get_checkpoint_files(self):
+        """-> the bytes of each checkpoint file. A restart leaves the base file alone and adds part files."""
+        return {path: path.read_bytes() for path in self.output.parent.rglob("*")
+                if path.is_file() and str(path).startswith(self.checkpoint_path)}
+
+    def assert_batch_resumes(self, planned, saved, **kwargs):
+        _, sent, resumed = self.run_batch(**kwargs)
+        self.assertEqual(planned - 1, len(sent))
+        self.assertEqual((saved["fingerprint"], planned), (resumed["fingerprint"], resumed["chunks_done"]))
+
+    def test_a_batch_stops_when_setup_saves_another_setting_before_its_workers_are_sized(self):
+        # #4666: a worker that followed the new setting would start the book
+        # over and replace the saved progress.
+        self.set_chunk_size(2600)
+        self.set_generation(cast_list_incremental=True)
+        for index, (late, before) in enumerate((
+                ({"temperature": 0.5}, {"temperature": 0.3}),
+                ({"three_pass_chunk_size": 2000}, {"three_pass_chunk_size": 2600}),
+                ({"temperature": 0.5, "cast_list_incremental": False}, {"temperature": 0.3, "cast_list_incremental": True}),
+                ({"section": "llm", "model_name": "synthetic-other"}, {"section": "llm", "model_name": "synthetic-local"}))):
+            with self.subTest(late=late):
+                planned, saved = self.save_batch_progress(str(index))
+                files = self.get_checkpoint_files()
+                self.assertIn(Path(self.checkpoint_path), files)
+                self.assertIsNone(self.run_batch(late=("admitted", late), workers=0))
+                self.assertIn("Batch generation settings changed after preflight. Run preflight again.", self.batch_log)
+                self.assertEqual(["failed"], self.batch_rows)
+                # It stops before it can load another model in LM Studio.
+                self.assertNotIn("Batch LM Studio preflight", self.batch_log)
+                self.assertEqual(files, self.get_checkpoint_files())
+                # docs/features/incremental-cast.md: the old value resumes the book.
+                self.set_generation(**before)
+                self.assert_batch_resumes(planned, saved)
+
+    def test_a_batch_keeps_going_when_a_late_save_does_not_reach_its_books(self):
+        # The batch has its own copy of the cast build settings, and only
+        # Review reads its batch size.
+        self.set_chunk_size(2600)
+        self.set_generation(cast_list_incremental=True)
+        for name, value in (("cast_list_source_chars", 20000), ("cast_list_max_tokens", 4000), ("review_batch_size", 35)):
+            with self.subTest(name=name):
+                planned, saved = self.save_batch_progress(name)
+                self.assert_batch_resumes(planned, saved, late=("admitted", {name: value}))
+
+    def test_a_late_save_counts_unless_the_batch_has_a_copy_or_never_reads_the_setting(self):
+        # A setting added later counts too, until its author names it.
+        copied = {f"cast_list_{name}" for name in script.resolve_cast_build_settings(config={})}
+        unread = {name for name in GenerationConfig.model_fields if name.startswith(("review_", "persona_"))}
+        self.assertTrue(copied and unread)
+        digest = ruijerd_script_batch.get_batch_admission_digest
+        self.assertEqual(copied | unread, {name for name in GenerationConfig.model_fields
+                                           if digest({"generation": {name: "changed"}}) == digest({})})
+
+    def test_turning_the_cast_option_off_first_resumes_a_book_from_before_the_default(self):
+        # docs/features/incremental-cast.md: Setup saved the option as on while
+        # the batch started. Off resumes the book, on starts it over.
+        self.set_chunk_size(2600)
+        for restart_with in (False, True):
+            with self.subTest(restart_with=restart_with):
+                self.set_generation(cast_list_incremental=None)
+                planned, saved = self.save_batch_progress(str(restart_with), default=False)
+                self.assertIsNone(self.run_batch(late=("admitted", {"cast_list_incremental": True}), workers=0))
+                self.assertEqual(saved, worker.load_generation_delta_checkpoint(self.checkpoint_path))
+                self.set_generation(cast_list_incremental=restart_with)
+                if restart_with:
+                    _, sent, restarted = self.run_batch()
+                    self.assertEqual(planned, len(sent))
+                    self.assertNotEqual(saved["fingerprint"], restarted["fingerprint"])
+                else:
+                    self.assert_batch_resumes(planned, saved)
+
+    def set_generation(self, section="generation", **changes):
+        """Save these generation settings, or those of another section; None removes one."""
         config = json.loads((self.root / "config.json").read_text(encoding="utf-8"))
-        generation = {**config["generation"], **changes}
-        config["generation"] = {key: value for key, value in generation.items() if value is not None}
+        settings = {**config[section], **changes}
+        config[section] = {key: value for key, value in settings.items() if value is not None}
         atomic_json_write(config, self.root / "config.json")
 
     def set_chunk_size(self, chunk_size):

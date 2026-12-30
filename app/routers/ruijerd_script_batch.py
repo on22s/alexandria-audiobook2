@@ -357,6 +357,17 @@ def _run_batch_script_from_snapshot(job, state, log_path, env, source, digest, c
         state["logs"].append(f"[{index + 1}] Failed (exit {rc}): {job['filename']}")
 
 
+# Setup fields a batch copies when it starts (cast_list_settings), so a later save does not reach it.
+_ADMITTED_CAST_FIELDS = ("cast_list_incremental", "cast_list_source_chars", "cast_list_max_tokens")
+
+
+def get_batch_admission_digest(config):
+    """Digest of the saved settings a batch reads again after its start request (#4666)."""
+    generation = {key: value for key, value in (config.get("generation") or {}).items()
+                  if key not in _ADMITTED_CAST_FIELDS}
+    return get_batch_config_digest({**config, "generation": generation})
+
+
 def get_prepared_batch_script_jobs(request):
     """Validate source identities, narrator evidence and sizing off the event loop."""
     if not request.tasks:
@@ -365,7 +376,8 @@ def get_prepared_batch_script_jobs(request):
     try:
         config = load_app_config(CONFIG_PATH)
         _validate_saved_script_prompts(config)
-        jobs = get_batch_script_request_jobs(request, config)
+        admitted = get_batch_admission_digest(config)
+        jobs = [{**job, "admitted_config_sha256": admitted} for job in get_batch_script_request_jobs(request, config)]
         settings = get_script_sizing_settings(config)
         if getattr(request, "literal_source_preserving", False):
             settings["literal_source_preserving"] = True
@@ -479,6 +491,11 @@ async def generate_script_batch_start(request: BatchScriptRequest, background_ta
                 for job in jobs]
         if jobs and not state.get("cancel"):
             config = load_app_config(CONFIG_PATH)
+            if get_batch_admission_digest(config) != prepared_jobs[0]["admitted_config_sha256"]:
+                # A worker with other settings would start its book over and replace the saved progress.
+                for job in jobs:
+                    state["tasks"][job["index"]]["status"] = "failed"
+                raise ValueError("Batch generation settings changed after preflight. Run preflight again.")
             llm = get_active_llm_config(config)
             _, _, settings_message = ensure_ideal_settings(
                 config.get("llm_mode", "local"), llm.get("base_url", ""),

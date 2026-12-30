@@ -20,7 +20,7 @@ from tests.script_router_family import SCRIPT_ROUTER_FAMILY
 
 
 class BatchScriptWorkerFailureTests(unittest.TestCase):
-    def _dispatch(self, names, stream, file_lock_factory=None):
+    def _dispatch(self, names, stream, file_lock_factory=None, existing=(), late_save=None):
         with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
             root = Path(tmp)
             data = root / "data"
@@ -29,6 +29,9 @@ class BatchScriptWorkerFailureTests(unittest.TestCase):
             source.write_text('[{"text":"manual save"}]')
             for name in names:
                 (root / name).write_text("A short source story.")
+            for name in existing:
+                (root / name).write_text('[{"text":"saved earlier"}]')
+            config = {}
             api_logs = root / "api-logs"
             api_logs.mkdir()
             for owner, name, value in (
@@ -62,7 +65,7 @@ class BatchScriptWorkerFailureTests(unittest.TestCase):
                     patch_family(SCRIPT_ROUTER_FAMILY, "file_lock", file_lock_factory))
             stack.enter_context(patch.object(core, "acquire_gpu_lock", return_value=None))
             stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "three_pass_refusal", return_value=None))
-            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "load_app_config", return_value={}))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "load_app_config", return_value=config))
             stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "get_active_reasoning_effort",
                                              return_value=None))
             stack.enter_context(patch_family(
@@ -80,6 +83,7 @@ class BatchScriptWorkerFailureTests(unittest.TestCase):
             try:
                 response = asyncio.run(script.generate_script_batch_start(request, tasks))
                 self.assertEqual("started", response["status"])
+                config.update(late_save or {})
                 asyncio.run(tasks())
                 runs = [json.loads(path.read_text())
                         for path in (root / "run_history").glob("*.json")]
@@ -114,6 +118,19 @@ class BatchScriptWorkerFailureTests(unittest.TestCase):
         self.assertEqual("failed", runs[0]["status"])
         self.assertIn("provider failed", runs[0]["error"])
         self.assertEqual("done", state["tasks"][2]["status"])
+
+    def test_a_late_setup_save_fails_every_queued_book_and_no_other_row(self):
+        state, streamed, runs = self._dispatch(
+            ["book-1.txt", "book-2.txt", "book-3.txt"], lambda *args, **kwargs: (0, []),
+            existing=["book-2.json"], late_save={"generation": {"temperature": 0.5}})
+
+        streamed.assert_not_called()
+        self.assertEqual(["failed", "skipped", "failed"], [task["status"] for task in state["tasks"]])
+        self.assertFalse(state["running"])
+        # The batch stops once, so the log says it once (#4666).
+        self.assertEqual(1, "\n".join(state["logs"]).count("Batch generation settings changed after preflight"))
+        self.assertEqual("failed", runs[0]["status"])
+        self.assertIn("Batch generation settings changed after preflight", runs[0]["error"])
 
     def test_cancel_with_a_real_exception_logs_it_and_agrees_with_history(self):
         def stream(command, *args, **kwargs):
