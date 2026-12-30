@@ -64,7 +64,7 @@ def validate_stage4_artifact(
     try:
         with open(path, encoding="utf-8") as handle:
             doc = json.load(handle)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         raise ArtifactValidationError(f"cannot read {path}: {exc}") from exc
     if not isinstance(doc, dict):
         raise ArtifactValidationError("artifact must be an object")

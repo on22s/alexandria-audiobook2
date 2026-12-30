@@ -11,6 +11,13 @@ These harnesses live outside `app/tests/` so `unittest discover` never collects 
 3. **`fuzz_txt_import.py`** — Raw-byte fuzzing of the TXT decoding, newline/invisible normalization, and preflight pipeline (`source_encoding.get_decoded_source_text`, `get_normalized_source_newlines`, `routers.script.normalize_extracted_text`, `three_pass_generate.prepare_source_text`).
 4. **`fuzz_epub_alignment_parity.py`** — Structure-aware parity fuzzing comparing `alexandria_alignment.load_epub` against `routers.script.extract_epub_text` on navigation-document skipping decisions (PR #2348 parity).
 
+The three EPUB targets call `_common.share_html5_helper()`. The app starts a new
+process for the `text/html` chapters of each book (`epub_html5.py`). A fuzzed
+book has one or two short chapters, so a target spent most of its time in
+process starts (#4425). The targets read all inputs in one process, and start a
+new one after a failure. `app/tests/test_epub_html5_helper.py` tests the process
+for each book.
+
 ## Running locally (Linux, Python 3.12 or newer)
 
 Install the pinned fuzz dependency into `app/env` (never into `app/requirements.txt`):

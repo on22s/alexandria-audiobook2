@@ -23,7 +23,7 @@ from file_access import (DENIED, IN_USE, PATH_TOO_LONG, READ_ONLY, TakeCopyError
                          get_file_problem, get_file_refusal, get_task_failure_text)
 from generation_checkpoint_deltas import GenerationCheckpointDeltas
 from generation_checkpoint_shards import GenerationCheckpointShards
-from tests.test_files_in_use import build_deep_folder
+from tests.test_files_in_use import build_deep_folder, locked_folder
 from voice_storage import raise_book_fault
 import ghislaine_book_path_identity
 
@@ -46,8 +46,10 @@ class WindowsAnswers(unittest.TestCase):
     """What Windows reports, and what the app makes of it."""
 
     def setUp(self):
-        self.open_files, self.read_only = set(), set()
-        system = SimpleNamespace(name='nt', path=ntpath, fsdecode=os.fsdecode, PathLike=os.PathLike,
+        self.open_files, self.read_only, self.existing = set(), set(), set()
+        # The real lexists of Windows asks the disk, and these files are not on it.
+        paths = SimpleNamespace(**{**vars(ntpath), 'lexists': self.existing.__contains__})
+        system = SimpleNamespace(name='nt', path=paths, fsdecode=os.fsdecode, PathLike=os.PathLike,
                                  walk=lambda path: iter(()))
         for name, value in dict(os=system, _is_open_elsewhere=self.open_files.__contains__,
                                 is_windows_read_only=self.read_only.__contains__,
@@ -82,6 +84,31 @@ class WindowsAnswers(unittest.TestCase):
         # Unless that new version is the open one.
         self.open_files.add(BOOK + '.tmp')
         self.assert_problem(IN_USE, BOOK + '.tmp', build_error(PermissionError, 13, winerror=32, cause=refused))
+
+    def test_a_direct_replacement_names_the_file_that_the_user_knows(self):
+        """#3888: os.replace names the app's temporary file first and the user's file second."""
+        temporary = FOLDER + '\\tmp4f2a.json'
+        self.existing.add(BOOK)
+        for kind, number, winerror, problem in ((PermissionError, 13, 5, DENIED), (PermissionError, 13, 32, IN_USE),
+                                                (OSError, 22, 1224, IN_USE)):   # 1224: mapped into memory.
+            with self.subTest(winerror=winerror):
+                self.assert_problem(problem, BOOK, build_error(kind, number, temporary, winerror, BOOK))
+        self.read_only.add(BOOK)
+        refused = build_error(PermissionError, 13, temporary, 5, BOOK)
+        self.assert_problem(READ_ONLY, BOOK, refused)
+        # The open file is the reason, whichever of the two it is.
+        self.open_files.add(temporary)
+        self.assert_problem(IN_USE, temporary, refused)
+        self.open_files.add(BOOK)
+        self.assert_problem(IN_USE, BOOK, refused)
+
+    def test_a_refused_new_name_is_not_named(self):
+        """A backup moves the user's file to a name that is still free, so the first name is the one to show."""
+        backup = FOLDER + '\\Plain.json.backup'
+        self.existing.add(BOOK)
+        for winerror, problem in ((5, DENIED), (32, IN_USE)):
+            with self.subTest(winerror=winerror):
+                self.assert_problem(problem, BOOK, build_error(PermissionError, 13, BOOK, winerror, backup))
 
     def test_a_sharing_violation_is_in_use_after_the_other_program_let_go(self):
         self.assert_problem(IN_USE, BOOK, build_error(PermissionError, 13, BOOK, 32))
@@ -222,6 +249,18 @@ class PosixAnswers(unittest.TestCase):
         self.assertEqual(DENIED, get_file_problem(error).kind)
         self.assertIsNone(get_file_refusal(error))
         self.assertEqual('PermissionError (Permission denied)', get_task_failure_text(error))
+
+    def test_a_real_refused_replacement_names_the_file_that_the_user_knows(self):
+        """#3888: a replacement that is refused gives both names, the app's temporary file first."""
+        temporary, book, free = (self.root / name for name in ('tmp4f2a.json', 'Plain.json', 'Free.json'))
+        temporary.write_text('new')
+        book.write_text('old')
+        with locked_folder(self.root):
+            for target, named in ((book, book), (free, temporary)):
+                with self.subTest(target=target.name), self.assertRaises(PermissionError) as caught:
+                    os.replace(temporary, target)
+                problem = get_file_problem(caught.exception)
+                self.assertEqual((DENIED, str(named)), (problem.kind, problem.path))
 
     def test_a_name_and_a_path_have_their_own_limits(self):
         for path, limit in ((self.root / ('n' * 256), 255), (build_deep_folder(self.root, LIMIT + 1), LIMIT)):

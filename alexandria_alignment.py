@@ -159,6 +159,7 @@ __all__ = [
     "EPUB_XML_DECL_MAX_BYTES",
     "EpubCorruptStreamError",
     "EpubNamespaceGuard",
+    "EpubPackageXmlError",
     "ForeignLabelSpacing",
     "HTML_BLOCKS",
     "HTML_CONTAINERS",
@@ -241,11 +242,14 @@ class EpubCorruptStreamError(zipfile.BadZipFile):
 
 
 # Every error that means the archive itself is damaged: the ZIP structure
-# (EpubCorruptStreamError is a BadZipFile) or a DEFLATE or LZMA member stream.
-# zipfile imports both codecs optionally. Storage errors stay OSError.
+# (EpubCorruptStreamError is a BadZipFile) or a DEFLATE, LZMA or Zstandard
+# member stream. zipfile imports each codec optionally, and Zstandard only
+# since Python 3.14 (#3918). Storage errors stay OSError.
 EPUB_CORRUPT_ARCHIVE_ERRORS = (zipfile.BadZipFile,) + tuple(
     codec_error for codec_error in (getattr(zipfile.zlib, 'error', None),
-                                    getattr(zipfile.lzma, 'LZMAError', None))
+                                    getattr(zipfile.lzma, 'LZMAError', None),
+                                    # AFTER-PY310: use getattr(zipfile.zstd, 'ZstdError', None) (3.14)
+                                    getattr(getattr(zipfile, 'zstd', None), 'ZstdError', None))
     if codec_error is not None)
 
 
@@ -518,6 +522,32 @@ def _read_epub_container(archive):
 
 
 _SIGIL_IDENTIFIER_ATTRIBUTE = b' refines">"#pub-i"'
+_SIGIL_IDENTIFIER_TAG = re.compile(rb'<[^<>!?][^<>]*' + re.escape(_SIGIL_IDENTIFIER_ATTRIBUTE))
+
+
+class EpubPackageXmlError(ET.ParseError, EpubMarkupRefusal):
+    """A package document that the Sigil repair leaves malformed.
+
+    It is still a parser error. Callers that show a refusal to the user can
+    name it instead of ending with a traceback (#4618).
+    """
+
+
+def _is_sigil_damage(raw):
+    """Say whether the Sigil attribute is damage here, or only text that names it.
+
+    Expat stops at the first fault. The attribute is that fault, or it is in a
+    tag after it. The caller has checked the size and the DTD of the document.
+    """
+    parser = expat.ParserCreate(get_epub_xml_parser_encoding(raw))
+    try:
+        parser.Parse(raw, True)
+    except (expat.ExpatError, LookupError, ValueError):
+        pass  # the caller got the same error, and here only its place counts
+    fault = parser.ErrorByteIndex
+    if raw.startswith(_SIGIL_IDENTIFIER_ATTRIBUTE, max(fault - len(b' refines'), 0)):
+        return True
+    return _SIGIL_IDENTIFIER_TAG.search(raw, max(raw.rfind(b'<', 0, fault), 0)) is not None
 
 
 def _read_epub_opf(archive, path):
@@ -529,12 +559,16 @@ def _read_epub_opf(archive, path):
         package = _get_epub_package_reader()
         try:
             package.parse_epub_xml(raw, path, package=True)
-        except ET.ParseError:
+        except (ET.ParseError, package.EpubXmlEncodingError):
+            if not _is_sigil_damage(raw):
+                return raw
             repaired = package.repair_sigil_opf_identifier(raw)
-            if repaired == raw:
-                raise
             _check_opf_names(repaired, path)
-            package.parse_epub_xml(repaired, path, package=True)
+            try:
+                package.parse_epub_xml(repaired, path, package=True)
+            except ET.ParseError as error:
+                raise EpubPackageXmlError(
+                    f'Invalid EPUB: package document is not well-formed XML: {path!r}: {error}') from error
             return repaired
     return raw
 
@@ -621,17 +655,22 @@ if EPUB_AVAILABLE:
                 on_missing=missing.add)
             for item in items:
                 key = item.get('id')
-                if key in spine_ids or key not in self.manifest or key in omitted or key in missing:
+                if not key or key in spine_ids or key in omitted or key in missing:
+                    continue
+                if key not in self.manifest:
+                    if epub_package.is_remote_epub_resource(item.get('href'), item.get('media-type')):
+                        missing.add(key)
                     continue
                 # Resolve against the OPF directory first. A parent step can
                 # stay inside the archive. EbookLib and the URI parser must
                 # agree on the member before we treat it as missing.
-                href = posixpath.normpath(unquote(item.get('href')))
+                href = unquote(item.get('href'))
                 path = posixpath.normpath(posixpath.join(self.opf_dir, href))
                 if not is_safe_epub_member_name(path) or path != self.manifest[key]['path']:
                     continue
-                # Joining can hide a drive prefix or a directory-only reference.
-                if PureWindowsPath(href).drive or posixpath.basename(href) in ('.', '..'):
+                # Joining can hide a drive prefix or a reference to a directory.
+                if (PureWindowsPath(posixpath.normpath(href)).drive
+                        or posixpath.basename(href) in ('', '.', '..')):
                     continue
                 if self.resolver.resolve(path)[0] is None:
                     missing.add(key)

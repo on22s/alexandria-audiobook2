@@ -22,6 +22,7 @@ from _common import (
     is_expected_missing_member_key_error,
     require_linux,
     set_headless_env,
+    share_html5_helper,
 )
 from _epub_builder import build_structured_epub
 
@@ -31,6 +32,8 @@ configure_sys_path()
 
 with atheris.instrument_imports(include=EPUB_INSTRUMENT_MODULES):
     from routers.script import extract_epub_text, normalize_extracted_text
+
+share_html5_helper()
 
 
 _EXPECTED_REFUSALS = (

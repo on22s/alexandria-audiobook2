@@ -454,6 +454,8 @@ _LOAD_EPUB_VALUE_ERROR_PREFIXES = _ARCHIVE_ADMISSION_VALUE_ERROR_PREFIXES + (
     "Invalid EPUB: duplicate manifest id ",
     "Invalid EPUB: manifest item is missing href",
     "Invalid EPUB: package document is missing ",
+    # A second fault beside the damaged Sigil attribute (#4618).
+    "Invalid EPUB: package document is not well-formed XML: ",
     "Invalid EPUB: META-INF/container.xml has no root element",
     # The checks of the container and the package before EbookLib reads them (#4430).
     "EPUB resource has XML namespace names beyond the safe size",
@@ -504,7 +506,8 @@ _LOAD_SITES = {
         "_refuse", "check_epub_element_namespaces", "check_epub_metadata_names"},
     _MARKUP_CLEANUP: _MARKUP_CLEANUP_SITES,
     _ALIGNMENT: {"validate_epub_archive", "validate_epub_manifest_ids",
-                 "_load_container", "_load_manifest", "_require_package_element", "_load_epub"},
+                 "_load_container", "_load_manifest", "_require_package_element", "_load_epub",
+                 "_read_epub_opf"},
 }
 
 
@@ -614,6 +617,52 @@ def is_expected_load_epub_value_error(exc: BaseException) -> bool:
     return ((message.startswith(_LOAD_EPUB_VALUE_ERROR_PREFIXES)
              and _is_epub_refusal_site(exc, _LOAD_SITES))
             or is_expected_zip_value_error(exc))
+
+
+def share_html5_helper() -> None:
+    """Read the ``text/html`` chapters of all inputs in one helper process (#4425).
+
+    The app starts a process for each book, because a damaged page can crash or
+    fill it. A fuzzed book has one or two short chapters, so a target spent most
+    of its time in process starts. Call this after the instrumented imports.
+
+    Only a process that answered its last page reads another input. If a process
+    from an earlier input fails, a new one reads the page again, so the result
+    of an input does not depend on the inputs before it.
+    """
+    # Import only after Atheris has instrumented the target modules.
+    import epub_html5
+
+    process = epub_html5._Helper
+    idle = []
+
+    class SharedHelper:
+        def __init__(self):
+            self._is_reused = bool(idle)
+            self._helper = idle.pop() if idle else process()
+            self._answered = False
+
+        def get_answer(self, *page):
+            is_reused, self._is_reused, self._answered = self._is_reused, False, False
+            try:
+                answer = self._helper.get_answer(*page)
+            except Exception:
+                if not is_reused:
+                    raise
+                self._helper.close()
+                self._helper = process()
+                answer = self._helper.get_answer(*page)
+            self._answered = True
+            return answer
+
+        def close(self):
+            if self._answered:
+                self._answered = False
+                idle.append(self._helper)
+            else:
+                self._helper.close()
+
+    epub_html5._Helper = SharedHelper
 
 
 def disarm_alarm_on_crash(target: Callable[[bytes], None]) -> Callable[[bytes], None]:

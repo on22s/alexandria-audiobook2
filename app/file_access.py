@@ -221,6 +221,8 @@ def get_file_problem(error, *paths):
     replacing = names[0] is None and isinstance(cause, PermissionError) and cause.filename2 is not None
     if replacing:
         names = (cause.filename2, cause.filename)
+    elif names[1] is not None and os.path.lexists(names[1]):
+        names = names[::-1]  # os.replace names both. A second name that is free is no file the user knows (#3888).
     named = [os.fsdecode(path) for path in (*names, *paths)
              if isinstance(path, (str, bytes, os.PathLike))]
     first = named[0] if named else None
