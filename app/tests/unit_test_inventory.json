@@ -20129,6 +20129,7 @@
     , "tests.test_preparer_source_text.LoadSourceTests.test_unreadable_text_is_refused_and_never_replaced"
     , "tests.test_preparer_source_text.PreparerStartSourceTests.test_a_long_name_keeps_the_extension_that_the_run_needs"
     , "tests.test_preparer_source_text.PreparerStartSourceTests.test_another_format_is_refused_before_any_upload_is_saved"
+    , "tests.test_preparer_source_text.PreparerStartSourceTests.test_refused_text_keeps_the_previewed_audio_for_the_next_start"
     , "tests.test_preparer_source_text.PreparerStartSourceTests.test_supported_sources_start_and_reach_the_run_unchanged"
     , "tests.test_preparer_source_text.PreparerStartSourceTests.test_unreadable_text_is_refused_before_the_run_and_keeps_the_earlier_upload"
   ]

@@ -831,6 +831,7 @@ class ReviewTests(unittest.TestCase):
             '_local_flat_module.ensure_flat_module_alias: sys.meta_path',
             '_local_flat_module.ensure_flat_module_alias: sys.modules'),
         'Adds a folder of this repository to the places that Python imports from': (
+            'alexandria_alignment.load_text_source: sys.path',
             'nanahoshi_epub_markup_cleanup._ensure_head_body_decision: sys.path',
             'alexandria_run_manifest._ensure_app_modules_importable: sys.path',
             'epub_html5._Helper.__init__: sys.path', 'epub_package.<import>: sys.path', 'profiling_benchmark.execute_payload: sys.path',

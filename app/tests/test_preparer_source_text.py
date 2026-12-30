@@ -18,6 +18,7 @@ from hypothesis import example, given, strategies as st
 
 import alexandria_alignment as alignment
 import alexandria_compare as compare
+from audio_channel_staging import AudioChannelStaging
 import core
 from routers import preparer
 from tests import hypothesis_profile  # noqa: F401 - install the shared test profile
@@ -184,15 +185,16 @@ class PreparerStartSourceTests(SourceFileCase):
         self.stream = stream.start()
         self.addCleanup(stream.stop)
 
-    def start(self, name, raw, config_name=None):
+    def start(self, name, raw, config_name=None, preview_token=""):
         """Start one book. Return the command that the Preparer would run."""
         config = {"model": "model.gguf", "audio_filename": "book.wav", "source_filename": config_name}
         tasks = BackgroundTasks()
 
         async def run():
             response = await preparer.preparer_start(
-                tasks, json.dumps(config), UploadFile(io.BytesIO(b"audio"), filename="book.wav"),
-                UploadFile(io.BytesIO(raw), filename=name), "")
+                tasks, json.dumps(config),
+                None if preview_token else UploadFile(io.BytesIO(b"audio"), filename="book.wav"),
+                UploadFile(io.BytesIO(raw), filename=name), preview_token)
             self.assertEqual({"status": "started"}, response)
             await tasks()
         asyncio.run(run())
@@ -223,6 +225,13 @@ class PreparerStartSourceTests(SourceFileCase):
                 self.assertIn("Save it as UTF-8", self.get_refusal("story.txt", raw))
                 self.assertEqual([earlier], list(self.uploads.iterdir()))
                 self.assertEqual(b"earlier upload", earlier.read_bytes())
+
+    def test_refused_text_keeps_the_previewed_audio_for_the_next_start(self):
+        token, previewed = AudioChannelStaging(self.uploads).create_stage("book.wav", "preparer")
+        previewed.write_bytes(b"previewed audio")
+        self.assertIn("Save it as UTF-8", self.get_refusal("story.txt", UNREADABLE["every byte"], None, token))
+        self.start("story.txt", STORY.encode(), None, token)
+        self.assertEqual(b"previewed audio", (self.uploads / "book.wav").read_bytes())
 
     def test_supported_sources_start_and_reach_the_run_unchanged(self):
         for name, raw in (("story.txt", STORY.encode("cp1252")), ("STORY.TXT", STORY.encode("utf-16")),

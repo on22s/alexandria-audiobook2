@@ -901,6 +901,16 @@ async def preparer_start(
     staged = {audio_path: f"{audio_path}.upload.{uuid.uuid4().hex}"}
     claim_id = reserve_background_task("preparer")
     try:
+        # Check the source first. Moving a previewed upload uses up its preview, so a refusal would lose the audio.
+        if source_file is not None:
+            staged[source_path] = f"{source_path}.upload.{uuid.uuid4().hex}"
+            await _save_upload_limited(source_file, staged[source_path], 512 * 1024**2)
+            if source_extension != ".epub":
+                try:
+                    # The run reads the source only after the transcription, which can take hours.
+                    await asyncio.to_thread(load_text_source, staged[source_path])
+                except SourceFileRefusal as error:
+                    raise HTTPException(status_code=400, detail=str(error)) from error
         if isinstance(preview_token, str) and preview_token:
             from audio_channel_staging import AudioChannelStaging
             try:
@@ -912,15 +922,6 @@ async def preparer_start(
             await _save_upload_limited(audio_file, staged[audio_path], 20 * 1024**3)
         else:
             raise HTTPException(status_code=400, detail="Select an audio file.")
-        if source_file is not None:
-            staged[source_path] = f"{source_path}.upload.{uuid.uuid4().hex}"
-            await _save_upload_limited(source_file, staged[source_path], 512 * 1024**2)
-            if source_extension != ".epub":
-                try:
-                    # The run reads the source only after the transcription, which can take hours.
-                    await asyncio.to_thread(load_text_source, staged[source_path])
-                except SourceFileRefusal as error:
-                    raise HTTPException(status_code=400, detail=str(error)) from error
     except BaseException:
         try:
             for tmp_path in staged.values():
