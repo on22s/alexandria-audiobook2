@@ -27,6 +27,7 @@ import argparse
 import collections
 import os
 import re
+from apostrophe_repair import BROKEN_NEGATION_RE, CLITIC_END, looks_damaged
 from source_repair_paths import validate_repair_paths, save_source_repair_result
 
 FFFD = "�"
@@ -292,34 +293,41 @@ def structural_regressions(text):
 # The stems are whitelisted rather than inferred. "word + space + s" is only
 # safely a possessive when the word is a pronoun, a known auxiliary, or a
 # capitalised name; a bare rule would rewrite ordinary prose.
-_NEGATIONS = ("can", "don", "doesn", "didn", "isn", "wasn", "won", "couldn",
-              "wouldn", "shouldn", "haven", "hasn", "hadn", "aren", "weren",
-              "mustn", "needn", "ain", "shan", "oughtn")
 _PRONOUN_S = ("it", "he", "she", "that", "there", "what", "who", "here",
               "let", "one", "everybody", "somebody", "nobody")
 _PRONOUN_OTHER = ("i", "you", "we", "they", "he", "she", "it", "that", "who",
                   "there")
 
+_NEGATION_RULE = ("negation", BROKEN_NEGATION_RE, r"\1’\2")
 _CONTRACTION_RULES = [
-    ("negation", re.compile(r"\b(" + "|".join(_NEGATIONS) + r") t\b",
-                            re.IGNORECASE), r"\1’t"),
-    ("pronoun_is", re.compile(r"\b(" + "|".join(_PRONOUN_S) + r") s\b",
+    _NEGATION_RULE,
+    ("pronoun_is", re.compile(r"\b(" + "|".join(_PRONOUN_S) + r") s" + CLITIC_END,
                               re.IGNORECASE), r"\1’s"),
-    ("i_am", re.compile(r"\bI m\b"), "I’m"),
+    ("i_am", re.compile(r"\bI m" + CLITIC_END), "I’m"),
     ("pronoun_other", re.compile(
-        r"\b(" + "|".join(_PRONOUN_OTHER) + r") (ll|ve|re|d)\b",
+        r"\b(" + "|".join(_PRONOUN_OTHER) + r") (ll|ve|re|d)" + CLITIC_END,
         re.IGNORECASE), r"\1’\2"),
     # A capitalised name followed by a bare "s" is a possessive: "Winterbourne
     # s hat". Restricted to capitalised words so ordinary lowercase prose is
     # untouched.
-    ("name_possessive", re.compile(r"\b([A-Z][a-z]{2,}) s\b"), r"\1’s"),
+    ("name_possessive", re.compile(r"\b([A-Z][a-z]{2,}) s" + CLITIC_END), r"\1’s"),
 ]
+
+
+def _get_contraction_rules(text):
+    """The rules that can only be right in this text (#4657).
+
+    "don t" has no other reading, and sound novels do carry a few, so that rule
+    always applies. The others also match sound prose ("that S rank hunter",
+    "Falco s."), so they need a book that lost its apostrophes.
+    """
+    return _CONTRACTION_RULES if looks_damaged(text) else [_NEGATION_RULE]
 
 
 def restore_contractions(text):
     """-> (text, counts). Rebuild apostrophes a lossy conversion removed."""
     counts = {}
-    for name, pattern, replacement in _CONTRACTION_RULES:
+    for name, pattern, replacement in _get_contraction_rules(text):
         text, n = pattern.subn(replacement, text)
         if n:
             counts[name] = n
@@ -334,7 +342,7 @@ def check_source_health(text):
     whether this tool can fix it.
     """
     replacement = text.count(FFFD)
-    broken = sum(len(p.findall(text)) for _n, p, _r in _CONTRACTION_RULES)
+    broken = sum(len(p.findall(text)) for _n, p, _r in _get_contraction_rules(text))
     traps = len(_REPETITION_TRAP.findall(text))
     _unb, _q, imbalance = quote_balance(text)
     findings = []
