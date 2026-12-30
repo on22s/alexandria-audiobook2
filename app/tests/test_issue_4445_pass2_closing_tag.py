@@ -47,10 +47,9 @@ class ClosingTagTests(unittest.TestCase):
             with self.subTest(gap=gap):
                 rows = split_outer_quote_regions(source)
                 self.assertEqual(ROWS, rows[:-1])
-                self.assertEqual({0: "MARA", 1: "MARA", 2: "MARA"}, get_attribution_tag_evidence(rows, source, CAST))
+                self.assertEqual({2: "MARA"}, get_attribution_tag_evidence(rows, source, CAST))
                 self.assertEqual({}, get_attribution_tag_evidence(rows[1:], source, CAST))
-                self.assertEqual({0: "MARA", 1: "MARA", 2: "MARA"},
-                                 get_attribution_tag_evidence(rows, "It grew dark. " + source, CAST))
+                self.assertEqual({2: "MARA"}, get_attribution_tag_evidence(rows, "It grew dark. " + source, CAST))
 
     def test_only_the_last_row_has_the_direct_proof_at_every_batch_cut(self):
         for source, pieces in (

@@ -1198,26 +1198,30 @@ def _iter_preceding_rows(previous):
 def _count_spoken_prefix_rows(source, spans, span_pos, content_start, start, previous):
     """Match consecutive script rows back to this opener, never across a missing word.
 
-    -> how many rows hold the start of the quotation, or 0 when they do not match.
+    -> how many of them the closing tag speaks for, or None when they do not match.
+    A repeated opening mark ends that count. It goes on with the same speech or,
+    where the closing mark before it was lost, starts another character's (#4554).
     """
     opener = spans[span_pos][0] - 1
     prefix = remove_silent_word_characters(source[content_start:start])
     end = len(prefix)
-    for count, row in enumerate(_iter_preceding_rows(previous), 1):
+    tagged = None
+    for matched, row in enumerate(_iter_preceding_rows(previous)):
         if (not isinstance(row, dict) or row.get("type") != "SPOKEN"
                 or not isinstance(row.get("text"), str)):
-            return 0
+            return None
         # Step 1 omits the repeated opening mark of a continued paragraph.
         boundary = end
         while end and prefix[end - 1].isspace():
             end -= 1
         if end and prefix[end - 1] == source[opener] and _is_paragraph_continuation_opener(prefix, end - 1):
+            tagged = matched if tagged is None else tagged
             end -= 1
             while end and prefix[end - 1].isspace():
                 end -= 1
         part = remove_silent_word_characters(row["text"].strip())
         if end == boundary or not part or not prefix.endswith(part, 0, end):
-            return 0
+            return None
         end -= len(part)
         if not end:
             # An adjacent quote can supply the first words of a split prefix
@@ -1227,9 +1231,9 @@ def _count_spoken_prefix_rows(source, spans, span_pos, content_start, start, pre
                 other = remove_silent_word_characters(source[left:right].strip())
                 if (not source[right + 1:opener].strip() and prefix.startswith(other)
                         and prefix[len(other):len(other) + 1].isspace()):
-                    return 0
-            return count
-    return 0
+                    return None
+            return matched + 1 if tagged is None else tagged
+    return None
 
 
 def _get_script_positions(entries, preceding_entries):
@@ -1617,9 +1621,9 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         if start != content_start:
             count = _count_spoken_prefix_rows(
                 source_text, spans, span_pos, content_start, start, previous)
-            if not count:
+            if count is None:
                 continue
-            # The tag after the last row names the speaker of the whole quotation.
+            # The tag after the last row names the speaker of these rows too.
             if isinstance(previous, _PrecedingScriptRow):
                 earlier_rows = [positions_in_batch[at] for at in range(previous.index - count + 1, previous.index + 1)
                                 if at in positions_in_batch]

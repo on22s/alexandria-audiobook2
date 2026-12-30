@@ -94,6 +94,7 @@ class TwoParagraphSpeechTests(unittest.TestCase):
                 rows = [dict(text=t, type="SPOKEN", speaker=s) for t, s in zip((FIRST, LAST), speakers, strict=True)]
                 self.assertEqual("NARRATOR", apply_dialogue_map(rows, source)["entries"][1]["speaker"])
         self.assertEqual(["NARRATOR"], get_voices(source, (LAST,), anchors=""))
+        self.assertEqual(["NARRATOR"], get_voices(f"{TOLD}{ANCHORS}\n\n“{FIRST}\n\n{LAST}”", (TOLD,), anchors=""))
 
     def test_clear_narration_under_the_marks_goes_to_the_narrator(self):
         first = "You know why I need my kettle at your chapel, so tell me now."
@@ -102,7 +103,8 @@ class TwoParagraphSpeechTests(unittest.TestCase):
         # The words of this one lean to narration, but not clearly.
         mixed = "Your brass key opens the little door behind that old kettle shop, not some other one below."
         for parts, keep in (((first, asked), True), ((first, mixed), True), ((first, told), False),
-                            ((first, asked, told), True), ((told, asked, first), True), ((first, told, asked), False)):
+                            ((first, asked, told), True), ((told, asked, first), True), ((first, told, asked), False),
+                            ((first, mixed, asked), False)):
             # In a longer speech the marks vouch for the first and the last
             # paragraph. The middle is in doubt when another speech follows.
             with self.subTest(parts=parts):
@@ -117,6 +119,13 @@ class TwoParagraphSpeechTests(unittest.TestCase):
     def test_a_title_in_single_quotes_belongs_to_the_words(self):
         for inner, keep in (("Take the 'Morning Star' down to the harbour before the tide turns.", True),
                             ("Take the ‘Morning Star’ down to the harbour before the tide turns.", True),
+                            ("Take the ‘Morning Star’ or the ‘Evening Star’ down to the harbour tonight.", True),
+                            ("That is a 'Morning Star' lantern, so take it down to the harbour tonight.", True),
+                            ("Nobody on this side of the harbour has ever seen the 'Morning Star' lit.", True),
+                            # Another mark beside the title is still in doubt.
+                            ("Take the [old] lamp 'Morning Star' down to the harbour before the tide turns.", False),
+                            ("Take the '[old] Morning Star' down to the harbour before the tide turns.", False),
+                            ("Take the 'Morning Star' [the old one] down to the harbour tonight.", False),
                             # These may be a second speech.
                             ("'Not tonight,' the sailor told the whole harbour before he left.", False),
                             ("Rosa lifted the chain. 'Leave it!' Then Eli caught her by the sleeve.", False),
@@ -125,6 +134,9 @@ class TwoParagraphSpeechTests(unittest.TestCase):
                 with self.subTest(inner=inner, marks=marks):
                     self.assertEqual("ADA" if keep else "NARRATOR", get_voices(
                         f"{marks[0]}{inner}\n\n{LAST}{marks[1]}", (inner, LAST))[1])
+        # The words of the paragraph before it do not lead into a quotation.
+        first, last = FIRST[:-1], "'Morning Star' is the name of the boat that waits for you tonight."
+        self.assertEqual(["ADA", "NARRATOR"], get_voices(f"“{first}\n\n{last}”", (first, last)))
 
 
 class LoneMarkTests(unittest.TestCase):
@@ -145,7 +157,8 @@ class LoneMarkTests(unittest.TestCase):
     def test_a_mark_that_opens_nothing_changes_nothing(self):
         for source, anchors in ((f'" {FIRST}', CURLY), (f'Rosa read: "{FIRST}', CURLY), (f'7" {FIRST}', CURLY),
                                 (f"”{FIRST}", CURLY), (f"„\n\n{FIRST}", CURLY), (f"»{FIRST}", GUILLEMETS),
-                                (f'"{FIRST} “', CURLY)):
+                                (f'"{FIRST} “', CURLY), (f'""{FIRST}', CURLY),
+                                (f"«{FIRST}", "\n\n»One.« »Two.« »Three.« »Four.« »Five.«")):
             with self.subTest(source=source):
                 self.assertEqual(["NARRATOR"], get_voices(source, (FIRST,), anchors=anchors))
 
@@ -155,6 +168,11 @@ class LoneMarkTests(unittest.TestCase):
                               ("The road to the marsh was closed before noon, he said.", "ADA")):
             with self.subTest(text=text, speaker=speaker):
                 self.assertEqual(["NARRATOR"], get_voices(f'"{text}', (text,), speaker, anchors=CURLY))
+        # A line may be shorter in Chinese than in Japanese, and still too long for a report.
+        for text, keep in (("那盏灯在码头的门边亮了一晚", False), ("那盏灯在码头的门边亮了整晚。", True),
+                           ("船は朝まで港の外で待っていた。", False)):
+            with self.subTest(text=text):
+                self.assertEqual(["ADA" if keep else "NARRATOR"], get_voices(f'"{text}', (text,), anchors=CURLY))
         self.assertEqual(["NARRATOR"], get_voices(f'"{FIRST}', (FIRST,), anchors=CURLY, kind="NARRATOR"))
         # A damaged label is not a character, and it does not stop the book.
         for speaker in (None, 7, ["ADA"], {"name": "ADA"}):
@@ -166,7 +184,9 @@ class LoneMarkTests(unittest.TestCase):
     def test_the_words_of_the_book_settle_a_lone_mark(self):
         speech = "You know why I need my kettle at your chapel, so tell me now."
         told = "She carried the kettle past the chapel and set it down there beside the harbour ladder."
-        for text, keep in ((speech, True), (told, False), ("I need you.", True), ("She carried it there.", False)):
+        for text, keep in ((speech, True), (told, False), ("I need you.", True), ("She carried it there.", False),
+                           # The words of these two lean one way, but only a little.
+                           ("You always carry it like that.", True), ("Your brass key opens the door.", False)):
             for source in (f'"{text}', f"{text}”", f'{text}"', f"{text}” she said.", f"{text}” (?)",
                            f"{text}“ she said. “Go.”", f"{text}” “Go.”"):
                 with self.subTest(source=source):
@@ -190,7 +210,7 @@ class LoneMarkTests(unittest.TestCase):
                 with self.subTest(closer=closer, tail=tail):
                     self.assertEqual(["NARRATOR"], get_voices(f"{FIRST}{closer}{tail}", (FIRST,)))
         speech = "You know why I need my kettle at your chapel, so tell me now."
-        for source in (f"{speech}” Then she left.", f"{speech} ”", f"{speech}「",
+        for source in (f"{speech}” Then she left.", f"{speech}”.", f"{speech} ”", f"{speech}「",
                        f"«One.» «Two.» «Three.»\n\n{speech}«",
                        f'{speech} It is 7"', f"You need 6”\n\n{speech}", f"“No.” Rosa left. {speech}”"):
             with self.subTest(source=source):
@@ -244,13 +264,21 @@ class OddLineTests(unittest.TestCase):
                               ([*regions[:at], *regions[at + 1:]], False),
                               # Nothing in this paragraph matches, so nothing after it counts.
                               ([dict(regions[0], text="Then it snowed.\n\nLater it stopped."), *regions[1:]], False),
+                              ([dict(regions[0], text="Then it drizzled.\n\nLater it stopped."), *regions[1:]], False),
                               ([dict(regions[0], text="Later it stopped."), *regions[1:]], False),
                               ([dict(regions[0], text="it rained.\n\nLater it stopped."), *regions[1:]], True),
+                              ([dict(regions[0], text=".\n\nLater it stopped."), *regions[1:]], True),
                               ([*regions, dict(regions[0], text="More.")], True)):
             with self.subTest(reading=[region["text"] for region in reading[:5]]), patch_family(
                     PASS_QUALITY_FAMILY, "analyze_outer_quote_regions", return_value={"regions": reading}):
                 self.assertEqual(["ADA"] + ["ADA" if keep else "NARRATOR"] * 2,
                                  get_voices(source, self.PARTS, anchors=""))
+        # The word that the reader left out may touch the closing mark.
+        source = "“" + "\n\n".join(self.PARTS) + "”she said." + ANCHORS
+        reading = [dict(region, text=region["text"].replace("she said.", "said."))
+                   for region in analyze_outer_quote_regions(source)["regions"]]
+        with patch_family(PASS_QUALITY_FAMILY, "analyze_outer_quote_regions", return_value={"regions": reading}):
+            self.assertEqual(["ADA"] * 3, get_voices(source, self.PARTS, anchors=""))
         # More regions than the book has text for: the search ends with the book.
         source = ANCHORS + "\n\n“" + "\n\n".join(self.PARTS) + "”"
         reading = [dict(region, type="NARRATOR") for region in analyze_outer_quote_regions(source)["regions"]]

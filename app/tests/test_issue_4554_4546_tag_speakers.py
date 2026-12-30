@@ -3,7 +3,8 @@
 What this verifies, with synthetic text only:
 - #4554: when Step 1 cuts one quotation into several rows, every row must have
   the speaker that the closing tag names, also when a request ends inside the
-  quotation. A quotation that closes and opens again is a new one;
+  quotation. A quotation that closes and opens again is a new one, and so may be
+  a paragraph with its own opening mark, because the mark before it can be lost;
 - #4546: a tag that leads into the next quotation proves nothing about the one
   before it, when that one was cut off by a dash or when a clause follows the
   tag. A sentence that goes on after the tag still has the same speaker.
@@ -71,6 +72,35 @@ class WholeQuotationTests(unittest.TestCase):
                     answers = [speakers.get(i, "MARA") for i in range(3)]
                     answers[index] = "TOM" if answers[index] == "MARA" else "MARA"
                     self.assertEqual([index + 1] if index in speakers else [], get_findings(rows, answers, source))
+
+    def test_a_paragraph_that_lost_its_closing_mark_keeps_its_own_speaker(self):
+        # Printed books lose the closing mark of a line, and the next character
+        # answers. The marks look the same as one speech of two paragraphs.
+        for marks in ("“”", '""', "「」"):
+            for end in (".", "!", "?", "…", "—", "--", ","):
+                for gap in ("\n\n", "\r\n \r\n", "\u2029"):
+                    line = "Leave all that to our host" + end
+                    source = (f"{marks[0]}Is it far?{marks[1]} Tom asked.\n\n{marks[0]}{line}{gap}"
+                              f"{marks[0]}Agreed, my friend,{marks[1]} Tom said.")
+                    rows = [spoken("Is it far?"), narrator("Tom asked."), spoken(line),
+                            spoken("Agreed,"), spoken("my friend,"), narrator("Tom said.")]
+                    with self.subTest(marks=marks, end=end, gap=gap):
+                        self.assertEqual({0: "TOM", 3: "TOM", 4: "TOM"},
+                                         get_attribution_tag_evidence(rows, source, CAST))
+                        # A request that ends before the tag says the same.
+                        self.assertEqual({1: "TOM"}, get_attribution_tag_evidence(
+                            rows[2:4], source, CAST, None, get_preceding_entries(rows, [2, 3])))
+                        self.assertEqual([], get_findings(
+                            rows, ("TOM", "NARRATOR", "MARA", "TOM", "TOM", "NARRATOR"), source))
+                        self.assertEqual([4], get_findings(
+                            rows, ("TOM", "NARRATOR", "MARA", "MARA", "TOM", "NARRATOR"), source))
+
+    def test_only_the_last_paragraph_of_a_long_speech_has_the_speaker_of_its_tag(self):
+        source = "“Hey, look\n\n“under the\n\n“old grey stone,” Mara whispered."
+        rows = [*map(spoken, ("Hey,", "look", "under the", "old", "grey", "stone,")), narrator("Mara whispered.")]
+        self.assertEqual({3: "MARA", 4: "MARA", 5: "MARA"}, get_attribution_tag_evidence(rows, source, CAST))
+        # A word that the script left out still refuses the whole quotation.
+        self.assertEqual({}, get_attribution_tag_evidence([rows[0], *rows[2:]], source, CAST))
 
     def test_a_request_that_ends_inside_the_quotation_reads_on(self):
         rows = [narrator("Dusk fell."), *ROWS, narrator("Rain came."), spoken("Go.")]
@@ -176,6 +206,24 @@ class WholeQuotationRunTests(unittest.TestCase):
                                      [row["speaker"] for row in result])
                     self.assertEqual(2, sum(wrong in request for request in client.requests))
 
+    def test_a_run_accepts_the_right_speaker_before_a_lost_closing_mark(self):
+        # Mara speaks the first line, which lost its closing mark. Tom answers her.
+        # A tag that reached back to her line refused every right answer.
+        source = "Dusk fell. “Is it far?” Tom said.\n\n“Let us dine quietly.\n\n“Agreed,” Tom said. “But hurry.”"
+        rows = [narrator("Dusk fell."), spoken("Is it far?"), narrator("Tom said."), spoken("Let us dine quietly."),
+                spoken("Agreed,"), narrator("Tom said."), spoken("But hurry.")]
+        answers = {"Is it far?": ["TOM"], "Let us dine quietly.": ["MARA"], "Agreed,": ["TOM"], "But hurry.": ["TOM"]}
+        params = LLMGenParams(max_tokens=800, temperature=0.1, segmentation="llm", structured_output="off")
+        for mode in ("fail", "keep"):
+            client = ScriptedModel(rows, answers)
+            with self.subTest(mode=mode), contextlib.redirect_stdout(io.StringIO()), patch("time.sleep"):
+                result = tp.run_three_pass(client, "m", source, params, chunk_size=6000, attribute_batch_size=25,
+                                           on_exhaustion=mode, cast=_load_orchestration_fixture_cast(("MARA", "TOM")))
+                self.assertEqual(["NARRATOR", "TOM", "NARRATOR", "MARA", "TOM", "NARRATOR", "TOM"],
+                                 [row["speaker"] for row in result])
+                self.assertFalse(any(row.get("attribution_unchecked") for row in result))
+                self.assertEqual(1, len(client.requests))
+
 
 @st.composite
 def cut_scripts(draw):
@@ -242,10 +290,19 @@ class TagBeforeTheNextQuotationTests(unittest.TestCase):
                 with self.subTest(end=end, clause=clause):
                     self.assertEqual({}, self.get_tagged("I won't go" + end, f"Mara replied, {clause} “Then stay.”"))
 
+    def test_a_later_quotation_does_not_change_the_answer(self):
+        for rest in ("Mara replied, turning to the door, “Then stay.” The rain fell. “go on.”",
+                     "Mara replied, turning to the door, “Then stay.” Tom left. The rain fell, “Go on.”"):
+            with self.subTest(rest=rest):
+                self.assertEqual({}, self.get_tagged("I won't go.", rest))
+
     def test_a_sentence_that_goes_on_keeps_its_speaker(self):
         for first, rest in (
                 ("I was only trying to—", "Mara said, “help you.”"), ("I was only trying to--", "Mara said, “help you.”"),
                 ("I was only trying to—", "Mara said, turning to the door, “help you.”"),
+                # Only the first letter counts, and only the next quotation.
+                ("I was only trying to—", "Mara said, “help you, Tom.”"),
+                ("I won't go.", "Mara replied, turning to the door, “then stay, Tom.” The rain fell. “Go.”"),
                 ("I won't go.", "Mara replied, turning to the door, “then stay.”"),
                 ("I won't go,", "Mara replied, turning to the door, “Then stay.”"),
                 ("I won't go,", "Mara replied, “Then stay.”")):
