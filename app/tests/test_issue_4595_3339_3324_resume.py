@@ -98,6 +98,41 @@ class PrintedLabelTests(ResumeVerdictTests):
                     for i, rows in enumerate(right)]
             self.assert_verdicts(NO_PATH, chunks, lost)
 
+    def test_a_printed_label_does_not_excuse_the_roles_of_another_chunk(self):
+        speech = ("Mara「Wait!」", [_labelled("Wait!", "Mara")])
+        for mode, system, chunk, right, wrong in (
+                ("llm", False, "—I stay.", _rows(("S", "I stay.")), _rows(("N", "—I stay."))),
+                ("auto", True, "“—” He ran.", _rows(("S", "—"), ("N", "He ran.")), _rows(("N", "“—” He ran.")))):
+            params = _params(mode, model_system=system)
+            for (rows, resumes), first, counted in itertools.product(
+                    ((right, True), (wrong, False)), (True, False), (True, False)):
+                chunks, batches = zip(*((speech, (chunk, rows)) if first else ((chunk, rows), speech)), strict=True)
+                with self.subTest(mode=mode, chunks=chunks, rows=rows, counted=counted):
+                    saved = _checkpoint(list(batches), ["clean"] * 2, counted)
+                    self.assertEqual(resumes, _retries(list(chunks), saved, params))
+
+    def test_a_label_beside_a_cut_pause_does_not_excuse_another_chunk(self):
+        # Without the label this older save resumes, as before: a cut pause is no reason to read the other chunks again.
+        speech, params = ("Mara「Wait!」", [_labelled("Wait!", "Mara")]), _params("auto")
+        halves = [("Mara left. '…", _rows(("N", "Mara left."), ("S", "…"))), ("?' She ran.", _rows(("S", "?"), ("N", "She ran.")))]
+        for rows, resumes in ((_rows(("N", "“—” He ran.")), False), (_rows(("S", "—"), ("N", "He ran.")), True)):
+            other = ("“—” He ran.", rows)
+            for (parts, verdict), counted in itertools.product((
+                    ([other, *halves], True), ([*halves, other], True),
+                    ([speech, other, *halves], resumes), ([*halves, other, speech], resumes)), (True, False)):
+                chunks, batches = zip(*parts, strict=True)
+                with self.subTest(chunks=chunks, rows=rows, counted=counted):
+                    saved = _checkpoint(list(batches), ["clean"] * len(parts), counted)
+                    self.assertEqual(verdict, _retries(list(chunks), saved, params))
+
+    def test_a_row_of_two_chunks_does_not_resume_beside_a_printed_label(self):
+        # Without row counts nobody can tell the chunk of the joined row, so the live gate cannot read it.
+        firsts = (("Mara「Wait!」", [_labelled("Wait!", "Mara")], False), ("Mara ran.", _rows(("N", "Mara ran.")), True))
+        for mode, (first, rows, resumes) in itertools.product(("auto", "llm", "lexical"), firsts):
+            with self.subTest(mode=mode, first=first):
+                saved = dict(_checkpoint([[*rows, *_rows(("N", "It rained. She left."))]], None, False), chunks_done=3)
+                self.assertEqual(resumes, _retries([first, "It rained.", "She left."], saved, _params(mode)))
+
 
 class TouchingQuotationTests(ResumeVerdictTests):
     """#3353: a reply can put a space where one quotation ends and the next begins."""
@@ -161,6 +196,30 @@ class WholeSpeechTests(ResumeVerdictTests):
             for system in (False, True):
                 live, *resumes = _get_verdicts([chunk], [rows], _params("auto", model_system=system))
                 self.assertEqual([live] * 3, resumes, (kind, system))
+
+    def test_an_utterance_needs_no_final_punctuation(self):
+        for prefix, suffix in (("", ""), ("“…” ", ""), ("“…” ", ", she said."), ("", ", she said.")):
+            chunk = f"{prefix}“Run now”{suffix}"
+            lead = [("S", "…")] if prefix else []
+            tail = [("N", suffix)] if suffix else []
+            for role, verdicts in (("S", EVERY_PATH), ("N", NO_PATH)):
+                self.assert_verdicts(verdicts, [chunk], [_rows(*lead, (role, "Run now"), *tail)])
+
+    def test_a_narrated_utterance_resumes_only_with_both_its_marks(self):
+        # An older build narrated a quotation that ends in a letter and kept its marks. A full stop is no narration.
+        self.assert_verdicts((False, True, True, True), ["“Run now”"], [_rows(("N", "“Run now”"))])
+        self.assert_verdicts(NO_PATH, ["“Run now”"], [_rows(("N", "“Run now"))])
+        for kind, verdicts in (("S", EVERY_PATH), ("N", NO_PATH)):
+            self.assert_verdicts(verdicts, ["“Run now”."], [_rows((kind, "Run now"), ("N", "."))])
+
+    def test_a_title_in_one_spoken_row_with_narration_does_not_resume(self):
+        for rows in ((("N", "She read"), ("S", "Dune twice.")), (("S", "She read Dune"), ("N", "twice."))):
+            self.assert_verdicts(NO_PATH, ["She read “Dune” twice."], [_rows(*rows)])
+
+    def test_the_tag_of_the_next_quotation_leaves_a_title_to_the_narrator(self):
+        chunk, rows = "She read “Dune”, “Tom” cried.", _rows(("N", "She read Dune,"), ("S", "Tom"), ("N", "cried."))
+        _, *resumes = _get_verdicts([chunk], [rows], _params("lexical", model_system=True))
+        self.assertEqual([True] * 3, resumes)
 
     def test_a_system_half_needs_the_mark_of_a_cut_pause(self):
         chunks, end = ["He waited. “…", "?” She left."], _rows(("S", "?"), ("N", "She left."))
@@ -263,6 +322,18 @@ class OlderSaveTests(ResumeVerdictTests):
                 with self.subTest(text=text, kind=kind, counted=counted):
                     rows = [dict(type=kind, text=text, source_label="Nia"), *rest]
                     self.assertEqual(resumes, _retries([chunk], _checkpoint([rows], [MARKS], counted), params))
+
+    def test_a_joined_row_that_repeats_another_speech_resumes(self):
+        # The live gate before #3938 took a row whose words one speech holds, wherever that speech stood.
+        for last, resumes in (("Tom and Ann, sir,", True), ("The gate, sir,", False)):
+            chunk = f"“Tom and Ann.”\n\n“Sir!” he shouted.\n\n“{last}” she said."
+            rows = _rows(("S", "Tom and Ann. Sir!"), ("N", "he shouted."), ("S", last), ("N", "she said."))
+            for (mode, system), label, counted in itertools.product(MODES, ("clean", MARKS), (True, False)):
+                if (mode, system) == ("llm", True):
+                    continue  # Its strict check has never taken such a row.
+                with self.subTest(last=last, mode=mode, system=system, label=label, counted=counted):
+                    saved = _checkpoint([rows], [label], counted)
+                    self.assertEqual(resumes, _retries([chunk], saved, _params(mode, model_system=system)))
 
 
 class CompactFollowUpTests(unittest.TestCase):

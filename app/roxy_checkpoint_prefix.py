@@ -18,7 +18,7 @@ from bracket_roles import (
     is_model_system_allowed,
     is_model_system_row,
 )
-from dialogue_spans import _NESTED_MARK_RE, has_strong_dash_line as _has_strong_dash_line
+from dialogue_spans import _NESTED_MARK_RE, has_strong_dash_line as _has_strong_dash_line, is_quote_reporting_tag
 
 from roxy_quote_vocabulary import (
     QUOTE_PRESEGMENTED,
@@ -84,7 +84,8 @@ from roxy_system_quotes import (
     is_segment_quality_accepted,
     iter_chunk_quote_analyses,
 )
-from roxy_quote_region_match import _get_unverified_entry_numbers, _iter_entry_places, _quote_region_findings
+from roxy_quote_region_match import (
+    _get_unverified_entry_numbers, _iter_entry_places, _quote_region_findings, _region_contains_entry)
 from roxy_divider_rows import get_divider_reconciled_rows
 from roxy_segment_quality import (
     _get_pause_mismatch,
@@ -1643,8 +1644,8 @@ def _get_live_gate_end(rows, cursor, chunk, analysis, *, pause_marks, controls):
 def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, auto_quote_roles=False,
                                     bracket_roles=None, model_system=False, expected=None, segmentation="auto",
                                     earlier_reading=False, marks=None, before_post_carry=False,
-                                    check_llm_roles=False, cut_chunks=None, controls=None):
-    # With `cut_chunks`, the live gate with these `controls` may take a chunk that `_asks_live_gate` names or that is in it.
+                                    check_llm_roles=False, cut_chunks=frozenset(), asked_chunks=frozenset(), controls=None):
+    # The live gate with these `controls` may take each of the `cut_chunks` and `asked_chunks`.
     readings = None
     changed_model_reading = False
     if expected is not None:
@@ -1657,11 +1658,11 @@ def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, 
                 changed_model_reading = True
                 break
     if (auto_quote_roles or model_system or expected is None or any(expected)
-            or changed_model_reading or check_llm_roles or cut_chunks is not None):
+            or changed_model_reading or check_llm_roles or asked_chunks):
         reader_options = dict(auto_quote_roles=auto_quote_roles, bracket_roles=bracket_roles, style="", marks=marks)
         analyses = iter_chunk_quote_analyses(admitted_chunks, earlier_reading=earlier_reading, **reader_options)
-        live = (itertools.repeat(None) if cut_chunks is None
-                else iter_chunk_quote_analyses(admitted_chunks, **reader_options))
+        live = (iter_chunk_quote_analyses(admitted_chunks, **reader_options) if cut_chunks or asked_chunks
+                else itertools.repeat(None))
         readings = enumerate(zip(admitted_chunks[:chunks_done], analyses, live, strict=False))
     # A row with only a mark can end one chunk or begin the next. A book can have more of these rows than Python allows
     # nested calls, so the places that are still to try wait in a list.
@@ -1677,7 +1678,7 @@ def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, 
             rows, admitted_chunks, chunks_done, start, cursor, readings, auto_quote_roles=auto_quote_roles,
             bracket_roles=bracket_roles, model_system=model_system, expected=expected, segmentation=segmentation,
             earlier_reading=earlier_reading, before_post_carry=before_post_carry, check_llm_roles=check_llm_roles,
-            cut_chunks=cut_chunks, controls=controls)
+            cut_chunks=cut_chunks, asked_chunks=asked_chunks, controls=controls)
         if found is True:
             return True
         places.extend(found or ())
@@ -1686,7 +1687,7 @@ def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, 
 
 def _match_completed_rows(segmented, admitted_chunks, chunks_done, ordinary_start, cursor, readings, *, auto_quote_roles,
                           bracket_roles, model_system, expected, segmentation, earlier_reading, before_post_carry,
-                          check_llm_roles, cut_chunks, controls):
+                          check_llm_roles, cut_chunks, asked_chunks, controls):
     """-> whether the rows from `cursor` are those of the chunks from `ordinary_start`.
 
     Where the rows of a chunk can end at two places, -> the arguments to go on with from each of them instead.
@@ -1716,7 +1717,7 @@ def _match_completed_rows(segmented, admitted_chunks, chunks_done, ordinary_star
                 # establish which neighbouring rows still have a fixed role.
                 # Reuse the controlled Step 1 gate below.
                 return False
-            if cut_chunks is not None and (index in cut_chunks or _asks_live_gate(live_analysis)):
+            if index in cut_chunks or index in asked_chunks:
                 # Its rows can leave out the mark of the pause. Only the live gate can tell them from a lost mark.
                 first = cursor if ordinary_start == index else _get_ordinary_range_end(
                     segmented, cursor, admitted_chunks[ordinary_start:index], ordinary)
@@ -1864,11 +1865,18 @@ def _has_misplaced_speech(rows, chunk, analysis, counted):
         return False
     # Where one closer follows two openers, only the words behind the last opener are surely a speech.
     pairs = [(max(chunk.rfind(chunk[mark], left, right) for mark in (left, right)), right) for left, right in pairs]
+    regions = _get_cut_word_regions(chunk, analysis)
+    has_narration = any(region["type"] == "NARRATOR" and any(map(str.isalnum, region["text"])) for region in regions)
     # A narrator can read a quotation that ends in a letter, such as a title. A turn that goes on can read it too.
-    titles = {left for left, right in pairs if chunk[right - 1].isalnum()}
+    # A reporting tag behind the quotation shows a speech. So does a chunk without narration, unless the row kept the marks.
+    titles = {
+        left: chunk[left:right + 1]
+        for (left, right), (next_left, _) in itertools.pairwise([*pairs, (len(chunk), len(chunk))])
+        if chunk[right - 1].isalnum() and not is_quote_reporting_tag(chunk[right + 1:next_left])
+    }
     turn_goes_on = bool(analysis.get("unverified_carried_ranges"))
     owners, at = [None] * len(chunk), 0
-    for region in _get_cut_word_regions(chunk, analysis):
+    for region in regions:
         start = chunk.find(region["text"], at)
         if start < 0:
             continue
@@ -1883,9 +1891,14 @@ def _has_misplaced_speech(rows, chunk, analysis, counted):
     owners = [owner for owner, char in zip(owners, chunk, strict=True) if char.isalnum()]
     for row, (start, end) in zip(rows, _iter_row_places(rows, chunk), strict=True):
         found = {*owners[start:end]} - {"label"}
-        excused = {None, *titles} if row["type"] == "NARRATOR" or turn_goes_on else {None}
+        excused = {None}
+        if row["type"] == "NARRATOR" or turn_goes_on:
+            excused.update(left for left, title in titles.items() if has_narration or title in row["text"])
         if found - excused and (row["type"] == "NARRATOR" or len(found) > 1) and not is_bracket_system_row(row):
-            return True
+            # Before #3938 the live gate took a row whose words any region of its type holds, wherever that region stood.
+            if not _region_contains_entry(
+                    [region["text"] for region in analysis["regions"] if region["type"] == row["type"]], row["text"]):
+                return True
     return False
 
 
@@ -1904,10 +1917,11 @@ def _is_speech_refused(rows, chunk, analysis, controls, counted):
             and ((before := _get_pre_carry_analysis(chunk, analysis, policy)) is None or is_refused(before)))
 
 
-def _are_exact_rows_plausible(rows, chunks, row_counts, controls, marks, counted):
+def _are_exact_rows_plausible(rows, chunks, row_counts, controls, marks, counted, is_live):
     """Can Step 1 have saved these exact words in these rows? Only a speech or a bracket paragraph can still show a fault.
 
     The worker splits narration at each System bracket paragraph, so no row holds one together with other text (#3272).
+    With `is_live`, the live gate has to take the rows of every chunk.
     """
     from bracket_roles import has_unsplit_system_paragraph
     policy, roles = controls["auto_quote_roles"], controls["bracket_roles"]
@@ -1916,7 +1930,8 @@ def _are_exact_rows_plausible(rows, chunks, row_counts, controls, marks, counted
     for chunk, analysis, own in zip(chunks, analyses, (
             rows[end - count:end] for end, count in zip(ends, row_counts, strict=True)), strict=False):
         if (has_unsplit_system_paragraph(chunk, own, analysis, roles, auto_quote_roles=policy)
-                or _is_speech_refused(own, chunk, analysis, controls, counted)):
+                or (not get_segment_chunk_quality(chunk, own, analysis, controls)["passed"] if is_live
+                    else _is_speech_refused(own, chunk, analysis, controls, counted))):
             return False
     return True
 
@@ -2789,28 +2804,32 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
             **{key: bool(_get_control_value(segment_controls, key, default)) for key, default in (
                 ("quoted_must_be_spoken", True), ("unquoted_must_be_narrator", True), ("literal_source_preserving", False))}}
 
-        def is_exact(gated):
+        def is_exact(**gated):
             return any(_matches_exact_completed_prefix(
                 segmented, admitted_chunks, chunks_done, expected=labels, segmentation=segmentation,
-                check_llm_roles=check_llm_roles, cut_chunks=gated, controls=controls, **options, **reading)
+                check_llm_roles=check_llm_roles, controls=controls, **gated, **options, **reading)
                 for labels in decisions if _are_asked_chunks_settled(prior, labels)
                 for reading in _iter_resume_readings(admitted_chunks, chunks_done, auto_quote_roles=auto_quote_roles,
                                                      bracket_roles=bracket_roles, segmentation=segmentation, marks=marks))
 
-        def has_question():
-            return bool(cut_chunks) or (
-                any(row.get("source_label") for row in segmented)
-                or any(map(_TOUCHING_QUOTE_MARKS.search, admitted_chunks[:chunks_done]))
-            ) and any(map(_asks_live_gate, itertools.islice(iter_chunk_quote_analyses(
-                admitted_chunks, auto_quote_roles=auto_quote_roles, bracket_roles=bracket_roles, style="", marks=marks), chunks_done)))
+        def get_asked_chunks():
+            if not (any(row.get("source_label") for row in segmented)
+                    or any(map(_TOUCHING_QUOTE_MARKS.search, admitted_chunks[:chunks_done]))):
+                return set()
+            return {index for index, analysis in enumerate(itertools.islice(iter_chunk_quote_analyses(
+                admitted_chunks, auto_quote_roles=auto_quote_roles, bracket_roles=bracket_roles, style="", marks=marks), chunks_done))
+                if _asks_live_gate(analysis)}
 
         # First without the live gate, so a run that resumed before still does.
-        if is_exact(None) or (has_question() and is_exact(cut_chunks)):
+        is_known = is_exact() or (bool(cut_chunks) and is_exact(cut_chunks=cut_chunks))
+        if is_known or ((asked_chunks := get_asked_chunks()) and is_exact(cut_chunks=cut_chunks, asked_chunks=asked_chunks)):
             # Letters do not tell where a row without words belongs, but the marks of exact rows do.
             row_counts = segment_chunk_counts or _get_compact_chunk_counts(
                 segmented, admitted_chunks[:chunks_done], _is_exact_mark) or counts
-            if row_counts is None or _are_exact_rows_plausible(
-                    segmented, admitted_chunks, row_counts, controls, marks, segment_chunk_counts is not None):
+            # A printed label or two touching quotations in one chunk do not excuse the roles of another chunk. So then the
+            # live gate reads every chunk, and rows without a known chunk go on to the check below.
+            if (is_known if row_counts is None else _are_exact_rows_plausible(
+                    segmented, admitted_chunks, row_counts, controls, marks, segment_chunk_counts is not None, not is_known)):
                 return True
     if segment_controls is None:
         return False
