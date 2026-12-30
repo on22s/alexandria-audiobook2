@@ -16,8 +16,15 @@ PRESCAN_SAMPLE_COUNT = 30
 PRESCAN_ASR_WINDOW_LIMIT = 30
 
 
+def _load_json(path):
+    try:
+        return json.loads(path.read_text(encoding='utf-8'))
+    except RecursionError as error:
+        raise ValueError(f'{path.name} is nested too deeply') from error
+
+
 def get_alignment_report_quality(path, audio, source, output):
-    document = json.loads(path.read_text(encoding='utf-8'))
+    document = _load_json(path)
     if (not isinstance(document, dict) or type(document.get('version')) is not int
             or document.get('version') != 1
             or document.get('scope') != 'initial_provisional_chunks'):
@@ -85,7 +92,10 @@ def main():
     parser.add_argument('--output-dir', type=Path, required=True)
     args = parser.parse_args()
     repo, output_dir = args.repo.resolve(), args.output_dir.resolve()
-    pairs = json.loads(args.pairs.read_text(encoding='utf-8'))
+    try:
+        pairs = _load_json(args.pairs)
+    except ValueError as error:
+        parser.error(f'pairs must be a JSON array: {error}')
     if not isinstance(pairs, list):
         parser.error('pairs must be a JSON array')
     output_dir.mkdir(parents=True, exist_ok=True)

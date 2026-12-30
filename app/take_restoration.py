@@ -8,9 +8,10 @@ the app code that can change the audio (take_code_identity). A release that
 changes it makes older saved takes audition-only under the existing serving
 check; no universal cross-version restoration is claimed.
 """
-from contextlib import closing
+from contextlib import closing, contextmanager
 import copy
 from dataclasses import asdict
+import logging
 import os
 from pathlib import Path
 
@@ -19,10 +20,14 @@ from audio_generation_owner import (ensure_audio_generation_active,
     get_audio_generation_claim_id, reuse_audio_generation_book)
 from audio_take_history import AudioTakeHistory, _version
 from book_state_transaction import ensure_book_state, get_book_operation_token
+from review_startup import get_safe_error
+from synthesis_recovery_identity import RecoveryIdentityUnavailable
 from take_publication import (NATIVE_TAKE_KINDS, KEY, _is_current_engine, _read_audio,
     get_legacy_v3_voice_digest, get_receipt_voice_digest, validate_take_publication)
 from timeline_anchors import resolve_timeline_anchors
 from utils import file_lock
+
+logger = logging.getLogger('AlexandriaUI')
 
 
 def _get_target(manager, index, request, expected=None):
@@ -215,6 +220,26 @@ def _ensure_claim(claim):
         raise ValueError('Restore requires its original owned Editor audio operation.')
 
 
+@contextmanager
+def _explain_unproven_identity():
+    """Turn the code word of an unproven identity into a sentence for the user. The log keeps the code word (#3771)."""
+    try:
+        yield
+    except RecoveryIdentityUnavailable as error:
+        from take_code_identity import get_take_code_sha256
+        logger.warning('Saved take identity is unproven: %s', get_safe_error(error))
+        try:
+            get_take_code_sha256()
+        except RecoveryIdentityUnavailable:
+            raise ValueError('This take cannot be restored, because the app cannot check its own program files. '
+                             'Its audio is still saved. Restart the app, then try again. If that does not help, repair '
+                             'the permissions of the program files or install the app again.') from error
+        raise ValueError('This take cannot be restored, because the app cannot check the voice model and the '
+                         'libraries that it uses now. Its audio is still saved. Restart the app, then try again. '
+                         'If that does not help, generate the line again.') from error
+
+
+@_explain_unproven_identity()
 def restore_editor_take(manager, index, request, expected):
     """Retain the displaced take, verify compatibility, then atomically select."""
     from synthesis_recovery_native import ensure_native_recovery_model_capture

@@ -382,7 +382,7 @@ def get_completed_volumes(audio_file, output_name, text_source=None):
                                   for path in volumes):
                 return []
             return volumes
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return []
 
 
