@@ -1639,13 +1639,18 @@ class RenderTrace:
 
     def __enter__(self):
         self.previous = sys.getprofile()
-        threading.setprofile(self)
+        self.previous_threads = threading.getprofile()
+        # AnyIO 4.17 reuses workers across event loops.
+        # AFTER-PY310: use threading.setprofile_all_threads directly (3.12)
+        self.set_thread_profiles = getattr(threading, 'setprofile_all_threads', threading.setprofile)
+        self.set_thread_profiles(self)
         sys.setprofile(self)
         return self
 
     def __exit__(self, *_):
+        # The all-thread setter also replaces the current thread's hook.
+        self.set_thread_profiles(self.previous_threads)
         sys.setprofile(self.previous)
-        threading.setprofile(self.previous)
 
 
 class RenderTraceTests(unittest.TestCase):
