@@ -21,7 +21,13 @@ from language_prompt_packs import (
     validate_prompt_language_mode,
 )
 from quotation_style import QUOTATION_STYLE_KEY
-from config_settings import get_llm_retry_delay_settings
+from config_settings import (
+    AppConfig,
+    GenerationConfig,
+    LLMConfig,
+    PromptConfig,
+    get_llm_retry_delay_settings,
+)
 from lmstudio_settings import (
     get_active_llm_config,
     get_effective_max_tokens,
@@ -115,25 +121,59 @@ def resolve_hard_max_tokens(configured_max_tokens):
 _NON_GENERATION_SETTING_PREFIXES = ("review_", "persona_")
 
 
+# Without one of these, the worker does not use its Setup default. A save that adds it is a real change.
+# The batch start check in routers/ruijerd_script_batch.py keeps a list too; a test holds the two equal.
+_UNSHARED_DEFAULTS = frozenset((
+    "max_tokens", "top_k", "min_p", "three_pass_segment_temperature", "three_pass_attribute_temperature",
+    "context_rescue_windows", "context_rescue_retries", "provider_extra_body", "cast_list_incremental"))
+
+
+def _get_settings_off_default(section, model):
+    """-> the saved settings, without those at a Setup default that the worker also uses when they are absent.
+
+    Leaving defaults out, instead of filling them in, keeps a digest the same when an update adds a setting."""
+    defaults = {name: field.get_default(call_default_factory=True) for name, field in model.model_fields.items()
+                if not field.is_required() and name not in _UNSHARED_DEFAULTS}
+    return {name: value for name, value in section.items() if name not in defaults or value != defaults[name]}
+
+
 def get_batch_config_digest(config):
     """Bind generation and cast inputs the way a run receipt binds its provider.
 
     Credentials stay out, as in a receipt: a rotated key reaches the same
-    endpoint and model. Review and persona settings stay out as well.
+    endpoint and model. Review and persona settings stay out as well. So does
+    what a Setup save adds without an edit (#4677): the defaults an older
+    config lacks, and the prompt text that Setup shows.
     """
     from three_pass_run_spec import get_provider_request_digest, get_safe_llm_profile, spec_digest
 
-    def generation_only(section):
-        return {key: value for key, value in (section or {}).items()
+    def generation_only(section, model):
+        return {key: value for key, value in _get_settings_off_default(section, model).items()
                 if not str(key).startswith(_NON_GENERATION_SETTING_PREFIXES)}
 
+    generation, prompts = config.get("generation") or {}, dict(config.get("prompts") or {})
+    # A batch reads the active preset. Only a single-pass run reads the text that Setup shows for it.
+    prompts.pop("system_prompt", None)
+    prompts.pop("user_prompt", None)
+    if variant := generation.get("three_pass_attribute_prompt_variant"):
+        # Without a preset name, the worker sends the prompt of this variant (resolve_attribution_preset).
+        prompts.setdefault("attribution_preset", variant)
     profile, failover = get_active_llm_config(config), get_failover_llm_config(config)
+    if failover:
+        # Without saved retry delays, a failover profile waits less than the Setup defaults
+        # (get_failover_request_policy). Its book resumes with either.
+        failover = {**failover, **get_llm_retry_delay_settings(failover)}
     return spec_digest({
-        "profile": get_safe_llm_profile(profile), "failover": get_safe_llm_profile(failover),
+        "profile": get_safe_llm_profile(_get_settings_off_default(profile, LLMConfig)),
+        "failover": get_safe_llm_profile(_get_settings_off_default(failover, LLMConfig)),
         "provider_request": get_provider_request_digest(profile, failover),
-        "generation": generation_only(config.get("generation")),
-        "prompts": generation_only(config.get("prompts")),
-        **{key: config.get(key) for key in ("llm_mode", "llm_remote_ssh", "prompt_presets")},
+        # The request is the same without a saved body and with an empty one, but a checkpoint tells them
+        # apart (get_three_pass_run_params), so the worker would start the book over.
+        "provider_body": get_provider_extra_body(profile) or profile.get("provider_extra_body"),
+        "generation": generation_only(generation, GenerationConfig),
+        "prompts": generation_only(prompts, PromptConfig),
+        **_get_settings_off_default({key: config[key] for key in ("llm_mode", "llm_remote_ssh", "prompt_presets")
+                                     if key in config}, AppConfig),
     })
 
 

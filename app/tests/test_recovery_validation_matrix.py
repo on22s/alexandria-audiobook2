@@ -3094,6 +3094,15 @@ class ReviewRegressionTests(unittest.TestCase):
         self.assertEqual(['attribute', 'instruct'], stable['seen']['generation'])
         unrelated = self._dispatch({'cast': True, 'edit': lambda c: c['generation'].update(review_batch_size=35)})
         self.assertEqual('done', unrelated['status'])
+        # A Setup save writes every field, so it adds the defaults that the config lacks (#4677).
+        filled = self._dispatch({'cast': True, 'edit': lambda c: (
+            self.assertNotIn('three_pass_turn_slip_recheck', c['generation']),
+            c['generation'].update(three_pass_turn_slip_recheck=True, cast_list_source_chars=30000),
+            c['llm'].update(structured_output='auto', api_retry_limit=None),
+            c.setdefault('prompts', {}).update(cast_preset='default', system_prompt='Shown.', user_prompt='Shown.'))})
+        self.assertEqual('done', filled['status'], filled['logs'])
+        self.assertEqual(stable['seen']['cast_models'], filled['seen']['cast_models'])
+        self.assertEqual(['attribute', 'instruct'], filled['seen']['generation'])
         for label, edit in (('model', lambda c: c['llm'].update(model_name='unadmitted-cast-model')),
                             ('cast prompt budget', lambda c: c['generation'].update(cast_list_max_tokens=512))):
             with self.subTest(changed=label):
