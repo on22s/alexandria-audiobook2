@@ -79,4 +79,8 @@ def recheck_editor_speech(manager,index,request,primary_runtime,confirmation_run
             before_update=ensure_audio_generation_commit_active,**fields)
         if updated is None:
             raise ValueError('The selected line, input or take changed. Refresh Editor.')
+    # The receipt hashes the raw report. Only its compact identities belong in the reply.
+    for role in ('primary','confirmation'):
+        if role in report:
+            report[role]={**report[role],'identity':receipt[role]['identity']}
     return {'receipt':receipt,'report':report,'book_token':request.expected_book_token,'uid':chunk['uid']}

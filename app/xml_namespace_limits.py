@@ -1,4 +1,4 @@
-"""Check DOCX and OPDS names before ElementTree expands namespaces."""
+"""Bound DOCX and OPDS namespace expansion and retained XML text."""
 import codecs
 from dataclasses import dataclass
 import re
@@ -17,6 +17,7 @@ MAX_PREFIXED_ATTRS = 40_000
 # non-BMP code point in a URI cannot quadruple memory via Py_UCS4 widening.
 MAX_DISTINCT_EXPANDED_CHARS = 4 * 1024**2
 MAX_NAME_CHARS = 64 * 1024**2
+TEXT_FLUSH_CHUNKS = 1_024
 
 _SCAN_CHUNK_BYTES = 65_536
 _XML_WS_RE = re.compile(r'[ \t\r\n]+')
@@ -48,6 +49,63 @@ def _str_width(text: str) -> int:
     if peak <= '\xff':
         return 1
     return 2 if peak <= '\uffff' else 4
+
+
+class BoundedTextTreeBuilder(ET.TreeBuilder):
+    """Count raw callbacks but pass batches to ElementTree for each text or tail."""
+
+    def __init__(self, *, label, max_text_chunks, max_text_bytes,
+                 text_chunks=0, text_bytes=0, flush_chunks=TEXT_FLUSH_CHUNKS):
+        super().__init__()
+        self._label = label
+        self._max_text_chunks = max_text_chunks
+        self._max_text_bytes = max_text_bytes
+        self._flush_chunks = flush_chunks
+        self.text_chunks = text_chunks
+        self.text_bytes = text_bytes
+        self._text_buf: list[str] = []
+        self._run_chars = 0
+        self._run_width = 1
+
+    def _add_text_bytes(self, size):
+        self.text_bytes += size
+        if self.text_bytes > self._max_text_bytes:
+            raise ValueError(f'{self._label} exceeds text buffer limit')
+
+    def _flush_batch(self):
+        super().data(''.join(self._text_buf))
+        self._text_buf.clear()
+
+    def _finish_run(self):
+        if self._text_buf:
+            self._flush_batch()
+        self._run_chars = 0
+        self._run_width = 1
+
+    def data(self, text):
+        self.text_chunks += 1
+        if self.text_chunks > self._max_text_chunks:
+            raise ValueError(f'{self._label} exceeds text chunk limit')
+        # A later character can widen the whole run, including flushed batches.
+        prev_bytes = self._run_chars * self._run_width
+        self._run_width = max(self._run_width, _str_width(text))
+        self._run_chars += len(text)
+        self._add_text_bytes(self._run_chars * self._run_width - prev_bytes)
+        self._text_buf.append(text)
+        if len(self._text_buf) >= self._flush_chunks:
+            self._flush_batch()
+
+    def start(self, tag, attrs):
+        self._finish_run()
+        return super().start(tag, attrs)
+
+    def end(self, tag):
+        self._finish_run()
+        return super().end(tag)
+
+    def close(self):
+        self._finish_run()
+        return super().close()
 
 
 def _make_parse_error(exc: expat.ExpatError) -> ET.ParseError:
