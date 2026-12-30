@@ -897,7 +897,9 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
     moves = {name: root for name, root in joined.items() if name not in kept}
 
     def breaks_working_group(target, candidate_card):
-        """Whether giving `target` `candidate_card` breaks a surviving group that currently works."""
+        """Whether giving `target` `candidate_card` breaks a surviving group that currently works.
+
+        A group with an unfinished member can't play yet, so nothing of it can break (#4599)."""
         if not cfg_group_owners or not card_leads_to_group(candidate_card):
             return False
         trial = get_scheduled({**cfg, target: candidate_card})
@@ -913,13 +915,13 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
                            for b in get_reachable((owner,), borrowers)):
                     continue
             if version is None:
-                if any(has_voice(scheduled, owner, line) and not has_voice(trial, owner, line)
+                if any(is_line_usable(scheduled, owner, line) and not is_line_usable(trial, owner, line)
                        for line in lines):
                     return True
             else:
                 before_sel = {**scheduled, owner: get_voice_config_for_version(scheduled[owner], version)}
                 after_sel = {**trial, owner: get_voice_config_for_version(trial[owner], version)}
-                if any(has_voice(before_sel, owner, line) and not has_voice(after_sel, owner, line)
+                if any(is_line_usable(before_sel, owner, line) and not is_line_usable(after_sel, owner, line)
                        for line in lines):
                     return True
         return False
@@ -963,6 +965,17 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
         def speaks_through(name, *, versions=True):
             """Does this voice depend on a joined name, directly or through another card?"""
             return name in get_dependents(versions)
+
+        def speaks_all_lines(name):
+            """Can this voice speak every line that would use it after the join? Without the script, one line is enough."""
+            if can_speak(name) or not reviewed_entries:
+                return can_speak_any_line(name)
+            linked_names = get_dependents(True)
+            users = {root, *linked_names, *(joined[key] for key in linked_names & joined.keys())}
+            people = {get_person_key(user) for user in users} - {None}
+            changes = {line for speaker, lines in get_spoken_changes().items()
+                       if speaker in users or get_person_key(speaker) in people for line in lines}
+            return bool(changes) and all(is_line_usable(scheduled, name, line) for line in changes)
 
         cards = [cfg[name] for name in names if isinstance(cfg[name], dict)]
         if not isinstance(own, dict) or not own:
@@ -1041,7 +1054,10 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
         if voice is None and own is None:
             if not cards:
                 return (cfg[root] if root in cfg else cfg[names[0]]), False, None
-            fallback = (
+            # A voice that somebody chose beats a default one, also if it reads a joined card (#4599).
+            chosen_cards = [cfg[name] for name in sorted(names, key=speaks_through)
+                            if _has_own_voice(name, cfg[name]) and speaks_all_lines(name)]
+            fallback = None if chosen_cards else (
                 next((cfg[name] for name in names if name in moves and can_speak(name)
                       and not speaks_through(name) and not breaks_working_group(root, cfg[name])), None)
                 or next((cfg[name] for name in names if name in moves and can_speak_any_line(name)
@@ -1050,7 +1066,9 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
             if fallback is not None:
                 voice = fallback
             else:
-                own = get_linked_card(cards[0], root)[0] or cards[0]
+                first = (chosen_cards or cards)[0]
+                own = get_linked_card(first, root)[0] or first
+                chosen = bool(chosen_cards)  # then a default card adds only its notes
         adopted = donor or voice or own
         if voice is None:
             result = dict(own)
@@ -1396,7 +1414,8 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
             if name != target:
                 card = get_redirected_card(result[name], target)
                 trial = {**result, name: card}
-                affected = {name} | (follow[name] & result.keys())
+                # The target counts too: a link of its saved group must not lead back to it (#4599).
+                affected = {name, target} | (follow[name] & result.keys())
                 if (get_voice_usability(name, trial, previous=get_scheduled(result)) is not False
                         and not get_lost_voices(result, trial, affected)):
                     result[name] = card
@@ -1453,8 +1472,11 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), remaining_speakers=
         if lost_history := (lost & gone.keys()) - keep_history:
             keep_history.update(lost_history)
             continue
-        broken = {root for name, root in joined.items() if lost and root not in deferred
-                  and not lost.isdisjoint(get_reachable((name, root), borrowers))}
+        related = {root for name, root in joined.items() if lost and root not in deferred
+                   and not lost.isdisjoint(get_reachable((name, root), borrowers))}
+        # Undo as few joins as possible, because another one may be fine without those (#4599). First come the joins into
+        # a speaker who lost a voice, then those into any saved card. A name without a card would lose its only voice.
+        broken = related & lost or related & cfg.keys() or related
         if broken:
             for key in broken:
                 if key in cfg:

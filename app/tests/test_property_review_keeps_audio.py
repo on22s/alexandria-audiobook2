@@ -487,7 +487,7 @@ class ReviewKeepsAudioPropertyTests(unittest.TestCase):
         for name in set(NAMES) - set(joined):
             old, new = old_voices[name], new_voices[name]
             sources = [source for source, root in joined.items() if root == name and source in cards]
-            # The voices of a group change with the join: one voice less, or a group in the group, which generation refuses.
+            # A join can change the voices of a group: a member takes another voice, or two members become one.
             through_group = any((cards.get(item) or {}).get("type") == "ensemble" and in_join & get_reached_names(cards, item)
                                 for item in get_reached_names(cards, name))
             # A link to a joined name that has no card leads nowhere, before and after.

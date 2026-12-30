@@ -1992,7 +1992,7 @@ def main():
             expected_voice_sha256=expected_voice_sha256,
             expected_source_identity=review_source_identity)
         moved = publication_proof
-        if moved:
+        if moved and dedupe_map:  # without a join, a count means that a voice change followed its line (#4600)
             print(f"Remapped {moved} voice config entr(y/ies) to canonical names.")
     elif saved_review:
         from script_selection_binding import publish_saved_script_edit
