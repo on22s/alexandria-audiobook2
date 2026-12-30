@@ -510,13 +510,17 @@ class ChapterLimitTests(unittest.TestCase):
             with self.subTest(unit=unit), patch.object(HTMLParser, 'goahead', goahead):
                 self.assertIn('Two.', html_flow._parse_html_soup(sample).get_text())
                 self.assertLess(sum(scanned), 8 * len(sample))
+        # Before 3.10.19, CPython ends an end tag at its first '>'. Before
+        # 3.10.20 it reads <xmp> as markup. Pin those readings too (#4606).
+        end_tag_rest = '' if hasattr(HTMLParser, 'RCDATA_CONTENT_ELEMENTS') else '">'
+        xmp_is_text = 'xmp' in HTMLParser.CDATA_CONTENT_ELEMENTS
         # Text stays in order, and a comment without its end stays silent.
         for sample, expected in (
             ('<textarea>Seen &# one &#1a; two.</textarea><p>Two.</p>', 'Seen &# one \x01a; two.Two.'),
-            ('<textarea>One.</textarea title="&#1a; >"><p>Two &#1a;.</p>', 'One.Two \x01a;.'),
+            ('<textarea>One.</textarea title="&#1a; >"><p>Two &#1a;.</p>', f'One.{end_tag_rest}Two \x01a;.'),
             ('<p>One.</p><!-- secret &#1a; note <p>Two.</p>', 'One.'),
             ('<p>One.</p><!-- secret &# note <p>Two.</p>', 'One.'),
-            ('<xmp>&amp&#x;</xmp><p>Two.</p>', '&amp&#x;Two.'),
+            ('<xmp>&amp&#x;</xmp><p>Two.</p>', '&amp&#x;Two.' if xmp_is_text else '&&#x;Two.'),
         ):
             with self.subTest(sample=sample):
                 self.assertEqual(expected, html_flow._parse_html_soup(sample).get_text())
@@ -530,7 +534,7 @@ class ChapterLimitTests(unittest.TestCase):
                          str(html_flow._parse_html_soup("<script>x = '&#1a; &# ';</script>")))
         for xmp_body, expected in (
             ('<xmp>Seen &# one.</xmp><p>Two.</p>', 'Seen &# one. Two.'),
-            ('<xmp>Seen &#1a; one.</xmp><p>Two.</p>', 'Seen &#1a; one. Two.'),
+            ('<xmp>Seen &#1a; one.</xmp><p>Two.</p>', f"Seen {'&#1a;' if xmp_is_text else chr(1) + 'a;'} one. Two."),
         ):
             raw_xmp = self._make_chapter_epub(xmp_body, 'application/xhtml+xml; charset=utf-8')
             self.assertEqual(expected, ' '.join(alignment.load_epub(io.BytesIO(raw_xmp)).split()))

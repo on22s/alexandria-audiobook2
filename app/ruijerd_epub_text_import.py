@@ -9,6 +9,7 @@ import re
 import stat
 import xml.parsers.expat as expat
 import zipfile
+from xml.etree.ElementTree import ParseError
 from xml.sax.saxutils import quoteattr
 from scene_breaks import is_scene_break_ornament
 from speech_policy import SCENE_BREAK_MARKER
@@ -927,6 +928,9 @@ _XHTML_REFERENCE_METADATA = HTML_SKIPPED_TAGS | {'head', 'base', 'link', 'meta'}
 _XHTML_REFERENCE = re.compile(
     r'<!--.*?(?:-->|\Z)|<!\[CDATA\[.*?(?:\]\]>|\Z)|<\?.*?(?:\?>|\Z)|'
     r'<!DOCTYPE|&(?!(?:amp|lt|gt|apos|quot);)([A-Za-z][A-Za-z0-9]*;)', re.DOTALL)
+# HTML can recover a name that XML does not define, but read-along export reads
+# every chapter as XML. This only picks the chapters to ask export about (#4624).
+_HTML_NAME_HINT = re.compile(r'&(?!(?:amp|lt|gt|apos|quot);)[A-Za-z]')
 
 
 def _are_xhtml_body_references(data, offsets):
@@ -1225,7 +1229,7 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
 
         # 3. Read EPUB3 navigation, falling back to EPUB2 NCX.
         from epub_readaloud import (MissingNavTarget, get_readaloud_navigation_points, get_readaloud_toc_status,
-                                    validate_readaloud_link, validate_readaloud_spine,
+                                    get_xhtml_segments, validate_readaloud_link, validate_readaloud_spine,
                                     validate_retained_nav_count)
         omitted = get_epub_navigation_omissions(zf, opf, opf_ns, manifest, resolver)
         toc_manifest = {key: item for key, item in manifest.items() if key not in omitted}
@@ -1256,6 +1260,26 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                         missing_target = href[:480]
                 except ValueError as error:
                     blocker = error
+
+        def check_chapter(data, member, media_type):
+            # Only export's own reader knows which chapters it refuses.
+            nonlocal blocker
+            if blocker is not None or not (include_report or include_navigation_only):
+                return
+            try:
+                if _HTML_NAME_HINT.search(get_epub_xhtml_text(data, resource=member)):
+                    # The reader opens its archive for each chapter. Give it one
+                    # with this chapter only, or a long book takes minutes.
+                    archive = io.BytesIO()
+                    with zipfile.ZipFile(archive, 'w') as target:
+                        target.writestr(member, data)
+                    get_xhtml_segments(archive.getvalue(), member, media_type=media_type,
+                                       declared_paths=(), package_path=opf_path)
+            except ValueError as error:
+                blocker = error
+                if isinstance(error.__cause__, ParseError):
+                    # Name the line to correct in the book.
+                    blocker = ValueError(f'{error} ({error.__cause__})')
 
         def read_evidence_member(name):
             if stat.S_ISLNK(zf.getinfo(name).external_attr >> 16):
@@ -1488,6 +1512,9 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                     # (review 4 N5).
                     message += f' (resource {href!r})'
                 raise ValueError(message) from error
+            if html5 is None:
+                # Export converts any other text/html chapter to XHTML first.
+                check_chapter(html_bytes, href, item['media_type'])
             # The report names a line of the page in the book, not of the XHTML.
             hidden = vars(html5) if html5 else xml_stats
             hidden_count = hidden['hidden_elements']

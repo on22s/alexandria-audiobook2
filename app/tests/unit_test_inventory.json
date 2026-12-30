@@ -12592,6 +12592,24 @@
     , "tests.test_isolated_api_port.IsolatedApiPortTests.test_parent_failure_and_timeout_stop_only_owned_child_and_remove_state"
     , "tests.test_isolated_api_port.IsolatedApiPortTests.test_windows_receipt_open_denial_retries_until_readable_or_deadline"
   ]
+  , "test_issue_19c_epub_cdata_html5": [
+    "tests.test_issue_19c_epub_cdata_html5.CdataTailTests.test_a_harmless_tail_is_imported"
+    , "tests.test_issue_19c_epub_cdata_html5.CdataTailTests.test_a_lone_surrogate_keeps_the_html_reader"
+    , "tests.test_issue_19c_epub_cdata_html5.CdataTailTests.test_a_stray_ruby_end_does_not_hide_an_open_ruby"
+    , "tests.test_issue_19c_epub_cdata_html5.CdataTailTests.test_an_open_tail_is_refused_because_alignment_loses_the_rest"
+    , "tests.test_issue_19c_epub_cdata_html5.CdataTailTests.test_closed_markup_and_stray_references_are_never_refused"
+    , "tests.test_issue_19c_epub_cdata_html5.LegacyRubyLabelTests.test_legacy_export_keeps_the_gap_before_a_label_made_of_css"
+    , "tests.test_issue_19c_epub_cdata_html5.ReadalongWarningTests.test_a_chapter_outside_the_reading_order_does_not_warn"
+    , "tests.test_issue_19c_epub_cdata_html5.ReadalongWarningTests.test_a_file_and_its_report_carry_the_same_warning"
+    , "tests.test_issue_19c_epub_cdata_html5.ReadalongWarningTests.test_an_html_chapter_that_export_converts_does_not_warn"
+    , "tests.test_issue_19c_epub_cdata_html5.ReadalongWarningTests.test_import_stays_silent_when_export_reads_the_chapter"
+    , "tests.test_issue_19c_epub_cdata_html5.ReadalongWarningTests.test_import_warns_about_a_chapter_that_export_refuses"
+    , "tests.test_issue_19c_epub_cdata_html5.ReadalongWarningTests.test_import_warns_exactly_when_export_refuses_a_name"
+    , "tests.test_issue_19c_epub_cdata_html5.ReadalongWarningTests.test_the_check_only_adds_a_warning"
+    , "tests.test_issue_19c_epub_cdata_html5.ReadalongWarningTests.test_the_check_opens_an_archive_with_one_chapter"
+    , "tests.test_issue_19c_epub_cdata_html5.ReferenceScannerTests.test_a_literal_less_than_in_a_textarea_costs_one_pass"
+    , "tests.test_issue_19c_epub_cdata_html5.ReferenceScannerTests.test_text_around_a_stalling_reference_stays_in_order"
+  ]
   , "test_issue_2331_single_quote_nesting": [
     "tests.test_issue_2331_single_quote_nesting.SingleQuotedSpeechTests.test_a_closed_sibling_with_a_later_closer_is_not_forced"
     , "tests.test_issue_2331_single_quote_nesting.SingleQuotedSpeechTests.test_a_double_quoted_book_with_nested_single_quotes_is_unchanged"
