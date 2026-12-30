@@ -6,6 +6,11 @@ DEFAULT_MAX_TOKENS = 8000
 MAX_WINDOW_CHARS = 1200000
 
 
+def has_cast_build_choice(config):
+    """Whether the saved settings explicitly select a cast mode."""
+    return 'cast_list_incremental' in (config.get('generation') or {})
+
+
 def is_cast_built_in_parts(config):
     """The saved switch, which also gives Step 2 the cast aliases."""
     return (config.get('generation') or {}).get('cast_list_incremental', DEFAULT_INCREMENTAL) is True

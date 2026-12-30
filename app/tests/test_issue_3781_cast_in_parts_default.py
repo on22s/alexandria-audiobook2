@@ -234,15 +234,17 @@ class RouteTests(unittest.TestCase):
 
     def test_a_batch_uses_one_choice_for_the_cast_and_for_step_2(self):
         for config, controls, build_flag, alias_flag in (
-                ({}, None, '--incremental', '--cast-aliases'),
-                ({}, {'source_chars': 1234}, '--incremental', '--cast-aliases'),
+                ({}, None, '--incremental', None),
+                ({}, {'source_chars': 1234}, '--incremental', None),
+                ({}, {'incremental': True}, '--incremental', '--cast-aliases'),
                 ({}, {'incremental': False}, '--no-incremental', '--no-cast-aliases'),
                 (_get_config(cast_list_incremental=False), None, '--no-incremental', '--no-cast-aliases')):
             with self.subTest(config=config, controls=controls):
                 self.cast_path.unlink(missing_ok=True)
                 build, generate = self.run_batch(config, controls)
                 self.assertIn(build_flag, build)
-                self.assertIn(alias_flag, generate)
+                self.assertEqual([alias_flag] if alias_flag else [],
+                                 [arg for arg in generate if arg in ('--cast-aliases', '--no-cast-aliases')])
 
     def test_a_saved_whole_book_cast_is_reused_and_keeps_its_bytes(self):
         provenance = {'written': '2026-12-01T00:00:00', 'incremental': False, 'attempts': 1,
@@ -382,6 +384,31 @@ class RunFromBeforeTheChangeTests(_RunCase):
         with patch.object(sys, 'argv', [command[0]] + list(command[3:])), self.assertRaises(recovery.StoppedWorker):
             worker.main(client_factory=lambda *_args: self.worker_client())
         self.assert_step_2(aliases=True)
+
+
+class ResumedCastBudgetTests(_RunCase):
+    default_at_start = False
+
+    def select(self, filename):
+        path = Path(get_cast_list_path(str(self.upload), str(self.root)))
+        save_cast_list(str(path), [{'name': 'HOLMES', 'aliases': [
+            f'THE DETECTIVE AT STATION {index}' for index in range(350)]}])
+        config = json.loads(self.config.read_bytes())
+        config['llm']['max_input_tokens'] = 6200
+        atomic_json_write(config, self.config)
+        return super().select(filename)
+
+    def test_generate_sizes_the_saved_prompt_on_resume(self):
+        self.assert_step_2(aliases=False)
+        self.cancel()
+
+        response = self.generate()
+        self.assertEqual(200, response.status_code, response.text)
+
+        self.set_generation(cast_list_incremental=True)
+        response = self.generate()
+        self.assertEqual(409, response.status_code, response.text)
+        self.assertIn(f'{SWITCH} (was off, now on)', response.json()['detail'])
 
 
 class SetupTabTests(unittest.TestCase):

@@ -5,11 +5,15 @@ no saved estimate field), then resumed with the current code through the real
 start_script_generation -> three_pass_generate.main path. The sentences are
 synthetic, written for this test.
 """
+import asyncio
 import contextlib
+import copy
+import hashlib
 import io
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import unittest
@@ -17,7 +21,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import core
 import three_pass_run_spec
+from almanfi_failover import FailoverClient
+from cast_list import get_cast_list_path, save_cast_list
 from routers import script
 from tests.test_issue_3250_3098_step1_recovery import (_CancelRun, _exact_regions, _Step1CancelHarness,
                                                        worker)
@@ -49,6 +56,18 @@ def _planned_before_3433():
             patch.object(three_pass_run_spec, "get_output_estimate_fields", return_value={}), \
             patch.object(ruijerd_script_recovery_admission, "get_output_estimate_fields", return_value={}):
         yield
+
+
+def _with_failover(client):
+    """The client of a run whose settings name a second model."""
+    return FailoverClient(client, "synthetic-local", client, "synthetic-second")
+
+
+def _save_large_cast(root, source):
+    """Save a cast whose aliases take about 3,700 tokens of every Step 2 prompt; -> its path."""
+    path = get_cast_list_path(str(source), str(root))
+    save_cast_list(path, [{"name": "小林", "aliases": [f"THE DETECTIVE AT STATION {index}" for index in range(350)]}])
+    return path
 
 
 def _planned_step1(printed):
@@ -170,19 +189,23 @@ class Step1EstimateResumeTests(unittest.TestCase):
             harness.source.read_text(encoding="utf-8"), 40000, worker.LLMGenParams(**spec["params"]),
             relocate_source_cuts=worker.get_source_cut_plan(spec), count_unspaced_scripts=False)))
 
-    def _admit_before_receipts(self, harness):
+    def _admit_before_receipts(self, harness, cast=None):
         """-> the worker command an app admission made before run receipts existed."""
+        if cast:
+            shutil.copyfile(cast, script.get_run_cast_path())
         source = str(harness.source)
         selection = script.capture_generation_selection(str(harness.root), source)
         state = json.loads((harness.root / "state.json").read_text(encoding="utf-8"))
         atomic_json_write(dict(state, script_generation_input_file=source, script_generation_options={
-            "strip_front_matter": True, "first_person_narrator": None, "cast_sha256": None},
+            "strip_front_matter": True, "first_person_narrator": None,
+            "cast_sha256": hashlib.sha256(Path(cast).read_bytes()).hexdigest() if cast else None},
             script_generation_selection=selection, script_generation_base_sha256=None,
             script_generation_run_id="b" * 32), harness.root / "state.json")
         return script.build_generate_script_command(
-            source, strip_front_matter=True, selection_binding=dict(selection, run_id="b" * 32))
+            source, strip_front_matter=True, selection_binding=dict(selection, run_id="b" * 32),
+            cast_file=script.get_run_cast_path() if cast else None)
 
-    def _run_worker(self, command, responder):
+    def _run_worker(self, command, responder, wrap=lambda client: client):
         sent = []
 
         def create(**kwargs):
@@ -195,17 +218,17 @@ class Step1EstimateResumeTests(unittest.TestCase):
                 content=json.dumps(responder(sent[-1]), ensure_ascii=False)), finish_reason="stop")], usage=None)
         with patch.object(sys, "argv", [command[0]] + list(command[3:])), contextlib.redirect_stdout(io.StringIO()):
             try:
-                worker.main(client_factory=lambda *_a, **_k: SimpleNamespace(
-                    chat=SimpleNamespace(completions=SimpleNamespace(create=create))))
+                worker.main(client_factory=lambda *_a, **_k: wrap(SimpleNamespace(
+                    chat=SimpleNamespace(completions=SimpleNamespace(create=create)))))
             except (_CancelRun, SystemExit):
                 pass
         return sent
 
-    def _cancel_before_receipts(self, harness, layout, before_3433):
+    def _cancel_before_receipts(self, harness, layout, before_3433, cast=None):
         """Run an admission made before receipts and stop it while it sends the second chunk."""
         with _planned_before_3433() if before_3433 else contextlib.nullcontext():
             self.assertEqual(layout[:2], self._run_worker(
-                self._admit_before_receipts(harness), lambda chunk: (_ for _ in ()).throw(_CancelRun("stop"))
+                self._admit_before_receipts(harness, cast), lambda chunk: (_ for _ in ()).throw(_CancelRun("stop"))
                 if chunk != layout[0] else _exact_regions(chunk)))
         checkpoint_path = worker.three_pass_checkpoint_path(str(harness.script_path))
         self.assertEqual(1, worker.load_generation_delta_checkpoint(checkpoint_path)["chunks_done"])
@@ -233,6 +256,40 @@ class Step1EstimateResumeTests(unittest.TestCase):
                 self.assertNotIn("--run-spec-receipt", command)
                 self.assertEqual(layout[1:], self._run_worker(command, _exact_regions))
                 self.assertEqual(len(layout), worker.load_generation_delta_checkpoint(checkpoint_path)["chunks_done"])
+
+    def test_generate_sizes_a_run_from_before_receipts_with_the_old_cast_default(self):
+        # The aliases do not fit this input ceiling. The run was saved while an
+        # unset option meant off, so Generate admits it and the worker resumes it.
+        harness = self._harness(40, 2600)
+        harness.config["llm"]["max_input_tokens"] = 5000
+        atomic_json_write(harness.config, harness.root / "config.json")
+        cast = _save_large_cast(harness.root, harness.source)
+        layout = [record["text"] for record in worker.get_segment_chunk_records(
+            harness.source.read_text(encoding="utf-8"), 2600, worker.LLMGenParams(**_PARAMS))]
+        with patch('cast_list_settings.DEFAULT_INCREMENTAL', False):
+            checkpoint_path = self._cancel_before_receipts(harness, layout, False, cast)
+
+        def generate():
+            script.start_script_generation(script.BackgroundTasks(), str(harness.source), None)
+        self._set_choice(harness, True)
+        with self.assertRaises(script.HTTPException) as refused:
+            generate()
+        self.assertEqual(400, refused.exception.status_code)
+        self.assertIn("does not fit", str(refused.exception.detail))
+        self.assertEqual([], harness.scheduled)
+
+        self._set_choice(harness, None)
+        generate()
+        command = harness.scheduled[-1][4]
+        self.assertIn("--require-matching-checkpoint", command)
+        self.assertEqual(layout[1:], self._run_worker(command, _exact_regions))
+        self.assertEqual(len(layout), worker.load_generation_delta_checkpoint(checkpoint_path)["chunks_done"])
+
+    def _set_choice(self, harness, incremental):
+        generation = {key: value for key, value in harness.config["generation"].items() if key != "cast_list_incremental"}
+        if incremental is not None:
+            generation["cast_list_incremental"] = incremental
+        atomic_json_write(dict(harness.config, generation=generation), harness.root / "config.json")
 
     def test_run_admitted_before_receipts_is_sized_on_its_saved_layout(self):
         # Generate sizes the resumed run before a worker starts: its own
@@ -269,28 +326,49 @@ class Step1EstimateResumeTests(unittest.TestCase):
         # S2: Retry upgrades a failed native run that has no receipt. The new
         # receipt keeps the checkpoint's identity and the layout its estimate
         # planned, and the worker resumes that layout at the failed chunk.
-        for before_3433 in (True, False):
-            with self.subTest(before_3433=before_3433):
+        def one_model(client):
+            return client
+        for before_3433, cast_enabled, wrap in (
+                (True, True, one_model), (False, True, one_model), (True, False, one_model),
+                (False, False, one_model), (False, False, _with_failover), (False, True, _with_failover)):
+            with self.subTest(before_3433=before_3433, cast_enabled=cast_enabled, wrap=wrap.__name__):
                 harness = self._harness(120, 40000)
+                if wrap is _with_failover:
+                    harness.config.update(llm_failover=True, llm_local=harness.config["llm"], llm_remote=dict(
+                        harness.config["llm"], model_name="synthetic-second", base_url="http://localhost:1235/v1"))
+                    atomic_json_write(harness.config, harness.root / "config.json")
                 text = harness.source.read_text(encoding="utf-8")
                 layout = _layout(text, count_unspaced_scripts=not before_3433, relocate_source_cuts=False)
-                with _planned_before_3433() if before_3433 else contextlib.nullcontext():
+                with (_planned_before_3433() if before_3433 else contextlib.nullcontext(),
+                      patch('cast_list_settings.DEFAULT_INCREMENTAL', cast_enabled)):
                     self._run_worker(self._admit_before_receipts(harness), lambda chunk, layout=layout: (
-                        _exact_regions(chunk) if chunk == layout[0] else [{"type": "NARRATOR", "text": "x"}]))
+                        _exact_regions(chunk) if chunk == layout[0] else [{"type": "NARRATOR", "text": "x"}]), wrap)
                 saved = worker.load_generation_delta_checkpoint(
                     worker.three_pass_checkpoint_path(str(harness.script_path)))
                 self.assertIsInstance(saved["failed"], dict)
                 self.assertEqual(1, saved["chunks_done"])
                 self.assertEqual(not before_3433, worker.OUTPUT_ESTIMATE_KEY in saved["fingerprint"])
-                script.start_script_generation(
-                    script.BackgroundTasks(), str(harness.source),
-                    script.GenerateScriptRequest(strip_front_matter=True), require_recovery=True)
+
+                def retry(harness=harness):
+                    script.start_script_generation(
+                        script.BackgroundTasks(), str(harness.source),
+                        script.GenerateScriptRequest(strip_front_matter=True), require_recovery=True)
+                self._set_choice(harness, not cast_enabled)     # The user's own choice is a real change.
+                with self.assertRaises(script.HTTPException) as refused:
+                    retry()
+                self.assertEqual(409, refused.exception.status_code)
+                self.assertEqual([], harness.scheduled)
+                self._set_choice(harness, None)
+                retry()
                 receipt = script.run_spec_receipt.load_receipt(str(harness.root))
                 self.assertTrue(receipt["spec"]["legacy_runtime"])
+                self.assertEqual((cast_enabled, cast_enabled), (receipt["spec"]["settings"].get("cast_aliases", False),
+                                                                receipt["spec"]["params"]["cast_aliases"]))
                 self.assertEqual(worker.get_segment_chunk_digests([{"text": chunk} for chunk in layout]),
                                  receipt["spec"]["chunk_digests"])
-                self.assertEqual(saved["fingerprint"], receipt["fingerprint"])
-                self.assertEqual(layout[1:], self._run_worker(harness.scheduled[-1][4], _exact_regions))
+                self.assertEqual({key: value for key, value in saved["fingerprint"].items() if key != "model_binding"},
+                                 receipt["fingerprint"])
+                self.assertEqual(layout[1:], self._run_worker(harness.scheduled[-1][4], _exact_regions, wrap))
 
     def test_manual_recovery_of_a_run_from_before_receipts_counts_words_on_its_own_layout(self):
         # S4: with no receipt, the progress the manifest reports after a
@@ -333,6 +411,14 @@ class Step1EstimateResumeTests(unittest.TestCase):
                                   "count_unspaced_scripts": expected, "quotation_style": style}, sized)
 
 
+    def test_resume_sizing_uses_the_cast_setting_of_the_receipt(self):
+        for now in ({}, {"cast_aliases": True}):
+            for then in ({}, {"cast_aliases": True}):
+                with self.subTest(now=now, then=then):
+                    sized = script.get_resume_sizing_settings(dict(now, chunk_size=4500), {"spec": {"settings": then}}, None)
+                    self.assertEqual(then, {key: value for key, value in sized.items() if key == "cast_aliases"})
+
+
 class CliStep1EstimateResumeTests(unittest.TestCase):
     """A native CLI or direct worker run keeps the estimate its checkpoint was planned with."""
 
@@ -355,14 +441,15 @@ class CliStep1EstimateResumeTests(unittest.TestCase):
         self.old, self.fresh = _layout(self.text, count_unspaced_scripts=False), _layout(self.text)
         self.assertNotEqual(len(self.old), len(self.fresh))
 
-    def run_cli(self, cancel_after):
+    def run_cli(self, cancel_after, *flags, stops=_CancelRun, argv=None, wrap=lambda client: client):
         sent, printed = [], io.StringIO()
-        argv = ["three_pass_generate", str(self.source), "--output", str(self.output),
-                "--pass2-on-exhaustion", "keep"]
+        argv = argv or ["three_pass_generate", str(self.source), "--output", str(self.output),
+                        "--pass2-on-exhaustion", "keep", *flags]
         with patch.dict(os.environ, {"ALEXANDRIA_DATA_DIR": str(self.root)}), patch.object(sys, "argv", argv), \
                 patch_family(THREE_PASS_FAMILY, "get_runtime_data_dir", return_value=str(self.root)), \
-                contextlib.redirect_stdout(printed), self.assertRaises(_CancelRun):
-            worker.main(client_factory=lambda *_a, **_k: _step1_client(self.checkpoint_path, cancel_after, sent))
+                contextlib.redirect_stdout(printed), self.assertRaises(stops):
+            worker.main(client_factory=lambda *_a, **_k: wrap(_step1_client(self.checkpoint_path, cancel_after, sent)))
+        self.printed = printed.getvalue()
         return sent, _planned_step1(printed.getvalue()), worker.load_generation_delta_checkpoint(
             self.checkpoint_path)
 
@@ -375,6 +462,153 @@ class CliStep1EstimateResumeTests(unittest.TestCase):
                                   worker.LLMGenParams(**_AUTO_PARAMS), 40000, on_exhaustion="keep",
                                   output_path=str(self.output))
         return worker.load_generation_delta_checkpoint(self.checkpoint_path)
+
+    def test_native_resume_uses_the_old_cast_default_only_for_matching_work(self):
+        for wrap in (lambda client: client, _with_failover):
+            with self.subTest(failover=wrap is _with_failover):
+                self.set_chunk_size(40000)
+                self.output = self.root / f"{wrap.__name__}.json"
+                self.checkpoint_path = worker.three_pass_checkpoint_path(str(self.output))
+                with patch('cast_list_settings.DEFAULT_INCREMENTAL', False):
+                    _, _, saved = self.run_cli(cancel_after=1, wrap=wrap)
+                self.assertEqual(1, saved["chunks_done"])
+                sent, planned, resumed = self.run_cli(cancel_after=0, wrap=wrap)
+                self.assertEqual(planned - 1, len(sent))
+                self.assertEqual(saved["fingerprint"], resumed["fingerprint"])
+                self.assertEqual(saved["segmented"], resumed["segmented"][:len(saved["segmented"])])
+
+                # A real settings change must not reuse that checkpoint.
+                self.set_chunk_size(12000)
+                sent, planned, restarted = self.run_cli(cancel_after=0, wrap=wrap)
+                self.assertEqual(planned, len(sent))
+                self.assertNotEqual(saved["fingerprint"], restarted["fingerprint"])
+
+    def test_the_old_cast_default_needs_finished_chunks_and_an_unchanged_file(self):
+        from generation_checkpoint_deltas import GenerationCheckpointDeltas
+        with patch('cast_list_settings.DEFAULT_INCREMENTAL', False):
+            _, _, saved = self.run_cli(cancel_after=1)
+        # The worker reads the file again later. If it changed, that must not start a run with the old default.
+        with patch.object(worker, "run_three_pass", side_effect=_CancelRun("stop")) as run:
+            self.run_cli(cancel_after=0)
+        self.assertIs(True, run.call_args.kwargs["require_matching_checkpoint"])
+
+        # Nothing to resume: the run starts with the new default.
+        GenerationCheckpointDeltas(self.checkpoint_path, reset=True).save_checkpoint(
+            dict(saved, chunks_done=0, segmented=[], resolutions=[], segment_chunk_counts=[]), compact=True)
+        sent, planned, started = self.run_cli(cancel_after=0)
+        self.assertEqual(planned, len(sent))
+        self.assertNotEqual(saved["fingerprint"], started["fingerprint"])
+
+    def test_an_explicit_choice_does_not_use_the_old_cast_default(self):
+        for name, flags, saved_choice in (("flag", ["--cast-aliases"], None), ("saved", [], True)):
+            with self.subTest(name=name):
+                self.output = self.root / f"{name}.json"
+                self.checkpoint_path = worker.three_pass_checkpoint_path(str(self.output))
+                self.set_generation(cast_list_incremental=None)
+                with patch('cast_list_settings.DEFAULT_INCREMENTAL', False):
+                    _, _, saved = self.run_cli(1)
+                self.set_generation(cast_list_incremental=saved_choice)
+                sent, planned, restarted = self.run_cli(0, *flags)
+                self.assertEqual(planned, len(sent))
+                self.assertNotEqual(saved["fingerprint"], restarted["fingerprint"])
+
+    def test_the_old_cast_default_leaves_the_keep_scope_to_the_loader(self):
+        native = worker.get_native_three_pass_fingerprint
+
+        def before_scopes(*args, **kwargs):
+            return native(*args, **dict(kwargs, keep_scope=None))
+        for saved_scope, scope in (("line", "batch"), ("batch", "line"), (None, "line")):
+            with self.subTest(saved_scope=saved_scope, scope=scope):
+                self.output = self.root / f"{saved_scope}.json"
+                self.checkpoint_path = worker.three_pass_checkpoint_path(str(self.output))
+                with patch('cast_list_settings.DEFAULT_INCREMENTAL', False), \
+                        (patch.object(worker, "get_native_three_pass_fingerprint", before_scopes)
+                         if saved_scope is None else contextlib.nullcontext()):
+                    _, _, saved = self.run_cli(1, "--pass2-keep-scope", saved_scope or "line")
+                self.assertEqual(1, saved["chunks_done"])
+                before = Path(self.checkpoint_path).read_bytes()
+                if saved_scope is None:
+                    sent, planned, resumed = self.run_cli(0, "--pass2-keep-scope", scope)
+                    self.assertEqual(planned - 1, len(sent))
+                    self.assertEqual(planned, resumed["chunks_done"])
+                    continue
+                sent, _, _ = self.run_cli(0, "--pass2-keep-scope", scope, stops=SystemExit)
+                self.assertEqual([], sent)
+                self.assertIn("different pass-2 keep scope", self.printed)
+                self.assertEqual(before, Path(self.checkpoint_path).read_bytes())
+
+    def test_a_batch_resumes_older_progress_whose_aliases_no_longer_fit(self):
+        # Fixed input ceiling: the prompt fits without the aliases only.
+        config = self.set_chunk_size(2600)
+        config["llm"]["max_input_tokens"] = 9000
+        atomic_json_write(config, self.root / "config.json")
+        cast = _save_large_cast(self.root, self.source)
+        self.output = self.root / "scripts" / "book.json"
+        self.output.parent.mkdir()
+        self.checkpoint_path = worker.three_pass_checkpoint_path(str(self.output))
+        with self.assertRaisesRegex(script.HTTPException, "does not fit"):
+            self.run_batch()                                    # A new run has no smaller prompt to fall back on.
+        with patch('cast_list_settings.DEFAULT_INCREMENTAL', False):
+            _, planned, saved = self.run_cli(1, "--cast-file", cast)
+        before = Path(self.checkpoint_path).read_bytes()
+        with self.assertRaisesRegex(script.HTTPException, "does not fit"):
+            self.run_batch(incremental=True)
+
+        # A changed setting: the worker keeps the progress, because it cannot
+        # start a run whose own prompt was never shown to fit.
+        self.set_generation(temperature=0.5)
+        command, sent, _ = self.run_batch(stops=SystemExit)
+        self.assertEqual([], sent)
+        self.assertIn("does not match this source and settings; it was preserved", self.printed)
+        self.assertEqual(before, Path(self.checkpoint_path).read_bytes())
+
+        self.set_generation(temperature=0.3)
+        command, sent, resumed = self.run_batch()
+        self.assertEqual([], [part for part in command if part in ("--cast-aliases", "--no-cast-aliases")])
+        self.assertEqual(planned - 1, len(sent))
+        self.assertEqual((saved["fingerprint"], planned), (resumed["fingerprint"], resumed["chunks_done"]))
+
+    def run_batch(self, *, incremental=None, stops=_CancelRun):
+        """Start the book as a batch and run it; -> (worker command, sent chunks, checkpoint)."""
+        ran = []
+
+        def stream(command, *_args, **_kwargs):
+            sent, _, checkpoint = self.run_cli(0, stops=stops, argv=[command[0], *command[3:]])
+            ran.append((command, sent, checkpoint))
+            return 1, None
+        states = copy.deepcopy(core.process_state)
+        for state in states.values():
+            state["running"] = False
+        logs = self.root / "logs"
+        logs.mkdir(exist_ok=True)
+        tasks = script.BackgroundTasks()
+        with contextlib.ExitStack() as stack:
+            for name, value in (("DATA_DIR", str(self.root)), ("UPLOADS_DIR", str(self.root)),
+                                ("SCRIPTS_DIR", str(self.output.parent)), ("process_state", states),
+                                ("CONFIG_PATH", str(self.root / "config.json"))):
+                stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, name, value))
+            for name, value in (("process_state", states), ("_task_claims", {}), ("_gpu_leases", {}),
+                                ("RUN_HISTORY_DIR", str(logs)), ("API_LOG_DIR", str(logs)), ("DATA_DIR", str(self.root))):
+                stack.enter_context(patch.object(core, name, value))
+            stack.enter_context(patch.object(core, "acquire_gpu_lock", return_value=None))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "ensure_ideal_settings", return_value=(True, {}, "test")))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "get_active_reasoning_effort", return_value=None))
+            stack.enter_context(patch_family(SCRIPT_ROUTER_FAMILY, "_stream_subprocess_to_logs", side_effect=stream))
+            try:
+                asyncio.run(script.generate_script_batch_start(script.BatchScriptRequest(
+                    tasks=[{"filename": "book.txt"}], cast_list_settings={"incremental": incremental}), tasks))
+                asyncio.run(tasks())
+            finally:
+                core.release_pending_task_claims()
+            self.assertEqual(1, len(ran), states["batch_script"]["logs"])
+        return ran[0]
+
+    def set_generation(self, **changes):
+        """Save these generation settings; None removes one."""
+        config = json.loads((self.root / "config.json").read_text(encoding="utf-8"))
+        generation = {**config["generation"], **changes}
+        config["generation"] = {key: value for key, value in generation.items() if value is not None}
+        atomic_json_write(config, self.root / "config.json")
 
     def set_chunk_size(self, chunk_size):
         config = json.loads((self.root / "config.json").read_text(encoding="utf-8"))

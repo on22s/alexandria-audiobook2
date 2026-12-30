@@ -230,7 +230,8 @@ def ensure_batch_dispatch_sizing(job, state, directory):
         raise ValueError(refusal)
     if state["workers"] > 1 and report["worst_predicted_tokens"] * state["workers"] > context:
         raise ValueError("The batch request no longer fits its selected context slot. Run preflight again.")
-    return identity[0], str(cast_snapshot) if cast_snapshot.is_file() else None, config_digest
+    return (identity[0], str(cast_snapshot) if cast_snapshot.is_file() else None, config_digest,
+            bool(report.get("needs_saved_progress")))
 
 
 @contextlib.contextmanager
@@ -241,14 +242,14 @@ def ensure_batch_dispatch_source(job, state):
         # The temp root can be a user's alias. Hand the child the real path of
         # the directory created here, which its plain-path checks accept.
         directory = os.path.realpath(created)
-        expected, cast, config_digest = ensure_batch_dispatch_sizing(job, state, directory)
+        expected, cast, config_digest, needs_saved_progress = ensure_batch_dispatch_sizing(job, state, directory)
         digest, raw = _read_source_snapshot(job["input_path"], include_bytes=True)
         if digest != expected:
             raise ValueError("Batch source changed after sizing. Run preflight again.")
         path = Path(directory, "source.txt")
         path.write_bytes(raw)
         del raw
-        yield str(path), digest, cast, config_digest
+        yield str(path), digest, cast, config_digest, needs_saved_progress
 
 
 def _run_claimed_batch_script_job(job, state, log_path, total):
@@ -261,8 +262,9 @@ def _run_claimed_batch_script_job(job, state, log_path, total):
     env = os.environ.copy()
     if state.get("run_id"):
         env["ALEXANDRIA_RUN_ID"] = state["run_id"]
-    with ensure_batch_dispatch_source(job, state) as (source, digest, cast, config_digest):
-        _run_batch_script_from_snapshot(job, state, log_path, env, source, digest, cast, config_digest)
+    with ensure_batch_dispatch_source(job, state) as (source, digest, cast, config_digest, needs_saved_progress):
+        _run_batch_script_from_snapshot(job, state, log_path, env, source, digest, cast, config_digest,
+                                        needs_saved_progress)
 
 
 def save_batch_bracket_choice(job):
@@ -283,7 +285,8 @@ def save_batch_bracket_choice(job):
             atomic_json_write(updated, path, allow_nonatomic_fallback=False)
 
 
-def _run_batch_script_from_snapshot(job, state, log_path, env, source, digest, cast, config_digest):
+def _run_batch_script_from_snapshot(job, state, log_path, env, source, digest, cast, config_digest,
+                                    needs_saved_progress=False):
     from script_selection_binding import require_unchanged_source
     index = job["index"]
     if job.get("build_cast_list") and cast is None:
@@ -305,7 +308,8 @@ def _run_batch_script_from_snapshot(job, state, log_path, env, source, digest, c
             return
         # Discovery changed the roster. Recheck the selected checkpoint and
         # reject a different upload before using this cast or backing up output.
-        current_digest, cast, config_digest = ensure_batch_dispatch_sizing(job, state, Path(source).parent)
+        current_digest, cast, config_digest, needs_saved_progress = ensure_batch_dispatch_sizing(
+            job, state, Path(source).parent)
         if current_digest != digest:
             raise ValueError("Batch source changed during cast discovery. Run preflight again.")
         if cast is None:
@@ -316,13 +320,16 @@ def _run_batch_script_from_snapshot(job, state, log_path, env, source, digest, c
         strip_front_matter=job.get("strip_front_matter", True),
         first_person_narrator=job.get("first_person_narrator"),
         cast_file=cast,
-        cast_aliases=(job.get("cast_list_settings") or {}).get("incremental"),
+        cast_aliases=(None if job.get("cast_aliases_use_default")
+                      else (job.get("cast_list_settings") or {}).get("incremental")),
         **({"literal_source_preserving": True} if job.get("literal_source_preserving") else {}),
         bracket_roles=job.get("bracket_roles"),
         model_system=is_model_system_allowed(job),
     )
     command.extend(["--batch-source-snapshot", source, digest,
                     "--batch-config-sha256", config_digest])
+    if needs_saved_progress:
+        command.append("--require-matching-checkpoint")
     if job.get("backup_output"):
         # The child backs up the saved script only when it publishes the
         # replacement, so a refused or failed run leaves no extra copy.
@@ -455,6 +462,7 @@ async def generate_script_batch_start(request: BatchScriptRequest, background_ta
                          "strip_front_matter": request.strip_front_matter,
                          "build_cast_list": request.build_cast_lists,
                          "cast_list_settings": prepared_jobs[i]["cast_list_settings"],
+                         "cast_aliases_use_default": prepared_jobs[i].get("cast_aliases_use_default", False),
                          **({"literal_source_preserving": True} if getattr(request, "literal_source_preserving", False) else {}),
                          "first_person_narrator": prepared_jobs[i]["first_person_narrator"],
                          **({MODEL_SYSTEM_KEY: True} if prepared_jobs[i].get(MODEL_SYSTEM_KEY) else {}),

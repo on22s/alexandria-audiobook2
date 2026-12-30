@@ -6,8 +6,9 @@ Setup, then Save Configuration.
 
 The default applies only to settings that never held this option. If your saved
 settings have it off, it stays off until you turn it on. The change also leaves saved
-cast lists as they are. If such settings started a script run on the Script tab
-before the default changed, that run resumes with the option off.
+cast lists as they are. If such settings started a script run before the default
+changed, that run resumes with the option off, unless you changed something else
+about it. This covers the Script tab, batches, and the command line.
 
 Set **Cast source characters per request** (default 30,000) and **Cast reply budget
 (tokens)** (default 8,000).

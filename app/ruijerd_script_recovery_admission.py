@@ -24,6 +24,7 @@ from lmstudio_settings import (
     get_planned_request_context,
 )
 from llm_provider import get_run_fingerprint_identity
+from cast_list_settings import has_cast_build_choice
 from bracket_roles import (
     BRACKET_SHAPES,
     MODEL_SYSTEM_KEY,
@@ -720,6 +721,11 @@ def get_resume_sizing_settings(settings, saved_receipt, checkpoint):
     if saved_receipt is not None:
         saved = saved_receipt["spec"]
         plan = get_source_cut_plan(saved)
+        # Size the prompt this receipt can resume. Admission still compares
+        # the saved setting with explicit choices in the current config.
+        settings = {key: value for key, value in settings.items() if key != "cast_aliases"}
+        if (saved.get("settings") or {}).get("cast_aliases") is True:
+            settings["cast_aliases"] = True
     else:
         saved = (checkpoint or {}).get("fingerprint")
         plan = get_native_checkpoint_plan(checkpoint)
@@ -858,7 +864,7 @@ def _get_resumed_run_config(config, saved_receipt):
     refuse the resume as a Setup change that the user never made.
     """
     generation = config.get('generation') or {}
-    if saved_receipt is None or 'cast_list_incremental' in generation:
+    if saved_receipt is None or has_cast_build_choice(config):
         return config
     started_on = (saved_receipt['spec'].get('settings') or {}).get('cast_aliases') is True
     return {**config, 'generation': {**generation, 'cast_list_incremental': started_on}}
@@ -914,23 +920,35 @@ def resolve_authoritative_run_spec(prepared_text, input_file, options, captured,
     if legacy_runtime:
         from dataclasses import replace
         narrator = options.get('first_person_narrator')
-        cast = load_cast(get_run_cast_path()) if params.cast_aliases and cast_sha256 else {}
-        identity_params = replace(
-            params, literal_source_preserving=options.get('literal_source_preserving', False),
-            cast_alias_groups=cast.get('alias_groups'))
-        identity_params, identity_texts = get_attribution_prompt_params(
-            identity_params, attribute_variant, attribute_texts, narrator)
-        native_fingerprint = get_native_three_pass_fingerprint(
-            prepared_text, llm.get('model_name'), settings['chunk_size'], identity_params, settings,
-            **dict(fingerprint_controls, attribute_prompt_texts=identity_texts,
-                   first_person_narrator=narrator, speaker_traits=is_speaker_traits_prompt(attribute_texts)))
-        native_fingerprint.update(get_saved_plan_fields(plan, params=identity_params))
-        native_fingerprint.update(get_output_estimate_fields(count_unspaced, prepared_text))
-        native_fingerprint.update(get_quotation_style_fields(params))
         # The saved identity is the receipt's, or the native checkpoint's on upgrade.
         saved_identity = saved_receipt['fingerprint'] if saved_receipt is not None else native_identity
-        if isinstance(saved_identity, dict):
-            native_fingerprint.update(get_inert_parser_fields(saved_identity, plan, identity_params))
+
+        def get_legacy_fingerprint(run_params):
+            cast = load_cast(get_run_cast_path()) if run_params.cast_aliases and cast_sha256 else {}
+            identity_params = replace(
+                run_params, literal_source_preserving=options.get('literal_source_preserving', False),
+                cast_alias_groups=cast.get('alias_groups'))
+            identity_params, identity_texts = get_attribution_prompt_params(
+                identity_params, attribute_variant, attribute_texts, narrator)
+            fingerprint = get_native_three_pass_fingerprint(
+                prepared_text, llm.get('model_name'), settings['chunk_size'], identity_params, settings,
+                **dict(fingerprint_controls, attribute_prompt_texts=identity_texts,
+                       first_person_narrator=narrator, speaker_traits=is_speaker_traits_prompt(attribute_texts)))
+            fingerprint.update(get_saved_plan_fields(plan, params=identity_params))
+            fingerprint.update(get_output_estimate_fields(count_unspaced, prepared_text))
+            fingerprint.update(get_quotation_style_fields(run_params))
+            if isinstance(saved_identity, dict):
+                fingerprint.update(get_inert_parser_fields(saved_identity, plan, identity_params))
+            return fingerprint
+
+        native_fingerprint = get_legacy_fingerprint(params)
+        if (saved_receipt is None and isinstance(saved_identity, dict)
+                and params.cast_aliases and not has_cast_build_choice(config)):
+            old_params = replace(params, cast_aliases=False)
+            old_fingerprint = get_legacy_fingerprint(old_params)
+            if _recovery_fingerprint_identity(old_fingerprint) == _recovery_fingerprint_identity(saved_identity):
+                params, native_fingerprint = old_params, old_fingerprint
+                settings = {key: value for key, value in settings.items() if key != 'cast_aliases'}
     else:
         native_fingerprint = three_pass_fingerprint(
             prepared_text, llm.get('model_name'), settings['chunk_size'], params,
