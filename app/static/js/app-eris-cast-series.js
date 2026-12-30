@@ -43,13 +43,21 @@
             document.getElementById('btn-cast-apply-bulk').disabled = !hasCast;
             document.getElementById('btn-cast-delete').disabled = !hasCast;
             // Any view that the user opened since stays, unless what it was built from changed (#4675).
-            if (window._castReplaceableView?.isConnected || window._castPanelBasis !== getCastPanelBasis()) { renderCastMembers(); }
+            const voices = getCastPanelVoices();
+            if (window._castReplaceableView?.isConnected || window._castPanelBasis !== getCastPanelBasis()
+                || (voices !== window._castPanelVoices && document.querySelector('.cast-apply-target'))) { renderCastMembers(); }
+            window._castPanelVoices = voices;
+        }
+
+        // The voices that a review of the selected cast offers. Only a review depends on them, and only on their keys and names.
+        function getCastPanelVoices() {
+            const cast = window._voiceLibrary.casts?.find(item => item.name === window._selectedCast);
+            return JSON.stringify([window._voiceLibrary.shared, cast?.members].map(members => (members || []).map(member => [member.key, member.name])));
         }
 
         // The cast, book and characters that the views in the cast panel are built from.
         function getCastPanelBasis() {
-            return JSON.stringify([window._selectedCast, getSelectedCastObj()?.members, window._voiceLibrary.shared,
-                currentBookFilename, window._bookSelectionEpoch, window._voiceLibrary.current_characters]);
+            return JSON.stringify([window._selectedCast, currentBookFilename, window._bookSelectionEpoch, window._voiceLibrary.current_characters]);
         }
 
         function getSelectedCastObj() {
@@ -69,6 +77,7 @@
             const shared = window._voiceLibrary.shared || [];
             if (window._castApplyContext) { window._castApplyContext.view = null; }
             window._castPanelBasis = getCastPanelBasis();
+            window._castPanelVoices = getCastPanelVoices();
             if (!window._selectedCast) {
                 panel.innerHTML = '<div class="alert alert-light border small mb-0">' + uiMessageMarkup('voice.cast.empty', 'No casts yet. Click New to create one for this series, then save your configured character voices to it.') + '</div>';
                 return;

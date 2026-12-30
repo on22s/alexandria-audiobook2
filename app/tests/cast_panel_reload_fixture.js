@@ -185,6 +185,112 @@ test('removing a selected cast member closes a review of that cast', async () =>
     assert.equal(getView(f), 'members');
 });
 
+test('a save that only teaches the cast a new label keeps the view that the user opened since', async () => {
+    for (const [name, open] of Object.entries(OPEN)) {
+        const {f, done, read} = await startReload();
+        await open(f);
+        const view = f.snapshot()[0], library = getLibrary();
+        // The server adds the applied name to `known_as`, and may count the lines again.
+        for (const cast of library.casts) { Object.assign(cast.members[0], {known_as: [cast.name, 'Hero'], line_count: 30}); }
+        library.shared = [];
+        read.resolve(library);
+        await done;
+        assert.equal(f.snapshot()[0], view, name);
+    }
+});
+
+test('a new voice in the cast closes a review, but not a form, a picker or a match that still loads', async () => {
+    for (const source of ['members', 'shared']) {
+        for (const [name, open] of Object.entries(OPEN)) {
+            const f = await openPage();
+            await open(f);
+            const view = f.snapshot()[0], library = getLibrary();
+            const list = source === 'shared' ? library.shared : library.casts[0].members;
+            list.push({name: 'Narrator', key: 'narrator'});
+            const done = f.ui.loadCastLibrary();
+            f.reads.at(-1).resolve(library);
+            await done;
+            if (name.endsWith('review')) { assert.equal(getView(f), 'members', name); } else { assert.equal(f.snapshot()[0], view, name); }
+        }
+    }
+});
+
+test('a review that opens after a new voice arrived survives the next reload', async () => {
+    const f = await openPage();
+    f.ui.openCastSave();
+    const library = getLibrary();
+    library.shared.push({name: 'Narrator', key: 'narrator'});
+    for (const open of [() => {}, OPEN.review]) {
+        await open(f);
+        const view = f.snapshot()[0], done = f.ui.loadCastLibrary();
+        f.reads.at(-1).resolve(library);
+        await done;
+        assert.equal(f.snapshot()[0], view);
+    }
+});
+
+test('only a change to the voices of the selected cast closes its review', async () => {
+    for (const [cast, change, closes] of [
+        ['CastB', library => { library.casts[1].members = []; }, true],
+        ['CastB', library => { library.casts[1].members[0].key = 'other'; }, true],
+        ['CastB', library => { library.casts[1].members[0].name = 'Other'; }, true],
+        ['CastB', library => { library.casts[0].members = []; }, false],
+        ['CastB', () => {}, false],
+    ]) {
+        const f = await openPage(), library = getLibrary();
+        f.change(cast);
+        await settle(f.matchOpenBook(), 'Hero');
+        const view = f.snapshot()[0];
+        change(library);
+        const done = f.ui.loadCastLibrary();
+        f.reads.at(-1).resolve(library);
+        await done;
+        if (closes) { assert.equal(getView(f), 'members', `${change}`); } else { assert.equal(f.snapshot()[0], view, `${change}`); }
+    }
+});
+
+test('a library without casts still loads', async () => {
+    const f = await openPage(), done = f.ui.loadCastLibrary();
+    f.reads.at(-1).resolve({shared: [], casts: [], current_characters: HERO});
+    await done;
+    assert.match(f.snapshot()[0], /No casts yet/);
+});
+
+test('voices of a book with new text close a review of the old text, and nothing else', async () => {
+    const STALE = /The cast or book changed\. Reopen Apply cast/;
+    for (const [name, open] of [['members', () => {}], ...Object.entries(OPEN)]) {
+        const f = await openPage();
+        f.publishVoices('token');
+        await open(f);
+        const page = f.snapshot().slice(0, 2);
+        f.publishVoices('token', 'revision 2');
+        assert.deepEqual(f.snapshot().slice(0, 2), page, name);
+        f.publishVoices('newer text');
+        if (name === 'review' || name === 'match') {
+            assert.equal(getView(f), 'members', name);
+            assert.match(f.snapshot()[1], STALE);
+        } else { assert.deepEqual(f.snapshot().slice(0, 2), page, name); }
+    }
+    // Another view came after the review. The review is no longer on the page, so nothing closes.
+    for (const next of [f => f.ui.openCastApplyBulk(), f => f.ui.renderCastMembers()]) {
+        const f = await openPage();
+        await OPEN.review(f);
+        next(f);
+        const page = f.snapshot().slice(0, 2);
+        f.publishVoices('newer text');
+        assert.deepEqual(f.snapshot().slice(0, 2), page, `${next}`);
+    }
+});
+
+test('the first voices of a page, and voices without the cast panel, still load', async () => {
+    const f = await openPage();
+    f.ui._voiceSaveSnapshot = null;
+    f.publishVoices('token');
+    f.ui.dismissStaleCastApplyView = undefined;
+    f.publishVoices('newer text');
+    assert.equal(f.ui._voiceSaveSnapshot.book_token, 'newer text');
+});
+
 test('a late match never replaces the Save to cast form', async () => {
     for (const start of [f => f.matchOpenBook(), f => f.match('Saved')]) {
         for (const character of ['Hero', undefined]) {

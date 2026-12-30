@@ -7,6 +7,7 @@ const {extractSection} = require('./frontend_source.cjs');
 const source = fs.readFileSync(process.argv[2], 'utf8');
 const handlers = extractSection(source, '// --- Series Cast:', '// Identity anchors that take over');
 const errorText = extractSection(source, 'function showActionError(', 'function setFieldFeedback(');
+const voiceSnapshot = extractSection(source, 'function applyVoiceSnapshot(', 'function restoreVoiceDesignInputs(');
 
 function setup() {
     const requests = [], reads = [], toasts = [], reloads = [];
@@ -75,12 +76,13 @@ function setup() {
             return row ? [{dataset: {char: row[1]}}] : [];
         },
         querySelector(selector) {
+            if (selector === '.cast-apply-target') { return panel.innerHTML.includes('cast-apply-target') ? {} : null; }
             assert.ok(panel.innerHTML.includes(selector.match(/data-char="[^"]+"/)[0]));
             return {value: panel.innerHTML.match(/value="([^"]+)" selected/)[1]};
         },
     };
     const ui = {
-        document, MutationObserver, CSS: {escape: String}, escapeHtml: String, clearVoiceSuggestions() {},
+        document, MutationObserver, CSS: {escape: String}, escapeHtml: String, clearVoiceSuggestions() {}, ensureVoiceRosterCache() {}, renderVoiceDrafts() {}, uiMessageMarkup: (key, text) => text,
         currentBookFilename: 'Current', _voiceSaveSnapshot: {book_token: 'token'},
         t: (key, text, values) => text.replace(/\{(\w+)\}/g, (_, name) => values[name]),
         showToast: (message, type = 'info', duration, lasting = type === 'error') => toasts.push({message, type, lasting}),
@@ -96,7 +98,7 @@ function setup() {
     // A host Promise adds a cross-realm await step and lets the observer
     // run first even when the API reply was queued before the close.
     const RequestPromise = vm.runInContext('Promise', vm.createContext(ui));
-    vm.runInContext(errorText + handlers, ui);
+    vm.runInContext(errorText + handlers + voiceSnapshot, ui);
     ui._voiceLibrary.casts = ['CastA', 'CastB'].map(name => ({name, members: [{name, key: name + 'Voice'}]}));
     ui._loadScriptList = async () => {};
     function change(name) {
@@ -118,8 +120,12 @@ function setup() {
         assert.deepEqual(request.body, {name: select.value});
         return {done, ...request};
     }
+    // The voices of the open book arrive, as after a load. The cards stay as they are.
+    function publishVoices(token, revision = 'revision 1') {
+        ui.applyVoiceSnapshot({voices: [], revision, book_token: token}, ui.currentBookFilename, {redraw: false, skipDefaultSave: true});
+    }
     function snapshot() { return [panel.innerHTML, status.innerHTML, button]; }
-    return {ui, card, elements, change, match, matchOpenBook, requests, reads, toasts, reloads, snapshot, submit: () => button.onclick(),
+    return {ui, card, elements, change, match, matchOpenBook, publishVoices, requests, reads, toasts, reloads, snapshot, submit: () => button.onclick(),
         apply: () => ({disabled: button.disabled, note: !note || note.hidden ? '' : note.text})};
 }
 
