@@ -2,8 +2,8 @@ from json_depth import loads_bounded
 from audio_generation_owner import AUDIO_GENERATION_CANCELLED
 from merge_integrity import get_source_integrity, is_source_integrity_admitted
 from pathlib import Path
-from file_access import get_task_failure_text
-from review_startup import get_exception_evidence, get_path_free_text, get_safe_error, get_safe_file_name
+from diagnostics import get_safe_error, get_shareable_text, get_task_failure_text
+from review_startup import get_exception_evidence, get_path_free_text, get_safe_file_name
 from validation_reporting import get_log_safe_value
 from review_report import get_review_report_info
 from book_state_transaction import (
@@ -1135,7 +1135,7 @@ async def drift_check_endpoint(request: DriftCheckRequest, background_tasks: Bac
                 indices=indices, resolve_alias=project_manager._resolve_alias,
                 resolve_asset_path=_resolve_asset_path)
             if report["error"]:
-                state["logs"].append(f"NOT MEASURED: {get_path_free_text(report['error'])}")
+                state["logs"].append(f"NOT MEASURED: {get_shareable_text(report['error'])}")
                 return
             flagged = voice_drift.apply_drift_results(
                 project_manager, report["results"], threshold, expected_chunks=chunks)

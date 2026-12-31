@@ -29,8 +29,7 @@ from book_state_transaction import (
 )
 from script_recovery_guard import RECOVERY_CAST_INVALIDATED, get_fenced_recovery_status
 from script_recovery_facts import get_saved_source_proof
-from file_access import get_task_failure_text
-from review_startup import get_path_free_text, get_safe_load_error
+from review_startup import get_path_free_text
 from functools import partial
 from concurrent.futures import Future
 from pathlib import Path
@@ -64,7 +63,7 @@ from core import (
 )
 from fastapi import APIRouter, BackgroundTasks, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
-from diagnostics import redact_text
+from diagnostics import get_safe_load_error, get_task_failure_text, redact_text
 from llm_provider import MANUAL_DATA_DIR_ENV, get_run_fingerprint_identity
 from generation_checkpoint_deltas import load_generation_delta_checkpoint
 from generation_checkpoint_shards import (

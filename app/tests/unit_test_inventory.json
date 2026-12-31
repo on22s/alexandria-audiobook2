@@ -6404,6 +6404,26 @@
     , "tests.test_credential_redaction_formats.CredentialFormatTests.test_safe_json_prose_and_hashes_remain_unchanged"
     , "tests.test_credential_redaction_formats.CredentialFormatTests.test_saved_release_report_and_bundle_have_no_secret_tail"
   ]
+  , "test_credential_scrubber_gaps": [
+    "tests.test_credential_scrubber_gaps.CredentialFormatGapTests.test_a_bare_key_is_masked_whole_after_any_escape"
+    , "tests.test_credential_scrubber_gaps.CredentialFormatGapTests.test_a_displayed_url_hides_its_key_parameter"
+    , "tests.test_credential_scrubber_gaps.CredentialFormatGapTests.test_a_key_that_names_a_folder_keeps_the_file_name"
+    , "tests.test_credential_scrubber_gaps.CredentialFormatGapTests.test_a_labelled_value_is_masked_whole_after_any_escape"
+    , "tests.test_credential_scrubber_gaps.CredentialFormatGapTests.test_each_missed_format_is_masked_and_keeps_its_context"
+    , "tests.test_credential_scrubber_gaps.CredentialFormatGapTests.test_every_label_is_masked_after_every_escape"
+    , "tests.test_credential_scrubber_gaps.CredentialFormatGapTests.test_text_without_a_credential_keeps_every_character"
+    , "tests.test_credential_scrubber_gaps.RouterFailureTextTests.test_dataset_builder_saves_the_masked_reason"
+    , "tests.test_credential_scrubber_gaps.RouterFailureTextTests.test_editor_checks_and_report"
+    , "tests.test_credential_scrubber_gaps.RouterFailureTextTests.test_export_and_readalong_workers"
+    , "tests.test_credential_scrubber_gaps.RouterFailureTextTests.test_masking_helpers_keep_the_shared_text_of_an_error_without_a_key"
+    , "tests.test_credential_scrubber_gaps.RouterFailureTextTests.test_render_workers"
+    , "tests.test_credential_scrubber_gaps.RouterFailureTextTests.test_script_batch_rows"
+    , "tests.test_credential_scrubber_gaps.RouterFailureTextTests.test_script_preflight_refusals"
+    , "tests.test_credential_scrubber_gaps.RouterFailureTextTests.test_the_listed_routers_only_use_error_helpers_that_mask"
+    , "tests.test_credential_scrubber_gaps.RouterFailureTextTests.test_voice_deletion_recovery_warning"
+    , "tests.test_credential_scrubber_gaps.RouterFailureTextTests.test_voicelab_child_checks"
+    , "tests.test_credential_scrubber_gaps.RouterFailureTextTests.test_voicelab_stage_failures_and_run_history"
+  ]
   , "test_crossbook_normalization": [
     "tests.test_crossbook_normalization.CrossbookNormalizationTests.test_dates_have_explicit_ordinal_and_year"
     , "tests.test_crossbook_normalization.CrossbookNormalizationTests.test_identifiers_are_read_digitwise"

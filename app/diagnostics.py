@@ -42,20 +42,40 @@ _URL_SCHEME_LEAD = frozenset(
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 )
 _URL_USERINFO = re.compile(r"[^/\s@?#]+@")
-# key=secret / key: secret in free text (e.g. inside a log line)
+# A color code, also when its ESC is written out or a log viewer removed it.
+_COLOR_CODE = (
+    r"(?:\x1b|\\(?:x1[bB]|u001[bB]|033|e)|\^\[)\[[0-9;:?]*[A-Za-z]|\[[0-9;:]+m")
+# Where a credential can start. An escape sequence ends in a letter or digit, so
+# `\b` alone misses a key right after a written-out "\n" or a color code (#4709).
+_START = (
+    rf"(?:(?<![A-Za-z0-9_])|{_COLOR_CODE}"
+    r"|\\(?:[nrtbfv]|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4})|%[0-3][0-9A-Fa-f])")
+# Credential names can follow a prefix, as in OPENAI_API_KEY or client_secret.
+# `token` needs a credential word or a variable name in capitals before it: the
+# app's own book_token and a model's eos_token are not secrets.
+_CREDENTIAL_NAME = (
+    rf"(?:{_START}(?:token|authorization|bearer)|(?-i:(?<=[A-Z0-9]_)TOKEN)"
+    r"|(?:access|api|auth|bearer|hf|refresh|session)[_-]?token"
+    r"|(?:access|api|private|secret)[_-]?key|passw(?:or)?d|passphrase|secret)")
+_ASSIGNMENT = rf"(?:\\?[\"'])?(?:\s|{_COLOR_CODE})*[=:](?:\s|{_COLOR_CODE})*"
+# A value ends where the next label starts. Without this, a quote that is never
+# closed runs to the next label's quote and leaves the next secret in the text.
+_NEXT_LABEL = rf"(?i:(?:{_CREDENTIAL_NAME}|{_START}(?:set-)?cookie){_ASSIGNMENT})"
 _QUOTED_CREDENTIAL_VALUE = (
-    r"\\\"(?:\\\\.|\\(?!\")|[^\\])*?(?:\\\"|$)"
-    r"|\"(?:\\.|[^\"\\])*(?:\"|$)"
-    r"|'(?:\\.|[^'\\])*(?:'|$)")
+    rf"\\\"(?:\\\\.|\\(?!\")|[^\\])*?(?:\\\"|$|(?={_NEXT_LABEL}\\\"))"
+    rf"|\"(?:\\.|(?!{_NEXT_LABEL}\")[^\"\\])*(?:\"|$|(?={_NEXT_LABEL}\"))"
+    rf"|'(?:\\.|(?!{_NEXT_LABEL}')[^'\\])*(?:'|$|(?={_NEXT_LABEL}'))")
+# key=secret / key: secret in free text (e.g. inside a log line)
 _INLINE_CREDENTIAL = re.compile(
-    r"(?i)(\b(?:api[_-]?key|token|password|secret|authorization|bearer)"
-    r"(?:\\?[\"'])?\s*[=:]\s*)"
-    r"(" + _QUOTED_CREDENTIAL_VALUE + r"|[^\s,;]+)")
+    rf"(?i)({_CREDENTIAL_NAME}{_ASSIGNMENT})"
+    rf"({_QUOTED_CREDENTIAL_VALUE}|(?:(?!{_NEXT_LABEL})[^\s,;])+)")
+# `key` is a credential only as a URL parameter. The rest of the URL stays.
+_QUERY_KEY = re.compile(r"(?i)((?:[?&](?:amp;)?|\\u0026)key=)[^\s&#\"'<>\\]+")
 # Unquoted headers occupy the rest of their line: cookie separators and an
 # authentication scheme must not leave the actual credential tail visible.
 _HEADER_CREDENTIAL = re.compile(
-    r"(?i)(\b(?:proxy-authorization|authorization|set-cookie|cookie)"
-    r"(?:\\?[\"'])?[ \t]*[=:][ \t]*)"
+    rf"(?i)((?:{_START}|(?<=_))(?:proxy-authorization|authorization|set-cookie|cookie)"
+    rf"(?:\\?[\"'])?(?:[ \t]|{_COLOR_CODE})*[=:][ \t]*)"
     r"(" + _QUOTED_CREDENTIAL_VALUE + r"|[^\r\n]+)")
 # Bare secret tokens by their well-known *shape*, so a credential stored as a
 # plain string value under an innocent key name is still scrubbed. Deliberately
@@ -66,14 +86,19 @@ _HEADER_CREDENTIAL = re.compile(
 # is whitelisted precisely so real credentials never reach this text path.
 # Token characters are ASCII; adjacent Unicode text is a boundary.
 _SECRET_TOKENS = re.compile(
-    r"\b("
-    r"sk-[A-Za-z0-9_-]{16,}"                            # OpenAI / Anthropic
+    rf"({_START})(?:"
+    r"(?:(?<=/)sk-[A-Za-z0-9_-]{16,}"                     # OpenAI / Anthropic, as a folder name
     r"|(?:gh[pousr]|github_pat)_[A-Za-z0-9_]{16,}"       # GitHub PATs
     r"|xox[baprs]-[A-Za-z0-9-]{10,}"                     # Slack
     r"|AKIA[0-9A-Z]{16}"                                 # AWS access key id
     r"|eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}"  # JWT
-    r")\b", re.ASCII)
-_BEARER_TOKEN = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{16,}")
+    r")\b"
+    # Other providers put "/" or "+" in a key like this. Mask it to its end.
+    rf"|sk-[A-Za-z0-9_-]{{16,}}\b(?:[/+=-](?:(?!{_NEXT_LABEL})[A-Za-z0-9._~+/=-])*(?<!\.))?"
+    r")", re.ASCII)
+_BEARER_TOKEN = re.compile(
+    rf"(?i)({_START})Bearer(?:\s|{_COLOR_CODE})+(?=[A-Za-z0-9._~+/=-]{{16}})"
+    rf"(?:(?!{_NEXT_LABEL})[A-Za-z0-9._~+/=-])+")
 # Common home-directory shapes across platforms.
 _HOME_PATTERNS = (
     re.compile(r"/home/[^/\s]+"),
@@ -166,8 +191,9 @@ def _redact_url_credentials(value):
 def get_redacted_credentials(value):
     """Return credential-scrubbed text without path rewriting or truncation."""
     result = _redact_url_credentials(value)
-    result = _BEARER_TOKEN.sub("Bearer " + REDACTED, result)
-    result = _SECRET_TOKENS.sub(REDACTED, result)
+    result = _BEARER_TOKEN.sub(r"\1Bearer " + REDACTED, result)
+    result = _SECRET_TOKENS.sub(r"\1" + REDACTED, result)
+    result = _QUERY_KEY.sub(r"\1" + REDACTED, result)
     def replace_credential(match):
         value = match.group(2)
         delimiter = ('\\"' if value.startswith('\\"') else
@@ -175,6 +201,36 @@ def get_redacted_credentials(value):
         return match.group(1) + delimiter + REDACTED + delimiter
     result = _HEADER_CREDENTIAL.sub(replace_credential, result)
     return _INLINE_CREDENTIAL.sub(replace_credential, result)
+
+
+def get_shareable_text(value):
+    """Return error or worker text for a log or status, without credentials or folders.
+
+    Credentials go first: shortening a path can cut the label off a key that
+    contains a slash, and then nothing marks the rest as a key (#4709).
+    """
+    from review_startup import get_path_free_text
+    return get_path_free_text(get_redacted_credentials(str(value)))
+
+
+def get_safe_error(error):
+    """Return `review_startup.get_safe_error` without credentials."""
+    from review_startup import get_safe_error as get_unmasked_error
+    return get_unmasked_error(error, scrub_text=get_redacted_credentials)
+
+
+def get_safe_load_error(error):
+    """Return `review_startup.get_safe_load_error` without credentials."""
+    from review_startup import get_safe_load_error as get_unmasked_load_error
+    if isinstance(error, ValueError):
+        return get_unmasked_load_error(ValueError(get_redacted_credentials(str(error))))
+    return get_safe_error(error)
+
+
+def get_task_failure_text(error):
+    """Return `file_access.get_task_failure_text` without credentials."""
+    from file_access import get_task_failure_text as get_unmasked_failure_text
+    return get_unmasked_failure_text(error, scrub_text=get_redacted_credentials)
 
 
 def redact_text(value, home_dir=None):
@@ -223,7 +279,8 @@ def sanitize_url_for_display(value):
         # them back to a query string. Encoded values can hide the prefix.
         pairs = parse_qsl(parts.query, keep_blank_values=True)
         scrubbed = [(get_redacted_credentials(key),
-                     REDACTED if _key_is_sensitive(key) else get_redacted_credentials(val))
+                     REDACTED if key.lower() == "key" or _key_is_sensitive(key)
+                     else get_redacted_credentials(val))
                     for key, val in pairs]
         query = urlencode(scrubbed, safe="[]") if scrubbed != pairs else parts.query
         endpoint = get_redacted_credentials(urlunsplit((parts.scheme, netloc, parts.path, "", "")))

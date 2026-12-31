@@ -29,10 +29,9 @@ from core import (
     ensure_saved_book_destination_available,
     process_state,
 )
-from diagnostics import get_redacted_credentials
+from diagnostics import (get_redacted_credentials, get_safe_load_error, get_shareable_text,
+                         get_task_failure_text)
 from fastapi import APIRouter, BackgroundTasks, HTTPException
-from file_access import get_task_failure_text
-from review_startup import get_path_free_text, get_safe_load_error
 from pydantic import BaseModel, Field, StrictBool
 from llm_provider import get_effective_authorization, get_provider_extra_body
 from config_settings import (
@@ -206,14 +205,14 @@ def _run_batch_script_job(job, state, log_path, total):
             # either. Keep the row and report the error for the run.
             state["logs"].append(
                 f"[{index + 1}] Cleanup failed after "
-                f"'{task.get('saved_as', job['safe_stem'])}' was saved: {error}")
+                f"'{task.get('saved_as', job['safe_stem'])}' was saved: {get_redacted_credentials(str(error))}")
         else:
             # A real exception is a failure even while a cancel is in flight:
             # the run history records the error as failed, so the row must
             # agree, and the error is always logged (#2271).
             task["status"] = "failed"
             state["logs"].append(
-                f"[{index + 1}] Failed: {job['filename']} — {error}")
+                f"[{index + 1}] Failed: {job['filename']} — {get_redacted_credentials(str(error))}")
         raise
 
 
@@ -356,7 +355,7 @@ def _run_batch_script_from_snapshot(job, state, log_path, env, source, digest, c
             save_batch_bracket_choice(job)
         except (OSError, ValueError, RecursionError) as error:
             state["logs"].append(f"[{index + 1}] '{job['safe_stem']}' was saved, but its bracket choice "
-                                 f"was not recorded: {get_path_free_text(error)}")
+                                 f"was not recorded: {get_shareable_text(error)}")
     if state.get("cancel"):
         state["tasks"][index]["status"] = "cancelled"
     elif rc == 0:
@@ -468,8 +467,7 @@ def ensure_queued_books_fail_with_batch(state):
     try:
         yield
     except Exception as error:
-        # Shortening paths can remove the label from a credential that contains a slash.
-        reason = get_task_failure_text(error, scrub_text=get_redacted_credentials)
+        reason = get_task_failure_text(error)
         for task in state["tasks"]:
             if task["status"] == "pending":
                 task.update(status="failed", failure_message=reason)
@@ -509,7 +507,7 @@ async def generate_script_batch_start(request: BatchScriptRequest, background_ta
                 input_path = _resolve_batch_script_input(task.filename)
                 output = get_batch_script_output(input_path, i, request.collision_policy, reserved_outputs)
             except (OSError, ValueError) as exc:
-                state["logs"].append(f"[{i+1}/{len(request.tasks)}] Skipping — {exc}")
+                state["logs"].append(f"[{i+1}/{len(request.tasks)}] Skipping — {get_redacted_credentials(str(exc))}")
                 state["tasks"][i]["status"] = "failed"
                 continue
 

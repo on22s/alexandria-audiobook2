@@ -6,7 +6,7 @@ import subprocess
 import time
 from audio_generation_owner import AudioGenerationCancelled
 from merge_integrity import is_source_integrity_admitted
-from file_access import get_task_failure_text
+from diagnostics import get_shareable_text, get_task_failure_text
 from review_startup import get_path_free_text
 from book_state_transaction import ensure_book_state, get_book_operation_identity
 from voice_storage import translate_book_storage_errors
@@ -359,8 +359,8 @@ def _start_readalong_sidecar(background_tasks, request):
                 if not _is_current_readalong_generation("readalong_sidecar", generation):
                     return
                 state["result"] = get_export_task_result(success, msg)
-                outcome = "complete" if success else "failed"
-                state["logs"].append(f"Read-along sidecar {outcome}: {get_path_free_text(msg)}")
+                state["logs"].append(f"Read-along sidecar complete: {get_path_free_text(msg)}" if success
+                                     else f"Read-along sidecar failed: {get_shareable_text(msg)}")
             except Exception as e:
                 if _is_current_readalong_generation("readalong_sidecar", generation):
                     state["result"] = _readalong_task_error(e)
@@ -816,7 +816,7 @@ def _start_readaloud_epub(background_tasks, request):
                     elif msg == "Export cancelled":
                         state["logs"].append("EPUB read-aloud cancelled: Export cancelled")
                     else:
-                        state["logs"].append(f"EPUB read-aloud failed: {get_path_free_text(msg)}")
+                        state["logs"].append(f"EPUB read-aloud failed: {get_shareable_text(msg)}")
                 except Exception as e:
                     if _is_current_readalong_generation("readaloud_epub", generation):
                         state["result"] = _readalong_task_error(e)
