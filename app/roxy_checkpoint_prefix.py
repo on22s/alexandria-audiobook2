@@ -63,8 +63,10 @@ from roxy_single_quote_spans import (
 )
 from roxy_quote_regions import analyze_outer_quote_regions, split_outer_quote_regions
 from roxy_system_quotes import (
+    BEFORE_SETTLED_MARKS,
     LAST_READING_KEY,
     UNCLOSED_REGIONS_KEY,
+    UNSETTLED_READING_KEY,
     _get_analysis_before,
     _get_carried_paragraph_reading,
     _get_earlier_analyses,
@@ -1679,7 +1681,8 @@ def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, 
         found = _match_completed_rows(
             rows, admitted_chunks, chunks_done, start, cursor, readings, auto_quote_roles=auto_quote_roles,
             bracket_roles=bracket_roles, model_system=model_system, expected=expected, segmentation=segmentation,
-            earlier_reading=earlier_reading, before_post_carry=before_post_carry, check_llm_roles=check_llm_roles,
+            earlier_reading=earlier_reading and earlier_reading != BEFORE_SETTLED_MARKS,
+            before_post_carry=before_post_carry, check_llm_roles=check_llm_roles,
             cut_chunks=cut_chunks, asked_chunks=asked_chunks, controls=controls)
         if found is True:
             return True
@@ -1923,6 +1926,12 @@ def _is_speech_refused(rows, chunk, analysis, controls, counted):
         return (_has_misplaced_speech(rows, chunk, reading, counted)
                 and not get_segment_chunk_quality(chunk, rows, reading, controls, **options)["passed"])
 
+    if before_settled := analysis.get(UNSETTLED_READING_KEY):
+        if get_segment_chunk_quality(chunk, rows, analysis, controls)["passed"]:
+            return False
+        # A changed quote pair can hide the misplaced speech that the saved
+        # prefix check used to see. Recheck with that reader and its history.
+        analysis = before_settled
     policy = controls["auto_quote_roles"]
     return (is_refused(analysis)
             and is_refused(_get_analysis_before("earlier_reading", chunk, analysis, policy), earlier_reading=True)
@@ -2544,6 +2553,20 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
             _, label = get_prior_decision(admitted_chunks[index], last)
             if _is_resolution_consistent(resolutions[index], label):
                 readings[index].append(last)
+    for index, (chunk, now) in enumerate(zip(admitted_chunks, analyses, strict=False)):
+        if not (before_settled := now.get(UNSETTLED_READING_KEY)):
+            continue
+        if check_llm_roles and _has_settled_single_quote_roles(before_settled):
+            continue
+        # Keep the earlier readers alongside the most recent historical view.
+        for reading in (
+                _get_pre_carry_analysis(chunk, before_settled, auto_quote_roles),
+                before_settled.get(LAST_READING_KEY) if segmentation == "lexical" else None):
+            if reading is None or any(reading is found for found in readings[index]):
+                continue
+            _, label = get_prior_decision(chunk, reading)
+            if _is_resolution_consistent(resolutions[index], label):
+                readings[index].append(reading)
     # The reading from before #4466, where it left the chunk to the model (#4562). A save without labels has the label of
     # today's decision, so any label can stand for a reply. `_keeps_dash_singles` tells the reply from today's split.
     older_replies = [dash if value is None else None for dash, value in zip(before_dash, dash_expected, strict=True)]
@@ -2570,8 +2593,10 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
         return False
     # The run's own format decides this. A label alone cannot ask for it.
     compact_run = _get_control_value(segment_controls, "pass1_format", "ordinary") == "compact"
+    historical_lexical = None
 
     def check_chunk(index, chunk_rows):
+        nonlocal historical_lexical
         if splits[index] and _get_plain_rows(chunk_rows) in splits[index]:
             return True
         if prior_settled[index]:
@@ -2590,7 +2615,25 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
         if (older_replies[index] and _keeps_dash_singles(chunk_rows, admitted_chunks[index], analyses[index])
                 and matches_reading(index, chunk_rows, older_replies[index], False)):
             return True
-        return any(matches_reading(index, chunk_rows, analysis, settled[index]) for analysis in readings[index])
+        if any(matches_reading(index, chunk_rows, analysis, settled[index]) for analysis in readings[index]):
+            return True
+        if segmentation != "lexical" or not analyses[index].get(UNSETTLED_READING_KEY):
+            return False
+        if historical_lexical is None:
+            # Carry each historical lexical state across the original cuts.
+            historical_lexical = list(itertools.islice(iter_chunk_quote_analyses(
+                admitted_chunks, auto_quote_roles=auto_quote_roles, bracket_roles=bracket_roles,
+                style="", marks=marks, earlier_reading=BEFORE_SETTLED_MARKS), chunks_done))
+        chunk, base = admitted_chunks[index], historical_lexical[index]
+        unasked, = _get_unasked_analyses([chunk], [base], segment_controls)
+        for reading in (base, _get_pre_carry_analysis(chunk, base, auto_quote_roles), unasked, base.get(LAST_READING_KEY)):
+            if reading is None:
+                continue
+            _, label = get_prior_decision(chunk, reading)
+            if (_is_resolution_consistent(resolutions[index], label)
+                    and matches_reading(index, chunk_rows, reading, label is not None)):
+                return True
+        return False
 
     def matches_reading(index, chunk_rows, analysis, quote_settled, is_located=False):
         return _matches_accepted_segment_chunk(

@@ -299,6 +299,16 @@ class DamagedInnerMarkTests(QuotesMatchTests):
                 self.check_saves(chunks, [rows, MA][:len(chunks)], modes=modes, want=(False, None, False, False))
             self.check_saves(chunks, [self.WIDE_ROWS, MA][:len(chunks)], modes=modes)
 
+    def test_an_earlier_refusal_of_a_voiced_clause_still_holds(self):
+        for chunk, rows, mode in (
+                (self.WOJNA, (("S", "Then Big Wojna Home, sagte Ma."),), AUTO),
+                (self.WIDE, (("S", "It is 6” wide"), ("S", "Ma said.")), LEXICAL)):
+            self.check_saves([chunk], [rows], modes=(mode,), want=(False, None, False, False))
+
+    def test_an_earlier_auto_save_that_narrates_the_whole_measurement_still_resumes(self):
+        self.check_saves([self.WIDE], [(("N", self.WIDE[1:]),)], modes=(AUTO,), systems=(False,),
+                         want=(False, None, True, True))
+
     def test_a_speech_with_all_its_marks_keeps_its_split(self):
         for chunk, rows in (
                 ("“We left at 6” she said.", (("S", "We left at 6"), ("N", "she said."))),
@@ -700,6 +710,49 @@ class LexicalQuestionBesideDashTests(QuotesMatchTests):
 
 class OlderReadingTests(QuotesMatchTests):
     """A chunk keeps its reading from right before these rules, for the rows that were saved with it."""
+
+    def test_lexical_resume_keeps_the_earlier_unasked_reading(self):
+        chunks = [
+            "「Go home,」 Ma said.\n\n“I am ‘the boss,” Ma said. ‘No.’\n\n[Level up]\n\n— Go on, “now",
+            "or never.”\n\n“We read «Home again,” Jem called.",
+            '6" of snow fell. ‘Go home,’ Ann said.',
+        ]
+        rows = [
+            (("S", "Go home,"), ("N", "Ma said."), ("S", "I am ‘the boss,"),
+             ("N", "Ma said. ‘No.’\n\n[Level up]\n\n— Go on,"), ("N", "now")),
+            (("S", "or never."), ("S", "We read Home again, Jem called.")),
+            (("S", "6"), ("N", "of snow fell."), ("S", "Go home,"), ("N", "Ann said.")),
+        ]
+        self.check_saves(chunks, rows, modes=(LEXICAL,), systems=(True,), resolutions=["clean"] * 3,
+                         want=(False, None, True, True))
+
+    def test_a_quotes_save_keeps_the_older_split_after_a_carried_speech(self):
+        chunks = ["'Go home,' Ann said.\n\n“We go", f"there,” Ann said. ‘Good.’\n\n‘Go home,’ Ann said.\n\n{DamagedInnerMarkTests.WIDE}"]
+        first = (("S", "Go home,"), ("N", "Ann said."), ("S", "We go"))
+        last = (("S", "there,"), ("N", "Ann said. ‘Good.’\n\n‘Go home,’ Ann said."), *DamagedInnerMarkTests.WIDE_OLD)
+        labels = ["quote_presegmented_continuation", "quote_forced"]
+        self.check_saves(chunks, [first, last], modes=(QUOTES,), resolutions=labels, want=(False, False, True, True))
+        for wrong in ((("N", "there,"), *last[1:]), (*last[:-1], ("S", "wide Ma said."))):
+            self.check_saves(chunks, [first, wrong], modes=(QUOTES,), resolutions=labels, want=(False,) * 4)
+
+    def test_saved_term_stretches_keep_the_earlier_marks(self):
+        chunk = "— Is 東京 “big”?"
+        now = _get_analysis(chunk, _get_params(AUTO))
+        before = now[roxy_system_quotes.UNSETTLED_READING_KEY]
+        self.assertEqual([(0, len(chunk))], list(roxy_quote_region_match._iter_term_paragraphs(chunk, before)))
+        self.assertEqual([], list(roxy_quote_region_match._iter_term_paragraphs(chunk, now)))
+
+    def test_equal_auto_readings_keep_the_pre_carry_split(self):
+        """Read the same line on its own and with a saved split where a doubled closer started another speech."""
+        chunk = "— Is 東京 “big”?"
+        plain = _get_analysis(chunk, _get_params(AUTO))[roxy_system_quotes.UNSETTLED_READING_KEY]
+        saved = _get_analysis(chunk, _get_params(AUTO), before=['"No."" she said.'])[roxy_system_quotes.UNSETTLED_READING_KEY]
+        self.assertEqual(plain["regions"], saved["regions"])
+        self.assertEqual([None], pq._get_earlier_analyses([chunk], [plain]))
+        earlier, = pq._get_earlier_analyses([chunk], [saved])
+        self.assertIsNotNone(earlier)
+        self.assertEqual(1, earlier["initial_depth"])
+        self.assertEqual([("SPOKEN", "— Is 東京 big"), ("NARRATOR", "?")], [(row["type"], row["text"]) for row in earlier["regions"]])
 
     def test_the_older_reading_has_none_of_the_rules(self):
         for chunk in (DamagedInnerMarkTests.WIDE, CreditTests.CHUNK, "— 渋谷 was “big.”"):
