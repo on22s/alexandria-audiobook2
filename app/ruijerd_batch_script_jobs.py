@@ -28,7 +28,9 @@ from cast_list import get_cast_list_path_for_digest
 from cast_list_settings import has_cast_build_choice
 from default_prompts import load_segment_prompts, load_attribute_prompts, load_instruct_prompts
 from core import CONFIG_PATH, DATA_DIR, SCRIPTS_DIR, UPLOADS_DIR
-from utils import secure_filename
+from json_depth import SCRIPT_MAX_JSON_DEPTH
+from sylphiette_cast_context import is_cast_from_older_reading
+from utils import safe_load_json, secure_filename
 
 from ruijerd_upload_store import SELECTABLE_SOURCE_EXTENSIONS, _is_single_link_regular_file
 from ruijerd_script_recovery_admission import get_resume_sizing_settings
@@ -418,6 +420,17 @@ def get_batch_script_source_preflight(job, text, settings, context, context_wind
     return report
 
 
+def is_batch_cast_from_older_reading(job, source_sha256):
+    """True if this batch book will use a saved cast that still shows an older reading of the book (#4705)."""
+    from script_selection_binding import _capture_raw_source
+    document = safe_load_json(get_cast_list_path_for_digest(source_sha256, DATA_DIR), None,
+                              max_depth=SCRIPT_MAX_JSON_DEPTH, raise_on_recursion=True)
+    if document is None:
+        return False
+    proof, raw = _capture_raw_source(job["input_path"])
+    return proof.get("sha256") == source_sha256 and is_cast_from_older_reading(document, raw)
+
+
 def build_batch_script_preflight(jobs, *, config=None):
     """Build the shared read-only sizing report used by the UI and dispatcher."""
     config = load_app_config(CONFIG_PATH) if config is None else config
@@ -445,6 +458,7 @@ def build_batch_script_preflight(jobs, *, config=None):
             "output_ceiling": report.get("output_ceiling", 0),
             "exceeds_output_ceiling": bool(report.get("exceeds_output_ceiling")),
             "suggested_chunk_size": report.get("suggested_chunk_size"),
+            **({"cast_from_older_reading": True} if is_batch_cast_from_older_reading(job, identity[0]) else {}),
         })
     worst = max((book["worst_predicted_tokens"] for book in books), default=0)
     safe = min(parallel, len(jobs))
