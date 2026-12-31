@@ -56,6 +56,7 @@ _START = (
 # app's own book_token and a model's eos_token are not secrets.
 # `authorization` is owned by `_HEADER_NAME` so `_INLINE_CREDENTIAL` cannot eat
 # a label on the following line ahead of `_HEADER_NEXT_LINE_CREDENTIAL` (#4709).
+# `_SPLIT_AUTHORIZATION` covers a separator that is on a later line.
 _CREDENTIAL_NAME = (
     rf"(?:{_START}(?:token|bearer)|(?-i:(?<=[A-Z0-9]_)TOKEN)"
     rf"|(?:{_START}|(?<=_)|(?-i:(?=[A-Z])))"
@@ -65,12 +66,15 @@ _HEADER_WORD = r"(?:proxy-authorization|authorization|set-cookie|cookie)"
 _HEADER_NAME = rf"(?:{_START}|(?<=_)){_HEADER_WORD}"
 _LABEL_END = rf"(?:\\?[\"'])?(?:\s|{_COLOR_CODE})*"
 _ASSIGNMENT = rf"{_LABEL_END}[=:](?:\s|{_COLOR_CODE})*"
+_SPLIT_AUTHORIZATION = (
+    rf"{_START}authorization(?:\\?[\"'])?(?:[ \t]|{_COLOR_CODE})*(?=\s)(?![ \t])"
+    rf"(?:\s|{_COLOR_CODE})*[=:](?:\s|{_COLOR_CODE})*")
 # A quote opens a value unless the text after it shows that it ended one.
 _OPENS = r"(?![,;:.)\]}]*(?:[\s\"\\]|$))"
 # A value ends where the next label starts. Without this, a quote that is never
 # closed runs to the next label's quote and leaves the next secret in the text.
 # The label needs an opening quote, because a value can itself end in "secret=".
-_LABEL_NAME = rf"(?:{_CREDENTIAL_NAME}|{_HEADER_NAME})"
+_LABEL_NAME = rf"(?:{_CREDENTIAL_NAME}|{_START}(?:authorization|(?:set-)?cookie))"
 _NEXT_LABEL = rf"(?i:{_LABEL_NAME}{_ASSIGNMENT})"
 _NEXT_QUOTED_LABEL = rf"{_NEXT_LABEL}\\?[\"']{_OPENS}"
 # So does a label on the next line, when the line break or color is written out.
@@ -92,7 +96,7 @@ _ALREADY_REDACTED_INLINE = rf"{re.escape(REDACTED)}(?=[)\]}}.,;:!?\"']*(?:[\s,;]
 _ALREADY_REDACTED_QUERY = rf"{re.escape(REDACTED)}(?=[)\]}}.,;:!?]*(?:[\s&#\"<>\\]|'(?!{_OPENS})|$))"
 # key=secret / key: secret in free text (e.g. inside a log line)
 _INLINE_CREDENTIAL = re.compile(
-    rf"(?i)({_CREDENTIAL_NAME}{_ASSIGNMENT})"
+    rf"(?i)({_CREDENTIAL_NAME}{_ASSIGNMENT}|{_SPLIT_AUTHORIZATION})"
     rf"({_ALREADY_REDACTED_INLINE}|{_QUOTED_CREDENTIAL_VALUE}|(?:(?!{_NEXT_QUOTED_LABEL}|{_NEXT_LINE_LABEL})[^\s,;])+)")
 # `key` is a credential only as a URL parameter. The rest of the URL stays, and
 # so does the quote that ends a quoted URL. A URL can contain an apostrophe.
@@ -106,15 +110,17 @@ _HEADER_CREDENTIAL = re.compile(
     rf"({_QUOTED_CREDENTIAL_VALUE}|(?![ \t]|(?:[ \t]|{_COLOR_CODE})+(?:[\r\n]|\Z))[^\r\n]+)")
 # The value can also start on a later line. Mask that line only after the inline
 # rule, or a label at its end is hidden and its own value stays readable (#4709).
-# Skip a trailing-only header line so chained blank headers never consume the
-# next header label and leave its secret readable.
-_BLANK_HEADER_LINE = (
-    rf"(?:\\?[\"'])?{_HEADER_WORD}(?:\\?[\"'])?(?:[ \t]|{_COLOR_CODE})*[=:]"
+# Stop before a header label that ends the line, or its secret stays readable.
+_BLANK_HEADER_END = (
+    rf"(?:\\?[\"'])?(?:[ \t]|{_COLOR_CODE})*[=:]"
     rf"(?:[ \t]|{_COLOR_CODE})*(?:[\r\n]|\Z)")
+_BLANK_HEADER = rf"{_HEADER_NAME}{_BLANK_HEADER_END}"
+_BLANK_QUOTED_HEADER = rf"\\?[\"']{_HEADER_WORD}(?=\\?[\"']){_BLANK_HEADER_END}"
 _HEADER_NEXT_LINE_CREDENTIAL = re.compile(
     rf"(?i)({_HEADER_NAME}(?:\\?[\"'])?(?:[ \t]|{_COLOR_CODE})*[=:]"
     rf"(?:[ \t]|{_COLOR_CODE})*[\r\n](?:\s|{_COLOR_CODE})*)"
-    rf"({_QUOTED_CREDENTIAL_VALUE}|(?!{_COLOR_CODE}|{_BLANK_HEADER_LINE})\S[^\r\n]*)")
+    rf"((?!{_COLOR_CODE}|{_HEADER_WORD}{_BLANK_HEADER_END}|{_BLANK_HEADER}|{_BLANK_QUOTED_HEADER})"
+    rf"(?:{_QUOTED_CREDENTIAL_VALUE}|\S(?:(?!{_BLANK_HEADER})[^\r\n])*))")
 # A line that ends with a credential label and no value yet, so a streamed
 # worker log can mask an opaque secret printed on the next line (#4709).
 _TRAILING_CREDENTIAL_LABEL = re.compile(

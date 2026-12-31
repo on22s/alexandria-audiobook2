@@ -208,6 +208,28 @@ class WorkerLogCredentialTests(unittest.TestCase):
                 self.assertEqual(expected, masked)
                 self.assertEqual(expected, diagnostics.get_redacted_credentials(masked))
 
+    def test_a_header_name_split_from_its_value_stays_masked(self):
+        import diagnostics
+        for raw, expected in (
+            ('Authorization\n: opaque', 'Authorization\n: [REDACTED]'),
+            ('Authorization :\nX-Api-Key:\nopaque', 'Authorization :\n[REDACTED]\n[REDACTED]'),
+            ('"Authorization"\r\n  : "opaque words"', '"Authorization"\r\n  : "[REDACTED]"'),
+            ('Proxy-Authorization\x1b[0m\n= opaque', 'Proxy-Authorization\x1b[0m\n= [REDACTED]'),
+            ('Cookie:\n"Authorization":\nopaque', 'Cookie:\n"Authorization":\n[REDACTED]'),
+            ('Cookie:\n\\nAuthorization:\nopaque', 'Cookie:\n\\nAuthorization:\n[REDACTED]'),
+            ('Cookie:\nexpired, Authorization:\nBearer opaque\nDone',
+             'Cookie:\n[REDACTED]Authorization:\n[REDACTED]\nDone'),
+            ('Authorization:\n"Set-Cookie:\nfirst\nopaque"', 'Authorization:\n"[REDACTED]"'),
+            # A header name in a value or on a later line does not end the search for that value.
+            ('api_key:\\nopaque\\nProxy-Authorization:', 'api_key:[REDACTED]\\nProxy-Authorization:'),
+            ('api_key=%0Aopaque_COOKIE:', 'api_key=[REDACTED]'),
+            ('GET /v1?key=%0Aopaque%0AProxy-Authorization:', 'GET /v1?key=[REDACTED]%0AProxy-Authorization:'),
+        ):
+            with self.subTest(raw=raw):
+                masked = diagnostics.get_redacted_credentials(raw)
+                self.assertEqual(expected, masked)
+                self.assertEqual(expected, diagnostics.get_redacted_credentials(masked))
+
     def test_a_colored_label_still_masks_the_next_line(self):
         for label in ('\x1b[31mAPI_KEY:\x1b[0m', 'API_KEY=\x1b[0m\x1b[K', '\x1b[1mAuthorization:\x1b[0m'):
             with self.subTest(label=label):

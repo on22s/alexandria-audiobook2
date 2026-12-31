@@ -34987,6 +34987,7 @@
   , "test_worker_log_credentials": [
     "tests.test_worker_log_credentials.WorkerLogCredentialTests.test_a_blank_header_or_a_masked_url_key_leaves_no_later_secret_readable"
     , "tests.test_worker_log_credentials.WorkerLogCredentialTests.test_a_colored_label_still_masks_the_next_line"
+    , "tests.test_worker_log_credentials.WorkerLogCredentialTests.test_a_header_name_split_from_its_value_stays_masked"
     , "tests.test_worker_log_credentials.WorkerLogCredentialTests.test_a_key_is_masked_and_every_other_line_is_unchanged"
     , "tests.test_worker_log_credentials.WorkerLogCredentialTests.test_a_malformed_review_reason_is_still_masked"
     , "tests.test_worker_log_credentials.WorkerLogCredentialTests.test_a_redrawn_progress_bar_keeps_its_steps"
