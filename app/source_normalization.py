@@ -742,7 +742,20 @@ def _cut_contents_list(text, limit):
     return None
 
 
-def _colophon_run(paragraphs, limit, reverse=False):
+def _is_contents_page(paragraph):
+    """True for a contents heading, or for a list in one paragraph that names a chapter or a section.
+
+    Bullets alone show no list. A rights page has them between web addresses, cities or numbers.
+    """
+    if any(map(_CONTENTS_HEADING.fullmatch, paragraph.splitlines())):
+        return True
+    return _is_navigation_paragraph(paragraph) and (
+        set(_TOC_MARKERS.findall(paragraph)) != {"•"}
+        or any(get_chapter_heading_offsets(part) or is_weak_chapter_heading(part) and not part.strip().isdecimal()
+               for part in paragraph.split("•")))
+
+
+def _colophon_run(paragraphs, limit, reverse=False, *, keep_contents=False):
     """Length of the colophon run anchored at one end.
 
     Tolerates ordinary lines between signature lines - a colophon interleaves
@@ -754,6 +767,7 @@ def _colophon_run(paragraphs, limit, reverse=False):
     heading or a story that starts with a sentence ends it (#1147, #4658), even when no
     blank line parts the heading from a rights line. A contents list does not. "Volume 6"
     is part of the title on a rights page, so it ends the run only before a sentence.
+    With `keep_contents`, a contents page ends the run too.
     """
     order = range(len(paragraphs) - 1, -1, -1) if reverse else range(len(paragraphs))
     run, last_signature = 0, -1
@@ -772,6 +786,8 @@ def _colophon_run(paragraphs, limit, reverse=False):
             paragraph = _ATTENTION_LINE.sub(r"\1", paragraph)
         # A blank line between the lines, because "Prologue" counts only on a line of its own.
         lines = paragraph.splitlines()
+        if keep_contents and _is_contents_page(paragraph):
+            break
         headings = get_chapter_heading_offsets("\n\n".join(lines)).values()
         if any(not heading.startswith("volume") for heading in headings) and (
                 reserved or not _is_navigation_paragraph(paragraph) or _PUBLISHER_SIGNATURES.search(paragraph)):
@@ -833,7 +849,7 @@ def strip_publisher_matter(text, strip_contents=True):
     front = back = 0
     if not isinstance(text, _GutenbergBook):
         opening = len(head) + sum(start <= opening for start, _end in iter_source_paragraph_ranges(after))
-        front = _colophon_run(paragraphs, min(limit, opening))
+        front = _colophon_run(paragraphs, min(limit, opening), keep_contents=not strip_contents)
         back = _colophon_run(paragraphs, min(limit, len(tail)), reverse=True)
     if front + back > len(paragraphs) * 0.8:
         # Nearly all of it looks like a colophon: a broken or truncated source,

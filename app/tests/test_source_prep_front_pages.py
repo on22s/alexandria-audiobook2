@@ -472,10 +472,42 @@ class ContentsPageTests(unittest.TestCase):
 
     def test_the_front_matter_option_keeps_the_list_of_any_book(self):
         titles, book = ContentsPageTests.TITLES, "\n\n".join(get_chapters(ContentsPageTests.TITLES))
-        listed = "\n\n".join([*titles, book])
-        self.assertEqual(book, get_preprocessed_source(f"Contents\n\n{listed}")[0])
-        # The heading is a publisher line, and those go with the option off too.
-        self.assertEqual(listed, get_preprocessed_source(f"Contents\n\n{listed}", strip_front_matter=False)[0])
+        listed = "\n\n".join(["Contents", *titles, book])
+        self.assertEqual(book, get_preprocessed_source(listed)[0])
+        self.assertEqual(listed, get_preprocessed_source(listed, strip_front_matter=False)[0])
+
+    def test_the_front_matter_option_keeps_packed_lists(self):
+        titles = [f"Chapter {i}" for i in range(1, 5)]
+        book = "\n\n".join(get_chapters(titles))
+        rights = "Copyright © 2026 Alder Press"
+        back = "\n".join(["Contents", "Copyright", "Preface", *titles, "Afterword"])
+        for page in ("\n".join(["Contents", *titles]),
+                     "\n\n".join(["Contents", "\n".join(titles)]),
+                     "\n".join(titles), " ".join(["Cover", *titles]), " ".join(f"■ {i} Lantern" for i in range(1, 5)),
+                     "• Prologue • The Gate • The Road", "• Cover\n• The Gate\n• Chapter One", "• Cover • I • II • III"):
+            with self.subTest(page=page):
+                source = "\n\n".join([rights, page, book, back])
+                enabled, _ = get_preprocessed_source(source)
+                self.assertEqual(book, enabled.rstrip("\n"))
+                retained, report = get_preprocessed_source(source, strip_front_matter=False)
+                self.assertEqual(f"{page}\n\n{book}", retained.rstrip("\n"))
+                self.assertEqual({"front_paragraphs": 1, "back_paragraphs": 1}, report["publisher_matter"])
+
+    def test_everything_below_a_kept_list_stays(self):
+        kept = ["Contents\nThe Gate\nThe Road", "ISBN: 978-0-00-000000-0", *STORY]
+        text, _report = get_preprocessed_source("\n\n".join(["© 2019 Tobin Ash", *kept]), strip_front_matter=False)
+        self.assertEqual(kept, text.split("\n\n"))
+
+    def test_bullets_on_a_rights_page_are_no_list(self):
+        for line in ("Visit us at lantern.example.com • ash.example.com/lantern • harbor.example.com • tobin.example.com",
+                     "OSLO • ROME • CAIRO • LIMA", "10 • 9 • 8 • 7 • 6 • 5",
+                     "Book design by Mara Venn • Part of Lantern Media • Section editor Ida Holm • Oslo"):
+            page = ["© 2019 Tobin Ash", line, "First Lantern edition 2019", "ISBN: 978-0-00-000000-0"]
+            for option in (True, False):
+                with self.subTest(line=line, option=option):
+                    text, report = get_preprocessed_source("\n\n".join(page + STORY), strip_front_matter=option)
+                    self.assertEqual(STORY, text.split("\n\n"))
+                    self.assertEqual({"front_paragraphs": 4, "back_paragraphs": 0}, report["publisher_matter"])
 
 
 class ProfileTests(unittest.TestCase):
