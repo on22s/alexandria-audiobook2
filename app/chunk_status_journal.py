@@ -392,7 +392,7 @@ class ChunkStatusJournal:
                     same = hashlib.sha256(known).digest() == self._kept_hash.digest()
                 # The compact record after our bytes names this snapshot.
                 published = published or compacted
-                if start != self._journal_start:
+                if self._is_later_journal(start):
                     # That writer compacted our journal and started this one.
                     # The header check above ties it to this snapshot.
                     same = published = True
@@ -430,8 +430,27 @@ class ChunkStatusJournal:
 
     @staticmethod
     def _get_journal_start(header):
-        """Tell one journal from the next. Older journals have no ID."""
-        return header.get("snapshot_sha256"), header.get("journal_id")
+        """Tell one journal from the next. Older app versions write no ID or time."""
+        journal_id, created = header.get("journal_id"), header.get("created_at_ns")
+        if not isinstance(created, int):
+            journal_id = created = None
+        return header.get("snapshot_sha256"), journal_id, created
+
+    def _is_later_journal(self, start):
+        """Tell the journal that replaced ours from an older one that was restored.
+
+        The snapshot cannot show this. A compaction can publish the bytes it
+        started from, and a restore can replace or touch that file as well.
+        """
+        # We have no start if we saved our first journal but could not check it.
+        old_snapshot, old_id, old_created = self._journal_start or (None, None, None)
+        snapshot, journal_id, created = start
+        if old_id is None:
+            return journal_id is not None or snapshot != old_snapshot
+        if journal_id is None or journal_id == old_id:
+            return False
+        # After the clock is set back, a time ahead of it proves no order.
+        return created >= old_created or old_created > time.time_ns()
 
     def _save_journal(self, data):
         self._versions = None
@@ -457,9 +476,11 @@ class ChunkStatusJournal:
             self._sequence = 0
         if not self.path.exists():
             # A compaction can publish the snapshot it started from. Then only
-            # the ID tells another manager this is a new journal, not an edit.
+            # the ID and time tell another manager this is the next journal,
+            # not an edit or an older one.
             header = {"version": 1, "book_identity": self.book_identity,
-                      "snapshot_sha256": self._snapshot_sha256, "journal_id": uuid.uuid4().hex}
+                      "snapshot_sha256": self._snapshot_sha256,
+                      "journal_id": uuid.uuid4().hex, "created_at_ns": time.time_ns()}
             self._save_journal(_get_json_bytes(header) + b"\n")
             self._journal_start = self._get_journal_start(header)
 

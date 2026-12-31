@@ -5449,10 +5449,13 @@
     , "tests.test_chunk_status_journal.ChunkStatusJournalTests.test_version_one_journal_without_per_update_digests_can_resume"
     , "tests.test_chunk_status_journal.ChunkStatusJournalTests.test_warm_uid_updates_do_not_reread_an_aged_snapshot"
     , "tests.test_chunk_status_journal.SecondManagerTests.test_a_published_snapshot_cannot_be_rolled_back_under_an_open_manager"
+    , "tests.test_chunk_status_journal.SecondManagerTests.test_a_restart_is_followed_when_clocks_and_file_versions_repeat"
     , "tests.test_chunk_status_journal.SecondManagerTests.test_an_earlier_manager_adopts_every_locked_change_of_the_files"
+    , "tests.test_chunk_status_journal.SecondManagerTests.test_an_older_journal_put_back_is_refused"
     , "tests.test_chunk_status_journal.SecondManagerTests.test_changed_committed_records_are_never_adopted_as_a_managers_work"
     , "tests.test_chunk_status_journal.SecondManagerTests.test_interleaved_managers_keep_every_acknowledged_change"
     , "tests.test_chunk_status_journal.SecondManagerTests.test_managers_in_threads_share_one_book_without_losing_a_status"
+    , "tests.test_chunk_status_journal.SecondManagerTests.test_reused_journal_id_does_not_authorize_a_new_snapshot"
     , "tests.test_chunk_status_journal.SecondManagerTests.test_rows_read_before_another_managers_restart_cannot_be_compacted"
   ]
   , "test_chunk_text_normalisation": [

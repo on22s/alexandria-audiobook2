@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import copy
 import hashlib
+import itertools
 import json
 import os
 from pathlib import Path
@@ -497,31 +498,28 @@ class SecondManagerTests(unittest.TestCase):
         with manager.path.open("ab") as handle:
             handle.write(b'{"unfinished')
 
-    def drop_journal_id(self, manager):
-        """Leave the header that an older app version writes."""
-        header, _, records = manager.path.read_bytes().partition(b"\n")
-        header = json.loads(header)
-        header.pop("journal_id", None)
-        manager.path.write_bytes(json.dumps(header).encode() + b"\n" + records)
+    def start_legacy_journal(self, manager):
+        """Write the header an older app version would create."""
+        header = {"version": 1, "book_identity": self.book,
+                  "snapshot_sha256": hashlib.sha256(self.path.read_bytes()).hexdigest()}
+        manager.path.write_bytes(json.dumps(header).encode() + b"\n")
 
     def restart_changed(self, *, legacy=False):
         first, second = self.manager(), self.manager()
         if legacy:
-            first.ensure_writable()
-            self.drop_journal_id(first)
+            self.start_legacy_journal(first)
         first.apply_update("one", {"status": "done"})
         second.save_compacted(second.get_rows())
-        second.apply_update("two", {"status": "error"})
         if legacy:
-            self.drop_journal_id(second)
+            self.start_legacy_journal(second)
+        second.apply_update("two", {"status": "error"})
         return first
 
     def restart_identical(self, *, legacy=False):
         """The saved rows equal the old snapshot, so its digest cannot show the new journal."""
         first, second = self.manager(), self.manager()
-        first.ensure_writable()
         if legacy:
-            self.drop_journal_id(first)
+            self.start_legacy_journal(first)
         first.apply_update("one", {"status": "generating"})
         second.apply_update("one", {"status": "pending"})
         before = self.path.read_bytes()
@@ -595,6 +593,18 @@ class SecondManagerTests(unittest.TestCase):
             manager.apply_update("two", {"status": "error"})
         return manager
 
+    def lose_own_journal_check(self):
+        """The first journal reaches the disk, its writer cannot check it, and another manager restarts."""
+        first, second = self.manager(), self.manager()
+        versions = first._get_versions()
+        with patch.object(first, "_get_versions", side_effect=[versions, versions, ValueError("interrupted")]), \
+                self.assertRaisesRegex(ValueError, "interrupted"):
+            first.ensure_writable()
+        second.apply_update("one", {"status": "done"})
+        second.save_compacted(second.get_rows())
+        second.apply_update("two", {"status": "error"})
+        return first
+
     def test_an_earlier_manager_adopts_every_locked_change_of_the_files(self):
         changes = {"restart, changed snapshot": self.restart_changed,
                    "restart, identical snapshot": self.restart_identical,
@@ -609,7 +619,8 @@ class SecondManagerTests(unittest.TestCase):
                    "published, then restarted": self.finish_published_compaction,
                    "own snapshot reply lost": self.lose_own_snapshot_reply,
                    "own repair reply lost": lambda: self.lose_own_journal_reply(restart=False),
-                   "own restart reply lost": lambda: self.lose_own_journal_reply(restart=True)}
+                   "own restart reply lost": lambda: self.lose_own_journal_reply(restart=True),
+                   "own first journal not checked, then restarted": self.lose_own_journal_check}
         for name, change in changes.items():
             for first_use in ("read", "update"):
                 with self.subTest(change=name, first_use=first_use), patch.object(journal.logger, "warning"):
@@ -631,21 +642,122 @@ class SecondManagerTests(unittest.TestCase):
                     self.assertEqual(json.loads(self.path.read_bytes()), expected)
 
     def test_a_published_snapshot_cannot_be_rolled_back_under_an_open_manager(self):
-        before = self.path.read_bytes()
+        later = []
+        for text in ("edited", "modified"):
+            with self.subTest(text=text):
+                self.start_book()
+                before = self.path.read_bytes()
+                manager = self.manager()
+                manager.apply_update("one", {"status": "done"})
+                rows = manager.get_rows()
+                rows[0]["text"] = text
+                self.save_interrupted(manager, rows, stop="journal_delete")
+                self.assertEqual(manager.get_rows(), rows)
+                later.append(manager._snapshot_sha256 > hashlib.sha256(before).hexdigest())
+                self.path.write_bytes(before)
+                with patch.object(journal.logger, "warning"):
+                    # A new manager cannot see the loss.
+                    self.assertEqual(self.manager().get_row("one")["text"], "first")
+                    with self.assertRaisesRegex(ValueError, "outside this journal"):
+                        manager.get_rows()
+                    with self.assertRaisesRegex(ValueError, "outside this journal"):
+                        manager.apply_update("two", {"status": "error"})
+                self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(sorted(later), [False, True])  # The digests must cover both orders.
+
+    def test_an_older_journal_put_back_is_refused(self):
+        def edit_header(data, **changes):
+            header, _, records = data.partition(b"\n")
+            header = {key: value for key, value in {**json.loads(header), **changes}.items() if value is not None}
+            return json.dumps(header).encode() + b"\n" + records
+
+        restores = ("journal", "journal, snapshot touched", "both files", "both files, other text",
+                    "journal of an older app version", "journal with a damaged time")
+        for restore, already_seen in itertools.product(restores, (False, True)):
+            with self.subTest(restore=restore, already_seen=already_seen):
+                self.start_book()
+                writer = self.manager()
+                with file_lock(str(self.path)):
+                    writer.apply_update("one", {"status": "generating"})
+                    old, retired = self.path.read_bytes(), writer.path.read_bytes()
+                    if "older app" in restore:
+                        retired = edit_header(retired, journal_id=None, created_at_ns=None)
+                    elif "damaged" in restore:
+                        retired = edit_header(retired, created_at_ns="yesterday")
+                    reader = self.manager()
+                    if already_seen:
+                        self.assertEqual(reader.get_row("one")["status"], "generating")
+                    writer.apply_update("one", {"status": "pending"})
+                    rows = writer.get_rows()
+                    if "other text" in restore:
+                        rows[0]["text"] = "edited"
+                    writer.save_compacted(rows)
+                    writer.apply_update("two", {"status": "done", "audio_path": "kept.wav"})
+                    current = writer.path.read_bytes()
+                    snapshot = self.path.read_bytes()
+                    self.assertEqual(reader.get_rows_from_bytes(snapshot, current)[1]["status"], "done")
+
+                    restored = old if "both files" in restore else snapshot
+                    if "both files" in restore:
+                        replacement = self.path.with_name("replacement")
+                        replacement.write_bytes(restored)
+                        os.replace(replacement, self.path)
+                    elif "touched" in restore:
+                        os.utime(self.path)
+                    writer.path.write_bytes(retired)
+                    self.manager().get_rows()  # The pair is valid. Only what we read before shows the loss.
+                    with self.assertRaisesRegex(ValueError, "outside this journal"):
+                        reader.get_rows_from_bytes(restored, retired)
+                    with self.assertRaisesRegex(ValueError, "outside this journal"):
+                        reader.apply_update("one", {"error": "later"})
+                    self.assertEqual((self.path.read_bytes(), writer.path.read_bytes()), (restored, retired))
+
+                    self.path.write_bytes(snapshot)
+                    writer.path.write_bytes(current)
+                    reader.apply_update("one", {"error": "later"})
+                    self.assertEqual(self.manager().get_row("two")["audio_path"], "kept.wav")
+
+    def test_a_restart_is_followed_when_clocks_and_file_versions_repeat(self):
+        """A coarse clock and a reused inode number can hide a new snapshot file (#4378)."""
+        get_version, now = journal.get_chunk_state_file_version, time.time_ns()
+
+        def repeat_version(path):
+            version = get_version(path)
+            return version if path != self.path else (version[0], 1, version[2], 1, 1)
+
+        for name, started in {"one tick": now, "clock set back": now + 3_600_000_000_000}.items():
+            with self.subTest(clock=name), patch.object(journal, "get_chunk_state_file_version", repeat_version):
+                self.start_book()
+                first, second = self.manager(), self.manager()
+                with patch.object(time, "time_ns", return_value=started):
+                    first.apply_update("one", {"status": "generating"})
+                with patch.object(time, "time_ns", return_value=now):
+                    second.apply_update("one", {"status": "pending"})
+                    second.save_compacted(second.get_rows())
+                    second.apply_update("two", {"status": "error"})
+                    self.assertEqual(first.get_rows(), self.manager().get_rows())
+                    first.apply_update("one", {"status": "done"})
+                    self.assertEqual([row["status"] for row in second.get_rows()], ["done", "error"])
+
+    def test_reused_journal_id_does_not_authorize_a_new_snapshot(self):
+        self.start_book()
         manager = self.manager()
-        manager.apply_update("one", {"status": "done"})
-        rows = manager.get_rows()
-        rows[0]["text"] = "edited"
-        self.save_interrupted(manager, rows, stop="journal_delete")
-        self.assertEqual(manager.get_rows(), rows)
-        self.path.write_bytes(before)
-        with patch.object(journal.logger, "warning"):
-            self.assertEqual(self.manager().get_row("one")["text"], "first")  # A new manager cannot see the loss.
+        with file_lock(str(self.path)):
+            manager.apply_update("one", {"status": "done"})
+            header_bytes, _, updates = manager.path.read_bytes().partition(b"\n")
+            header = json.loads(header_bytes)
+            rows = [dict(self.rows[0], text="changed"), self.rows[1]]
+            snapshot = json.dumps(rows).encode()
+            header["snapshot_sha256"] = hashlib.sha256(snapshot).hexdigest()
+            replaced = json.dumps(header).encode() + b"\n" + updates
+            self.path.write_bytes(snapshot)
+            manager.path.write_bytes(replaced)
+
             with self.assertRaisesRegex(ValueError, "outside this journal"):
                 manager.get_rows()
             with self.assertRaisesRegex(ValueError, "outside this journal"):
                 manager.apply_update("two", {"status": "error"})
-        self.assertEqual(self.path.read_bytes(), before)
+            self.assertEqual((self.path.read_bytes(), manager.path.read_bytes()), (snapshot, replaced))
 
     def test_rows_read_before_another_managers_restart_cannot_be_compacted(self):
         for change in (self.restart_changed, self.restart_identical):
@@ -686,12 +798,15 @@ class SecondManagerTests(unittest.TestCase):
                    "last record removed after a torn read":
                        (True, lambda data: b"".join(data.splitlines(True)[:-2])),
                    "record edited under a respelled header": (False, lambda data: respell_header(edit(data))),
-                   "record edited before a compaction": (False, lambda data: add_compaction(edit(data)))}
+                   "record edited before a compaction": (False, lambda data: add_compaction(edit(data))),
+                   "record edited in a journal without an ID": (False, edit)}
         for name, (torn, change) in changes.items():
             for operation in ("read", "update"):
                 with self.subTest(change=name, operation=operation), patch.object(journal.logger, "warning"):
                     self.start_book()
                     manager = self.manager()
+                    if "without an ID" in name:
+                        self.start_legacy_journal(manager)
                     manager.apply_update("one", {"audio_path": "voicelines/old.wav"})
                     manager.apply_update("two", {"status": "done"})
                     if torn:
