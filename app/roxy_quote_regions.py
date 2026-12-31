@@ -108,6 +108,7 @@ from roxy_single_quote_spans import (
     _has_clipped_single_continuation,
     _has_explicit_dash_tag,
     _has_guillemet_interruption,
+    _has_inch_or_reopen_mark,
     _has_lower_case_word,
     _has_paired_quote_outside,
     _has_unclosed_nested_prefix,
@@ -116,6 +117,7 @@ from roxy_single_quote_spans import (
     _has_worded_paired_quote,
     _is_auto_quote_hint,
     _is_cjk_pause_dash_line,
+    _is_false_strict_continuation_pairing,
     _is_metadata_paragraph,
     _is_mostly_cjk_letters,
     _is_nested_straight_term,
@@ -2201,8 +2203,25 @@ def _get_post_carry_reading(text, analysis, carried_until, reopenings, auto_quot
                                  inner=tuple(map(shift, role.inner)))
         return boundary + a, boundary + b, role
 
+    carried_paired = False
+    if not restart and (opener, text[carried_until]) in _PAIRED:
+        if bare_closer:
+            carried_paired = True
+        else:
+            carry_text = text[start:carried_until + 1] if start >= 0 else opener + text[:carried_until + 1]
+            full_text = text[start:] if start >= 0 else opener + text
+            carry_conts = []
+            carry_spans = _paired_quote_intervals(carry_text, 0, len(carry_text), carry_conts)
+            if carry_spans == [(0, len(carry_text) - 1)] and not _has_inch_or_reopen_mark(full_text):
+                if carry_conts and opener in _SELF_PAIRED:
+                    carry_strict = _paired_quote_intervals(carry_text, 0, len(carry_text))
+                    carried_paired = carry_strict is None or _is_false_strict_continuation_pairing(
+                        carry_text, carry_strict, carry_spans, carry_conts)
+                else:
+                    carried_paired = True
+
     can_certify = (
-        not restart
+        carried_paired
         and not analysis.get("unverified_quote_split")
         and not analysis.get("unverified_carried_ranges")
         and not analysis.get("doubled_quote_closers")
@@ -2211,7 +2230,7 @@ def _get_post_carry_reading(text, analysis, carried_until, reopenings, auto_quot
         and not analysis.get("uncertain_single_quoted_speech")
         and not analysis.get("source_label_hints")
         and not analysis.get("dash_title_hint")
-        and (opener, text[carried_until]) in _PAIRED
+        and not any(row.get("source_label") for row in analysis["regions"])
         and not local.get("auto_quote_unverified")
         and not local.get("nested_single_quoted_speech")
         and not local.get("uncertain_single_quoted_speech")

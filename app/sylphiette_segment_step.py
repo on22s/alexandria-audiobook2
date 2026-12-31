@@ -1160,8 +1160,11 @@ def segment_chunk_adaptively(client, model_name, chunk, params,
     if attempt_sink is None:
         attempt_sink = []
     first_attempt = len(attempt_sink)
-    if should_presplit_segment_chunk(chunk, quote_analysis, params,
-                                     run_analysis=run_analysis, run_params=run_params):
+    presplit_params, presplit_analysis = lexical_reading or (run_params, run_analysis)
+    presplit = should_presplit_segment_chunk(
+        chunk, quote_analysis, params,
+        run_analysis=presplit_analysis, run_params=presplit_params)
+    if presplit:
         entries = []
     else:
         entries = segment_chunk(client, model_name, chunk, params,
@@ -1173,9 +1176,9 @@ def segment_chunk_adaptively(client, model_name, chunk, params,
         return entries
     # The marks settled a chunk that only a hint of #2928 sends here. Their split still stands when the model fails.
     # A chunk that is too long for one request is split first.
-    if (quote_analysis.get("initial_depth") or quote_analysis.get("final_depth")
+    if (not presplit and (quote_analysis.get("initial_depth") or quote_analysis.get("final_depth")
             or quote_analysis.get("auto_quote_marks_agree")
-            and _does_segment_request_fit(chunk, quote_analysis, params)):
+            and _does_segment_request_fit(chunk, quote_analysis, params))):
         if regions := _get_marks_split(chunk, quote_analysis, params):
             _record_resolution(resolution_sink, "quote_continuation_fallback")
             return regions

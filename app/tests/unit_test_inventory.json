@@ -16289,6 +16289,7 @@
     , "tests.test_lane_dr_q_cuts_preflight.PreflightSplitAndReplyRoomTests.test_chunk_only_asked_by_current_quote_reading_splits_before_starved_reply"
     , "tests.test_lane_dr_q_cuts_preflight.PreflightSplitAndReplyRoomTests.test_preflight_admits_splittable_chunk_exceeding_max_input_tokens"
     , "tests.test_lane_dr_q_cuts_preflight.PreflightSplitAndReplyRoomTests.test_preflight_still_refuses_unsplittable_chunk_exceeding_max_input_tokens"
+    , "tests.test_lane_dr_q_cuts_preflight.PreflightSplitAndReplyRoomTests.test_presplit_does_not_short_circuit_carried_or_open_end_chunks_and_keeps_recursive_lexical_parity"
   ]
   , "test_language_prompt_packs": [
     "tests.test_language_prompt_packs.AutoDetectorTests.test_asturian_aragonese_and_occitan_do_not_select_spanish_pack"
