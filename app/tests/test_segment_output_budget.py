@@ -4,7 +4,9 @@ import json
 import tempfile
 import unittest
 from dataclasses import replace
-from contextlib import ExitStack
+from contextlib import ExitStack, redirect_stdout
+from io import StringIO
+from itertools import groupby
 from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import Mock, patch
@@ -14,7 +16,9 @@ import three_pass_generate as tp
 from compact_pass1 import segment_chunk_compact, split_units
 from generate_script import LLMGenParams
 from llm_provider import ConfiguredOpenAI, FailoverClient
+from llm_request_budget import get_prompt_token_estimate
 from lmstudio_settings import TokenBudgetError
+from pass_quality import iter_chunk_quote_analyses
 from tests.pass_quality_family import PASS_QUALITY_FAMILY
 from tests.refactor_patch_helpers import patch_family
 from tests.three_pass_family import THREE_PASS_FAMILY
@@ -22,6 +26,24 @@ import sylphiette_segment_step
 import badigadi_artifacts
 import badigadi_llm
 import generate_script
+
+
+WALK = "Mira saw the dog sleeping by the old gate in the dark and she walked on."
+SIGN_PARAGRAPH = " ".join(["{0}Good morning,{1} said Idris. The sign read {0}Keep out{1} in red letters.", *[WALK] * 4])
+
+
+def read_turns(text, style):
+    """-> the rows of paragraphs that each open with one speech in the marks of `style`."""
+    rows = []
+    for paragraph in text.split("\n\n"):
+        speech, _, rest = paragraph.removeprefix(style[0]).partition(style[1])
+        rows += [{"type": kind, "text": part.strip()} for kind, part in (("SPOKEN", speech), ("NARRATOR", rest)) if part]
+    return rows
+
+
+def get_voices(rows):
+    """-> (role, text) for each voice in turn, however many rows one voice has."""
+    return [(role, " ".join(row["text"] for row in turn)) for role, turn in groupby(rows, key=lambda row: row["type"])]
 
 
 class SegmentOutputBudgetTests(unittest.TestCase):
@@ -227,6 +249,76 @@ class SegmentOutputBudgetTests(unittest.TestCase):
             self.entries + [{"type": "NARRATOR", "text": context}]))
         self.assertEqual([], tp.segment_chunk_with_context(
             leaking, "fixture", self.source, context, "", params, max_retries=0))
+
+    def run_live(self, chunks, params):
+        """-> (requests, rows) with a model that reads every turn right if its reply has room.
+
+        A request is (characters, how many tokens of the planned reply have no room).
+        """
+        requests, rows = [], []
+
+        def create(**request):
+            chunk = request["messages"][-1]["content"].split("Text: ")[1]
+            reply = read_turns(chunk, params.quotation_style)
+            requests.append((len(chunk), tp.resolve_completion_ceiling(len(chunk.split()), params, source_text=chunk)
+                             - request["max_tokens"]))
+            needed = get_prompt_token_estimate([{"content": json.dumps(reply, ensure_ascii=False)}])
+            return self.get_reply(reply) if needed <= request["max_tokens"] else self.get_reply([], "length")
+
+        analyses = iter_chunk_quote_analyses(chunks, auto_quote_roles=True, style=params.quotation_style)
+        for chunk, analysis in zip(chunks, analyses, strict=True):
+            rows += tp.segment_chunk_adaptively(self.get_client(create), "fixture", chunk, params, quote_analysis=analysis)
+        return requests, rows
+
+    def get_chunks(self, book, chunk_size, style, plan, **limits):
+        """-> (chunks, live params) for a book with its own quotation marks."""
+        params = replace(self.params, segmentation="auto", quotation_style=style, context_length=32768,
+                         segment_user_prompt_template="Text: {chunk}")
+        params = replace(params, **limits)
+        records = tp.get_segment_chunk_records(book, chunk_size, params, relocate_source_cuts=plan)
+        return [record["text"] for record in records], replace(params, auto_quote_roles=True)
+
+    def test_the_run_reads_every_voice_where_the_cuts_leave_out_a_note_or_an_ending(self):
+        """Only the current reading knows the marks of these books. The cuts keep the reading of a saved run (#4588)."""
+        speeches = "\n\n".join(
+            "{0}Yes,{1} said Al. " + ("The sign read {0}Keep out{1} in red letters. " if n % 8 == 0 else "")
+            + "Mira saw the dog sleeping by the old gate in the dark." for n in range(45))
+        ending = "\n\n".join([*["{0}Short turn,{1} said Alice."] * 6, "{0}" + " ".join(
+            f"The paper on desk {n} fell and nobody picked it up." for n in range(115)) + "{1} said Idris. " + WALK])
+        notes = "\n\n".join([SIGN_PARAGRAPH] * 24)
+        moved, native = True, tp.NATIVE_AUTO_QUOTE_PLAN
+        # Each limit is the smallest one that gives these cuts. 119 tokens is the note. 83 is the ending (142) without
+        # the 59 tokens that the chunk has left.
+        for text, style, plan, limit, tokens, sizes, requests in (
+                (notes, "””", moved, "context_length", 3309, [2894] * 3, [(2894, 119)] * 3),
+                (notes, "‚‘", native, "context_length", 3309, [2894] * 3, [(2894, 119)] * 3),
+                (ending, "›‹", native, "context_length", 3467, [160, 2999, 2956], [(2956, 83)]),
+                # Short speeches need the whole plan. This reply is cut off, so the run asks about the two halves.
+                (speeches, "””", moved, "context_length", 3330, [2939, 543],
+                 [(2939, 119), (1489, 0), (1448, 0), (543, 0)]),
+                # It does the same with a chunk over the input limit.
+                (notes, "›‹", moved, "max_input_tokens", 973, [2894] * 3, [(1446, 0)] * 6),
+                (notes, "””", native, "max_input_tokens", 973, [2894] * 3, [(1446, 0)] * 6),
+                (ending, "‚‘", native, "max_input_tokens", 1008, [160, 2999, 2956], [(1478, 0), (1477, 0)])):
+            book = text.format(*style)
+            with self.subTest(style=style, plan=plan, limit=limit), redirect_stdout(StringIO()):
+                chunks, params = self.get_chunks(book, 3000, style, plan, **{limit: tokens})
+                self.assertEqual(sizes, list(map(len, chunks)))
+                self.assertNotEqual(chunks, self.get_chunks(book, 3000, style, plan, **{limit: tokens - 1})[0])
+                sent, rows = self.run_live(chunks, params)
+                self.assertEqual(requests, sent)
+                self.assertEqual(get_voices(read_turns(book, style)), get_voices(rows))
+
+    def test_a_short_chunk_over_the_input_limit_is_not_read(self):
+        """A known limit of #4588: a chunk under 800 characters has no halves, so the note can stop the run."""
+        book = "\n\n".join([SIGN_PARAGRAPH] * 6).format(*"””")
+        voices = get_voices(read_turns(book, "””"))
+        for tokens, expected in ((249, ([], [])), (249 + 119, ([(722, 0)] * 3, voices))):
+            with self.subTest(tokens=tokens), redirect_stdout(StringIO()):
+                chunks, params = self.get_chunks(book, 800, "””", True, max_input_tokens=tokens)
+                self.assertEqual([722] * 3, list(map(len, chunks)))
+                sent, rows = self.run_live(chunks, params)
+                self.assertEqual(expected, (sent, get_voices(rows)))
 
     def test_large_target_context_admission_uses_source_aware_estimate(self):
         params = replace(self.params, context_length=16384)

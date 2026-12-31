@@ -653,7 +653,14 @@ def _get_segment_layout(source_text, chunk_size, params, *, relocate_source_cuts
     """Choose the cuts for a book in its own language.
 
     Auto quotes are read here as they were before #2928, #3784 and #3803. A saved book is cut again when it resumes, and
-    those cuts must be the ones it was saved with."""
+    those cuts must be the ones it was saved with.
+
+    So the cuts leave out what only the current reading adds to a request (#4588): a note of about 120 tokens on quoted
+    words, and the repeated ending of a speech in a book with its own marks, on native cuts or above 30,000 characters.
+    A reply can then have that much less room than its plan. Prose does not need it, but a chunk of short speeches can
+    be cut off. The run asks about the halves of such a chunk, and stops if split_failed_chunk finds none. The app
+    refuses a book before the run if one request is over the input limit. A command-line run asks about the halves there
+    too. Counting both needs a new plan name, and some books then need more requests."""
     binary_search = relocate_source_cuts in _BINARY_CUT_PLANS
     context_sized_plan = relocate_source_cuts in _CONTEXT_SIZED_PLANS
     small_target = chunk_size <= 30000
