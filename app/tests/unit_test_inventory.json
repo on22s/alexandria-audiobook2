@@ -15952,6 +15952,23 @@
     , "tests.test_issue_4705_cast_older_reading.OlderReadingRuleTests.test_the_hash_uses_the_front_matter_choice_of_the_build"
     , "tests.test_issue_4705_cast_older_reading.OlderReadingRuleTests.test_the_name_check_leaves_no_book_in_memory"
   ]
+  , "test_issue_4757_4753_4749_4744_cast_voices": [
+    "tests.test_issue_4757_4753_4749_4744_cast_voices.LibraryTokenTests.test_a_cast_without_a_list_of_members_can_still_be_matched"
+    , "tests.test_issue_4757_4753_4749_4744_cast_voices.LibraryTokenTests.test_a_change_during_a_bulk_apply_stops_the_books_that_follow"
+    , "tests.test_issue_4757_4753_4749_4744_cast_voices.LibraryTokenTests.test_a_change_of_the_library_after_the_match_is_refused_everywhere"
+    , "tests.test_issue_4757_4753_4749_4744_cast_voices.LibraryTokenTests.test_a_change_that_no_reviewed_voice_can_see_keeps_the_review"
+    , "tests.test_issue_4757_4753_4749_4744_cast_voices.LibraryTokenTests.test_a_library_with_damaged_text_still_has_a_token"
+    , "tests.test_issue_4757_4753_4749_4744_cast_voices.LibraryTokenTests.test_a_request_without_a_token_works_as_before"
+    , "tests.test_issue_4757_4753_4749_4744_cast_voices.LibraryTokenTests.test_the_page_sends_the_token_of_the_review_and_shows_the_refusal"
+    , "tests.test_issue_4757_4753_4749_4744_cast_voices.ReassignedDescriptionTests.test_a_character_with_a_new_name_keeps_the_offers_of_its_description"
+    , "tests.test_issue_4757_4753_4749_4744_cast_voices.ReassignedDescriptionTests.test_a_new_name_of_the_new_owner_is_not_a_removed_alias_of_somebody_who_is_still_there"
+    , "tests.test_issue_4757_4753_4749_4744_cast_voices.ReassignedDescriptionTests.test_only_the_new_owner_loses_the_voice_of_the_separated_character"
+    , "tests.test_issue_4757_4753_4749_4744_cast_voices.ReassignedDescriptionTests.test_removed_aliases_never_decide_who_the_new_owner_is"
+    , "tests.test_issue_4757_4753_4749_4744_cast_voices.ReassignedDescriptionTests.test_the_new_owner_does_not_get_the_voice_of_a_character_that_was_separated"
+    , "tests.test_issue_4757_4753_4749_4744_cast_voices.ReassignedDescriptionTests.test_the_other_spelling_of_a_description_keeps_its_own_offers"
+    , "tests.test_issue_4757_4753_4749_4744_cast_voices.WideCastTests.test_an_old_voice_that_is_in_no_row_reads_a_wide_row_once"
+    , "tests.test_issue_4757_4753_4749_4744_cast_voices.WideCastTests.test_the_links_of_a_wide_row_take_memory_for_each_alias_once"
+  ]
   , "test_issue_4771_4789_4790_cast_ui": [
     "tests.test_issue_4771_4789_4790_cast_ui.CastEditorUiStateRegressionTests.test_conflict_banner_offers_reload_and_overwrite_without_silent_clobber"
     , "tests.test_issue_4771_4789_4790_cast_ui.CastEditorUiStateRegressionTests.test_failed_cast_refresh_preserves_draft_and_base_digest_for_conflict_detection"
