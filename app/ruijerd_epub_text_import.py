@@ -1,11 +1,9 @@
 from array import array
-from bisect import bisect_right
 import difflib
 from functools import partial
 import hashlib
 from html.entities import html5 as HTML_ENTITIES
 import io
-from itertools import accumulate
 import logging
 import re
 import stat
@@ -893,6 +891,18 @@ def _insert_epub_toc_titles(text, anchor_positions, toc_targets, *, decisions=No
     return text
 
 
+def _get_added_title_lines(body, text, decisions):
+    """Return the line numbers of the added titles in the stripped chapter ``text``."""
+    lines, position, line = set(), 0, -text.count('\n', 0, len(text) - len(text.lstrip()))
+    for row in sorted((row for row in decisions if row['reason'] == 'insert_navigation_label'),
+                      key=lambda row: row['position']):
+        line += body.count('\n', position, row['position'])
+        position = row['position']
+        lines.add(line)
+        line += 2  # the title and the empty line after it
+    return lines
+
+
 def get_epub_xhtml_text(data: bytes, *, resource=None) -> str:
     """Decode XHTML using its Unicode byte order or XML encoding declaration.
 
@@ -1162,22 +1172,27 @@ def _apply_epub_encoding_warnings(report, data, visible, member, spine_index):
                              reason=reason, count=count)
 
 
-def _get_control_character_warning(text, chapters):
+def _get_control_character_warning(text, chapters, navigation_file):
     """Return the notice fields for characters generation refuses, or None (#4660).
 
-    ``chapters`` lists ``(file, text)`` in the order the text was joined.
+    ``chapters`` lists ``(file, text, added title lines)`` in the order the
+    text was joined. An added title comes from ``navigation_file``.
     """
-    if not get_unsafe_text_controls(set(text)):
-        return None
-    # Generation first repairs text that was read in the wrong encoding.
+    # Generation first repairs text that was read in the wrong encoding. The
+    # repair keeps each line, and it can remove or expose a character (#4681).
     from source_encoding import get_decoded_source_text
-    codes = get_unsafe_text_controls(set(get_decoded_source_text(text.encode('utf-8', 'replace'))[0]))
+    repaired = get_decoded_source_text(text.encode('utf-8', 'replace'))[0]
+    codes = get_unsafe_text_controls(set(repaired))
     if not codes:
         return None
     control = re.compile('[' + ''.join(chr(int(code[2:], 16)) for code in codes) + ']')
-    ends = list(accumulate(len(control.findall(normalize_extracted_text(chapter))) for _, chapter in chapters))
+    # Joining changes only empty lines, so the others keep their order.
+    files = iter([navigation_file if number in titles else file
+                  for file, chapter, titles in chapters
+                  for number, line in enumerate(chapter.split('\n')) if normalize_extracted_text(line)])
     places, count, lines = [], 0, 0
-    for number, line in enumerate(text.split('\n'), 1):
+    for number, (source, line) in enumerate(zip(text.split('\n'), repaired.split('\n'), strict=True), 1):
+        file = next(files) if source else None
         found = control.search(line)
         if found is None:
             continue
@@ -1187,8 +1202,7 @@ def _get_control_character_warning(text, chapters):
             words = ''.join(f'[U+{ord(char):04X}]' if get_unsafe_text_controls(char) else char
                             for char in line[start:end])
             words = ('…' if start else '') + words + ('…' if end < len(line) else '')
-            file = chapters[bisect_right(ends, count)][0][:160]
-            places.append(f'{file}, line {number} of the imported text ("{words}")')
+            places.append(f'{file[:160]}, line {number} of the imported text ("{words}")')
         count += len(control.findall(line))
     if lines > len(places):
         places.append(f'and {lines - len(places)} more')
@@ -1397,7 +1411,7 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
 
         # 4. Extract text from each spine item in order.
         chapters = []
-        chapter_files = []  # the file to correct if the chapter has control characters
+        chapter_sources = []  # (file, added title lines), to name the file to correct
         has_body_text = False
         reader_warnings = {}  # by chapter
         processed_paths = set()
@@ -1574,13 +1588,15 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                 _apply_epub_encoding_warnings(report, recovered_page or html_bytes, text, href, spine_index)
             body_characters = len(text.strip())
             has_body_text = has_body_text or bool(normalize_extracted_text(text).strip())
-            body_controls = get_unsafe_text_controls(set(text))
             processed_paths.add(href)
             decisions = (_get_epub_toc_title_decisions(text, anchor_positions, targets,
                                                        hidden_anchors=hidden_anchors)
-                         if report is not None else None)
-            insertion_options = {'decisions': decisions} if report is not None else {}
-            text = _insert_epub_toc_titles(text, anchor_positions, targets, **insertion_options).strip()
+                         if include_report or include_navigation_only else None)
+            insertion_options = {'decisions': decisions} if decisions is not None else {}
+            body = text
+            text = _insert_epub_toc_titles(body, anchor_positions, targets, **insertion_options)
+            title_lines = _get_added_title_lines(body, text, decisions or ())
+            text = text.strip()
             if report is not None:
                 if recovered:
                     report.apply_resource_recovery(
@@ -1626,8 +1642,7 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                                  **spine_recovery_fields)
             if text:
                 chapters.append(text)
-                # Characters outside the page's own text came with an added title.
-                chapter_files.append(href if body_controls else navigation[-1][0])
+                chapter_sources.append((href, title_lines))
 
         if report is not None:
             # main's label parity: a navigation target is "in the manifest"
@@ -1692,8 +1707,9 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                 extracted.update(readaloud_warning=warning,
                                  readaloud_warning_key='script.upload.ambiguous-navigation',
                                  readaloud_warning_values={})
-    controls = (_get_control_character_warning(text, list(zip(chapter_files, chapters, strict=True)))
-                if include_navigation_only or include_report else None)
+    controls = (_get_control_character_warning(
+        text, [(file, chapter, titles) for (file, titles), chapter in zip(chapter_sources, chapters, strict=True)],
+        navigation[-1][0]) if include_navigation_only or include_report else None)
     if controls:
         # The page shows this key's text as written, so it carries any other warning too.
         extracted = extracted or {}

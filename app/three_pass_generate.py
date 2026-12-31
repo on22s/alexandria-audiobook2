@@ -2239,16 +2239,18 @@ def get_generation_source_decoding(raw, strip_front_matter, recovery_proof=None)
     expected_raw, expected_prepared = recovery_proof
     if hashlib.sha256(raw).hexdigest() != expected_raw:
         return current
-    previous = get_legacy_source_text(raw)
-    if previous[0] == current[0]:
-        return current
-    try:
-        candidate, _, _ = get_prepared_generation_text(
-            get_normalized_source_newlines(previous[0]), strip_front_matter)
-    except ValueError:
-        return current
-    if hashlib.sha256(candidate.encode('utf-8')).hexdigest() == expected_prepared:
-        return previous
+    # Before #4674, Windows-1252 letters could also pass through the mojibake
+    # repair. It changed pairs that Romanian has, such as the start of "Îşi".
+    for previous in (get_legacy_source_text(raw), get_decoded_source_text(raw, central_european=False)):
+        if previous[0] == current[0]:
+            continue
+        try:
+            candidate, _, _ = get_prepared_generation_text(
+                get_normalized_source_newlines(previous[0]), strip_front_matter)
+        except ValueError:
+            continue
+        if hashlib.sha256(candidate.encode('utf-8')).hexdigest() == expected_prepared:
+            return previous
     return current
 
 
