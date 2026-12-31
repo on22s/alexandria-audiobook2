@@ -203,6 +203,7 @@ setCastStatus:(...a)=>casts.push(a)};
 (vm.createContext(c),c.t=c.t||((key,english,values=Object())=>Object.keys(values).reduce((text,name)=>text.split(String.fromCharCode(123)+name+String.fromCharCode(125)).join(String(values[name])),String(english))),c.formatUiSafetyText=c.formatUiSafetyText||((key,english,values=Object())=>c.t(key,english,values)),c.tSafety=c.tSafety||((key,english,values=Object())=>Object.fromEntries([['primary',c.t(key,english,values)],['secondary',null]])),c);
 vm.runInContext(s.slice(s.indexOf('function showActionError('),s.indexOf('function showConfirm(')),c);
 vm.runInContext(s.slice(s.indexOf('window.selectVoiceVersion ='),s.indexOf('window.addVoiceVersion =')),c);
+vm.runInContext(s.slice(s.indexOf('let castStatusRevision'),s.indexOf('function setCastStatus(')),c);
 const start=s.indexOf('async function deleteCastMember(');
 vm.runInContext(s.slice(start,s.indexOf('\n        function ',start)),c);
 (async()=>{

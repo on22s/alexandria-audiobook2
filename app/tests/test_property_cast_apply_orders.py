@@ -30,7 +30,7 @@ VIEW_STEP = st.one_of(st.sampled_from(VIEW_OPENS), st.sampled_from(VIEW_REPLIES)
 MESSAGE_FIXTURE = Path(__file__).with_name("cast_panel_message_orders_fixture.js")
 MESSAGE_CHANGES = ("own voice changes", "shared voice changes", "lines change")
 MESSAGE_STEP = st.one_of(st.sampled_from(("review", "bulk review")), st.sampled_from(MESSAGE_CHANGES),
-                         st.sampled_from(("reload", "match ends")), st.sampled_from(("reload", "match ends")),
+                         st.sampled_from(("reload", "match ends")), st.sampled_from(("reload", "match ends", "manual match ends")),
                          st.sampled_from(("match fails", "apply", "save ends", "form", "picker", "cancel")))
 
 
@@ -70,6 +70,12 @@ class CastApplyOrderPropertyTests(unittest.TestCase):
     @example(steps=["own voice changes", "review", "match ends", "apply"])  # #4719, item 3
     @example(steps=["own voice changes", "bulk review", "match ends", "apply"])  # #4719, item 3
     @example(steps=["own voice changes", "reload", "review", "match ends", "apply", "lines change", "reload", "save ends"])
+    @example(steps=["shared voice changes", "own voice changes", "reload", "review", "match ends", "apply"])  # #4729
+    @example(steps=["shared voice changes", "reload", "own voice changes", "bulk review", "match ends", "apply"])
+    @example(steps=["shared voice changes", "own voice changes", "reload", "own voice changes", "review", "match ends"])
+    @example(steps=["shared voice changes", "reload", "own voice changes", "review", "manual match ends"])
+    @example(steps=["shared voice changes", "own voice changes", "reload", "own voice changes", "bulk review", "manual match ends"])
+    @example(steps=["shared voice changes", "reload", "shared voice changes", "review", "manual match ends"])
     def test_a_closed_match_is_told_and_a_match_selects_the_voice_of_the_server(self, steps):
         result = subprocess.run(["node", str(MESSAGE_FIXTURE), str(SOURCE), json.dumps(steps)],
                                 capture_output=True, text=True, encoding="utf-8", timeout=30)

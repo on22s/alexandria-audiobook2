@@ -265,13 +265,14 @@ def _cast_match_pool(lib: dict, cast_name: str, book_id: Optional[str] = None,
                 "known_as": add_known_label(entry["known_as"], entry["name"]),
                 "labels": get_member_labels(entry, aliases)}
     pool = {k: candidate(k, m, "shared") for k, m in get_library_pool(lib)[0].items()}
-    members, damaged = get_library_pool(lib, cast_name)
-    members = {k: m for k, m in members.items()
+    stored_members, damaged = get_library_pool(lib, cast_name)
+    members = {k: m for k, m in stored_members.items()
                if (include_all_generic or not m.get("generic") or m.get("book_id") == book_id)
                and (m.get("book_id") or not is_generic_speaker(m.get("name", k)))}  # legacy ambiguous generic entry
     # A damaged member still counts here: the user chooses, the shared voice does not take its place.
     own = {get_cast_member_identity(k) for k in (*members, *damaged)}
-    pool = {k: shared for k, shared in pool.items() if get_cast_member_identity(k) not in own}
+    # Apply resolves exact keys against all saved cast members, even those excluded from matching.
+    pool = {k: shared for k, shared in pool.items() if k not in stored_members and get_cast_member_identity(k) not in own}
     pool.update({k: candidate(k, m, "cast") for k, m in members.items()})
     return pool
 
@@ -280,6 +281,11 @@ def _get_damaged_member_warnings(lib, cast_name):
     """Name the saved voices that a matching leaves out because they are damaged (#3743)."""
     names = [*get_library_pool(lib, cast_name)[1].values(), *get_library_pool(lib)[1].values()]
     return [CastNote("voice.cast.note.members_damaged", members=get_member_spelling_list(names))] if names else []
+
+
+def _get_cast_match_choices(pool):
+    """Manual choices from the same library snapshot used to propose matches."""
+    return [{field: candidate[field] for field in ("key", "name", "source")} for candidate in pool.values()]
 
 
 def _build_match_proposals(counts: Dict[str, int], pool: dict) -> List[dict]:
@@ -1116,7 +1122,7 @@ def _build_cast_match_response(request: CastCreateRequest):
             raise HTTPException(status_code=400, detail="No characters in the current book. Generate a script first.")
         proposals = _build_match_proposals(counts, pool)
         warnings = _get_damaged_member_warnings(lib, cast_name)
-        return {"cast": cast_name, "proposals": proposals, "warnings": warnings,
+        return {"cast": cast_name, "proposals": proposals, "choices": _get_cast_match_choices(pool), "warnings": warnings,
                 "warning_items": get_note_items(warnings), "book_token": get_book_snapshot_token(snapshot)}
 
 
@@ -1166,7 +1172,8 @@ def _build_bulk_cast_match_response(request: CastMatchBulkRequest):
     proposals = _build_match_proposals(counts, pool)
     warnings = left_out + _get_damaged_member_warnings(lib, cast_name)
 
-    return {"cast": cast_name, "proposals": proposals, "book_count": len(book_tokens), "book_tokens": book_tokens,
+    return {"cast": cast_name, "proposals": proposals, "choices": _get_cast_match_choices(pool),
+            "book_count": len(book_tokens), "book_tokens": book_tokens,
             "warnings": warnings, "warning_items": get_note_items(warnings)}
 
 
