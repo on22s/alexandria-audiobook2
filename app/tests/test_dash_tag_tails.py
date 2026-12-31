@@ -411,6 +411,203 @@ class DashTagTailTests(unittest.TestCase):
             for role in ("SPOKEN", "NARRATOR"):
                 self.assertFalse(passes([*opening, *_rows((role, source[start:]))]))
 
+    def _check_comma_tag(self, source, tag, mode):
+        """The reply can choose the role of the words behind `tag`, but not of the later `she added.`."""
+        speech, tail, later = "Yes,", "I will come,", "she added."
+        self.assertEqual(f"—{speech} {tag} {tail} {later}", source)
+        parts, ambiguous, _, _, nested = ad.get_dash_line_reading(source, 1, len(source))
+        self.assertFalse(ambiguous)
+        start = source.index(tail)
+        self.assertEqual([(source.index(tag), start, start + len(tail))],
+                         list(ad.get_dash_comma_tails(source, parts, nested)))
+        rows = _rows(("SPOKEN", speech), ("NARRATOR", tag), ("SPOKEN", tail), ("NARRATOR", later))
+        self.assertEqual(rows, _get_decision("quotes", source)[0][0])
+        decision, passes = _get_decision(mode, source)
+        self.assertEqual((None, None), decision)
+        self.assertTrue(passes(rows))
+        self.assertTrue(passes([*rows[:2], dict(rows[2], type="NARRATOR"), rows[3]]))
+        self.assertFalse(passes([*rows[:2], *_rows(("SPOKEN", f"{tail} {later}"))]))
+        self.assertFalse(passes([rows[0], *_rows(("SPOKEN", f"{tag} {tail}")), rows[3]]))
+
+    @given(st.sampled_from(("“Go, go”", "“Go! Go”", "“Go. Go”", "« Va, va »", "“Go, go” and « Va ? Va »", "“Go” and “go”")),
+           st.sampled_from(("M. J.", "Mr. J.", "Dr.", "Prof. Ada H.", "Jo Hale Jr.", "Jo Hale")),
+           st.sampled_from(("", " ", ")")), st.sampled_from(("auto", "lexical")))
+    @example("« Va, va »", "M. J.", "", "auto")
+    @example("“Go, go”", "Mr. J.", "", "lexical")
+    @example("“Go. Go”", "Dr.", "", "auto")
+    @example("“Go, go” and « Va ? Va »", "Prof. Ada H.", ")", "auto")
+    def test_stops_in_a_quotation_do_not_hide_the_name_in_front_of_the_comma(self, quotation, name, gap, mode):
+        opening = " (" if gap == ")" else " "
+        tag = f"said Jo reading {quotation}{opening}to {name}{gap},"
+        self._check_comma_tag(f"—Yes, {tag} I will come, she added.", tag, mode)
+
+    def test_a_french_tag_with_a_quotation_and_an_initial_keeps_the_later_tag_narrated(self):
+        source = "—Oui, dit Luc en lisant « Va, va » à M. J., je viens, ajouta-t-il."
+        opening = _rows(("SPOKEN", "Oui,"), ("NARRATOR", "dit Luc en lisant « Va, va » à M. J.,"))
+        for mode in ("auto", "lexical"):
+            with self.subTest(mode=mode):
+                _, passes = _get_decision(mode, source)
+                self.assertTrue(passes([*opening, *_rows(("SPOKEN", "je viens,"), ("NARRATOR", "ajouta-t-il."))]))
+                self.assertFalse(passes([*opening, *_rows(("SPOKEN", "je viens, ajouta-t-il."))]))
+
+    @given(st.sampled_from(("said Jo Hale {},", "said Jo Hale {} ,", "said Jo (to Al Hale {}),", "said Jo [to Al Hale {}],",
+                            "Jo Hale {} said,")),
+           st.sampled_from(("Jr.", "Esq.", "Snr.", "Sr.")), st.sampled_from(("auto", "lexical")))
+    @example("said Jo Hale {},", "Jr.", "auto")
+    @example("said Jo Hale {},", "Esq.", "lexical")
+    @example("said Jo (to Al Hale {}),", "Jr.", "auto")
+    @example("Jo Hale {} said,", "Jr.", "auto")
+    def test_a_name_suffix_keeps_the_comma_tag_range(self, tag, suffix, mode):
+        tag = tag.format(suffix)
+        self._check_comma_tag(f"—Yes, {tag} I will come, she added.", tag, mode)
+
+    def test_a_suffix_that_ends_the_sentence_still_ends_the_tag(self):
+        for tag in ("said Jo Hale Jr.", "said Jo Hale Esq.", "he said.,", "said the rev.,", "said Jo Hale Jr..,"):
+            with self.subTest(tag=tag):
+                source = f"—Yes, {tag} I will come, she added."
+                parts, ambiguous, _, _, nested = ad.get_dash_line_reading(source, 1, len(source))
+                self.assertTrue(ambiguous)
+                self.assertEqual([(source.index(tag), source.index("I will"), len(source))],
+                                 list(ad.get_dash_comma_tails(source, parts, nested)))
+        # The words behind the period only start like a reporting verb (`dit`).
+        self.assertEqual(_rows(("SPOKEN", "Yes,"), ("NARRATOR", "said Jo Hale."), ("SPOKEN", "ditto for me,"),
+                               ("NARRATOR", "she added.")),
+                         _get_decision("quotes", "—Yes, said Jo Hale. ditto for me, she added.")[0][0])
+        # An unknown short word in front of a new subject is a sentence, not a name.
+        self.assertEqual(_rows(("SPOKEN", "Go! Mary. Tom said it.")),
+                         _get_decision("quotes", "—Go! Mary. Tom said it.")[0][0])
+
+    def test_a_suffix_in_front_of_the_verb_leaves_the_tag_to_the_reply(self):
+        # A title does the same. `Ma` is a surname here, and `Elsaid` and `fitter` only contain a verb.
+        for name in ("Jo Hale Jr.", "Jo Elsaid Jr.", "the fitter Jo Hale Jr.", "Mr. Hale", "the old Dr. Ma"):
+            with self.subTest(name=name):
+                _, passes = _get_decision("auto", f"—Drink! {name} asked.")
+                self.assertTrue(passes(_rows(("SPOKEN", "Drink!"), ("NARRATOR", f"{name} asked."))))
+
+    def test_a_short_name_with_a_period_can_be_the_whole_subject(self):
+        expected = _rows(("SPOKEN", "“Go!”"), ("NARRATOR", "Geo. said."), ("SPOKEN", "“Stay!”"))
+        self.assertEqual(expected, _get_decision("auto", "—“Go!” Geo. said. “Stay!”")[0][0])
+
+    @given(st.sampled_from(("said the Prof.", "said Gen.", "said the old Capt.", "said the Rev. Dr.", "said Jo to the Dr.",
+                            "said Mr. J.", "said Jan K.")),
+           st.sampled_from(("I will come.", "I’ll come.", "I'll come.", "I came, but I left.")),
+           st.sampled_from(("auto", "lexical")))
+    @example("said the Prof.", "I will come.", "auto")
+    @example("said Gen.", "I’ll come.", "lexical")
+    @example("said the Rev. Dr.", "I'll come.", "auto")
+    @example("said Mr. J.", "I will come.", "auto")
+    @example("said Dr.", "I softly.", "auto")  # A known limit: a person whose surname is `I` reads the same way.
+    def test_a_new_sentence_behind_a_title_or_an_initial_is_left_to_the_reply(self, tag, tail, mode):
+        source = f"—Yes, {tag} {tail}"
+        rows = _rows(("SPOKEN", "Yes,"), ("NARRATOR", tag), ("SPOKEN", tail))
+        self.assertEqual(rows, _get_decision("quotes", source)[0][0])
+        decision, passes = _get_decision(mode, source)
+        self.assertEqual((None, None), decision)
+        self.assertTrue(passes(rows))
+        self.assertTrue(passes(_rows(("SPOKEN", "Yes,"), ("NARRATOR", f"{tag} {tail}"))))
+        self.assertFalse(passes(_rows(("SPOKEN", "Yes,"), ("SPOKEN", f"{tag} {tail}"))))
+
+    def test_a_new_sentence_behind_a_title_also_ends_a_tag_that_opens_with_its_subject(self):
+        for lead in ("Drink!", "Why?", "Oh…"):
+            for tag in ("he said to the Dr.", "the editor said to Mr. J.", "Jo Hale said to the Dr.",
+                        "Jo Ann Hale said to Mr. J.", "Jo Hale Jr. said to the Dr."):
+                for tail in ("I will come!", "I will come."):
+                    for mode in ("auto", "lexical"):
+                        with self.subTest(lead=lead, tag=tag, tail=tail, mode=mode):
+                            _, passes = _get_decision(mode, f"—{lead} {tag} {tail}")
+                            rows = _rows(("SPOKEN", lead), ("NARRATOR", tag), ("SPOKEN", tail))
+                            self.assertTrue(passes(rows))
+                            self.assertFalse(passes([dict(rows[0], type="NARRATOR"), *rows[1:]]))
+
+    def test_a_suffix_at_the_end_of_the_line_reads_like_a_name_without_one(self):
+        # A known limit: behind a dash, a comma at the end of the line leaves the role of the whole tag to the reply.
+        for tag in ("said Jo Hale,", "said Jo Hale Jr.,"):
+            for mode in ("auto", "lexical"):
+                with self.subTest(tag=tag, mode=mode):
+                    _, passes = _get_decision(mode, f"—Yes — {tag}\nand left the room.")
+                    for role in ("NARRATOR", "SPOKEN"):
+                        self.assertTrue(passes(_rows(("SPOKEN", "Yes —"), (role, tag), ("NARRATOR", "and left the room."))))
+
+    # The next seven tests pin lines that already read right before #4682.
+    def test_a_second_verb_behind_a_name_opens_a_sentence(self):
+        # A tag has one reporting verb, so here the period does not belong to the name.
+        for speech, tag, tail in (("Yes,", "said Jo.", "says who?"), ("Oui,", "dit Luc.", "demande à Ann."),
+                                  ("Drink!", "he said to Jo.", "says who?"),
+                                  ("Drink!", "Jo Hale said to Al Hale Jr.", "says who?")):
+            for mode in ("auto", "lexical"):
+                with self.subTest(tag=tag, mode=mode):
+                    _, passes = _get_decision(mode, f"—{speech} {tag} {tail}")
+                    self.assertTrue(passes(_rows(("SPOKEN", speech), ("NARRATOR", tag), ("SPOKEN", tail))))
+
+    def test_a_name_behind_a_title_or_an_initial_stays_in_the_tag(self):
+        for tag in ("said the Rev. Dr. Hale.", "said the Prof.", "said Dr. He softly.", "said Mr. You softly.",
+                    "said Dr. Irving softly.", "said Mr. I Hale softly.",
+                    "said Mr. A softly.", "said Mr. I. Hale.", "said the Rev. O’Hale softly.", "said the Prof. He Long.",
+                    "said the Rev. An Hale softly.", "said the Rev. Hale softly.", "said the Prof. and left.",
+                    "said M . Homais softly.", "dit M. Le Gall doucement.", "dit Mme. Du Barry.",
+                    "dijo la Sra. La Torre.", "dijo el Sr. de Santa Cruz.", "сказал старик Н. Н.",
+                    # A surname or an article can look like the first word of a sentence. Polish `I` means `and`.
+                    "said the Rev. Ma softly.", "said the old Mr. He softly.", "said Rev. Dr. He softly.",
+                    "said Jo to Mrs. Ella softly.", "said Jo and Dr. Ma together.", "dit Luc à Mme. La comtesse.",
+                    "dit le Dr. et il sortit.", "powiedział Jan K. I wyszedł.", "powiedział Prof. I wyszedł.",
+                    # The Italian article `I` can follow a title as well.
+                    "disse il Prof. I ragazzi risero."):
+            with self.subTest(tag=tag):
+                self.assertEqual((_rows(("SPOKEN", "Yes,"), ("NARRATOR", tag)), "quote_presegmented"),
+                                 _get_decision("auto", f"—Yes, {tag}")[0])
+
+    def test_a_suffix_behind_a_comma_is_not_a_name_of_its_own(self):
+        # `Jr. said` is only the end of the name, so no mark in front of it can open a tag.
+        for speech in ("Yes, Jo Hale, Jr. said.", "Yes! Jo Hale, Jr. said.", "Yes, Jo Hale, Jr. said, I will come.",
+                       "Yes — Jo Hale, Jr. said… I will come.", "I met Jo Hale, Jr. said Ann, smiling."):
+            with self.subTest(speech=speech):
+                self.assertEqual(_rows(("SPOKEN", speech)), _get_decision("quotes", f"—{speech}")[0][0])
+        decision, passes = _get_decision("auto", "—“Go!” Jo Hale, Jr. said. “Stay!”")
+        self.assertEqual((None, None), decision)
+        self.assertTrue(passes(_rows(("SPOKEN", "“Go!”"), ("NARRATOR", "Jo Hale, Jr. said."), ("SPOKEN", "“Stay!”"))))
+
+    def test_a_surname_that_is_also_a_word_keeps_the_comma_tag_range(self):
+        for tag in ("said the Rev. Ma softly,", "said Jo to Mrs. Ella softly,", "said Jo and Dr. Su together,"):
+            for mode in ("auto", "lexical"):
+                with self.subTest(tag=tag, mode=mode):
+                    self._check_comma_tag(f"—Yes, {tag} I will come, she added.", tag, mode)
+
+    def test_speech_behind_a_stopped_tag_can_open_with_a_mark(self):
+        for speech, tag, tail in (("Sí,", "dijo él.", "¿Vienes?"), ("Sí,", "dijo él.", "¡Ven aquí!"),
+                                  ("Yes,", "she said.", "(Come in.)"), ("Yes,", "she said.", "“Come in.”")):
+            with self.subTest(tail=tail):
+                self.assertEqual(_rows(("SPOKEN", speech), ("NARRATOR", tag), ("SPOKEN", tail)),
+                                 _get_decision("quotes", f"—{speech} {tag} {tail}")[0][0])
+
+    def test_a_stopped_tag_reads_the_same_on_a_later_line(self):
+        lead = "The door opened, and “Emma” fell.\n\n"
+        for line in ("—Yes, he said. I read “Emma” once.", "—Sí, dijo él. ¿Vienes?",
+                     "—No, he said, I will not, he added. Never!"):
+            with self.subTest(line=line):
+                alone = ad.get_dash_line_reading(line, 1, len(line))
+                shift = len(lead)
+                moved = ad.get_dash_line_reading(lead + line, shift + 1, shift + len(line))
+                self.assertEqual([(role, a + shift, b + shift) for role, a, b in alone[0]], moved[0])
+                self.assertEqual([(a + shift, b + shift) for a, b in alone[3]], moved[3])
+                self.assertEqual([(a + shift, b + shift, c + shift)
+                                  for a, b, c in ad.get_dash_comma_tails(line, alone[0], alone[4])],
+                                 list(ad.get_dash_comma_tails(lead + line, moved[0], moved[4])))
+
+    def test_a_stopped_tag_behind_a_comma_tag_frees_only_the_last_words(self):
+        source = "—No, he said, I will not, he added. Never!"
+        rows = _rows(("SPOKEN", "No,"), ("NARRATOR", "he said,"), ("SPOKEN", "I will not,"),
+                     ("NARRATOR", "he added."), ("SPOKEN", "Never!"))
+        self.assertEqual(rows, _get_decision("quotes", source)[0][0])
+        parts, ambiguous, _, tails, nested = ad.get_dash_line_reading(source, 1, len(source))
+        self.assertTrue(ambiguous)
+        self.assertEqual([(source.index("Never"), len(source))], tails)
+        self.assertEqual([("he said, ", "I will not,"), ("he added. ", "Never!")],
+                         [(source[a:b], source[b:c]) for a, b, c in ad.get_dash_comma_tails(source, parts, nested)])
+        _, passes = _get_decision("auto", source)
+        self.assertTrue(passes(rows))
+        self.assertTrue(passes([*rows[:4], dict(rows[4], type="NARRATOR")]))
+        self.assertFalse(passes([*rows[:3], dict(rows[3], type="SPOKEN"), rows[4]]))
+
     def test_a_dash_behind_more_stops_leaves_the_words_to_the_narrator(self):
         for gap in ("....--", "....— ", ".) — "):
             with self.subTest(gap=gap):
@@ -556,7 +753,9 @@ class DashTagTailTests(unittest.TestCase):
                             "read the old without prejudice letter.",
                             "read the Who Goes There sign.", "read the old Who Goes signs.",
                             "read the boy king letters.", "read the guest Parking signs.",
-                            "read the old warning road sign.", "read the old warning road signs.")),
+                            "read the old warning road sign.", "read the old warning road signs.",
+                            "read the one brass sign.", "read the other sign.", "read the old BUILDING ONE sign.",
+                            "read the VISITOR PARKING ONE sign.", "read the guest parking lot sign.")),
            st.sampled_from(("!", "?", ".", "")), st.sampled_from(("", " “Come in!”")))
     @example("read the sign.", "!", "")
     @example("read the signs.", "!", "")
@@ -605,6 +804,11 @@ class DashTagTailTests(unittest.TestCase):
     @example("read the guest Parking signs.", "!", "")
     @example("read the old warning road sign.", "!", "")
     @example("read the old warning road signs.", "!", "")
+    @example("read the one brass sign.", "!", "")
+    @example("read the other sign.", "!", "")
+    @example("read the old BUILDING ONE sign.", "!", "")
+    @example("read the VISITOR PARKING ONE sign.", "!", "")
+    @example("read the guest parking lot sign.", "!", "")
     def test_written_words_stay_in_the_tag_between_real_speeches(self, predicate, stop, ending):
         sentence = f"said Jo. “Welcome{stop}” {predicate}"
         source = f"— “Go!” {sentence}{ending}"
@@ -683,6 +887,11 @@ class DashTagTailTests(unittest.TestCase):
         "the men working her sign",
         "the boy holding This book",
         "the boy holding HIS Book",
+        "the boy holding one book",
+        "the guard holding another letter",
+        "the boy holding either sign",
+        "the boy holding neither sign",
+        "the visitor parking one sign",
         "the woman collecting post",
         "the guard sorting paper",
         "the guest who wrote code",
@@ -722,6 +931,12 @@ class DashTagTailTests(unittest.TestCase):
     @example("the men working her sign", False)
     @example("the boy holding This book", False)
     @example("the boy holding HIS Book", False)
+    @example("the boy holding one book", False)
+    @example("the boy holding one book", True)
+    @example("the guard holding another letter", False)
+    @example("the boy holding either sign", False)
+    @example("the boy holding neither sign", False)
+    @example("the visitor parking one sign", False)  # A known limit: a sign in lower case reads like a person here.
     @example("the woman collecting post", False)
     @example("the woman collecting post", True)
     @example("the guard sorting paper", False)

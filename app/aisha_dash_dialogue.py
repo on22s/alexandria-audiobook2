@@ -1,6 +1,7 @@
 """Dash-opened dialogue detection, tagging, and nested-quote masking for dialogue_spans."""
 
 from functools import lru_cache
+import itertools
 import re
 
 from english_noun_heads import HUMAN_ROLE_NOUNS, get_canonical_noun_head
@@ -988,12 +989,51 @@ def _is_dotted_title(word):
     return word[:1].isupper() and word.lower() in _get_dotted_titles()
 
 
+# A comma or the reporting verb goes on with the tag, so the period in front of it belongs to a name.
+_DASH_TAG_GOES_ON = lazy_compile(
+    rf"[{HORIZONTAL_SPACE})\]}}]*,|[{HORIZONTAL_SPACE}]+(?:{_DASH_REPORTING_VERBS})(?!\w)")
+_DASH_TAG_VERB = lazy_compile(rf"(?<!\w)(?:{_DASH_REPORTING_VERBS})(?!\w)")
+# `I` is almost never a surname. Behind a title or an initial it opens a sentence (`said the Prof. I will come.`). Other
+# languages have an `I` too (Polish `powiedział Prof. I wyszedł.`), so the tag needs an English verb.
+_DASH_NEW_SENTENCE = lazy_compile(rf"[{HORIZONTAL_SPACE}]+I(?:[’'][a-z]+)?[{HORIZONTAL_SPACE}]+[a-z]")
+
+
+def _get_word_start(text, start, end):
+    """-> the start of the word in front of `end`, past the spaces between them."""
+    end = _rstrip_index(text, end, HORIZONTAL_SPACE)
+    while end > start and text[end - 1].isalpha():
+        end -= 1
+    return end
+
+
+def _is_name_period(text, start, begin, end, limit):
+    """Tell whether the period in front of `end` belongs to the name word at `begin`, in the tag clause at `start`.
+
+    An initial or a title has its own (`M. Homais`, `Mr. Power`). Behind any other capital word, only a comma or the
+    reporting verb shows that the tag goes on (`said Jo Hale Jr.,`, `Jo Hale Jr. said`). A word behind a comma is only
+    the end of a name (`Jo Hale, Jr. said`).
+    """
+    word = text[begin:end - 1].rstrip()
+    if _is_initial(word) or _is_dotted_title(word):
+        if not _DASH_NEW_SENTENCE.match(text, end, limit):
+            return True
+        # The verb of a tag is one of its first four words, as in `_dash_tag_verb`.
+        words = itertools.islice(_DASH_TAG_TOKEN.finditer(text, start, begin), 4)
+        return not any(found.group() in _DASH_ENGLISH_FORMS for found in words)
+    goes_on = _DASH_TAG_GOES_ON.match(text, end, limit)
+    behind_comma = text.endswith(",", 0, _rstrip_index(text, begin, HORIZONTAL_SPACE))
+    if not goes_on or not word[:1].isupper() or behind_comma:
+        return False
+    # A tag has one verb, so a second one opens a sentence (`said Jo. says who?`).
+    return goes_on[0].endswith(",") or not _DASH_TAG_VERB.search(text, start, begin)
+
+
 def _dash_tag_clause_end(text, start, limit, *, quote=False):
     """-> (end, delimiter) for the tag clause beginning at `start`.
 
     The clause ends at the first comma, period, `!`, `?`, ellipsis, semicolon
     or dash after the verb and its subject (#2329 review finding 1). A period
-    behind an initial or a short title (`M. Homais`, `Mr. Power`) is not a boundary.
+    that belongs to a name (`M. Homais`, `Mr. Power`) is not a boundary.
     `quote` is for the reader of quotation tags, which handles titles itself.
     """
     index = start
@@ -1007,14 +1047,9 @@ def _dash_tag_clause_end(text, start, limit, *, quote=False):
         if char == ".":
             if text.startswith("...", index):
                 return index + 3, "..."
-            before = index - 1
-            while before >= start and text[before] in HORIZONTAL_SPACE:
-                before -= 1
-            word_end = before
-            while before >= start and text[before].isalpha():
-                before -= 1
-            word = text[before + 1:word_end + 1]
-            if _is_initial(word) or not quote and _is_dotted_title(word):
+            begin = _get_word_start(text, start, index)
+            if (_is_initial(text[begin:index].rstrip()) if quote
+                    else _is_name_period(text, start, begin, index + 1, limit)):
                 index += 1
                 continue
             return index + 1, "."
@@ -1306,13 +1341,13 @@ def _get_noun_tag_verb_end(text, pos, limit, quotes):
     pronoun (`—Wait! He asked.`) opens a new sentence, and nobody narrates an echo question (`—What! Mary said?`).
     """
     match = _DASH_NOUN_TAG.match(text, pos, limit)
-    if not match or _dash_tag_clause_end(text, match.end(), limit)[1] in ("!", "?"):
+    if not match or _dash_tag_clause_end(text, match.end(1), limit)[1] in ("!", "?"):
         return None
     determiner, pronouns = _get_noun_tag_vocabulary()
     words = list(re.finditer(r"\S+", match[1]))
     for index, found in enumerate(words):
         word = found.group()
-        if (word.endswith(".") and not (_is_initial(word[:-1]) or _is_dotted_title(word[:-1]))
+        if (word.endswith(".") and not _is_name_period(text, pos, pos + found.start(), pos + found.end(), limit)
                 # The mask writes letters over a nested quotation (`—Why? “Emma” said it all.`).
                 or quotes and pos + found.start() in quotes
                 or word.lower() in pronouns):
@@ -2028,7 +2063,9 @@ def _is_written_reading(clause):
             elif word.islower() or plural and behind:
                 return False
         elif _is_written_participle_modifier(word):
-            if bare_object and get_canonical_noun_head(mods[index - 1], reader_nouns):
+            # Words in capitals stand on the sign (`the VISITOR PARKING ONE sign`).
+            if ((bare_object or behind and behind[0] in ("one", "another", "either", "neither"))
+                    and get_canonical_noun_head(mods[index - 1], reader_nouns)):
                 return False
             if behind and det_word.fullmatch(behind[0]):
                 return False
@@ -2318,9 +2355,12 @@ def get_dash_comma_tails(text, parts, quotes):
         # in quotation marks is speech (`I heard “Go!” said Jo, “and left.”`).
         stop_end = speech_end if tail in openers else _rstrip_index(text, speech_end, closing)
         # The tag's own stop is the first one (`he said...,` ends a sentence, `he said (at last),` does not).
-        own_stop = text[_rstrip_index(text, end, _DASH_TAG_ENDS):end].lstrip(HORIZONTAL_SPACE + ")]}")[:1]
-        # A period in an initial or title (`said Mr. J.,`) belongs to the name.
-        if own_stop == "." and text[end - 1] == "," and _dash_tag_clause_end(text, start, end) == (end, ","):
+        word_end = _rstrip_index(text, end, _DASH_TAG_ENDS)
+        own_stop = text[word_end:end].lstrip(HORIZONTAL_SPACE + ")]}")[:1]
+        # A period can belong to the last name (`said Mr. J.,`). Read that word only, because a quotation
+        # in front of it can hold its own stops (`dit Luc en lisant « Va, va » à M. J.,`).
+        if (own_stop == "." and text[end - 1] == ","
+                and _dash_tag_clause_end(text, _get_word_start(text, start, word_end), end) == (end, ",")):
             own_stop = ","
         if (prev_role == "SPOKEN" and role == "NARRATOR" and next_role == "SPOKEN"
                 and (text[stop_end - 1] in "," + _DASH_TAG_INTRODUCERS or text.endswith("...", 0, stop_end))

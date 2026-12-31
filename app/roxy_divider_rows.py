@@ -1,11 +1,12 @@
 """Scene-break and divider-row classification helpers."""
 
 import bisect
+import functools
 import itertools
 import operator
 import re
 import unicodedata
-from collections import Counter, defaultdict, deque
+from collections import Counter, defaultdict
 from difflib import SequenceMatcher
 from lazy_regex import lazy_compile
 from recall_core import tokens
@@ -544,6 +545,34 @@ def _get_divider_slots(source, source_gap, breaks, quote_marks, reply, reply_gap
     return slots, splits
 
 
+def _get_own_divider_places(typed, printed):
+    """-> the place in `printed` of the divider that each sign in `typed` stands for, in order.
+
+    A sign that the book prints in this run keeps its own place (`◆` for `〇 〇 〇` and `◆`). A respelled one takes the
+    next divider of its kind, because the voice pauses at `***` and at `◆`, but not at the numeral `〇 〇 〇`. `typed`
+    must not be longer than `printed`, so that every later sign still gets a place.
+    """
+    from utils import is_nonverbal_text
+
+    def get_keys(sign):
+        return _get_gap_signs(sign, 0, len(sign))[0], is_nonverbal_text(sign)
+
+    known = defaultdict(list)
+    for at, sign in enumerate(printed):
+        for key in get_keys(sign):
+            known[key].append(at)
+    places, at = [], 0
+    for last, sign in enumerate(typed, len(printed) - len(typed)):
+        for key in get_keys(sign):
+            ahead = bisect.bisect_left(known[key], at)
+            if ahead < len(known[key]) and known[key][ahead] <= last:
+                at = known[key][ahead]
+                break
+        places.append(at)
+        at += 1
+    return places
+
+
 def _map_divider_source_positions(non_div_source, out_non_div, positions):
     """Map the gaps between matching words, including the two ends of the chunk."""
     if non_div_source == out_non_div:
@@ -640,30 +669,36 @@ def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, un
     def gap(words, pos, size):
         return (words[pos - 1][2] if pos else 0, words[pos][1] if pos < len(words) else size)
 
-    def get_edits(slots):
+    def get_edits(slots, *, at_own_places=False):
         # Validate the whole gap before making any edits. Never consume
         # an extra line, a word, a cue or a role that cannot hold a break.
         replacements, drops = [], []
         for begin, end, dividers in slots:
-            remaining = deque(dividers)
-            cursor = begin
+            lines, signs = [], []
             for line in re.finditer(r"[^\r\n]+", reply[begin:end]):
                 text = line.group().strip()
                 if not text:
                     continue
-                left, cursor = begin + line.start(), begin + line.end()
+                left, right = begin + line.start(), begin + line.end()
                 index = row_at(left)
                 if not eligible(index):
                     return None
                 # Two adjacent dividers can share a line. Each complete
                 # frame and each unframed run must pass the same check.
                 parts = [part for part in _DIVIDER_FRAME_EDGE.split(text) if part.strip()]
-                if len(parts) > len(remaining) or not all(map(_is_divider_only_text, parts)):
+                if len(signs) + len(parts) > len(dividers) or not all(map(_is_divider_only_text, parts)):
                     return None
-                printed = "\n\n".join(remaining.popleft() for _ in parts)
-                replacements.append((index, left, cursor, printed))
-            if remaining:
-                drops.append((cursor, end, remaining))
+                lines.append((index, left, right, len(signs), len(signs) + len(parts) - 1))
+                signs.extend(parts)
+            places = _get_own_divider_places(signs, dividers) if at_own_places else range(len(signs))
+            cursor, used = begin, 0
+            for index, left, right, first, last in lines:
+                if used < places[first]:
+                    drops.append((cursor, left, dividers[used:places[first]]))
+                cursor, used = right, places[last] + 1
+                replacements.append((index, left, right, "\n\n".join(dividers[places[first]:used])))
+            if used < len(dividers):
+                drops.append((cursor, end, dividers[used:]))
         return replacements, drops
 
     repairs = {}
@@ -676,24 +711,29 @@ def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, un
         slots, splits = result
         changes = get_edits(slots)
         if changes is not None:
-            repairs[pos] = (*changes, splits, src_pos)
+            repairs[pos] = (*changes, splits, src_pos, slots)
 
     from utils import is_nonverbal_text
 
     previous_tail = ((quote_analysis or {}).get("chunk_quote_context") or {}).get("previous_tail")
     starts_after_text = not is_nonverbal_text(previous_tail)
 
-    def get_moved_divider_positions(heard):
+    def get_printed_pauses():
         # A wrapped line belongs to its paragraph. Only a separate row makes
         # punctuation alone (like an ellipsis) count as a pause.
         unquoted = "".join(" " if at in quote_marks else c for at, c in enumerate(source_text))
-        printed = _get_divider_pause_counts(_BLANK_LINE.split(unquoted), starts_after_text=starts_after_text)
+        rows = _BLANK_LINE.split(unquoted)
+        # A divider with no blank line beside it shows a book that starts a paragraph on every line.
+        if any(not _BLANK_LINE.search(source_text, *gap(book, at, len(source_text))) for at in by_word):
+            rows = unquoted.splitlines()
+        return _get_divider_pause_counts(rows, starts_after_text=starts_after_text)
+
+    def get_moved_divider_positions(heard, printed):
         if heard is None or printed is None:
             return None
         # Even a divider read as text ("〇 〇 〇") can be retyped as a pause
         # in the same place. Count each printed divider at least once.
-        for at, dividers in by_word.items():
-            printed[at] = max(printed[at], len(dividers))
+        printed = printed | Counter({at: len(dividers) for at, dividers in by_word.items()})
 
         # Splitting a quotation can put its punctuation on a row of its own.
         # Credit that pause only when the signs still match between the same words.
@@ -721,7 +761,8 @@ def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, un
     if not repairs:
         return entries
     heard = _get_divider_pause_counts((row["text"] for row in entries), starts_after_text=starts_after_text)
-    moved_positions = get_moved_divider_positions(heard)
+    printed_pauses = get_printed_pauses()
+    moved_positions = get_moved_divider_positions(heard, printed_pauses)
     moved = moved_positions is None or bool(moved_positions)
     if moved and book_words != reply_words:
         # A symbol correction must not mask a changed word at the quality gate.
@@ -731,6 +772,49 @@ def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, un
         left, right = gap(words, pos, len(text))
         return Counter(tokens(text[left:right]))
 
+    def get_pauses(line):
+        """-> the number of words in front of each pause in a line that stands in a row with words."""
+        parts = _DIVIDER_PAUSES.split(get_scene_break_text(line))
+        return list(itertools.accumulate(len(_get_divider_words(part)) for part in parts[:-1]))
+
+    @functools.cache
+    def get_typed_pauses(start):
+        """-> the place of each pause in the line of the reply at `start`."""
+        end = reply.find("\n", start)
+        first = bisect.bisect_left(typed, start, key=operator.itemgetter(1))
+        return {first + words for words in get_pauses(reply[start:end if end >= 0 else None])}
+
+    def is_typed_pause(pos, left):
+        """Tell whether the reply makes a pause at this sign (`[◆]` inside a sentence makes none)."""
+        return pos in get_typed_pauses(reply.rfind("\n", 0, left) + 1)
+
+    def adds_pause(pos, left, divider):
+        """Tell whether the line breaks in `divider` add a pause (`〇 〇 〇 [◆]` on one line makes none)."""
+        rows = divider.split("\n\n")
+        return (len(rows) > 1 and any(map(is_scene_break_ornament, rows)) and (pos > 0 or starts_after_text)
+                and not is_typed_pause(pos, left))
+
+    def is_ornament_lost(replacements, own_replacements, missing):
+        """Tell whether `___` or `〇 〇 〇` would replace a pause of the reply that has another place in the run."""
+        for (_, left, right, text), (*_, own_text) in zip(replacements, own_replacements, strict=True):
+            words = Counter(tokens(text))
+            if text != own_text and words and words <= missing and not tokens(reply[left:right]):
+                return True
+        return False
+
+    def get_lost_dividers(drops, missing):
+        """-> the dropped dividers with words that the reply lacks, and the words that are still missing after them."""
+        lost = []
+        for left, right, dividers in drops:
+            texts = []
+            for text in dividers:
+                words = Counter(tokens(text))
+                if words and words <= missing:
+                    missing = missing - words
+                    texts.append(text)
+            lost.append((left, right, texts))
+        return lost, missing
+
     # A leading sign needs a preceding chunk to make a pause. A moved
     # divider can itself carry tokens (e.g. "___").
     audible_move = False
@@ -739,6 +823,27 @@ def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, un
         if pos or starts_after_text:
             audible_move = True
         moved_tokens.update(get_gap_tokens(reply, typed, pos))
+
+    # A pause that moved to a place without a printed one stands for one that the reply lacks. So not every line like
+    # `〇 〇 〇 [◆]` can get its pause back, and those nearest to a moved pause stay on one line. An extra sign beside a
+    # printed pause stands for none. (The words are the same here, so a place has one number in the book and the reply.)
+    marks = sorted(pos for pos in moved_positions or () if (pos > 0 or starts_after_text) and pos not in printed_pauses)
+    pausing = set()
+    if marks:
+        lacking = {pos for pos in printed_pauses if (pos > 0 or starts_after_text) and pos not in heard}
+        # `〇 〇 〇 ◆` on one line makes a pause too, but `heard` does not count it.
+        lacking -= {pos for pos, (replacements, *_) in repairs.items()
+                    if any(is_typed_pause(pos, left) for _, left, *_ in replacements)}
+
+        def get_distance(pos):
+            at = bisect.bisect_left(marks, pos)
+            return min(abs(pos - mark) for mark in marks[max(at - 1, 0):at + 1])
+
+        # An incomplete run and a run of ornaments alone get no pause back below.
+        lines = [pos for pos, (replacements, drops, *_) in repairs.items() if pos in lacking and not drops
+                 and any(adds_pause(pos, left, text) and not is_scene_break_ornament(text)
+                         for _, left, _, text in replacements)]
+        pausing.update(sorted(lines, key=get_distance, reverse=True)[:max(len(lacking) - len(marks), 0)])
 
     # Ideographic zeros can be spoken, so a relocated numeral divider may
     # occupy no pause. Limit repairs to zeros that the reply actually lacks.
@@ -755,8 +860,9 @@ def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, un
     # Count those removals before spending any zeros, in either gap order.
     additions = []
     edits, insertions = defaultdict(list), defaultdict(list)
-    for pos, (replacements, drops, splits, src_pos) in repairs.items():
+    for pos, (replacements, drops, splits, src_pos, slots) in repairs.items():
         displaced = moved and bool(drops)
+        has_pause = heard is not None and heard[pos] > 0
         if displaced:
             # Match equal tokens in this gap before assigning corrections.
             # If "***" moved out of "***", "___", keep the surviving "___".
@@ -766,11 +872,28 @@ def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, un
             relocated = missing & moved_tokens
             missing -= relocated
             moved_tokens -= relocated
+            lost = []
+            if has_pause:
+                own_replacements, own_drops = get_edits(slots, at_own_places=True)
+                if is_ornament_lost(replacements, own_replacements, missing):
+                    # Put each sign in its own place, and return the dropped `___` and `〇 〇 〇` beside it. A dropped
+                    # ornament stays out, because the moved pause stands for it.
+                    replacements, drops = own_replacements, own_drops
+                    lost, missing = get_lost_dividers(drops, missing)
+                    displaced = lost != drops
+            drops, splits = lost, (() if displaced else splits)
         # Even a complete rewrite can turn an inline sign into a second pause.
-        protect_gap = audible_move and (pos > 0 or starts_after_text) and not heard[pos]
+        protect_gap = audible_move and (pos > 0 or starts_after_text) and not has_pause
         for index, left, right, divider in replacements:
             if protect_gap and is_scene_break_ornament(divider):
                 continue
+            if marks and pos not in pausing and adds_pause(pos, left, divider):
+                line = divider.replace("\n\n", " ")
+                if not get_pauses(line):
+                    divider = line
+                # `〇 〇 〇 ◆` pauses on one line too. Only the words of the book are worth that second pause.
+                elif tokens(reply[left:right]) == tokens(line):
+                    continue
             if displaced:
                 # Correct a partial run only when that fixes a token mismatch.
                 before, after = Counter(tokens(reply[left:right])), Counter(tokens(divider))
@@ -786,8 +909,6 @@ def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, un
             if displaced:
                 missing.subtract(added)
                 extra.subtract(removed)
-        if displaced:
-            continue
         for left, right in splits:
             index = row_at(left)
             if left <= right and index == row_at(right) and eligible(index) and "\n" not in reply[left:right]:
