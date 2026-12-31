@@ -836,26 +836,33 @@ def _differential_corpus():
     return corpus
 
 
-def _is_auto_deferred_chunk(chunk):
-    """The chunks whose marks Auto quote roles leave to the model (#2690/#2735).
+def _expected_auto_deferral_reason(chunk):
+    """Expected Auto deferral reason for chunks in the differential corpus (#3107).
 
     The run-on closers (`“Wait!”Haha!”`) and the stray closer after `I see…`
-    have no strict pairing, so Auto defers them. They are three of the
-    `DOUBLE_QUOTED_FIXTURES` plus every run-on chunk the corpus builds.
-    #3076 also defers the two templates that mention a title or quote a sign.
+    have no strict pairing, so Auto defers them as `auto_quote_unverified`.
+    #3076 defers the two templates that mention a title or quote a sign as
+    `auto_quote_role_undecided`.
     """
-    return (chunk in DOUBLE_QUOTED_FIXTURES[13:16]
-            or chunk.startswith("\u201cWait!\u201dHaha!\u201d")
-            or "The book ‘" in chunk
-            or chunk.startswith("He read ‘the sign said “closed”’ twice."))
+    if chunk in DOUBLE_QUOTED_FIXTURES[13:16] or chunk.startswith("\u201cWait!\u201dHaha!\u201d"):
+        return "auto_quote_unverified"
+    if "The book ‘" in chunk or chunk.startswith("He read ‘the sign said “closed”’ twice."):
+        return "auto_quote_role_undecided"
+    return None
+
+
+def _is_auto_deferred_chunk(chunk):
+    """The chunks whose marks Auto quote roles leave to the model (#2690/#2735)."""
+    return _expected_auto_deferral_reason(chunk) is not None
 
 
 def _differential_digest():
-    """-> (digest of every result, chunks whose Auto decision deferred).
+    """-> (digest of every result, (chunk, reason) pairs whose Auto decision deferred).
 
     Every result comes from the product's reading, Auto quote roles on. Where
-    that defers Auto, the deferral is reported and the hashed Auto entry is the
-    e71775d33 reading, so the digest stays that baseline's (#2773).
+    that defers Auto, the deferral and its reason are reported (#3107) and the
+    hashed Auto entry is the e71775d33 reading, so the digest stays that
+    baseline's (#2773).
     """
     payload, deferred = [], []
     for chunk in _differential_corpus():
@@ -863,7 +870,10 @@ def _differential_digest():
         baseline = _decision_and_gate(chunk, auto_quote_roles=False)[0]
         if (results[0] != baseline
                 and results[0] == {"mode": "auto", "entries": None, "resolution": None}):
-            deferred.append(chunk)
+            analysis = analyze_outer_quote_regions(chunk, auto_quote_roles=True)
+            _, _, reason = tp.quote_regions_decision(
+                "auto", chunk, analysis, auto_quote_roles=True, with_reason=True)
+            deferred.append((chunk, reason))
             results[0] = baseline
         payload.append(results)
     digest = hashlib.sha256(
@@ -4813,9 +4823,14 @@ class SingleQuotedSpeechTests(unittest.TestCase):
         # replaced with a made-up one, which e71775d33 reads the same way.
         digest, deferred = _differential_digest()
         self.assertEqual(
-            [chunk for chunk in _differential_corpus() if _is_auto_deferred_chunk(chunk)],
+            [(chunk, reason) for chunk in _differential_corpus()
+             if (reason := _expected_auto_deferral_reason(chunk)) is not None],
             deferred)
         self.assertEqual(60, len(deferred))
+        self.assertEqual(
+            22, sum(reason == "auto_quote_unverified" for _, reason in deferred))
+        self.assertEqual(
+            38, sum(reason == "auto_quote_role_undecided" for _, reason in deferred))
         self.assertEqual(
             "a6c3133b6c35e2cf9ba53222799a6254fec9494a51ac14904dbbdf36f30caea1", digest)
 

@@ -279,27 +279,29 @@ class SegmentOutputBudgetTests(unittest.TestCase):
         return [record["text"] for record in records], replace(params, auto_quote_roles=True)
 
     def test_the_run_reads_every_voice_where_the_cuts_leave_out_a_note_or_an_ending(self):
-        """Only the current reading knows the marks of these books. The cuts keep the reading of a saved run (#4588)."""
+        """Saved pre-#4588 plans keep their exact cuts; fresh #4588 plans reserve the note and endings with zero shortfall."""
         speeches = "\n\n".join(
             "{0}Yes,{1} said Al. " + ("The sign read {0}Keep out{1} in red letters. " if n % 8 == 0 else "")
             + "Mira saw the dog sleeping by the old gate in the dark." for n in range(45))
         ending = "\n\n".join([*["{0}Short turn,{1} said Alice."] * 6, "{0}" + " ".join(
             f"The paper on desk {n} fell and nobody picked it up." for n in range(115)) + "{1} said Idris. " + WALK])
         notes = "\n\n".join([SIGN_PARAGRAPH] * 24)
-        moved, native = True, tp.NATIVE_AUTO_QUOTE_PLAN
+        # Saved pre-#4588 plans keep their exact historical cuts and still read every voice.
+        moved_pre_4588 = sylphiette_segment_step.OPEN_SPEECH_CONTEXT_AUTO_PLAN
+        native_pre_4588 = sylphiette_segment_step.SPEECH_NATIVE_AUTO_PLAN
         # Each limit is the smallest one that gives these cuts. 119 tokens is the note. 83 is the ending (142) without
         # the 59 tokens that the chunk has left.
-        for text, style, plan, limit, tokens, sizes, requests in (
-                (notes, "””", moved, "context_length", 3309, [2894] * 3, [(2894, 119)] * 3),
-                (notes, "‚‘", native, "context_length", 3309, [2894] * 3, [(2894, 119)] * 3),
-                (ending, "›‹", native, "context_length", 3467, [160, 2999, 2956], [(2956, 83)]),
+        for text, style, plan, fresh_plan, limit, tokens, sizes, requests in (
+                (notes, "””", moved_pre_4588, True, "context_length", 3309, [2894] * 3, [(2894, 119)] * 3),
+                (notes, "‚‘", native_pre_4588, tp.NATIVE_AUTO_QUOTE_PLAN, "context_length", 3309, [2894] * 3, [(2894, 119)] * 3),
+                (ending, "›‹", native_pre_4588, tp.NATIVE_AUTO_QUOTE_PLAN, "context_length", 3467, [160, 2999, 2956], [(2956, 83)]),
                 # Short speeches need the whole plan. This reply is cut off, so the run asks about the two halves.
-                (speeches, "””", moved, "context_length", 3330, [2939, 543],
+                (speeches, "””", moved_pre_4588, True, "context_length", 3330, [2939, 543],
                  [(2939, 119), (1489, 0), (1448, 0), (543, 0)]),
                 # It does the same with a chunk over the input limit.
-                (notes, "›‹", moved, "max_input_tokens", 973, [2894] * 3, [(1446, 0)] * 6),
-                (notes, "””", native, "max_input_tokens", 973, [2894] * 3, [(1446, 0)] * 6),
-                (ending, "‚‘", native, "max_input_tokens", 1008, [160, 2999, 2956], [(1478, 0), (1477, 0)])):
+                (notes, "›‹", moved_pre_4588, True, "max_input_tokens", 973, [2894] * 3, [(1446, 0)] * 6),
+                (notes, "””", native_pre_4588, tp.NATIVE_AUTO_QUOTE_PLAN, "max_input_tokens", 973, [2894] * 3, [(1446, 0)] * 6),
+                (ending, "‚‘", native_pre_4588, tp.NATIVE_AUTO_QUOTE_PLAN, "max_input_tokens", 1008, [160, 2999, 2956], [(1478, 0), (1477, 0)])):
             book = text.format(*style)
             with self.subTest(style=style, plan=plan, limit=limit), redirect_stdout(StringIO()):
                 chunks, params = self.get_chunks(book, 3000, style, plan, **{limit: tokens})
@@ -308,17 +310,42 @@ class SegmentOutputBudgetTests(unittest.TestCase):
                 sent, rows = self.run_live(chunks, params)
                 self.assertEqual(requests, sent)
                 self.assertEqual(get_voices(read_turns(book, style)), get_voices(rows))
+                # Fresh #4588 plans reserve the note and repeated endings so every live request fits with 0 shortfall.
+                fresh_chunks, fresh_params = self.get_chunks(book, 3000, style, fresh_plan, **{limit: tokens})
+                if text is not ending:
+                    fresh_sent, fresh_rows = self.run_live(fresh_chunks, fresh_params)
+                    self.assertTrue(fresh_sent)
+                    self.assertTrue(all(shortfall == 0 for _, shortfall in fresh_sent), fresh_sent)
+                    self.assertEqual(get_voices(read_turns(book, style)), get_voices(fresh_rows))
+                else:
+                    fresh_analyses = list(iter_chunk_quote_analyses(fresh_chunks, auto_quote_roles=True, style=style))
+                    for chunk, analysis in zip(fresh_chunks, fresh_analyses, strict=True):
+                        if tp.quote_regions_decision("auto", chunk, analysis)[0] is not None:
+                            continue
+                        sys_p, usr_t = tp.get_segment_request_prompts(fresh_params, chunk=chunk, quote_analysis=analysis)
+                        usr_p = tp.get_segment_user_prompt(usr_t.format(chunk=chunk), analysis)
+                        needed = tp.resolve_completion_ceiling(len(chunk.split()), fresh_params, source_text=chunk)
+                        self.assertTrue(tp.does_request_fit_context(
+                            sys_p, usr_p, fresh_params, needed, allow_retry_growth=True))
 
     def test_a_short_chunk_over_the_input_limit_is_not_read(self):
-        """A known limit of #4588: a chunk under 800 characters has no halves, so the note can stop the run."""
+        """Saved pre-#4588 plans keep the historical 722-char cuts; fresh #4588 plans size under 249 tokens and read every voice."""
         book = "\n\n".join([SIGN_PARAGRAPH] * 6).format(*"””")
         voices = get_voices(read_turns(book, "””"))
+        old_plan = sylphiette_segment_step.OPEN_SPEECH_CONTEXT_AUTO_PLAN
         for tokens, expected in ((249, ([], [])), (249 + 119, ([(722, 0)] * 3, voices))):
-            with self.subTest(tokens=tokens), redirect_stdout(StringIO()):
-                chunks, params = self.get_chunks(book, 800, "””", True, max_input_tokens=tokens)
+            with self.subTest(plan="pre_4588", tokens=tokens), redirect_stdout(StringIO()):
+                chunks, params = self.get_chunks(book, 800, "””", old_plan, max_input_tokens=tokens)
                 self.assertEqual([722] * 3, list(map(len, chunks)))
                 sent, rows = self.run_live(chunks, params)
                 self.assertEqual(expected, (sent, get_voices(rows)))
+        # Fresh #4588 plan accounts for the 119-token Auto note and reads every voice at max_input_tokens=249.
+        with self.subTest(plan="fresh_4588", tokens=249), redirect_stdout(StringIO()):
+            fresh_chunks, fresh_params = self.get_chunks(book, 800, "””", True, max_input_tokens=249)
+            self.assertEqual([360] * 6, list(map(len, fresh_chunks)))
+            fresh_sent, fresh_rows = self.run_live(fresh_chunks, fresh_params)
+            self.assertEqual([(360, 0)] * 6, fresh_sent)
+            self.assertEqual(voices, get_voices(fresh_rows))
 
     def test_large_target_context_admission_uses_source_aware_estimate(self):
         params = replace(self.params, context_length=16384)

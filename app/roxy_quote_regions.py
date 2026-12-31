@@ -133,6 +133,8 @@ from roxy_single_quote_spans import (
     _paired_quote_intervals,
     _scan_single_quoted_speech_spans,
     _text_outside_nested_quotes,
+    get_auto_quote_reply_spans,
+    matches_auto_quote_roles,
     get_range_reach,
     get_unambiguous_single_quoted_speech_spans,
     is_paragraph_final_closer,
@@ -2144,9 +2146,16 @@ def _analyze_quote_remainder(text, boundary, analysis, auto_quote_roles):
 
 
 def _get_post_carry_reading(text, analysis, carried_until, reopenings, auto_quote_roles):
-    """Put the local Auto roles back in chunk coordinates. Never certify a cut from a hint."""
+    """Put the local Auto roles back in chunk coordinates.
+
+    Certifies a carried-depth chunk when the carried speech closes cleanly, the
+    split is otherwise verified, and every remaining quote pairs and agrees
+    with the marks' split (#2772). Never certifies a cut from a hint or an
+    unverified start.
+    """
     restart = analysis.get("carried_speech_restart")
     prefix = []
+    opener = analysis.get("initial_outer_opener")
     if restart:
         boundary, keep = restart
         if boundary:
@@ -2162,7 +2171,6 @@ def _get_post_carry_reading(text, analysis, carried_until, reopenings, auto_quot
         if (boundary >= len(text) or analysis["repairs"] or not analysis.get("outer_quote_closers")
                 or analysis["outer_quote_closers"][0] != carried_until):
             return analysis
-        opener = analysis.get("initial_outer_opener")
         if analysis.get("unverified_carried_ranges") and not (
                 opener in _SELF_PAIRED and text[carried_until] == opener
                 and _is_straight_closer_shaped(text, carried_until)
@@ -2183,10 +2191,7 @@ def _get_post_carry_reading(text, analysis, carried_until, reopenings, auto_quot
         return analysis
     local = _analyze_quote_remainder(text, boundary, analysis, auto_quote_roles)
     if (local["repairs"] or local["final_depth"] or local.get("unverified_quote_split")
-            or any(row.get("source_label") for row in local["regions"])
-            or not any(local.get(key) for key in (
-                "auto_quote_spans", "auto_quote_defaults", "auto_quote_straight_defaults",
-                "auto_quote_abstentions", "auto_quote_unpaired_ranges"))):
+            or any(row.get("source_label") for row in local["regions"])):
         return analysis
 
     def shift(span):
@@ -2195,6 +2200,54 @@ def _get_post_carry_reading(text, analysis, carried_until, reopenings, auto_quot
             role = role._replace(ends=tuple(boundary + end for end in role.ends),
                                  inner=tuple(map(shift, role.inner)))
         return boundary + a, boundary + b, role
+
+    can_certify = (
+        not restart
+        and not analysis.get("unverified_quote_split")
+        and not analysis.get("unverified_carried_ranges")
+        and not analysis.get("doubled_quote_closers")
+        and not analysis.get("unverified_quote_ranges")
+        and not analysis.get("nested_single_quoted_speech")
+        and not analysis.get("uncertain_single_quoted_speech")
+        and not analysis.get("source_label_hints")
+        and not analysis.get("dash_title_hint")
+        and (opener, text[carried_until]) in _PAIRED
+        and not local.get("auto_quote_unverified")
+        and not local.get("nested_single_quoted_speech")
+        and not local.get("uncertain_single_quoted_speech")
+        and not local.get("source_label_hints")
+        and not local.get("dash_title_hint")
+        and not local.get("auto_quote_abstentions")
+        and not local.get("auto_quote_unpaired_ranges")
+    )
+    if can_certify:
+        certified = {key: value for key, value in analysis.items() if key != "auto_quote_unverified"}
+        if spans := local.get("auto_quote_spans"):
+            certified["auto_quote_spans"] = [*prefix, *map(shift, spans)]
+            certified["post_carry_start"] = boundary
+        if defaults := local.get("auto_quote_defaults"):
+            certified["auto_quote_defaults"] = tuple(map(shift, defaults))
+        if straight := local.get("auto_quote_straight_defaults"):
+            certified["auto_quote_straight_defaults"] = [*prefix, *map(shift, straight)]
+        continuations = tuple(boundary + i for i in local.get("auto_quote_continuations", ()))
+        if prefix:
+            continuations = tuple(i for i in reopenings if i > prefix[0][0]) + continuations
+        if continuations:
+            certified["auto_quote_continuations"] = continuations
+        reply_spans = (
+            get_auto_quote_reply_spans(text, certified, auto_quote_roles)
+            or certified.get("auto_quote_straight_defaults")
+        )
+        if not reply_spans or (
+            all(role in ("SPOKEN", "NARRATOR") for _, _, role in reply_spans)
+            and matches_auto_quote_roles(text, analysis["regions"], reply_spans, continuations)
+        ):
+            return certified
+
+    if not any(local.get(key) for key in (
+            "auto_quote_spans", "auto_quote_defaults", "auto_quote_straight_defaults",
+            "auto_quote_abstentions", "auto_quote_unpaired_ranges")):
+        return analysis
 
     reading = {**analysis, "auto_quote_unverified": True}
     if spans := local.get("auto_quote_spans"):

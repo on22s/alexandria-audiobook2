@@ -1034,6 +1034,52 @@ def _does_segment_request_fit(chunk, analysis, params):
         resolve_completion_ceiling(max(1, len(chunk.split())), params, source_text=chunk), allow_retry_growth=True)
 
 
+def get_split_part_analyses(chunk, parts, quote_analysis, params):
+    """Compute child quote analyses for a runtime or preflight chunk split (Rule 15)."""
+    starts = (len(chunk) - len(chunk.lstrip()), len(chunk.rstrip()) - len(parts[1]))
+    marks = quote_analysis.get("marks")
+    parts_marks = marks and [
+        marks.get_part(start, start + len(part)) for part, start in zip(parts, starts, strict=True)
+    ]
+    analyses = list(iter_chunk_quote_analyses(
+        parts, auto_quote_roles=get_segment_auto_quote_policy(params), style="", marks=parts_marks,
+        bracket_roles=getattr(params, "bracket_roles", None),
+        initial_depth=quote_analysis.get("initial_depth", 0),
+        initial_outer_opener=quote_analysis.get("initial_outer_opener"),
+        allow_open_end=bool(quote_analysis.get("final_depth")),
+        unverified_parent=is_marks_split_unvouched(quote_analysis),
+        previous_tail=quote_analysis.get("previous_quote_tail", ""),
+        after_pause=is_turn_after_pause(quote_analysis)))
+    return starts, analyses
+
+
+def should_presplit_segment_chunk(chunk, analysis, params, *, run_analysis=None, run_params=None):
+    """True when a splittable Step 1 chunk questioned only by the current quote reading lacks reply room (#4760).
+
+    The cut planner sizes chunks with the earlier quote reading so saved runs keep
+    their cuts. When a chunk settled by that earlier reading is asked about only by
+    the current quote reading and cannot fit its full reply budget under
+    context_length, split it before dispatching a starved whole-chunk request.
+    """
+    if not params.context_length:
+        return False
+    if _does_segment_request_fit(chunk, analysis, params):
+        return False
+    if not split_failed_chunk(chunk):
+        return False
+    run_analysis = analysis if run_analysis is None else run_analysis
+    run_params = params if run_params is None else run_params
+    is_lexical = params is not run_params
+    if not (is_lexical or get_segment_auto_quote_policy(run_params) is True) or is_speech_end_doubtful(run_analysis):
+        return False
+    earlier = get_unasked_analysis(run_analysis) if is_lexical else get_earlier_quote_analysis(chunk, run_analysis)
+    return quote_regions_decision(
+        run_params.segmentation, chunk, earlier,
+        run_params.quoted_must_be_spoken, run_params.unquoted_must_be_narrator,
+        auto_quote_roles=run_params.auto_quote_roles,
+        model_system=is_model_system_allowed(run_params))[0] is not None
+
+
 def _get_unasked_marks_split(chunk, analysis, params):
     """-> the rows that the marks gave a chunk before #2928, #3784, #3803 and #3244, when its request to the model can't fit.
 
@@ -1114,10 +1160,14 @@ def segment_chunk_adaptively(client, model_name, chunk, params,
     if attempt_sink is None:
         attempt_sink = []
     first_attempt = len(attempt_sink)
-    entries = segment_chunk(client, model_name, chunk, params,
-                            near_miss_sink=near_miss, piece_start=piece_start,
-                            attempt_sink=attempt_sink, quote_analysis=quote_analysis,
-                            attempt_observer=attempt_observer)
+    if should_presplit_segment_chunk(chunk, quote_analysis, params,
+                                     run_analysis=run_analysis, run_params=run_params):
+        entries = []
+    else:
+        entries = segment_chunk(client, model_name, chunk, params,
+                                near_miss_sink=near_miss, piece_start=piece_start,
+                                attempt_sink=attempt_sink, quote_analysis=quote_analysis,
+                                attempt_observer=attempt_observer)
     if entries:
         _record_resolution(resolution_sink, "clean")
         return entries
@@ -1146,25 +1196,13 @@ def segment_chunk_adaptively(client, model_name, chunk, params,
     # for. Both halves still get their own model attempts.
     # split_failed_chunk strips the separator and both outside edges.
     # Anchor each half to its own edge, even for identical paragraphs.
-    starts = (len(chunk) - len(chunk.lstrip()), len(chunk.rstrip()) - len(parts[1]))
-    marks = quote_analysis.get("marks")
-    parts_marks = marks and [marks.get_part(start, start + len(part)) for part, start in zip(parts, starts, strict=True)]
-    def read_parts(params, quote_analysis):
-        return iter_chunk_quote_analyses(
-            parts, auto_quote_roles=get_segment_auto_quote_policy(params), style="", marks=parts_marks,
-            bracket_roles=getattr(params, "bracket_roles", None),
-            initial_depth=quote_analysis.get("initial_depth", 0),
-            initial_outer_opener=quote_analysis.get("initial_outer_opener"),
-            allow_open_end=bool(quote_analysis.get("final_depth")),
-            unverified_parent=is_marks_split_unvouched(quote_analysis),
-            previous_tail=quote_analysis.get("previous_quote_tail", ""),
-            after_pause=is_turn_after_pause(quote_analysis))
+    starts, part_analyses = get_split_part_analyses(chunk, parts, quote_analysis, params)
 
     lexical, lexical_analysis = lexical_reading or (run_params, run_analysis)
-    lexical_parts = ([(lexical, reading) for reading in read_parts(lexical, lexical_analysis)]
+    lexical_parts = ([(lexical, reading) for reading in get_split_part_analyses(chunk, parts, lexical_analysis, lexical)[1]]
                      if lexical is not params else [None] * len(parts))
     for part, part_analysis, lexical_part, start in zip(
-            parts, read_parts(params, quote_analysis), lexical_parts, starts, strict=True):
+            parts, part_analyses, lexical_parts, starts, strict=True):
         part_entries = segment_chunk_adaptively(
             client, model_name, part, params, attempt_sink=attempt_sink,
             piece_start=piece_start + start, blocker_sink=blockers, lexical_reading=lexical_part,
@@ -1323,12 +1361,14 @@ REPORT_SUBJECT_QUOTE_CUT_PLAN = 'report_subject_quote_roles_bounded_splits'
 # picks the same matrix report verb. The parser versions are saved beside it.
 PREVIOUS_AUTO_CUT_PLAN = 'parse_agreement_quote_roles_bounded_splits'
 SPEECH_AUTO_CUT_PLAN = 'speech_parse_agreement_quote_roles_bounded_splits'
-AUTO_QUOTE_CUT_PLAN = 'open_speech_parse_agreement_quote_roles_bounded_splits'
+OPEN_SPEECH_AUTO_CUT_PLAN = 'open_speech_parse_agreement_quote_roles_bounded_splits'
+AUTO_QUOTE_CUT_PLAN = 'note_open_speech_parse_agreement_quote_roles_bounded_splits'
 TAIL_AUTO_CUT_PLAN = 'tail_parse_agreement_quote_roles_bounded_splits'
 BINARY_TAIL_AUTO_CUT_PLAN = 'binary_tail_parse_agreement_quote_roles_bounded_splits'
 PREVIOUS_CONTEXT_AUTO_PLAN = 'context_binary_tail_parse_agreement_quote_roles_bounded_splits'
 SPEECH_CONTEXT_AUTO_PLAN = 'speech_context_binary_tail_parse_agreement_quote_roles_bounded_splits'
-CONTEXT_BINARY_AUTO_CUT_PLAN = 'open_speech_context_binary_tail_parse_agreement_quote_roles_bounded_splits'
+OPEN_SPEECH_CONTEXT_AUTO_PLAN = 'open_speech_context_binary_tail_parse_agreement_quote_roles_bounded_splits'
+CONTEXT_BINARY_AUTO_CUT_PLAN = 'note_open_speech_context_binary_tail_parse_agreement_quote_roles_bounded_splits'
 # Native CLI without cut relocation still needs a durable segmentation policy.
 GROUNDED_NATIVE_QUOTE_PLAN = 'grounded_quote_roles_original_cuts'
 ATTACHED_NATIVE_QUOTE_PLAN = 'attached_quote_roles_original_cuts'
@@ -1357,12 +1397,19 @@ MATRIX_REPORT_NATIVE_QUOTE_PLAN = 'matrix_report_quote_roles_original_cuts'
 REPORT_SUBJECT_NATIVE_QUOTE_PLAN = 'report_subject_quote_roles_original_cuts'
 PARSE_AGREEMENT_NATIVE_QUOTE_PLAN = 'parse_agreement_quote_roles_original_cuts'
 PREVIOUS_NATIVE_AUTO_PLAN = 'context_parse_agreement_quote_roles_original_cuts'
-NATIVE_AUTO_QUOTE_PLAN = 'speech_context_parse_agreement_quote_roles_original_cuts'
-# These also count a speech that an earlier paragraph leaves open (#4580). SPEECH_AUTO_CUT_PLAN and SPEECH_CONTEXT_AUTO_PLAN
+SPEECH_NATIVE_AUTO_PLAN = 'speech_context_parse_agreement_quote_roles_original_cuts'
+NATIVE_AUTO_QUOTE_PLAN = 'note_open_speech_context_parse_agreement_quote_roles_original_cuts'
+# These count the Auto quoted-words prompt note (~119 tokens) and extend
+# own-marks repeated-ending accounting to large and native plans (#4588).
+NOTE_BUDGET_CUT_PLANS = (AUTO_QUOTE_CUT_PLAN, CONTEXT_BINARY_AUTO_CUT_PLAN, NATIVE_AUTO_QUOTE_PLAN)
+# These count a speech that an earlier paragraph leaves open (#4580). SPEECH_AUTO_CUT_PLAN and SPEECH_CONTEXT_AUTO_PLAN
 # do not, so a run saved under them keeps its cuts.
 OPEN_SPEECH_CUT_PLANS = (AUTO_QUOTE_CUT_PLAN, CONTEXT_BINARY_AUTO_CUT_PLAN)
-SPEECH_CUT_PLANS = (AUTO_QUOTE_CUT_PLAN, CONTEXT_BINARY_AUTO_CUT_PLAN, SPEECH_AUTO_CUT_PLAN,
-                    SPEECH_CONTEXT_AUTO_PLAN, NATIVE_AUTO_QUOTE_PLAN)
+_PREVIOUS_OPEN_SPEECH_CUT_PLANS = (OPEN_SPEECH_AUTO_CUT_PLAN, OPEN_SPEECH_CONTEXT_AUTO_PLAN)
+SPEECH_CUT_PLANS = (AUTO_QUOTE_CUT_PLAN, CONTEXT_BINARY_AUTO_CUT_PLAN,
+                    OPEN_SPEECH_AUTO_CUT_PLAN, OPEN_SPEECH_CONTEXT_AUTO_PLAN,
+                    SPEECH_AUTO_CUT_PLAN, SPEECH_CONTEXT_AUTO_PLAN,
+                    NATIVE_AUTO_QUOTE_PLAN, SPEECH_NATIVE_AUTO_PLAN)
 
 
 def get_auto_quote_policy(plan):
