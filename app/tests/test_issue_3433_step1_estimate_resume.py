@@ -803,9 +803,9 @@ class CliStep1EstimateResumeTests(unittest.TestCase):
         # An app update adds settings. Until the next save the config lacks
         # them, and its books already run with their defaults.
         self.set_chunk_size(2600)
-        self.set_generation(cast_list_incremental=True, **{
+        self.set_generation(**{
             name: field.get_default(call_default_factory=True) for name, field in GenerationConfig.model_fields.items()
-            if name in ruijerd_script_batch._UNSHARED_DEFAULTS})
+            if name in sylphiette_three_pass_settings._UNSHARED_DEFAULTS})
         self.set_generation("llm", provider_extra_body={})
         config = json.loads((self.root / "config.json").read_text(encoding="utf-8"))
         for index, prompts in enumerate(({}, {"prompts": {"system_prompt": "Synthetic.", "user_prompt": "Synthetic."}})):
@@ -826,7 +826,8 @@ class CliStep1EstimateResumeTests(unittest.TestCase):
         self.set_chunk_size(2600)
         self.set_generation(cast_list_incremental=True)
         full = self.save_setup()
-        for name in sorted(ruijerd_script_batch._UNSHARED_DEFAULTS):
+        # The cast choice has its own check and refusal message.
+        for name in sorted(sylphiette_three_pass_settings._UNSHARED_DEFAULTS - {"cast_list_incremental"}):
             with self.subTest(name=name):
                 atomic_json_write({**full, **{section: {key: value for key, value in full[section].items() if key != name}
                                               for section in ("generation", "llm", "llm_local")}}, self.root / "config.json")
@@ -875,9 +876,9 @@ class CliStep1EstimateResumeTests(unittest.TestCase):
     def test_a_setup_save_that_fills_in_an_older_config_keeps_a_batch_that_is_sized(self):
         # #4677: the batch reads the settings again after it sized its workers and when a worker starts.
         self.set_chunk_size(2600)
-        self.set_generation(cast_list_incremental=True, **{
+        self.set_generation(**{
             name: field.get_default(call_default_factory=True) for name, field in GenerationConfig.model_fields.items()
-            if name in ruijerd_script_batch._UNSHARED_DEFAULTS})
+            if name in sylphiette_three_pass_settings._UNSHARED_DEFAULTS})
         self.set_generation("llm", provider_extra_body={})
         older = json.loads((self.root / "config.json").read_text(encoding="utf-8"))
         self.assertNotIn("three_pass_turn_slip_recheck", older["generation"])
@@ -964,6 +965,7 @@ class CliStep1EstimateResumeTests(unittest.TestCase):
     def test_the_later_batch_checks_read_the_prompt_variant_of_a_config_without_a_preset_name(self):
         # Such a config is older than the presets. Its variant names the Step 2 prompt of the worker.
         digest = worker.get_batch_config_digest
+        start = ruijerd_script_batch.get_batch_admission_digest
         for variant in ("default", "michel2_full"):
             older = {"generation": {"three_pass_attribute_prompt_variant": variant}}
             for name in ("default", "michel2_full"):
@@ -972,9 +974,40 @@ class CliStep1EstimateResumeTests(unittest.TestCase):
                     self.assertEqual(name == variant, digest(older) == digest(named))
                     self.assertEqual(name == variant,
                                      worker.resolve_attribute_prompt(older) == worker.resolve_attribute_prompt(named))
+                    self.assertEqual(name == variant, start(older) == start(named))
+
+    def test_a_batch_resumes_only_when_the_new_preset_matches_the_older_prompt_variant(self):
+        self.set_chunk_size(2600)
+        self.set_generation(three_pass_attribute_prompt_variant="default")
+        path = self.root / "config.json"
+        older = json.loads(path.read_text(encoding="utf-8"))
+        self.assertNotIn("prompts", older)
+        planned, saved = self.save_batch_progress("older-variant")
+        files = self.get_checkpoint_files()
+
+        def add_preset(name):
+            atomic_json_write({**older, "prompts": {"attribution_preset": name}}, path)
+
+        self.assertIsNone(self.run_batch(late=("admitted", lambda: add_preset("michel2_full")), workers=0))
+        self.assertIn("Batch generation settings changed after preflight.", self.batch_log)
+        self.assertNotIn("Batch LM Studio preflight", self.batch_log)
+        self.assertEqual(files, self.get_checkpoint_files())
+        atomic_json_write(older, path)
+        self.assert_batch_resumes(planned, saved, late=("admitted", lambda: add_preset("default")))
 
     def test_the_batch_start_and_the_later_checks_leave_out_the_same_defaults(self):
-        self.assertEqual(ruijerd_script_batch._UNSHARED_DEFAULTS | {"cast_list_incremental"},
+        # Measure which defaults change admission when Setup supplies them for the first time.
+        start = ruijerd_script_batch.get_batch_admission_digest
+        older = {"llm": {"model_name": "primary", "base_url": "http://localhost:1234/v1"}}
+        before = start(older)
+        changed = set()
+        for section, model in (("generation", GenerationConfig), ("prompts", PromptConfig), ("llm", LLMConfig)):
+            for name, field in model.model_fields.items():
+                if not field.is_required():
+                    filled = {**older.get(section, {}), name: field.get_default(call_default_factory=True)}
+                    if start({**older, section: filled}) != before:
+                        changed.add(name)
+        self.assertEqual(changed | {"cast_list_incremental"},
                          sylphiette_three_pass_settings._UNSHARED_DEFAULTS)
 
     def test_only_the_cast_option_a_book_started_with_resumes_it(self):
