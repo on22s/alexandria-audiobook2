@@ -15770,6 +15770,24 @@
     , "tests.test_issue_4705_cast_older_reading.OlderReadingRuleTests.test_the_hash_uses_the_front_matter_choice_of_the_build"
     , "tests.test_issue_4705_cast_older_reading.OlderReadingRuleTests.test_the_name_check_leaves_no_book_in_memory"
   ]
+  , "test_issue_4772_cjk_split_chunk": [
+    "tests.test_issue_4772_cjk_split_chunk.SplitFailedChunkCallerIntegrationTests.test_process_chunk_adaptively_recovers_single_cjk_paragraph_and_short_latin"
+    , "tests.test_issue_4772_cjk_split_chunk.SplitFailedChunkCallerIntegrationTests.test_review_batch_and_persona_evidence_split_short_and_cjk_chunks"
+    , "tests.test_issue_4772_cjk_split_chunk.SplitFailedChunkCallerIntegrationTests.test_three_pass_segment_chunk_adaptively_preserves_cjk_offsets_and_recombines"
+    , "tests.test_issue_4772_cjk_split_chunk.SplitFailedChunkCjkAndFloorTests.test_exact_floor_boundaries_and_explicit_minimum_chars"
+    , "tests.test_issue_4772_cjk_split_chunk.SplitFailedChunkCjkAndFloorTests.test_issue_4772_repro_single_chinese_paragraph_splits_cleanly"
+    , "tests.test_issue_4772_cjk_split_chunk.SplitFailedChunkCjkAndFloorTests.test_japanese_dialogue_turns_without_period_before_closing_bracket"
+    , "tests.test_issue_4772_cjk_split_chunk.SplitFailedChunkCjkAndFloorTests.test_latin_closing_quote_sentence_boundary"
+    , "tests.test_issue_4772_cjk_split_chunk.SplitFailedChunkCjkAndFloorTests.test_leading_short_heading_falls_back_to_sentence_boundary"
+    , "tests.test_issue_4772_cjk_split_chunk.SplitFailedChunkCjkAndFloorTests.test_nested_and_mismatched_brackets_preserve_quote_balance"
+    , "tests.test_issue_4772_cjk_split_chunk.SplitFailedChunkCjkAndFloorTests.test_short_chunks_under_800_chars_split_cleanly_for_latin_and_cjk"
+    , "tests.test_issue_4772_cjk_split_chunk.SplitFailedChunkCjkAndFloorTests.test_single_chinese_paragraph_with_curly_quotes_splits_outside_quotes"
+    , "tests.test_issue_4772_cjk_split_chunk.SplitFailedChunkCjkAndFloorTests.test_single_cjk_punctuation_variants_each_split_cleanly"
+    , "tests.test_issue_4772_cjk_split_chunk.SplitFailedChunkCjkAndFloorTests.test_single_japanese_paragraph_keeps_closing_brackets_and_clusters_intact"
+    , "tests.test_issue_4772_cjk_split_chunk.SplitFailedChunkCjkAndFloorTests.test_single_long_cjk_monologue_inside_quotes_falls_back_to_sentence_boundary"
+    , "tests.test_issue_4772_cjk_split_chunk.SplitFailedChunkCjkAndFloorTests.test_single_newline_fallback_and_paragraph_priority"
+    , "tests.test_issue_4772_cjk_split_chunk.SplitFailedChunkCjkAndFloorTests.test_unsplittable_and_below_floor_chunks_return_empty_and_terminate"
+  ]
   , "test_issue_628_whitespace_entries": [
     "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_an_empty_unit_standing_for_real_text_is_kept_for_the_gate"
     , "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_line_break_units_between_quotations_are_dropped"

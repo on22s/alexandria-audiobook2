@@ -2542,8 +2542,8 @@ class SegmentFailureEvidenceTests(unittest.TestCase):
         self.assertNotIn('PRIVATE_TAIL', json.dumps(self.checkpoint))
 
     def test_later_split_failure_replaces_truncated_parent_and_locates_reply(self):
-        left = ' '.join(f'Lantern {i} glowed.' for i in range(28))
-        prefix = ' '.join(f'Cloud {i} drifted.' for i in range(28))
+        left = ' '.join(f'Lantern {i} glowed.' for i in range(15))
+        prefix = ' '.join(f'Cloud {i} drifted.' for i in range(15))
         wrong = 'The sky cleared.'
         right = prefix + ' ' + wrong + ' "Stay here."'
         source = left + '\n\n  ' + right
@@ -2580,7 +2580,7 @@ class SegmentFailureEvidenceTests(unittest.TestCase):
         self.assertNotIn(bad, self.log + self.manifest + self.error)
 
     def test_accepted_regex_salvage_clears_rejection_even_if_a_sibling_fails(self):
-        left, right = [' '.join(f'{word} {i} glowed.' for i in range(28)) for word in ('Lamp', 'Star')]
+        left, right = [' '.join(f'{word} {i} glowed.' for i in range(15)) for word in ('Lamp', 'Star')]
         good = json.dumps([{'type': 'NARRATOR', 'text': left}])
         truncated = ('[]', 'length')
         with patch_family((badigadi_json_repair, generate_script), 'get_json_array_parse_result', return_value=(None, {'method': 'unparsed'})):
@@ -2705,7 +2705,7 @@ class SegmentFailureEvidenceTests(unittest.TestCase):
         self.assertEqual(['missing_json_array'], failed['failure_codes'])
 
     def test_both_failed_halves_contribute_chunk_relative_evidence(self):
-        parts = [' '.join(f'{word} {i} glowed.' for i in range(28)) for word in ('Lamp', 'Star')]
+        parts = [' '.join(f'{word} {i} glowed.' for i in range(15)) for word in ('Lamp', 'Star')]
         source = parts[0] + ' "Stop."\n\n' + parts[1] + ' "Wait."'
         replies = [('no array', 'stop')]
         for part, speech in zip(parts, ('Stop.', 'Wait.'), strict=True):
@@ -2717,7 +2717,7 @@ class SegmentFailureEvidenceTests(unittest.TestCase):
 
     def test_left_piece_starts_after_leading_whitespace(self):
         # Exercise the splitter directly, before any book-level whitespace normalization.
-        left, right = [' '.join(f'{word} {i} glowed.' for i in range(28)) for word in ('Lamp', 'Star')]
+        left, right = [' '.join(f'{word} {i} glowed.' for i in range(15)) for word in ('Lamp', 'Star')]
         source = '  \t' + left + '\n\n' + right
         client, _ = client_for(['no array'])
         attempts = []
@@ -2769,7 +2769,7 @@ class SegmentFailureEvidenceTests(unittest.TestCase):
         self.assertEqual('recombination_rejected', failed['stop_reason'])
 
     def test_nested_repeated_pieces_keep_both_blockers_after_a_good_sibling(self):
-        text = ' '.join(f'Tile {i} fell.' for i in range(34))
+        text = ' '.join(f'Tile {i} fell.' for i in range(18))
         part = text + ' "Stop now."'
         source = '\n\n'.join([part] * 4)
         good = (json.dumps([{'type': 'NARRATOR', 'text': text}, {'type': 'SPOKEN', 'text': 'Stop now.'}]), 'stop')
@@ -2785,7 +2785,7 @@ class SegmentFailureEvidenceTests(unittest.TestCase):
         self.assertEqual(third + part.index('Stop now.'), failed['rejection_evidence'][0]['offset'])
 
     def test_attempt_limit_reports_dropped_history(self):
-        part = ' '.join(f'Tile {i} fell.' for i in range(34))
+        part = ' '.join(f'Tile {i} fell.' for i in range(18))
         failed = self.run_failure('\n\n'.join([part] * 4),
                                   [(f'bad {i}', 'stop') for i in range(35)], temperature=0.2)
         self.assertEqual(35, len(self.calls))

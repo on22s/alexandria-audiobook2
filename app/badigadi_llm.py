@@ -1643,19 +1643,76 @@ def process_chunk(client, model_name, chunk, chunk_num, total_chunks, params,
     return entries
 
 
-def split_failed_chunk(chunk, minimum_chars=400):
+_SPLIT_PARAGRAPH_RE = re.compile(r"\n\s*\n")
+_SPLIT_SENTENCE_RE = re.compile(
+    r"(?<![.!?])[.!?]+[\"'”’»›)\]}」』）】》〉〕］]*\s+"
+    r"|(?<![。！？])[。！？][。！？!?]*[」』）】》〉〕］”’\"'»›)\]]*\s*"
+    r"|(?<![!?])[!?]+[」』）】》〉〕］]+\s*"
+)
+_SPLIT_TURN_OR_LINE_RE = re.compile(r"[」』]\s*(?=[「『])|\n+")
+_SPLIT_OPEN_TO_CLOSE = {
+    "「": "」",
+    "『": "』",
+    "（": "）",
+    "【": "】",
+    "《": "》",
+    "〈": "〉",
+    "〔": "〕",
+    "［": "］",
+    "“": "”",
+    "(": ")",
+}
+_SPLIT_CLOSERS = frozenset(_SPLIT_OPEN_TO_CLOSE.values())
+
+
+def _split_offsets_outside_quotes(chunk, offsets):
+    """Return candidate offsets that lie outside open paired quotes or brackets."""
+    outside = []
+    stack = []
+    pos = 0
+    for target in offsets:
+        while pos < target:
+            char = chunk[pos]
+            closer = _SPLIT_OPEN_TO_CLOSE.get(char)
+            if closer is not None:
+                stack.append(closer)
+            elif char in _SPLIT_CLOSERS and stack:
+                if stack[-1] == char:
+                    stack.pop()
+                elif char in stack:
+                    del stack[len(stack) - 1 - stack[::-1].index(char):]
+            pos += 1
+        if not stack:
+            outside.append(target)
+    return outside
+
+
+def split_failed_chunk(chunk, minimum_chars=200):
     """Split near the midpoint at a natural boundary, or return [] if unsafe."""
-    if len(chunk) < minimum_chars * 2:
+    if minimum_chars < 1 or len(chunk) < minimum_chars * 2:
         return []
-    candidates = [match.end() for match in re.finditer(r"\n\s*\n", chunk)]
-    if not candidates:
-        candidates = [match.end() for match in re.finditer(r"(?<=[.!?])\s+", chunk)]
-    valid = [offset for offset in candidates
-             if offset >= minimum_chars and len(chunk) - offset >= minimum_chars]
-    if not valid:
-        return []
-    offset = min(valid, key=lambda value: abs(value - len(chunk) / 2))
-    return [chunk[:offset].strip(), chunk[offset:].strip()]
+    midpoint = len(chunk) / 2
+    for pattern, prefer_outside_quotes in (
+        (_SPLIT_PARAGRAPH_RE, False),
+        (_SPLIT_SENTENCE_RE, True),
+        (_SPLIT_TURN_OR_LINE_RE, True),
+    ):
+        valid = []
+        for match in pattern.finditer(chunk):
+            offset = match.end()
+            left = chunk[:offset].strip()
+            right = chunk[offset:].strip()
+            if len(left) >= minimum_chars and len(right) >= minimum_chars:
+                valid.append(offset)
+        if not valid:
+            continue
+        if prefer_outside_quotes:
+            outside = _split_offsets_outside_quotes(chunk, valid)
+            if outside:
+                valid = outside
+        offset = min(valid, key=lambda value: abs(value - midpoint))
+        return [chunk[:offset].strip(), chunk[offset:].strip()]
+    return []
 
 
 def process_chunk_adaptively(client, model_name, chunk, chunk_num, total_chunks,
@@ -1682,7 +1739,7 @@ def process_chunk_adaptively(client, model_name, chunk, chunk_num, total_chunks,
     identical retries -- not content-driven (the source text is unremarkable),
     so a smaller target has a real independent chance the original size didn't
     get. `split_failed_chunk`'s own minimum_chars floor (refuses to split
-    below 800 chars) already bounds the recursion depth, so no new depth
+    below 400 chars by default) already bounds the recursion depth, so no new depth
     limit is needed here.
     """
     # Captures the best full-chunk trigram-only near-miss (see
