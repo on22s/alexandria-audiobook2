@@ -287,20 +287,38 @@ def _is_spoken_cue_line(text, opener, close, name, speech, *, own_line):
     return not script or _has_neighbouring_cue(text, opener, close, reach=_SCRIPT_TURN_REACH, allow_stage_direction=True)
 
 
+def _continues_previous_sentence(previous_tail, opener, raw, before):
+    """True when a chunk cut left a reporting clause open right before this candidate cue."""
+    if not (previous_tail and opener == len(raw) and not _BLANK_LINE.search(before)):
+        return False
+    # A cut can separate a reporting clause from its last name, even
+    # after a period in a title such as "returned Mr. Vale:".
+    prior = previous_tail.rstrip().rstrip(_SENTENCE_CLOSERS)
+    return bool(prior and not _BLANK_LINE.search(previous_tail, len(previous_tail.rstrip()))
+                and (prior[-1] not in _SENTENCE_END
+                     or prior.endswith(".") and not _is_auto_sentence_dot(prior, len(prior) - 1)))
+
+
+def _is_doubted_open_label(name, raw, opener, previous_tail):
+    """True when #4693 or #4696 doubted an unclosed cue that did not merely wait for a closer."""
+    before = raw.rstrip()
+    if _continues_previous_sentence(previous_tail, opener, raw, before):
+        return False
+    if before.endswith((":", "：")):
+        return _is_cue_name(name)
+    if _SINGLE_LINE_BREAK.search(raw, len(before)):
+        return False
+    return _is_no_single_name(name) or _holds_printed_thought(name)
+
+
 def _is_source_label(text, opener, close, name, raw, speech, previous_tail, next_head, *, before_label_doubts=False):
     """Check the actual outer quote before removing its printed cue (#2771).
 
     `before_label_doubts` gives the answer from before #4693 and #4696, which saved rows can have.
     """
     before = raw.rstrip()
-    if previous_tail and opener == len(raw) and not _BLANK_LINE.search(before):
-        # A cut can separate a reporting clause from its last name, even
-        # after a period in a title such as "returned Mr. Vale:".
-        prior = previous_tail.rstrip().rstrip(_SENTENCE_CLOSERS)
-        if (prior and not _BLANK_LINE.search(previous_tail, len(previous_tail.rstrip()))
-                and (prior[-1] not in _SENTENCE_END
-                     or prior.endswith(".") and not _is_auto_sentence_dot(prior, len(prior) - 1))):
-            return False
+    if _continues_previous_sentence(previous_tail, opener, raw, before):
+        return False
     if not before_label_doubts and _is_no_single_name(name):
         return False
     if before.endswith((":", "：")):

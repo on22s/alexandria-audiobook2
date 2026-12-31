@@ -116,6 +116,7 @@ from roxy_single_quote_spans import (
     _has_worded_paired_quote,
     _is_auto_quote_hint,
     _is_cjk_pause_dash_line,
+    _is_doubted_open_label,
     _is_metadata_paragraph,
     _is_mostly_cjk_letters,
     _is_nested_straight_term,
@@ -1129,7 +1130,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                 elif earlier_reading and _is_source_label(*cue, before_label_doubts=True):
                     # The cuts have the earlier reading. It took such words for a name, so the marks still settle them there.
                     once_names[opener] = not prefix
-                elif index < len(text) or not before_label_doubts:
+                elif (index < len(text) or not earlier_reading and not before_label_doubts
+                      and _is_doubted_open_label(name, lead, opener, previous_tail)):
                     label_hints.add(opener)
             regions.append(entry)
         pending_source_label = None

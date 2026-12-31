@@ -124,17 +124,50 @@ class WordsThatNameNobodyTests(unittest.TestCase):
         self.assertEqual([name + end] if end == "???" else [], _get_labels(f"{BEFORE}\n\n{name}{end}{gap}“I left it here.”"))
 
     def test_auto_keeps_the_doubtful_cue_at_the_cut(self):
-        for name in ("Huh?", "Side Story:", "Q: Tomas:", "Moreover—"):
-            chunk = f"{name} “The Lantern Room"
-            chunks = [chunk, "was still dark.”"]
-            with self.subTest(name=name):
+        for name, speech, mark in (("Huh?", "The Lantern Room", "“"), ("But…", "The Lantern Room", "“"),
+                                   ("Side Story:", "The Lantern Room", "“"), ("Side Story：", "The Lantern Room", "“"),
+                                   ("Side Story:", "I, Robot", "“"),
+                                   ("So:", "The lamps still", "“"), ("Quoth Tomas:", "Nobody leaves", "“"),
+                                   ("Tomas:\n", "The lamps still", "“"), ("Q: Tomas:", "The Lantern Room", "“"),
+                                   ("Moreover—", "The Lantern Room", "“"), ("Moreover—", "The Lantern Room", "「")):
+            chunk = f"{name}{'' if name.endswith(chr(10)) else ' '}{mark}{speech}"
+            chunks = [chunk, "was still dark.”" if mark == "“" else "was still dark.」"]
+            with self.subTest(name=name, mark=mark):
                 analysis = next(tp.iter_chunk_quote_analyses(chunks, auto_quote_roles=True))
-                self.assertEqual([chunk.index("“")], analysis.get("source_label_hints"))
-                self.assertEqual({"type": "NARRATOR", "text": name}, analysis["regions"][0])
+                self.assertEqual([chunk.index(mark)], analysis.get("source_label_hints"))
+                self.assertEqual({"type": "NARRATOR", "text": name.strip()}, analysis["regions"][0])
                 self.assertEqual((None, None), tp.quote_regions_decision("auto", chunk, analysis))
+                # The earlier reading and pre-doubt replay keep the historical cut decision.
+                for opts in ({"earlier_reading": True}, {"before_label_doubts": True}):
+                    older = next(tp.iter_chunk_quote_analyses(chunks, auto_quote_roles=True, **opts))
+                    self.assertNotIn("source_label_hints", older)
+                    self.assertEqual("quote_presegmented_continuation",
+                                     tp.quote_regions_decision("auto", chunk, older)[1])
         settled = next(tp.iter_chunk_quote_analyses(["MIRA: “The lamps still", "burn.”"], auto_quote_roles=True))
         self.assertNotIn("source_label_hints", settled)
         self.assertEqual("MIRA", settled["regions"][0]["source_label"])
+
+    def test_auto_keeps_plain_unclosed_continuation_at_the_cut(self):
+        # A plain bare word, pre-existing prose heading, or paragraph break before an unclosed quote has no #4693/#4696 doubt.
+        for chunk in ("Narrator “Alice speaks across this boundary",
+                      "Anne “We walked along the quay",
+                      "Girl??? “We walked along the quay",
+                      "Chapter Two: “We walked along the quay",
+                      "Chapter II\n\n“We walked along the quay",
+                      "What?\n\n“We walked along the quay"):
+            with self.subTest(chunk=chunk):
+                direct = pq.analyze_outer_quote_regions(chunk, auto_quote_roles=True, allow_open_end=True)
+                live = next(tp.iter_chunk_quote_analyses([chunk, "until dawn.”"], auto_quote_roles=True))
+                for analysis in (direct, live):
+                    self.assertNotIn("source_label_hints", analysis)
+                    self.assertEqual("quote_presegmented_continuation",
+                                     tp.quote_regions_decision("auto", chunk, analysis)[1])
+        # A cut inside a prior reporting clause stays continuation too.
+        carried = list(tp.iter_chunk_quote_analyses(["He returned Mr.", "Vale: “We walked along the quay", "until dawn.”"],
+                                                    auto_quote_roles=True))[1]
+        self.assertNotIn("source_label_hints", carried)
+        self.assertEqual("quote_presegmented_continuation",
+                         tp.quote_regions_decision("auto", "Vale: “We walked along the quay", carried)[1])
 
 
 class PrintedCueTests(unittest.TestCase):

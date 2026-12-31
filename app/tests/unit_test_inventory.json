@@ -15934,6 +15934,7 @@
     , "tests.test_issue_4693_4695_4696_source_labels.ResumeTests.test_each_run_of_this_version_resumes"
     , "tests.test_issue_4693_4695_4696_source_labels.ResumeTests.test_retry_goes_on_from_a_real_failed_run"
     , "tests.test_issue_4693_4695_4696_source_labels.WordsThatNameNobodyTests.test_a_thought_without_a_colon_never_names_a_speaker"
+    , "tests.test_issue_4693_4695_4696_source_labels.WordsThatNameNobodyTests.test_auto_keeps_plain_unclosed_continuation_at_the_cut"
     , "tests.test_issue_4693_4695_4696_source_labels.WordsThatNameNobodyTests.test_auto_keeps_the_doubtful_cue_at_the_cut"
     , "tests.test_issue_4693_4695_4696_source_labels.WordsThatNameNobodyTests.test_the_live_gate_takes_a_reply_that_keeps_the_words_and_no_reply_that_drops_them"
     , "tests.test_issue_4693_4695_4696_source_labels.WordsThatNameNobodyTests.test_words_that_name_nobody_stay_in_the_narration_and_auto_asks_the_model"
