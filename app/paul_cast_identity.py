@@ -10,7 +10,7 @@ import itertools
 import json
 import re
 from json_depth import SCRIPT_MAX_JSON_DEPTH, check_json_depth
-from speaker_identity import get_speaker_identity_key, is_group_mention
+from speaker_identity import get_main_speaker_identity_key, get_speaker_identity_key, is_group_mention
 
 from paul_cast_parsing import (
     NAME_PASSAGE_MARGIN,
@@ -630,7 +630,13 @@ def _get_rows_with_known_names(rows, prior, text, *, is_refused=False):
     before = [[*own] for own in keys]
     spelled = [label for _, _, spellings in {*prior.values()} for label in ([spellings] if isinstance(spellings, str) else sorted(spellings))]
     spelled += [label for row in rows for label in (row["name"], *row["aliases"])]
-    labels = {get_speaker_identity_key(label): label for label in spelled}
+    labels = {}
+    collisions = set()
+    for label in spelled:
+        key = get_speaker_identity_key(label)
+        if key in labels and get_main_speaker_identity_key(labels[key]) != get_main_speaker_identity_key(label):
+            collisions.add(key)     # JOSE and JOSÉ can name different people.
+        labels[key] = label
     home = {key: owner for key, (owner, _, _) in prior.items()}
     ours = {owner: {owner, *aliases} & labels.keys() for owner, aliases, _ in prior.values()}
 
@@ -691,7 +697,10 @@ def _get_rows_with_known_names(rows, prior, text, *, is_refused=False):
         return [] if [[short, fits[0]]] == [own for own in keys if fits[0] in own or is_hers(own[0], all_hers, fits[0])] else fits
 
     replied = [*dict.fromkeys(filter(None, itertools.chain.from_iterable(keys)))]
+    # Resolve leads before aliases. Neither this choice nor a tie between host rows should depend on reply order.
+    leads = {own[0] for own in keys}
     waiting = [key for key in replied if _get_label_kind(labels[key], text) in ("name", None)]
+    waiting.sort(key=lambda key: (key not in leads, key))
     known, new, count = {}, {}, None
     while count != len(waiting):        # CLARA [MISS CLARA] says whose name CLARA is only after MISS CLARA [CLARA HART] does.
         count = len(waiting)
@@ -725,12 +734,14 @@ def _get_rows_with_known_names(rows, prior, text, *, is_refused=False):
         hers = ours[owner]
         claimed = {key for own in keys if own and not is_hers(own[0], hers, full) for key in own if not is_name(key)}
         # THE COOK [CLARA HART] can't become a part of THE GUARD [CLARA HART] if the cook is new. So her name stays with the cook.
-        host = min((own for own in keys if name in own), key=lambda own: (own[0] != name, own[0] in hers))
+        host = min((own for own in keys if name in own), key=lambda own: (own[0] != name, own[0] in hers, own))
         for own in keys:
             if own and own is not host and not hers.isdisjoint(own) and claimed.isdisjoint(own) and all(is_hers(key, hers, full) for key in own):
                 host += [key for key in own if key not in host]
                 own.clear()
         host += [key for key in replied if key in new[owner] and key not in host]
+    if any(own != old and not collisions.isdisjoint((*own, *old)) for own, old in zip(keys, before, strict=True)):
+        return rows
     return [row if own == old else {"name": labels[own[0]], "aliases": [labels[key] for key in own[1:]]}
             for row, own, old in zip(rows, keys, before, strict=True) if own]
 
@@ -798,8 +809,12 @@ def _get_reply_rows(reply, cast, people, near_names, text, restated=(), *, earli
         if full not in names or mentions[full] != 1 or not _is_full_name(names[full]):
             return None
         person = known[full]
-        if not _is_name_of(own[short], names[full], (person["name"], *person["aliases"])):
-            return None
+        if not _is_part_of(own[short], names[full]):
+            # A title alone can introduce the name. Another row for the same person needs the full restatement check.
+            if not _is_name_of(own[short], names[full], (person["name"], *person["aliases"])):
+                return None
+            if any(known.get(key) is person for key in mentions if key not in own):
+                return None
         if any(_is_closed_cast_label(label) or is_group_mention(label) for label in (person["name"], *person["aliases"])):
             return None
         # Promoting a new lead to a known name would also settle a dispute
@@ -884,7 +899,7 @@ def _get_reply_rows(reply, cast, people, near_names, text, restated=(), *, earli
             there = [label for item in filter(None, same) for label in (item["name"], *item["aliases"])
                      if _get_label_kind(label, text) == "name" and get_speaker_identity_key(label) != first]
             # LADY HART [ANNE HART] is about another woman than MRS. HART only if that one has a full name too.
-            others = [label for label in there if _is_part_of(family, label) and _get_bare_name(label) != family]
+            others = [label for label in there if _is_only_family_name_of(family, label)]
             if _is_family_name_of_two(own[first], here, there) or family != own[first] and _is_family_name_of_two(family, here, others):
                 full = next(label for label in here if _is_part_of(family, label))
                 its, described[-1] = (sorted(keys, key=lambda key: own[key] != full) for keys in (its, described[-1]))

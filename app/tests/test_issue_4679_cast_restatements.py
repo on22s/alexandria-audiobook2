@@ -279,6 +279,188 @@ class NewNameTests(unittest.TestCase):
                     self.assertEqual({frozenset({full, more}), frozenset({name, his})}, get_groups(cast))
                     self.assertEqual([("completed", 1)] * 2, [(part["status"], part["attempts"]) for part in report])
 
+    def test_an_independent_title_does_not_drop_an_established_description(self):
+        first = read("CLARA HART [THE TALL WOMAN, THE GUARD, CLARA]")
+        later = read("THE COOK []; CLARA [CLARA HART, THE GUARD, THE TALL WOMAN]; "
+                     "CLARA HART [THE TALL WOMAN, CLARA, MISS CLARA]; MRS. HART []; MISS HART []; "
+                     "MRS. ANNE HART [MRS. HART, THE COOK, ANNE HART]; MISS CLARA []")
+        text = write_text("Clara Hart, Clara, Miss Hart, Miss Clara, the guard, the tall woman, Anne Hart, Anne, "
+                          "Mrs. Hart, Mrs. Anne Hart, the cook, the old woman, Miles, Miles Vane")
+        for reply in (later, later[::-1]):
+            with self.subTest(reply=reply):
+                cast, _, _, report = build_parts([first, [*reply, MILES]], text)
+                self.assertEqual([("completed", 1)] * 2, [(part["status"], part["attempts"]) for part in report])
+                self.assertTrue(is_one_row(cast, FULL, GUARD), cast)
+                self.assertFalse(is_one_row(cast, FULL, "MISS CLARA"), cast)
+                self.assertTrue(is_one_row(cast, *MILES[1], MILES[0]), cast)
+
+    def test_a_separate_family_title_preserves_the_cast_in_both_orders(self):
+        first = read("ANNE [ANNE HART]; THE GUARD [CLARA HART]")
+        later = read("THE OLD WOMAN []; MISS HART []; CLARA HART []; CLARA HART [CLARA, MISS HART]; "
+                     "MISS CLARA [THE GUARD, THE TALL WOMAN, CLARA]")
+        text = write_text("Clara Hart, Clara, Miss Hart, Miss Clara, the guard, the tall woman, Anne Hart, Anne, "
+                          "Mrs. Hart, Mrs. Anne Hart, the cook, the old woman, Miles, Miles Vane")
+        casts = []
+        for reply in (later, later[::-1]):
+            cast, _, _, report = build_parts([first, [*reply, MILES]], text)
+            self.assertEqual([("completed", 1)] * 2, [(part["status"], part["attempts"]) for part in report])
+            self.assertTrue(is_one_row(cast, "MISS CLARA", "THE TALL WOMAN"), cast)
+            casts.append(get_groups(cast))
+        self.assertEqual(*casts)
+
+    @given(order=st.permutations(range(7)))
+    @example(order=list(range(7)))
+    @example(order=list(reversed(range(7))))
+    def test_a_new_title_cannot_split_an_established_name_and_description(self, order):
+        """Two names claim the guard. Moving MISS HART must not detach CLARA or THE TALL WOMAN from CLARA HART."""
+        first = read("CLARA HART [THE TALL WOMAN, CLARA]")
+        later = read("THE COOK []; CLARA [THE GUARD]; MISS HART [CLARA HART]; THE COOK [THE OLD WOMAN]; "
+                     "MISS CLARA [THE GUARD]; ANNE [MRS. ANNE HART]; ANNE [THE OLD WOMAN, MRS. HART]")
+        text = write_text("Clara Hart, Clara, Miss Hart, Miss Clara, the guard, the tall woman, Anne Hart, Anne, "
+                          "Mrs. Hart, Mrs. Anne Hart, the cook, the old woman, Miles, Miles Vane")
+        cast, _, _, report = build_parts([first, [*(later[i] for i in order), MILES]], text)
+        self.assertEqual([("completed", 1)] * 2, [(part["status"], part["attempts"]) for part in report])
+        self.assertEqual({frozenset({FULL, "CLARA", "THE TALL WOMAN"}), frozenset({"THE COOK"}),
+                          frozenset({"MISS HART"}), frozenset({"MISS CLARA"}), frozenset({"MILES", "MILES VANE"}),
+                          frozenset({"ANNE", "MRS. ANNE HART", "MRS. HART"})}, get_groups(cast))
+
+    def test_an_accent_does_not_move_a_title_between_established_people(self):
+        first = read("JOSE MORENO [EL HOMBRE VIEJO]; SEÑOR DE LEÓN [JOSÉ DE LEÓN]")
+        later = read("JOSE [DON JOSE, JOSE MORENO]; JOSE [DON JOSE, JOSE MORENO, EL HOMBRE VIEJO]; "
+                     "EL HOMBRE VIEJO []; EL HOMBRE ALTO [EL GUARDIA, JOSÉ DE LEÓN, SEÑOR DE LEÓN]; "
+                     "EL GUARDIA [JOSÉ DE LEÓN]; EL GUARDIA [EL HOMBRE ALTO, JOSÉ DE LEÓN, JOSÉ]")
+        text = write_text("José de León, José, Señor de León, Don José, el guardia, el hombre alto, Jose Moreno, "
+                          "Jose, Señor Moreno, Don Jose, el cocinero, el hombre viejo, Miles, Miles Vane")
+        cast, _, _, report = build_parts([first, [*later, MILES]], text)
+        self.assertEqual([("completed", 1)] * 2, [(part["status"], part["attempts"]) for part in report])
+        self.assertTrue(is_one_row(cast, "DON JOSE", "JOSE"), cast)
+        self.assertFalse(is_one_row(cast, "DON JOSE", "JOSÉ"), cast)
+        self.assertTrue(is_one_row(cast, "SEÑOR DE LEÓN", "JOSÉ DE LEÓN"), cast)
+        prior = get_known("JOSE MORENO [EL HOMBRE VIEJO]; SEÑOR DE LEÓN [JOSÉ DE LEÓN]")
+        for reply in (later, later[::-1]):
+            rows = [{"name": name, "aliases": aliases} for name, aliases in reply]
+            self.assertEqual(rows, paul_cast_identity._get_rows_with_known_names(rows, prior, text))
+
+    def test_a_shared_first_name_is_not_a_family_name(self):
+        first = read("JOSÉ DE LEÓN [DON JOSÉ, SEÑOR DE LEÓN]; JOSE MORENO [SEÑOR MORENO]")
+        later = read("DON JOSE [JOSE MORENO]; EL HOMBRE VIEJO [JOSE MORENO]; JOSE MORENO []; SEÑOR DE LEÓN []; "
+                     "EL GUARDIA []; EL HOMBRE ALTO []; JOSE MORENO [EL HOMBRE VIEJO, EL COCINERO]")
+        text = write_text("José de León, José, Señor de León, Don José, el guardia, el hombre alto, Jose Moreno, "
+                          "Jose, Señor Moreno, Don Jose, el cocinero, el hombre viejo, Miles, Miles Vane")
+        for reply in (later, later[::-1]):
+            cast, _, _, report = build_parts([first, [*reply, MILES]], text)
+            self.assertEqual([("completed", 1)] * 2, [(part["status"], part["attempts"]) for part in report])
+            self.assertTrue(is_one_row(cast, "DON JOSÉ", "JOSÉ DE LEÓN"), cast)
+            self.assertFalse(is_one_row(cast, "DON JOSÉ", "JOSE MORENO"), cast)
+
+    def test_tied_rows_give_the_same_proposal_in_either_order(self):
+        """The cook and the old man tie for the new alias. The preview must keep both original claims."""
+        prior = get_known("CLARA HART [THE GUARD, THE TALL MAN]")
+        later = read("CLARA [CLARA HART, THE OLD MAN]; CLARA HART [THE COOK]; THE GUARD [THE TALL MAN]")
+        proposals = []
+        for reply in (later, later[::-1]):
+            rows = [{"name": name, "aliases": aliases} for name, aliases in reply]
+            proposed = paul_cast_identity._get_rows_with_known_names(rows, prior, TEXT)
+            self.assertNotEqual(rows, proposed)
+            proposals.append(get_rows(proposed))
+            accepted, preview = paul_cast_parts._get_rows_and_preview(rows, TEXT, set(prior), prior, frozenset())
+            self.assertIsNone(preview[3])
+            self.assertEqual(rows, accepted)
+        self.assertEqual(*proposals)
+
+    def test_a_restatement_cannot_resolve_a_previous_dispute(self):
+        prior = get_known("CLARA HART [THE GUARD]")
+        rows = [{"name": "CLARA", "aliases": [FULL]}, {"name": FULL, "aliases": [GUARD]}]
+        for reply in (rows, rows[::-1]):
+            accepted, preview = paul_cast_parts._get_rows_and_preview(reply, TEXT, set(prior), prior, {get_key("CLARA")})
+            self.assertIsNone(preview[3])
+            self.assertEqual(reply, accepted)
+
+    def test_a_proposal_must_leave_independent_claims_alone(self):
+        prior = get_known("CLARA HART [THE GUARD]; TOBY HART [THE COOK]")
+
+        def fits(reply, proposal, people=prior, *, refused=False):
+            rows, proposed = ([{"name": name, "aliases": aliases} for name, aliases in read(part)] for part in (reply, proposal))
+            return paul_cast_parts._is_restatement(rows, proposed, people, TEXT, TEXT, frozenset(), is_refused=refused)
+
+        reply = "CLARA [CLARA HART]; CLARA HART [THE GUARD, MISS CLARA]"
+        proposal = "CLARA HART [CLARA, THE GUARD, MISS CLARA]"
+        self.assertTrue(fits(reply, proposal))
+        self.assertFalse(fits(reply + "; MISS CLARA []", proposal))
+
+        reply = "CLARA [CLARA HART]; CLARA HART [THE GUARD, THE COOK]"
+        proposal = "CLARA HART [THE GUARD, THE COOK, CLARA]"
+        self.assertTrue(fits(reply, proposal, get_known("CLARA HART [THE GUARD, THE COOK]")))
+        self.assertFalse(fits(reply, proposal))
+
+        # A change to Clara's rows alone can't vouch for an unnamed cook in a refused part.
+        reply = "CLARA [CLARA HART]; CLARA HART [THE GUARD]; THE COOK [THE TALL MAN]"
+        proposal = "CLARA HART [THE GUARD, CLARA]; THE COOK [THE TALL MAN]"
+        self.assertTrue(fits(reply, proposal))
+        self.assertFalse(fits(reply, proposal, refused=True))
+
+        people = get_known("CLARA HART [THE GUARD, THE TALL MAN]")
+        proposal = "THE GUARD [CLARA HART, CLARA, THE TALL MAN]"
+        self.assertTrue(fits("THE GUARD [CLARA]; THE TALL MAN [CLARA]", proposal, people))
+        self.assertFalse(fits("THE GUARD [CLARA]; THE TALL MAN []", proposal, people))
+
+    def test_a_description_cannot_collect_new_labels_from_a_named_claim(self):
+        first = read("CLARA HART [MISS CLARA HART, THE GUARD, THE TALL WOMAN]")
+        later = read("THE TALL WOMAN [MISS HART, MISS CLARA HART]; THE TALL WOMAN [CLARA HART, THE GUARD]")
+        text = write_text("Clara Hart, Clara, Miss Hart, Miss Clara Hart, the guard, the tall woman, Edward Bell, "
+                          "Edward, Mr. Bell, Dr. Bell, the cook, the old man, Miles, Miles Vane")
+        for reply in (later, later[::-1]):
+            cast, _, _, report = build_parts([first, [*reply, MILES]], text)
+            self.assertEqual([("completed", 1)] * 2, [(part["status"], part["attempts"]) for part in report])
+            self.assertEqual({frozenset({FULL, "MISS CLARA HART", GUARD}), frozenset({"THE TALL WOMAN"}),
+                              frozenset({"MISS HART"}), frozenset({"MILES", "MILES VANE"})}, get_groups(cast))
+
+    def test_the_new_description_cannot_take_over_an_earlier_row(self):
+        text = write_text("Jane Bennet, Jane, Miss Bennet, Miss Jane, the guard, the tall woman, Elizabeth Bennet, "
+                          "Elizabeth, Miss Elizabeth, Lizzy, the cook, the old woman, Miles, Miles Vane")
+        first = read("JANE BENNET [THE TALL WOMAN, MISS JANE]")
+        later = read("ELIZABETH []; LIZZY []; THE GUARD [JANE BENNET, MISS JANE]; THE TALL WOMAN [MISS BENNET, JANE, JANE BENNET]")
+        for reply in (later, later[::-1]):
+            with self.subTest(reply=reply):
+                cast, _, _, report = build_parts([first, [*reply, MILES]], text)
+                self.assertEqual([("completed", 1)] * 2, [(part["status"], part["attempts"]) for part in report])
+                self.assertIn(frozenset({"THE TALL WOMAN"}), get_groups(cast))
+                self.assertTrue(is_one_row(cast, "JANE BENNET", "MISS JANE"), cast)
+
+    def test_a_second_claim_preserves_the_description_in_both_orders(self):
+        text = write_text("Clara Hart, Clara, Miss Hart, Miss Clara Hart, Miss Clara, the guard, the tall woman, Miles, Miles Vane")
+        for first, later, kept in (
+                ("CLARA HART [THE TALL WOMAN, CLARA]", "CLARA [THE GUARD]; MISS HART [CLARA HART]", "THE TALL WOMAN"),
+                ("MISS CLARA [CLARA HART, THE TALL WOMAN]",
+                 "THE GUARD [MISS HART]; CLARA HART [CLARA]; CLARA [MISS HART]; MISS CLARA [CLARA HART, THE TALL WOMAN]", "THE TALL WOMAN"),
+                ("CLARA HART [THE TALL WOMAN, THE GUARD, MISS CLARA HART]",
+                 "THE GUARD []; THE TALL WOMAN [CLARA HART, MISS HART, THE GUARD]", GUARD)):
+            for reply in (read(later), read(later)[::-1]):
+                with self.subTest(first=first, reply=reply):
+                    cast, _, _, report = build_parts([read(first), [*reply, MILES]], text)
+                    self.assertEqual([("completed", 1)] * 2, [(part["status"], part["attempts"]) for part in report])
+                    self.assertIn(kept, set().union(*get_groups(cast)))
+
+    def test_a_title_leaves_the_other_descriptions_in_the_cast(self):
+        first = read("田中花子 [花子, 背の高い女]")
+        later = read("背の高い女 [田中花子, 守衛, 花子]; 太郎 [料理人, 老人]; 田中さん [田中花子]")
+        text = write_text("田中花子, 花子, 田中さん, 花子さん, 守衛, 背の高い女, 鈴木太郎, 太郎, 鈴木先生, 太郎さん, 料理人, 老人, 次郎, 山本次郎", SENTENCES["次郎"])
+        for reply in (later, later[::-1]):
+            cast, _, _, report = build_parts([first, [*reply, JIRO]], text)
+            self.assertEqual([("completed", 1)] * 2, [(part["status"], part["attempts"]) for part in report])
+            self.assertTrue(is_one_row(cast, "田中花子", "守衛"), cast)
+
+    def test_rescuing_one_person_cannot_cost_another_person_a_name(self):
+        first = read("MISS CLARA [MISS HART, CLARA HART, THE GUARD]; MRS. HART [THE COOK, ANNE, ANNE HART]")
+        later = read("CLARA [CLARA HART]; CLARA HART [THE GUARD]; MRS. ANNE HART [ANNE HART, MRS. HART]; "
+                     "CLARA HART [MISS HART, CLARA, THE GUARD]; MRS. HART [ANNE, MRS. ANNE HART, ANNE HART]; "
+                     "THE OLD WOMAN [MRS. ANNE HART, THE COOK, MRS. HART]")
+        text = write_text("Clara Hart, Clara, Miss Hart, Miss Clara, the guard, the tall woman, Anne Hart, Anne, "
+                          "Mrs. Hart, Mrs. Anne Hart, the cook, the old woman, Miles, Miles Vane")
+        for reply in (later, later[::-1]):
+            cast, _, _, _ = build_parts([first, [*reply, MILES]], text)
+            self.assertTrue(is_one_row(cast, "ANNE HART", "THE COOK"), cast)
+
     def test_a_reply_that_fits_only_as_it_is_stays_as_it_is(self):
         """With CLARA HART first, another row with her name would be a dispute about her. The part would be refused, and MILES would be lost."""
         for first, later in (("CLARA [CLARA HART]", "MISS CLARA HART [CLARA HART]; THE TALL MAN [CLARA HART]"),
@@ -393,6 +575,26 @@ class NewNameTests(unittest.TestCase):
 class BookTextTests(unittest.TestCase):
     """The text of one part can't say whose name HART is. The rest of the book can."""
 
+    def test_a_title_from_another_part_cannot_join_two_people(self):
+        first = write_text("Clara Hart, Miss Clara, the guard")
+        later = write_text("Clara, the guard, Miles, Miles Vane")
+        rows = read("CLARA [MISS CLARA]; MISS CLARA [CLARA HART]; CLARA HART [THE GUARD]")
+        for title_is_here, reply in itertools.product((False, True), (rows, rows[::-1])):
+            with self.subTest(title_is_here=title_is_here, reply=reply):
+                second = later + write_text("Miss Clara") if title_is_here else later
+                width = max(len(first), len(second))
+                cast, _, _, report = build_parts(
+                    [read("CLARA HART [THE GUARD]"), [*reply, MILES]],
+                    [first.ljust(width), second.ljust(width)],
+                )
+                self.assertEqual([("completed", 1)] * 2, [(part["status"], part["attempts"]) for part in report])
+                if title_is_here:
+                    expected = {frozenset({FULL, GUARD, "CLARA", "MISS CLARA"})}
+                else:
+                    expected = {frozenset({FULL, GUARD}), frozenset({"CLARA"})}
+                expected.add(frozenset({MILES[0], *MILES[1]}))
+                self.assertEqual(expected, get_groups(cast))
+
     def build(self, first, later, last, *names):
         """(groups of the cast, status of each part). Each part has its own text: the labels that all parts have, and its own entry of ``names``."""
         texts = [write_text(f"Clara Hart, the guard, the tall man, Miles, Miles Vane, {more}") for more in names]
@@ -429,6 +631,19 @@ class BookTextTests(unittest.TestCase):
         rows = [{"name": name, "aliases": aliases} for name, aliases in read("CLARA [CLARA HART]; THE GUARD [CLARA HART]; MILES [THE GUARD]")]
         prior = get_known("CLARA HART [THE GUARD, THE TALL MAN]")
         known = (TEXT, set(prior), prior, frozenset())
+        preview = paul_cast_parts._preview_cast_window(rows, *known)
+        self.assertIsNotNone(preview[3])
+        self.assertEqual((rows, preview), paul_cast_parts._get_rows_and_preview(rows, *known))
+
+    def test_a_failed_second_preview_keeps_the_original_reply(self):
+        """Restating Clara's name cannot fix the separate group row that tries to join Miles and Toby."""
+        prior = get_known("CLARA HART [THE GUARD]")
+        reply = read("CLARA [CLARA HART]; CLARA HART [THE GUARD]; THE CROWD [MILES, TOBY HART]")
+        rows = [{"name": name, "aliases": aliases} for name, aliases in reply]
+        known = (TEXT, set(prior), prior, frozenset())
+        proposal = paul_cast_identity._get_rows_with_known_names(rows, prior, TEXT, is_refused=True)
+        self.assertNotEqual(rows, proposal)
+        self.assertTrue(paul_cast_parts._is_restatement(rows, proposal, prior, TEXT, TEXT, frozenset(), is_refused=True))
         preview = paul_cast_parts._preview_cast_window(rows, *known)
         self.assertIsNotNone(preview[3])
         self.assertEqual((rows, preview), paul_cast_parts._get_rows_and_preview(rows, *known))

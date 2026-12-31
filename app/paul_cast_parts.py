@@ -109,13 +109,64 @@ def _get_rows_and_preview(rows, source_text, prior_set, prior_persons, contested
 
     given = get_preview(rows)
     is_refused = given[3] is not None
-    others = [_get_rows_with_known_names(rows, prior, text, is_refused=is_refused)]
     if is_refused:
-        others.append(_get_rows_per_known_person(rows, prior, text, contested))
-    for its in others:
-        if its != rows and (preview := get_preview(its))[3] is None:
-            return its, preview
+        joined = _get_rows_per_known_person(rows, prior, text, contested)
+        if joined != rows and (preview := get_preview(joined))[3] is None:
+            return joined, preview
+    proposed = _get_rows_with_known_names(rows, prior, text, is_refused=is_refused)
+    if proposed != rows and _is_restatement(rows, proposed, prior, text, source_text, contested, is_refused=is_refused):
+        preview = get_preview(proposed)
+        if preview[3] is None:
+            return proposed, preview
     return rows, given
+
+
+def _is_restatement(rows, proposed, prior, text, source_text, contested, *, is_refused):
+    """A new lead can split a prior alias even when both previews pass (#4679).
+
+    Check the people whose rows change. Rescuing a refused part admits all its rows, so check every established person it mentions.
+    """
+    def get_labels(reply):
+        return {(row["name"], *row["aliases"]) for row in reply}
+
+    changed = {label for row in get_labels(rows) ^ get_labels(proposed) for label in row}
+    keys = {get_speaker_identity_key(label) for label in changed}
+    bare = {get_speaker_identity_key(row["name"]) for row in rows if not row["aliases"]}
+    # The book can show that a name is shared. Only this window can establish a new name.
+    if not keys.isdisjoint(contested) or any(get_speaker_identity_key(label) not in prior and (
+            get_speaker_identity_key(label) in bare or not get_cast_label_attestation(label, source_text)) for label in changed):
+        return False
+    owners = {prior[key][0] for key in keys if key in prior}
+    original = {get_speaker_identity_key(label) for row in rows for label in (row["name"], *row["aliases"])}
+    claims = [{get_speaker_identity_key(label): label for label in (row["name"], *row["aliases"])} for row in proposed]
+    counts = collections.Counter(key for own in claims for key in own)
+    leads = collections.Counter(next(iter(own)) for own in claims)
+    seen = set()
+    for own in claims:
+        touched = {prior[key][0] for key in own if key in prior}
+        if not touched or not is_refused and owners.isdisjoint(touched):
+            continue
+        if len(touched) != 1 or any(counts[key] > 1 for key in own if key not in prior):
+            return False
+        lead = next(iter(own))
+        names = {key for key in own if key in prior and _get_label_kind(own[key], text) == "name"}
+        # Leave an established description for the identity graph if it only adds descriptions
+        # to a named row, or if it is the sole link to a different speaker.
+        if lead in prior and lead not in names and leads[lead] == 1 and len(own) > 1:
+            if counts[lead] > 1 and len(own.keys() & prior.keys()) == 1:
+                continue
+            if counts[lead] == 1 and names & leads.keys() and all(_get_label_kind(own[key], text) == "words" for key in own if key not in prior):
+                continue
+        owner, = touched
+        if not names or owner in seen and (not is_refused or owner in leads):
+            return False
+        # The final merge can split a description's names. If the reply gives the person's
+        # name explicitly, only a named row can collect new labels. THE GUARD [CLARA]
+        # can still identify Clara Hart through the guard when her full name is implicit.
+        if lead not in names and (not bare.isdisjoint(own) or not names.isdisjoint(original) and not prior.keys() >= own.keys()):
+            return False
+        seen.add(owner)
+    return True
 
 
 def log_malformed_cast_reply(content, window_label, attempt, max_attempts, reason):
