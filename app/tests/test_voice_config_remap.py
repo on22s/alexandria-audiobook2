@@ -27,7 +27,7 @@ import badigadi_artifacts
 import badigadi_llm
 import generate_script
 from tests.refactor_patch_helpers import patch_family
-from timeline_anchors import resolve_timeline_anchors
+from timeline_anchors import full_uid_index_context, resolve_timeline_anchors
 from tts import (get_chunk_render_voice_selection, get_voice_alias, get_voice_config_for_version,
                  get_voice_render_identity, resolve_flat_ensemble_members)
 
@@ -2788,9 +2788,192 @@ class ChosenVoiceTests(unittest.TestCase):
                  "Carol Dora": ({"cards": "best"}, 2, set(), [])}
         with unittest.mock.patch.object(
                 cliff_speaker_dedupe, "_get_voice_remap_plan",
-                side_effect=lambda cfg, mapping, *, keep_sources: plans[" ".join(sorted(keep_sources - {"Eve"}))]) as plan:
+                side_effect=lambda cfg, mapping, *, keep_sources, **_: plans[" ".join(sorted(keep_sources - {"Eve"}))]) as plan:
             self.assertEqual(({"cards": "best"}, 2), review._remapped_voice_config({}, {}, keep_sources=["Eve"]))
         self.assertEqual([True] * 5, ["Eve" in call.kwargs["keep_sources"] for call in plan.call_args_list])
+
+    def test_a_card_that_is_no_object_does_not_stop_a_join(self):
+        for card in ("Ryan", 5, ["Ryan"]):
+            with self.subTest(card=card):
+                cards = {"Zed": card, "Al": {"alias_of": "Zed"}}
+                self.assertEqual((cards, 0), review._remapped_voice_config(
+                    cards, {"Al": "Zed"}, original_speakers={"Al", "Zed"}, remaining_speakers={"Zed"},
+                    is_usable=partial(review._is_voice_usable, config={})))
+        # A card that stays can also stop on a damaged voice change. The first result is then the best one.
+        first = {"cards": "first"}
+        with unittest.mock.patch.object(cliff_speaker_dedupe, "_get_voice_remap_plan",
+                                        side_effect=[(first, 1, {1}, ["Al"]), ValueError("a damaged voice change")]):
+            self.assertEqual((first, 1), review._remapped_voice_config({}, {}))
+
+    def test_a_line_gets_its_voice_back_from_a_card_that_differs_only_in_its_seed(self):
+        # The app gives every speaker their own seed. Only a voice that is designed from a description changes with it.
+        late = {"versions": {"late": {"alias_of": "Missing"}}, "version_timeline": [{"from_index": 3, "version_id": "late"}]}
+        for voice, seed in ((self.RYAN, 7), ({"type": "design", "description": "An old man."}, 3)):
+            with self.subTest(voice=voice):
+                cards = {"Skipper": {**voice, "seed": 3, **late}, "Captain": {"alias_of": "Skipper"}, "Capt": {**voice, "seed": 7}}
+                saved, _ = self.join_script(cards, {"Skipper": "Captain", "Capt": "Captain"}, ("Captain", "Nell", "Capt", "Nell", "Skipper"))
+                self.assertEqual([seed] * 2, [self.get_sound(saved, "Captain", line)["seed"] for line in (0, 2)])
+
+    def test_a_line_that_gets_its_voice_back_costs_no_other_line_its_chosen_voice(self):
+        # Captain speaks with the voice of Skipper, and from line 7 that one is broken. A card that stays would give
+        # Captain a voice there, but it would also replace Dylan on every line before.
+        dylan = {**self.RYAN, "voice": "Dylan"}
+        for case, late in (("missing card", {"alias_of": "Missing"}), ("missing member", self.get_group("Nell", "Missing"))):
+            for capt in (self.UNSET, {**self.SERENA, "voice": "Vivian"}, {"persona_notes": "Old."}):
+                cards = {"Skipper": {**dylan, "versions": {"late": late}, "version_timeline": [{"from_index": 7, "version_id": "late"}]},
+                         "Captain": {"alias_of": "Skipper"}, "Capt": capt, "Nell": self.SERENA}
+                for mapping in ({"Skipper": "Captain", "Capt": "Captain"}, {"Capt": "Captain", "Skipper": "Captain"}):
+                    with self.subTest(case=case, capt=capt, mapping=mapping):
+                        saved, names = self.join_script(cards, mapping, (
+                            "Captain", "Nell", "Skipper", "Nell", "Capt", "Nell", "Captain", "Nell", "Skipper", "Nell", "Captain"))
+                        self.assertEqual(["Dylan"] * 4, [self.get_heard(saved, names[line], line) for line in (0, 2, 4, 6)])
+                        saved = self.join(cards, mapping, original_speakers={*cards}, remaining_speakers={"Captain", "Nell"})  # no script
+                        self.assertEqual("Dylan", self.get_heard(saved, "Captain", 0))
+        for case, capt, skipper, captain, speakers, voices in (
+                ("a new name", {**self.SERENA, "versions": {"late": {"alias_of": "Missing"}}, "version_timeline": [{"from_index": 5, "version_id": "late"}]},
+                 {**dylan, "versions": {"late": {"alias_of": "Missing"}}, "version_timeline": [{"from_index": 3, "version_id": "late"}]},
+                 {}, ("Skipper", "Nell", "Capt", "Nell", "Skipper", "Nell", "Skipper"), ["Dylan", "Dylan", None, None]),
+                ("a voice that starts later", self.SERENA,
+                 {**self.get_group("Missing"), "versions": {"late": dylan}, "version_timeline": [{"from_index": 1, "version_id": "late"}]},
+                 {"Captain": {"alias_of": "Skipper"}}, ("Captain", "Nell", "Captain"), [None, "Dylan"]),
+                ("the voice of a group member", self.SERENA,
+                 {**dylan, "versions": {"late": {"alias_of": "Missing"}}, "version_timeline": [{"from_index": 1, "version_id": "late"}]},
+                 {"Captain": {"alias_of": "Skipper"}, "Duo": self.get_group("Nell", "Captain"), "Nell": self.SERENA},
+                 ("Duo", "Nell", "Captain"), ["Dylan", None]),
+                ("a second chosen voice", dylan,
+                 {**dylan, "versions": {"next": {**dylan, "voice": "Eric"}, "late": {"alias_of": "Missing"}},
+                  "version_timeline": [{"from_index": 2, "version_id": "next"}, {"from_index": 5, "version_id": "late"}]},
+                 {"Captain": {"alias_of": "Skipper"}}, ("Captain", "Nell", "Skipper", "Nell", "Capt", "Nell", "Captain"), ["Dylan", "Eric", "Eric", None])):
+            with self.subTest(case=case):
+                saved, names = self.join_script({**captain, "Skipper": skipper, "Capt": capt}, {"Skipper": "Captain", "Capt": "Captain"}, speakers)
+                self.assertEqual(voices, [self.get_heard(saved, "Captain", line) for line in range(0, len(names), 2)])
+
+    def test_a_line_that_gets_its_voice_back_may_change_the_voice_of_another_line(self):
+        def get_late(line, state):
+            return {"versions": {"late": state}, "version_timeline": [{"from_index": line, "version_id": "late"}]}
+
+        eric = {**self.RYAN, "voice": "Eric"}
+        for case, cards, mapping, speakers, name, voice in (
+                ("the speaker had that voice before the join",
+                 {"Mary": {"alias_of": "Doc"}, "Doc": eric, "Landlord": {**self.RYAN, **get_late(1, self.EMPTY_CLONE)}},
+                 {"Doc": "Landlord"}, ("Mary", "Olga", "Mary"), "Mary", "Eric"),
+                ("nobody chose the other voice",
+                 {"Smith": {"persona_notes": "Tall.", **get_late(1, {"alias_of": "Missing"})}, "Nell": {**self.SERENA, **get_late(3, self.EMPTY_CLONE)}},
+                 {"Smith": "Skipper", "Nell": "Skipper"}, ("Smith", "Olga", "Nell", "Olga", "Smith"), "Skipper", "Serena"),
+                ("the other voice starts later and stays",
+                 {"Mary": {"alias_of": "Al"}, "Al": eric, "Skipper": {**self.EMPTY_CLONE, **get_late(3, self.SERENA)}},
+                 {"Al": "Skipper"}, ("Mary", "Olga", "Mary", "Olga", "Skipper"), "Mary", "Eric")):
+            with self.subTest(case=case):
+                saved, _ = self.join_script(cards, mapping, speakers)
+                self.assertEqual([voice] * 2, [self.get_heard(saved, name, line) for line in (0, 2)])
+
+    def test_a_line_that_gets_its_voice_back_gives_no_person_a_second_voice(self):
+        # Mary and MARY are one person. Only Mary speaks after line 5, where the voice of Olga is broken.
+        from voice_collisions import get_split_people
+        cards = {"Olga": {**self.RYAN, "versions": {"late": self.EMPTY_CLONE}, "version_timeline": [{"from_index": 5, "version_id": "late"}]},
+                 "Mary": {"alias_of": "Hill"}, "MARY": {"alias_of": "Dale"}, "Hill": self.SERENA, "Dale": self.SERENA}
+        saved, names = self.join_script(cards, {"Hill": "Olga", "Dale": "Olga"},
+                                        ("Mary", "Olga", "MARY", "Hill", "Mary", "Dale", "Mary", "Olga"))
+        self.assertEqual([], get_split_people(saved, names, names))
+
+        # Here they had two voices before the join too, and only a card that stays gives MARY hers back.
+        for field, card in (("ref_audio", {"type": "clone", "ref_text": "Hello."}), ("adapter_path", {"type": "lora"})):
+            with self.subTest(field=field):
+                cards = {"Mary": self.RYAN, "MARY": {"alias_of": "Doc"}, "Doc": {**card, field: "good"}, "Nell": {**card, field: "gone"}}
+                saved, _ = self.join_script(cards, {"Doc": "Nell"}, ("Mary", "MARY"), is_usable=lambda voice, field=field: voice.get(field) != "gone")
+                self.assertEqual("good", self.get_sound(saved, "MARY", 1)[field])
+
+    def test_a_line_that_gets_its_voice_back_costs_no_other_line_its_whisper(self):
+        # Nell is broken from line 4. Dale speaks with a recording and whispers one line, and one of these two files is gone.
+        def get_whisper(recording, *lines):
+            return {"delivery_clips": {"whisper": {"ref_audio": "whisper", "ref_text": "Hush.", "sha256": "0", "for_ref_audio": recording}},
+                    "delivery_lines": [{"from_index": line, "clip": "whisper"} for line in lines]}
+
+        clone = {"type": "clone", "ref_audio": "dale", "ref_text": "Hello."}
+        nell = {**self.SERENA, "versions": {"late": {"alias_of": "Missing"}}, "version_timeline": [{"from_index": 4, "version_id": "late"}]}
+        for gone, whisper, voice in (("dale", get_whisper("dale", 2, 4), "whisper"), ("whisper", get_whisper("dale", 0), "dale")):
+            with self.subTest(gone=gone):
+                cards = {"Dale": {**clone, **whisper}, "Nell": nell, "Mary": {"alias_of": "Dale"}}
+                saved, _ = self.join_script(cards, {"Dale": "Captain", "Nell": "Captain"}, ("Dale", "Olga", "Dale", "Olga", "Mary"),
+                                            is_usable=lambda card, gone=gone: card.get("ref_audio") != gone)
+                saved = resolve_timeline_anchors(saved)
+                self.assertEqual([voice] * 2, [self.get_heard(saved, name, line) for name, line in (("Captain", 2), ("Mary", 4))])
+
+        # A whisper is another take of the same voice, so Mary may get one when Captain gets that voice back. But its file must be there.
+        cards = {"Doc": clone, "Mary": {"alias_of": "Doc"}, "Al": {**self.EMPTY_CLONE, **get_whisper("dale", 2)},
+                 "Nell": {"alias_of": "Missing"}, "Captain": {"alias_of": "Nell"}}
+        for gone, voices in (("", ["dale", "whisper"]), ("whisper", [None, "dale"])):
+            with self.subTest(gone=gone):
+                saved, _ = self.join_script(cards, {"Al": "Captain", "Nell": "Captain", "Doc": "Nell"}, ("Captain", "Olga", "Mary"),
+                                            is_usable=lambda card, gone=gone: card.get("ref_audio") != gone)
+                saved = resolve_timeline_anchors(saved)
+                self.assertEqual(voices, [self.get_heard(saved, name, line) for name, line in (("Captain", 0), ("Mary", 2))])
+
+    def test_a_line_that_gets_its_voice_back_silences_no_line_that_only_the_join_gave_one(self):
+        # rose, Hub and Tom link in a loop, so only the join of Hub gives rose and Tom a voice.
+        for rose in (self.SERENA, self.UNSET):
+            with self.subTest(rose=rose["voice"]):
+                cards = {"rose": {"alias_of": "Hub"}, "Hub": {"alias_of": "Tom"}, "Tom": {"alias_of": "rose"}, "Rose": rose,
+                         "TOM": {**self.EMPTY_CLONE, "versions": {"old": {"alias_of": "Hub"}}}, "Trio": self.get_group("Kid"), "Kid": self.RYAN}
+                saved, names = self.join_script(cards, {"Hub": "Rose", "Trio": "TOM"}, ("rose", "TOM", "rose", "Tom", "Kid", "rose", "Kid", "TOM"))
+                self.assertEqual([rose["voice"]] * 4, [self.get_heard(saved, names[line], line) for line in (0, 2, 3, 5)])
+
+    def test_a_line_gets_its_voice_back_wherever_the_saved_book_has_it(self):
+        # The voice of Skipper is broken on the last line. Its number changed, or the saved book still has a line that was struck out.
+        for case, index, text in (("the line moved", 1, "Yes."), ("struck text", 2, "~~Yes.~~")):
+            with self.subTest(case=case), full_uid_index_context({"@2": 2}):
+                rows = [{"speaker": speaker, "text": text} for speaker, text in (("Captain", "Hello."), ("Nell", text), ("Captain", "There."))]
+                cards = {"Skipper": {**self.RYAN, "versions": {"late": {"alias_of": "Missing"}},
+                                     "version_timeline": [{"from_index": index, "from_uid": "@2", "version_id": "late"}]},
+                         "Captain": {"alias_of": "Skipper"}, "Capt": {**self.RYAN, "seed": 7}, "Nell": self.SERENA}
+                saved = self.join(cards, {"Skipper": "Captain", "Capt": "Captain"}, original_speakers={*cards},
+                                  remaining_speakers={"Captain", "Nell"}, reviewed_entries=rows)
+                self.assertEqual(["Ryan"] * 2, [self.get_heard(saved, "Captain", line) for line in (0, 2)])
+
+    def test_a_card_is_checked_for_the_kind_of_voice_that_it_has(self):
+        # A card can keep the recording of a kind of voice that it no longer has, and here that file is gone.
+        gone = {**self.CLONE, "ref_audio": "/gone.wav"}
+        cards = {"Al": gone, "Bob": {**gone, **self.RYAN}}
+        for names in (("Al", "Bob"), ("Bob", "Al")):
+            with self.subTest(names=names):
+                saved, _ = self.join_script(cards, dict.fromkeys(names, "Captain"), names, is_usable=partial(review._is_voice_usable, config={}))
+                self.assertEqual("Ryan", self.get_sound(saved, "Captain", 0)["voice"])
+        # The first member of the group has no text or no description, so generation would refuse the group.
+        design = {"type": "design", "description": "An old man.", "seed": 1}
+        for voice, field in ((self.CLONE, "ref_text"), (design, "description")):
+            with self.subTest(field=field):
+                cards = {"Crew": self.get_group("Al", "Bob"), "Dora": {**self.UNSET, "persona_notes": "Patient."}, "Al": {**voice, field: ""}, "Bob": voice}
+                saved, _ = self.join_script(cards, dict.fromkeys(("Crew", "Dora"), "The Crew"), ("Dora", "Crew", "Al", "Bob"))
+                self.assertEqual("Aiden", self.get_heard(saved, "The Crew", 0))
+
+    def test_a_card_stays_only_if_every_line_can_be_compared(self):
+        cards = {"Skipper": {**self.RYAN, "versions": {"late": {"alias_of": "Missing"}}, "version_timeline": [{"from_index": 3, "version_id": "late"}]},
+                 "Captain": {"alias_of": "Skipper"}, "Capt": {**self.RYAN, "seed": 7}, "Nell": self.SERENA}
+
+        def get_captain(nell):
+            saved, _ = self.join_script({**cards, "Nell": nell}, {"Skipper": "Captain", "Capt": "Captain"}, ("Captain", "Nell", "Capt", "Nell", "Skipper"))
+            return [self.get_heard(saved, "Captain", line) for line in (0, 2, 4)]
+
+        # Generation reports a damaged voice change to its own speaker. It does not matter to Captain.
+        for point in ({"from_index": "soon", "version_id": "late"}, "late"):
+            with self.subTest(point=point):
+                self.assertEqual(["Ryan"] * 3, get_captain({**self.SERENA, "version_timeline": [point]}))
+        # Otherwise nobody knows whether the card that stays costs another line its voice.
+        with unittest.mock.patch.object(cliff_speaker_dedupe, "_get_take_change_lines", side_effect=ValueError("a damaged voice change")):
+            self.assertEqual(["Ryan", "Ryan", None], get_captain(self.SERENA))
+
+    def test_a_failed_join_undoes_as_few_other_joins_as_possible(self):
+        """#4599: the retry of #4647 repairs the casts of these tests too, so here the first plan must be right."""
+        plan = cliff_speaker_dedupe._get_voice_remap_plan
+        with unittest.mock.patch.object(
+                cliff_speaker_dedupe, "_get_voice_remap_plan", side_effect=lambda *args, **options: (*plan(*args, **options)[:3], [])):
+            for test in (self.test_a_failed_join_into_one_spelling_leaves_the_join_of_the_other_spelling,
+                         self.test_a_failed_join_leaves_a_join_into_a_speaker_whose_voice_it_borrows,
+                         self.test_a_failed_join_leaves_a_joined_speaker_whose_new_name_has_no_card,
+                         self.test_a_failed_join_leaves_the_link_of_another_joined_speaker,
+                         self.test_a_join_that_fails_does_not_cost_another_joined_speaker_the_voice):
+                with self.subTest(test=test.__name__):
+                    test()
 
     def test_a_join_does_not_take_the_voice_that_another_joined_speaker_borrows(self):
         late = {"from_index": 2, "version_id": "late"}

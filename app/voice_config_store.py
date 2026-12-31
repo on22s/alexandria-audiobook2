@@ -67,11 +67,11 @@ def get_voice_config_write_options(config, path, *, needs_indents=False):
     except OSError:
         is_already_too_large = False
     limit = MAX_SCOPE_METADATA_BYTES if is_already_too_large else MAX_VOICE_CONFIG_BYTES
-    if needs_indents or _get_encoded_voices(config, limit, os.linesep, is_compact=True) is None:
+    if _get_encoded_voices(config, limit, os.linesep, is_compact=not needs_indents) is None:
         raise VoiceConfigTooLargeError(
             f"The voices were not saved, because their file would be larger than {limit // 1024**2} MiB and the app could "
             "not read it again. Remove saved voices or long notes that you no longer need, then try again.")
-    return {"encoder": _CompactJSONEncoder}
+    return {} if needs_indents else {"encoder": _CompactJSONEncoder}
 
 
 def read_voice_config(path):

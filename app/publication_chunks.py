@@ -194,17 +194,19 @@ def _get_saved_layout(before, rows):
 
 
 def _get_local_matches(matched, old_keys, new_keys):
-    """`matched`, and each repeated line that both scripts have once between the same two matched lines (#4647)."""
+    """`matched`, and each repeated line that both scripts have once between the same two matched lines (#4647).
+
+    If two speakers say the same words there, a review that corrects speakers can swap them, so neither line is matched."""
     found = dict(matched)
     ends = [(-1, -1), *sorted(matched.items()), (len(old_keys), len(new_keys))]
     for (old_start, new_start), (old_end, new_end) in pairwise(ends):
         if old_end - old_start == 1:
             continue
         old, new = old_keys[old_start + 1:old_end], new_keys[new_start + 1:new_end]
-        old_count, new_count = Counter(old), Counter(new)
+        old_count, new_count = (Counter(key[-1] for key in keys) for keys in (old, new))  # the texts
         places = {key: index for index, key in enumerate(new, new_start + 1)}
         for index, key in enumerate(old, old_start + 1):
-            if old_count[key] == new_count[key] == 1:
+            if old_count[key[-1]] == new_count[key[-1]] == 1 and key in places:
                 found[index] = places[key]
     return found
 

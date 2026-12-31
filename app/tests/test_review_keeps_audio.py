@@ -1536,6 +1536,7 @@ class FollowedChangeTests(unittest.TestCase):
         for case, old, new, matched, expected in (
                 ("a line before it is gone", "ABxC", "AxC", {0: 0, 3: 2}, {2: 1}),
                 ("a line before it is new", "AxC", "ANxC", {0: 0, 2: 3}, {1: 2}),
+                ("a line before it is gone and one after it is new", "ABxC", "AxNC", {0: 0, 3: 3}, {2: 1}),
                 ("at both ends", "xAx", "NxANx", {1: 2}, {0: 1, 2: 4}),
                 ("twice before", "AxBxC", "AxC", {0: 0, 4: 2}, {}),
                 ("twice after", "AxC", "AxNxC", {0: 0, 2: 4}, {}),
@@ -1546,6 +1547,20 @@ class FollowedChangeTests(unittest.TestCase):
                 saved = dict(matched)
                 self.assertEqual({**matched, **expected}, publication_chunks._get_local_matches(matched, [*old], [*new]))
                 self.assertEqual(saved, matched)
+
+    def test_lines_that_only_trade_speakers_keep_their_places(self):
+        """#4647: a review that corrects speakers moves no line, so "No." is not its twin of the other speaker."""
+        old = [("Nora", "The gate was open."), ("Al", "No."), ("Bob", "You came."), ("Al", "I did."), ("Bob", "No."), ("Nora", "Go on.")]
+        new = [({"Al": "Bob", "Bob": "Al"}.get(speaker, speaker), text) for speaker, text in old]
+        for case, before, after in (
+                ("nothing else changed", old, new),
+                ("the Editor changed the words between them", [*old[:2], ("Bob", "You are here."), *old[3:]], new),
+                ("one speaker was corrected", old[:2] + old[-1:], new[:2] + new[-1:])):
+            with self.subTest(case=case):
+                matched = {0: 0, len(before) - 1: len(after) - 1}
+                self.assertEqual(matched, publication_chunks._get_local_matches(matched, before, after))
+        # Only Al says it here, so it is the same line.
+        self.assertEqual({0: 0, 3: 2, 2: 1}, publication_chunks._get_local_matches({0: 0, 3: 2}, [old[0], old[2], old[1], old[5]], [old[0], old[1], old[5]]))
 
     @example("ABxC", 1, "")
     @given(st.text("ABCxy", max_size=9), st.integers(0, 8), st.text("xyN", max_size=2))

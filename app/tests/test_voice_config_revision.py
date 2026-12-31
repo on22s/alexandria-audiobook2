@@ -242,9 +242,20 @@ class VoiceConfigRevisionTests(unittest.TestCase):
             else:
                 atomic_json_write(cards, path, newline='\n', **store.get_voice_config_write_options(cards, path))
                 self.assertEqual(expected, path.read_bytes())
-            if len(indented) > limit:
+            # `atomic_json_write_pair` always writes indents, so it may save a file that is too large already with them.
+            path.unlink(missing_ok=True)
+            if old_size:
+                path.write_bytes(b' ' * old_size)
+            if len(indented) <= limit or old_size > limit:
+                self.assertEqual({}, store.get_voice_config_write_options(cards, path, needs_indents=True))
+            else:
                 with self.assertRaises(store.VoiceConfigTooLargeError):
                     store.get_voice_config_write_options(cards, path, needs_indents=True)
+
+    def test_a_refusal_names_the_limit_in_mib(self):
+        with patch.object(store, '_get_encoded_voices', return_value=None):
+            with self.assertRaisesRegex(store.VoiceConfigTooLargeError, 'larger than 16 MiB'):
+                store.get_voice_config_write_options({}, 'missing.json')
 
     def test_the_size_limit_counts_the_line_ends_that_the_system_writes(self):
         cards = {'ALICE': [1, 2]}
@@ -253,6 +264,8 @@ class VoiceConfigRevisionTests(unittest.TestCase):
             for newline, options in (('\n', {}), ('\r\n', {'encoder': store._CompactJSONEncoder})):
                 with self.subTest(newline=newline), patch.object(store.os, 'linesep', newline):
                     self.assertEqual(options, store.get_voice_config_write_options(cards, 'missing.json'))
+            with patch.object(store.os, 'linesep', '\r\n'), self.assertRaises(store.VoiceConfigTooLargeError):
+                store.get_voice_config_write_options(cards, 'missing.json', needs_indents=True)
 
     def test_a_voice_file_that_is_too_large_already_stays_within_what_the_app_reads(self):
         import project_scope_files
@@ -265,6 +278,8 @@ class VoiceConfigRevisionTests(unittest.TestCase):
             before = path.read_bytes()
             with self.assertRaises(store.VoiceConfigTooLargeError):
                 store.apply_voice_config_update(str(path), lambda _: {'ALICE': 'n' * 40}, backup_path=path.with_suffix('.bak'))
+            with self.assertRaises(store.VoiceConfigTooLargeError):
+                store.get_voice_config_write_options({'ALICE': 'n' * 40}, path, needs_indents=True)
             self.assertEqual([(path.name, before)], [(item.name, item.read_bytes()) for item in Path(tmp).glob('*.*') if item.suffix != '.lock'])
 
     def test_a_save_that_would_be_too_large_changes_neither_the_voices_nor_the_recordings(self):

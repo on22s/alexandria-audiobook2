@@ -9,9 +9,10 @@ from core import SPEAKER_MERGE_MARKER
 import json
 import time
 import copy
+from bisect import bisect_right
 from dataclasses import replace
 from collections import Counter
-from functools import cache
+from functools import cache, partial
 from completed_review_receipt import get_review_sidecar_identity
 from generate_script import LLMGenParams, call_llm_for_object
 from lora_evidence import get_tts_model_settings
@@ -428,16 +429,72 @@ def _is_voice_usable(card, config, busy_folders=None):
         return False
 
 
-def _remapped_voice_config(cfg, mapping, *, keep_sources=(), **options):
+# What `is_usable` reads of a card. Two cards that are equal here have one answer.
+_USABILITY_FIELDS = ("type", "ref_audio", "ref_text", "adapter_path", "description")
+
+
+def _get_spoken_lines(reviewed_entries):
+    """-> {speaker: the numbers of this speaker's lines}. A saved book can still use an older layout."""
+    from project import get_saved_chunk_layouts, group_into_chunks
+    spoken = {}
+    for layout in get_saved_chunk_layouts(reviewed_entries):
+        for index, row in enumerate(group_into_chunks(reviewed_entries, **layout)):
+            spoken.setdefault(row["speaker"], set()).add(index)
+    return spoken
+
+
+def _get_used_changes(changes, lines):
+    """-> the ones of these sorted `changes` that one of these `lines` uses."""
+    return {changes[bisect_right(changes, line) - 1] for line in lines}
+
+
+def _get_spoken_changes(cfg, get_spoken_lines):
+    """-> {speaker: the voice changes that a line of this speaker uses}."""
+    from timeline_anchors import resolve_timeline_anchors
+    from tts import get_voice_change_lines
+    changes = get_voice_change_lines(resolve_timeline_anchors(cfg))
+    return {speaker: _get_used_changes(changes, lines) for speaker, lines in get_spoken_lines().items()}
+
+
+def _get_take_change_lines(*casts):
+    """-> line 0 and each line where a card of these resolved casts changes to another saved version or delivery clip."""
+    from timeline_anchors import get_style_timeline_index
+    lines = {0}
+    for card in (card for cards in casts for card in cards.values() if isinstance(card, dict)):
+        timeline = card.get("version_timeline")
+        for point in timeline if isinstance(timeline, (list, tuple)) else ():
+            try:
+                lines.add(get_style_timeline_index(point))
+            except (AttributeError, ValueError):
+                continue  # Generation reports a damaged point to its own speaker.
+    return sorted(lines)
+
+
+def _remapped_voice_config(cfg, mapping, *, keep_sources=(), is_usable=None, **options):
     """Return (remapped_config, moved) without touching `cfg`. `_get_voice_remap_plan` has the rules and the options.
 
     A join can take the voice of another speaker, who borrows from the joined card or joins another name (#4647).
-    The card that this speaker needs then stays, one card at a time, as long as no other line loses its voice for it."""
+    The card that this speaker needs then stays, one card at a time, as long as no other line
+    loses its voice or a chosen voice for it."""
+    checked = {}
+
+    def is_usable_once(card):  # each plan asks about the same recordings and adapters
+        key = repr([card.get(field) for field in _USABILITY_FIELDS] if isinstance(card, dict) else card)
+        if key not in checked:
+            checked[key] = is_usable(card)
+        return checked[key]
+
+    get_spoken_lines = cache(partial(_get_spoken_lines, options.get("reviewed_entries", ())))
+    get_plan = partial(_get_voice_remap_plan, cfg, mapping, is_usable=is_usable and is_usable_once, get_spoken_lines=get_spoken_lines,
+                       get_spoken_changes=cache(partial(_get_spoken_changes, cfg, get_spoken_lines)), **options)
     kept = set(keep_sources or ())
-    result, moved, silent, needed = _get_voice_remap_plan(cfg, mapping, keep_sources=kept, **options)
+    result, moved, silent, needed = get_plan(keep_sources=kept)
     while needed:
         for name in needed:
-            plan = _get_voice_remap_plan(cfg, mapping, keep_sources={*kept, name}, **options)
+            try:
+                plan = get_plan(keep_sources={*kept, name}, accepted=(result, silent))
+            except (AttributeError, TypeError, ValueError):  # a damaged card must not stop a join that has a plan
+                continue
             if plan[2] < silent:
                 break
         else:
@@ -447,12 +504,13 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), **options):
     return result, moved
 
 
-def _get_voice_remap_plan(cfg, mapping, *, keep_sources=(), remaining_speakers=(),
-                          original_speakers=None, is_usable=None, reviewed_entries=()):
+def _get_voice_remap_plan(cfg, mapping, *, get_spoken_lines, get_spoken_changes, keep_sources=(), remaining_speakers=(),
+                          original_speakers=None, is_usable=None, reviewed_entries=(), accepted=None):
     """Return (remapped_config, moved, silent, needed).
 
     `silent` has each speaker and voice change without a voice, where the speaker or a name joined into them had one.
     `needed` has the joined names whose cards may give one of these lines its voice, if they stay.
+    With `accepted`, the config and the `silent` of an earlier plan, `silent` also has the harm that this plan adds.
 
     Joining Al into Alice keeps Alice's saved spelling, if she has one. Who speaks with it:
     1. the joined card that Alice was linked to;
@@ -591,7 +649,7 @@ def _get_voice_remap_plan(cfg, mapping, *, keep_sources=(), remaining_speakers=(
                 if not line_voices:
                     return False
                 for voice in line_voices:
-                    used[repr([voice.get(field) for field in ("type", "ref_audio", "ref_text", "adapter_path", "description")])] = voice
+                    used[repr([voice.get(field) for field in _USABILITY_FIELDS])] = voice
         except (AttributeError, TypeError, ValueError):  # a damaged card, links that form a loop, or a member without a voice
             return False
         unresolved = False
@@ -726,18 +784,6 @@ def _get_voice_remap_plan(cfg, mapping, *, keep_sources=(), remaining_speakers=(
                     get_voice_render_identity(get_line_voices(trial, root, line)[0]) for line in lines]:
                 return card
         return None
-
-    @cache
-    def get_spoken_changes():
-        """Only a partly broken voice needs grouping. A saved book can still use an older layout."""
-        from bisect import bisect_right
-        from project import get_saved_chunk_layouts, group_into_chunks
-        changes = get_voice_change_lines(scheduled)
-        spoken = {}
-        for layout in get_saved_chunk_layouts(reviewed_entries):
-            for index, row in enumerate(group_into_chunks(reviewed_entries, **layout)):
-                spoken.setdefault(row["speaker"], set()).add(changes[bisect_right(changes, index) - 1])
-        return spoken
 
     def is_broken(voices, name, *, require_all, speaker=None):
         """Check each change the speaker uses. A new spelling must work at every change.
@@ -1484,6 +1530,44 @@ def _get_voice_remap_plan(cfg, mapping, *, keep_sources=(), remaining_speakers=(
                    and ((owner in remaining or owner in sources) if remaining_speakers else owner not in moves)
                    for owner in get_reachable(borrowers.get(key, ()), borrowers))
 
+    def get_line_sound(voices, speaker, line):
+        """-> (what the line is heard with, whether somebody chose it). None: generation can't use it.
+
+        The seed counts only for a voice that is designed from a description. Any other voice gets one for each speaker.
+        A delivery clip, such as a whisper, counts as the recording it was made for, as in `get_voice_sound`."""
+        if not is_line_usable(voices, speaker, line):
+            return None
+        owner, cards, _ = get_chunk_render_voice_selection(voices, speaker, {}, line)
+        sounds = []
+        for voice in get_line_voices(voices, speaker, line):
+            sound = {**get_voice_render_identity(voice), "ref_text": None}
+            if voice_category(voice) != "design":
+                sound["seed"] = None
+            clips = voice.get("delivery_clips")
+            clip = clips.get(str(voice.get("delivery_clip"))) if isinstance(clips, dict) else None
+            if isinstance(clip, dict):
+                sound["ref_audio"] = clip.get("for_ref_audio")
+            sounds.append(sound)
+        return sounds, _has_own_voice(owner, {**cards[owner], "version_timeline": None})
+
+    def get_harm(before, after):
+        """-> each line that loses its voice or a chosen voice from `before` to `after`, and each person who gets two.
+
+        No silent line is worth that. But a speaker may get back the voice that they had before the join."""
+        before, after = get_scheduled(before), get_scheduled(after)
+        harm, changes = set(), _get_take_change_lines(scheduled, before, after)
+        for speaker in remaining_speakers:
+            for line in _get_used_changes(changes, get_spoken_lines().get(speaker, ())) if reviewed_entries else changes:
+                old, new = get_line_sound(before, speaker, line), get_line_sound(after, speaker, line)
+                if old is None or new and (new[0] == old[0] or not old[1]):
+                    continue
+                own = get_line_sound(scheduled, speaker, line)
+                if not new or not own or new[0] != own[0]:
+                    harm.add((speaker, line))
+        divided = [{get_person_key(names[0]) for names, _ in get_split_people(voices, remaining_speakers, remaining_speakers)}
+                   for voices in (before, after)]
+        return harm | divided[1] - divided[0]
+
     def get_silent_lines(voices):
         """-> `silent` and `needed`, see above."""
         def get_way(cards, speaker, line):
@@ -1506,8 +1590,10 @@ def _get_voice_remap_plan(cfg, mapping, *, keep_sources=(), remaining_speakers=(
                 if (not isinstance(own, dict) or _is_voice_missing(own, is_usable)
                         or get_way(voices, speaker, line) != get_way(scheduled, speaker, line)):
                     starts.update(donors[speaker])
+            if accepted and silent < accepted[1]:
+                silent |= get_harm(accepted[0], voices)
         except (AttributeError, TypeError, ValueError):  # Generation reports a damaged voice change.
-            return set(), []
+            return {"damaged"} if accepted else set(), []
         reached = get_reachable(starts, cfg_edges)
         return silent, [name for name in script_joins if name in reached and name not in protected]
 

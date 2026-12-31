@@ -1221,8 +1221,8 @@ def _get_voice_staging(data_dir, replacements, get_voice_bytes=None, *, generate
     A review without a voice config path still follows the changes in the active config of a bound chunk plan.
 
     Only a card with two or more changes in one timeline is followed, on purpose (#4647). A wrong place can hide one of
-    them behind another, such as the start of a group. The only change of a card hides nothing. It keeps the line ID
-    and the line number that the user saved: the ID follows the line, and the number applies once that line is gone.
+    them behind another, such as the start of a group. The only change of a card can't hide another one. It keeps the
+    line ID and the line number that the user saved. The number applies once the new script has no row with that ID.
     """
     from timeline_anchors import build_uid_index, full_uid_index_context
     from voice_config_store import read_voice_config
