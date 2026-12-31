@@ -160,6 +160,7 @@ _KO_GROUP_WORDS = frozenset((
 ).split())
 # Singular Korean words/names ending in 들 (plus *아들 = son handled structurally so 아들들 stays plural).
 _KO_SINGULAR_DEUL_WORDS = frozenset("버들 산들 한들 바들 구들 반들 보들 오들 가들".split())
+_KO_JOB_ENDINGS = ("장이", "쟁이", "꾼", "사", "관", "장군", "대장", "단장")
 _MULTILINGUAL_PAREN_TAG_RE = lazy_compile(
     r"(?:\(\s*(?:合唱|齐声|齊聲|合声|合聲|斉唱|全員|全员|众人|眾人|みんな|二人|两人|兩人|一起|共同|"
     r"双人|雙人|多人|複数|群衆|群众|CHŒUR|CHOEUR|CHOR|CORO|ХОР|ХОРОМ|TOUS|TOUTES|ENSEMBLE|UNISSON|"
@@ -379,6 +380,7 @@ _IT_PT_ES_E_PERSON_STARTS = frozenset((
     "irene ignacio ivan isidro ismael imelda irma ildefonso inigo isidora hipolito hilario"
 ).split())
 _IT_PT_ES_E_SINGLE_ARTICLES = frozenset({"a", "o", "i"})
+_IT_PT_ES_SINGULAR_DETERMINERS = frozenset("il lo la l un uno una o a um uma el".split())
 _IT_PT_ES_E_PAIR_NOUNS = _EU_RELATION_NOUNS | frozenset((
     "uomo donna ragazzo ragazza bambino bambina re regina principe principessa "
     "homem mulher rapaz moca menino menina rei rainha "
@@ -398,7 +400,11 @@ _EU_LEADING_WORDS = frozenset((
     "sus mis tus il lo i gli uno o a os as um uma uns umas meus minhas seus suas meine deine seine ihre unsere eure "
     "мои твои его ее их наши ваши свои эти те"
 ).split())
-_EU_BARE_NAMES = frozenset("amis donne jurado pareja coro volk kinder heere jungen damen bande gens conseil menge".split())
+# JURI, GIOVANI, CASAL and VECCHI alone are names of people. With an article, GLI ANZIANI and O CASAL stay groups.
+_EU_BARE_NAMES = frozenset((
+    "amis donne jurado pareja coro volk kinder heere jungen damen bande gens conseil menge "
+    "juri casal giovani vecchi preti cavalieri bando amici"
+).split())
 _EU_PREPOSITIONS = frozenset((
     "d di da do della dello dell de du des a au aux dans en avec sur sous par pour chez entre sans del con sin por para al sobre bajo "
     "desde hacia nel nella dei degli delle dos das no na com sem "
@@ -442,7 +448,7 @@ _EU_COLLECTIVE_OR_PLURAL_HEADS = frozenset((
     "estudiantes prisioneros testigos invitados visitantes bandidos sacerdotes oficiales voces ancianos jovenes "
     "otros otras folla gruppo gemelli gemelle guardie soldati uomini donne bambini bambine tutti tutte insieme "
     "entrambi entrambe abitanti cittadini paesani villici contadini ragazzi ragazze giovani anziani vecchi "
-    "signori signore fratelli sorelle genitori figli figlie amici amiche vicini vicine servi serve domestici domestiche "
+    "signori fratelli sorelle genitori figli figlie amici amiche vicini vicine servi serve domestici domestiche "
     "marinai studenti studentesse prigionieri testimoni ospiti visitatori banditi ladri sacerdoti preti monaci "
     "ufficiali cavalieri voci altri altre compagni compagne operai mercanti viaggiatori passeggeri spettatori "
     "ascoltatori popolani famiglia coppia squadra esercito giuria assemblea consiglio equipaggio "
@@ -493,10 +499,10 @@ _ES_PLURAL_DETERMINERS = frozenset((
 _ES_NAME_TAILS = frozenset("santos passos reis anjos ramos casas vegas palmas heras angeles rios arcos".split())   # DOS PASSOS
 _FR_PLURAL_ENDINGS = ("eurs", "iers", "iens", "istes", "euses", "ieres", "iennes")     # LES and DIX are first names too: LES ROBERTS.
 _ES_EXTRA_PLURAL_HEADS = frozenset("dos tres cuatro cinco seis siete ocho nueve diez".split())
-# Omit "le" here because French "Le Comte" is singular; Italian "le <plural>" uses _EU_COLLECTIVE_OR_PLURAL_HEADS.
+# Omit "otto" (eight) because it is a first name: DER SOHN VON ANNA UND OTTO. Omit "le" here because French "Le Comte" is singular; Italian "le <plural>" uses _EU_COLLECTIVE_OR_PLURAL_HEADS.
 _IT_PLURAL_DETERMINERS = frozenset((
     "i gli questi queste quei quegli quelle alcuni alcune molti molte parecchi parecchie vari varie "
-    "pochi poche tutti tutte entrambi entrambe due tre quattro cinque sei sette otto nove dieci"
+    "pochi poche tutti tutte entrambi entrambe due tre quattro cinque sei sette nove dieci"
 ).split())
 _PT_PLURAL_DETERMINERS = frozenset((
     "os as estes estas esses essas aqueles aquelas varios varias alguns algumas muitos muitas "
@@ -598,6 +604,24 @@ def _is_cjk_name_and_title_pair(parts):
                 and not _ZH_PERSON_NOUN_RE.fullmatch(other) and not _ZH_LISTED_PERSON_RE.search(other))
 
 
+def _is_cjk_speaker_list(parts):
+    """True if all ``parts`` of a label with commas are names, or all are roles (#4219).
+
+    张三，李四 and 国王，王后 are two people. A comma also ties one person to a job or a description, and no list has all of
+    those: 诸葛亮，丞相, 张三，铁匠 and 김철수, 대장장이. So a part that is neither a known name nor a known role leaves one person.
+    """
+    if any(_HAS_HANGUL_RE.search(part) for part in parts):
+        if _is_cjk_name_and_title_pair(parts):
+            return False
+        # 마을 대장장이 and 조선의 장군 describe the person whose name is next to them.
+        described = [" " in part or "의" in part[1:-1] or part in _CJK_APPOSITIVE_TITLES or part.endswith(_KO_JOB_ENDINGS)
+                     for part in parts]
+        return all(described) or not any(described)
+    kinds = ["role" if part in _CJK_APPOSITIVE_TITLES or kind in ("role", "job") else "name" if kind else None
+             for part in parts for kind in (_get_dot_speaker_kind(part),)]
+    return None not in kinds and len(set(kinds)) == 1
+
+
 def has_group_speaker_separator(name):
     """True if ``name`` contains an explicit multi-speaker separator (#3588, #4219).
 
@@ -623,7 +647,7 @@ def has_group_speaker_separator(name):
         if (len(parts) >= 2 and all(parts)
                 and all(_HAS_CJK_KANA_OR_HANGUL_RE.search(part) for part in parts)
                 and not _is_cjk_modifier_list("、".join(parts))
-                and not _is_cjk_name_and_title_pair(parts)):
+                and _is_cjk_speaker_list(parts)):
             return True
     parts = [part.strip() for part in _MIDDLE_DOT_RE.split(text)]
     if len(parts) < 2:
@@ -856,6 +880,8 @@ def _belongs_to_one_person(words, folded, index, prep_index):
         # DER SOHN DES GRAFEN UND DER GRÄFIN, but DER SOHN DES GRAFEN UND DER WIRT.
         return (prep == "des" and index == len(words) - 3
                 and (following == "des" or following == "der" and folded[-1].endswith("in")))
+    if (words[index] == "e" and prep in ("de", "di") and index == len(words) - 2 and folded[0] in _IT_PT_ES_SINGULAR_DETERMINERS):
+        return True  # IL SERVO DI MARCO E LUCIA
     if (prep == "von" and index == len(words) - 2 and (folded[0] in ("der", "ein") or folded[0] in ("die", "eine") and head.endswith("in"))
             and _DE_NOBLE_TITLES.isdisjoint(folded[:prep_index])):
         return following not in _DE_PERSON_NOUNS and following not in _DE_NOBLE_TITLES  # DER LEHRER VON MAX UND MORITZ
@@ -1025,7 +1051,9 @@ def _is_european_group_speaker_label(text):
                 if next_word in _IT_PT_ES_E_PERSON_STARTS and (
                         next_word not in _IT_PT_ES_E_SINGLE_ARTICLES or i + 2 < len(folded_words)):
                     return True
-                if prev_word in _IT_PT_ES_E_PAIR_NOUNS and next_word in _IT_PT_ES_E_PAIR_NOUNS:
+                # PADRE E FIGLIO are two people. UN PADRE E MARITO is one: the second noun has no article of its own.
+                if (prev_word in _IT_PT_ES_E_PAIR_NOUNS and next_word in _IT_PT_ES_E_PAIR_NOUNS
+                        and folded_words[0] not in _IT_PT_ES_SINGULAR_DETERMINERS):
                     return True
     if prep_index < len(folded_words) and folded_words[prep_index] in _EU_PARTITIVE_PREPOSITIONS:
         if head_folded[-1] in _EU_PARTITIVE_QUANTIFIERS:
@@ -1068,6 +1096,9 @@ def _is_european_group_speaker_label(text):
                     and not last_folded.endswith(("ss", "us", "is"))):
                 return True
         if first_folded == "gli" and len(last_folded) >= 4 and last_folded.endswith("i"):
+            return True
+        # LE SIGNORE are ladies, but IL SIGNORE and SIGNORE are one gentleman.
+        if last_folded == "signore" and (first_folded == "le" or first_folded in _IT_PLURAL_DETERMINERS):
             return True
         if first_folded in _PT_PLURAL_DETERMINERS:
             if last_raw == "pais":

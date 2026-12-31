@@ -30,6 +30,7 @@ import badigadi_artifacts
 import badigadi_llm
 import cast_list
 import generate_script
+import paul_cast_identity
 import paul_cast_names
 import paul_cast_parsing
 import paul_cast_parts
@@ -143,15 +144,18 @@ class Issue4692OppositeTitleFollowUpsTests(unittest.TestCase):
                 self.assertTrue(paul_cast_names._are_two_of_a_family(male, female))
                 self.assertTrue(paul_cast_names._are_two_of_a_family(female, male))
 
-        # Same-person equivalences and English initial M. must NOT be split.
+        # Same-person equivalences, English initial M., and bare M without period must NOT be split.
         for one, other in (
             ("SR. VEGA", "SEÑOR VEGA"),
             ("SRA. VEGA", "SEÑORA VEGA"),
             ("SRTA. VEGA", "SEÑORITA VEGA"),
             ("M. LEBRUN", "MONSIEUR LEBRUN"),
+            ("M LEBRUN", "MME. LEBRUN"),
+            ("MME. LEBRUN", "M LEBRUN"),
             ("M. HART", "MISS HART"),
             ("M. HART", "MRS. HART"),
             ("MADAM HART", "MRS. HART"),
+            ("SISTER AGNES", "SR. AGNES"),
         ):
             with self.subTest(same=(one, other)):
                 self.assertFalse(paul_cast_names._are_two_of_a_family(one, other))
@@ -200,6 +204,36 @@ class Issue4692OppositeTitleFollowUpsTests(unittest.TestCase):
         sets_m = _row_sets(cast_m)
         self.assertFalse(any({"TOBY HART", "MRS. TOBY HART"} <= s for s in sets_m), cast_m)
 
+        # LADY/PRINCESS courtesy-title guard: husband's given name stays split unless own first name is present.
+        text_lady_husb = "John Russell and Lady John Russell and Mr. Russell spoke."
+        cast_lh, _, _, _ = paul_cast_parts._finalize_whole_book_cast(
+            [{"name": "JOHN RUSSELL", "aliases": ["LADY JOHN RUSSELL", "MR. RUSSELL"]}], text_lady_husb
+        )
+        self.assertFalse(any({"JOHN RUSSELL", "LADY JOHN RUSSELL"} <= s for s in _row_sets(cast_lh)), cast_lh)
+
+        text_lady_own = "Catherine de Bourgh and Lady Catherine de Bourgh and Catherine and Mr. de Bourgh spoke."
+        cast_lo, _, _, _ = paul_cast_parts._finalize_whole_book_cast(
+            [{"name": "CATHERINE DE BOURGH", "aliases": ["LADY CATHERINE DE BOURGH", "CATHERINE", "MR. DE BOURGH"]}],
+            text_lady_own,
+        )
+        sets_lo = _row_sets(cast_lo)
+        self.assertIn(frozenset({"CATHERINE DE BOURGH", "LADY CATHERINE DE BOURGH", "CATHERINE"}), sets_lo)
+        self.assertIn(frozenset({"MR. DE BOURGH"}), sets_lo)
+
+        text_pr_husb = "Arthur Vane and Princess Arthur Vane and Mr. Vane spoke."
+        cast_ph, _, _, _ = paul_cast_parts._finalize_whole_book_cast(
+            [{"name": "ARTHUR VANE", "aliases": ["PRINCESS ARTHUR VANE", "MR. VANE"]}], text_pr_husb
+        )
+        self.assertFalse(any({"ARTHUR VANE", "PRINCESS ARTHUR VANE"} <= s for s in _row_sets(cast_ph)), cast_ph)
+
+        text_pr_own = "Elena Vane and Princess Elena Vane and Elena and Mr. Vane spoke."
+        cast_po, _, _, _ = paul_cast_parts._finalize_whole_book_cast(
+            [{"name": "ELENA VANE", "aliases": ["PRINCESS ELENA VANE", "ELENA", "MR. VANE"]}], text_pr_own
+        )
+        sets_po = _row_sets(cast_po)
+        self.assertIn(frozenset({"ELENA VANE", "PRINCESS ELENA VANE", "ELENA"}), sets_po)
+        self.assertIn(frozenset({"MR. VANE"}), sets_po)
+
     def test_whole_book_and_parts_keep_equivalent_titles_together_when_split(self):
         text = "Lesley, Mr. Lesley, Mrs. Lesley, and Madame Lesley spoke."
         rows = [
@@ -227,6 +261,19 @@ class Issue4692OppositeTitleFollowUpsTests(unittest.TestCase):
         sets_p = _row_sets(cast_p)
         self.assertIn(frozenset({"MRS. LESLEY", "MADAME LESLEY"}), sets_p)
         self.assertTrue(any("MR. LESLEY" in s and "MRS. LESLEY" not in s for s in sets_p), cast_p)
+
+        # An explicit "two people" answer keeps split equivalent titles on separate rows.
+        combined = [{"name": "LESLEY", "aliases": ["MR. LESLEY", "MRS. LESLEY", "MADAME LESLEY"]}]
+        _, _, split_without = paul_cast_identity._get_rows_without_two_of_a_family(combined, [rows], text, answers=())
+        self.assertIn(frozenset({"MRS. LESLEY", "MADAME LESLEY"}), _row_sets(split_without))
+        _, _, split_with = paul_cast_identity._get_rows_without_two_of_a_family(
+            combined, [rows], text,
+            answers=[(frozenset({"mrslesley"}), frozenset({"madamelesley"}), "two people")],
+        )
+        sets_split = _row_sets(split_with)
+        self.assertIn(frozenset({"MRS. LESLEY"}), sets_split)
+        self.assertIn(frozenset({"MADAME LESLEY"}), sets_split)
+        self.assertFalse(any({"MRS. LESLEY", "MADAME LESLEY"} <= s for s in sets_split), split_with)
 
     def test_rank_bearing_relative_chain_keeps_anne_on_one_row(self):
         part = "Captain Hart and the stranger and Lady Hart and Anne spoke."
@@ -372,6 +419,32 @@ class Issue4219MultilingualCastGroupGuardTests(unittest.TestCase):
                 self.assertIs(False, paul_cast_parsing._is_cast_group_or_plural_label(label))
                 self.assertIs(True, three_pass_generate.is_cast_alias_allowed(label, "ALICE"))
 
+    def test_names_and_single_people_that_look_like_new_group_words_stay_unblocked(self):
+        for label in (
+            "JURI", "JÜRI", "GIOVANI", "CASAL", "VECCHI", "BANDO",                       # names of people
+            "IL SIGNORE", "SIGNORE", "UN SIGNORE", "IL VECCHIO SIGNORE",                 # one gentleman
+            "DER SOHN VON ANNA UND OTTO", "IL SERVO DI MARCO E LUCIA", "UN PADRE E MARITO",
+            "诸葛亮，丞相", "张三，铁匠", "王五，厨师", "张三，士兵", "孙悟空，齐天大圣", "太郎，大工", "太郎，花子の父",
+            "김철수, 대장장이", "박영희, 간호사", "김철수, 마을 대장장이", "이순신, 조선의 장군",
+        ):
+            with self.subTest(label=label):
+                self.assertIs(False, speaker_identity.is_group_speaker_label(label))
+                self.assertIs(True, three_pass_generate.is_cast_alias_allowed(label, "ALICE"))
+        for label in ("LE SIGNORE", "LE DUE SIGNORE", "I SIGNORI", "O CASAL", "GLI ANZIANI", "国王，王后", "老师，学生"):
+            with self.subTest(group=label):
+                self.assertIs(True, speaker_identity.is_group_speaker_label(label))
+
+    def test_single_people_keep_their_aliases_in_a_cast_build(self):
+        for names, text in (
+            (["JURI", "MISS HAN", "JURI HAN"], "Juri Han spoke. Juri spoke. Miss Han left."),
+            (["IL SIGNORE", "PAOLO ROSSI", "SIGNOR ROSSI"], "Paolo Rossi parlava. Il signore disse. Il signor Rossi usciva."),
+            (["SISTER AGNES", "SR. AGNES"], "Sister Agnes spoke. Sr. Agnes spoke. Sister Agnes left."),
+        ):
+            with self.subTest(names=names):
+                cast, _, _ = paul_cast_parts.request_incremental_cast(
+                    _CannedClient([[{"name": names[0], "aliases": names[1:]}]]), "fixture", text, len(text) + 2, 1000)
+                self.assertEqual([frozenset(names)], _row_sets(cast))
+
     def test_cast_merge_blocks_aliasing_two_characters_under_new_group_labels(self):
         cases = (
             ("사람들", ["김철수", "박영희"], "사람들 김철수 박영희"),
@@ -457,6 +530,10 @@ class Issue4732WholeBookFinishReasonTests(unittest.TestCase):
         self.assertNotIn("WARNING:", out_text)
         self.assertNotIn("finish_reason_warning", saved["provenance"])
         self.assertEqual("", private_log)
+        # Unfinished reply advice no longer claims whole-book builds save a cut reply without a warning.
+        advice = paul_cast_parts._get_unfinished_reply_text(None)
+        self.assertIn("can save a cut reply.", advice)
+        self.assertNotIn("without a warning", advice)
 
 
 if __name__ == "__main__":

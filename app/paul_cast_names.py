@@ -1004,9 +1004,10 @@ def _get_personal_titles_and_name(label):
 _WOMENS_ADDRESS = frozenset(
     "mrs miss ms madame mme mademoiselle mlle madam frau fraulein fraeulein senora senorita sra srta signora signorina senhora senhorita dona госпожа миссис".split())
 _MENS_TITLES = frozenset(
-    "mr monsieur herr senor sr signor senhor don господин мистер sir lord king prince duke count baron father brother".split())
+    "mr monsieur herr senor signor senhor don господин мистер sir lord king prince duke count baron father brother".split())
 _WOMENS_TITLES = _WOMENS_ADDRESS | frozenset("lady dame queen princess duchess countess baroness mother sister".split())
 _FRENCH_WOMENS_TITLES = frozenset("madame mme mademoiselle mlle".split())
+_IBERIAN_WOMENS_TITLES = frozenset("senora senorita sra srta senhora senhorita dona".split())
 
 
 def _strip_french_monsieur_abbrev(label):
@@ -1018,7 +1019,12 @@ def _strip_french_monsieur_abbrev(label):
 
 
 def _are_titles_of_two(titles, others):
-    """True for the titles of MR. HART and LADY HART. MISS and MRS. can be one woman, before and after her wedding."""
+    """True for the titles of MR. HART and LADY HART. MISS and MRS. can be one woman, before and after her wedding.
+
+    SR. is a man only next to a Spanish or Portuguese woman's title. SR. AGNES is SISTER AGNES in English.
+    """
+    if any("sr" in one and not other.isdisjoint(_IBERIAN_WOMENS_TITLES) for one, other in ((titles, others), (others, titles))):
+        return True
     return not (titles.isdisjoint(_MENS_TITLES) or others.isdisjoint(_WOMENS_TITLES)) or not (
         titles.isdisjoint(_WOMENS_TITLES) or others.isdisjoint(_MENS_TITLES))
 
