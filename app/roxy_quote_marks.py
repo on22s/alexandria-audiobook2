@@ -149,17 +149,27 @@ def _record_single_quote_closer(text, index, limit=None, opener=None,
                                      None)
 
 
-def _text_has_paired_quote(text, memo):
-    """Does `text` hold a paired quote anywhere? Cached in the scan's memo.
+def _needs_possessive_lookahead(text, index, opener, limit, memo):
+    """Can a later closer change this span or record an ambiguous sibling?"""
+    from bisect import bisect_left
 
-    A chunk with no paired quote cannot adopt a single span, so its ambiguity
-    list is never consumed; this lets a possessive mark skip the lookahead.
-    """
     cached = memo.get("has_paired_quote")
     if cached is None:
         cached = _contains_paired_quote(text)
         memo["has_paired_quote"] = cached
-    return cached
+    if not cached:
+        # No span can be adopted, so no caller needs the ambiguity marks either.
+        return False
+    # The pair can straddle the possessive. The recursive closer search
+    # (no opener) can only see a pair after it. Even without a local pair,
+    # a sentence end can make the next opener an ambiguous sibling (#2445).
+    start = opener + 1 if opener is not None else index + 1
+    marks = _paired_quote_mark_positions(text, memo)
+    at = bisect_left(marks, start)
+    if at + 1 < len(marks) and marks[at + 1] < limit:
+        return True
+    ends = _sentence_end_prefix(text, memo)
+    return ends[min(limit, len(text))] != ends[index + 1]
 
 
 def _walk_single_quote_closer(text, index, limit, opener, ambiguous, memo):
@@ -176,24 +186,7 @@ def _walk_single_quote_closer(text, index, limit, opener, ambiguous, memo):
         # `rock ’n’ roll`: this apostrophe closes the elision, not the speech.
         return False
     if (_is_possessive_shaped_mark(text, index) and limit is not None
-            and memo is not None and not _text_has_paired_quote(text, memo)):
-        # No paired quote exists anywhere, so no span can be adopted and the
-        # ambiguity list is never read. The possessive lookahead would fall
-        # through both of its branches to `False`, so this mark is a closer;
-        # the ~500-character lookahead chain on `‘a s’ ` repeated is skipped
-        # (#2381 gate 3 finding 2, adversarial dense-possessive input).
-        # This branch runs only on the memoised walk (`memo is not None`), so
-        # on a pairless chunk the memoised scan can end with an empty
-        # `ambiguous` list where the uncached walk records a lookahead mark.
-        # That is the only internal difference between the two builds. The
-        # analysis reads `_ambiguous_single_marks` only when a span was adopted
-        # or when a mark lies in a span that holds a paired quote (#2708), and
-        # both need a paired quote, while the failed-range uncertainty needs a
-        # pair inside the range. The analysis's outputs are therefore
-        # identical; neutralising this branch makes the two builds identical
-        # including the list (rev6 differential, #2381).
-        return True
-    if (_is_possessive_shaped_mark(text, index) and limit is not None
+            and (memo is None or _needs_possessive_lookahead(text, index, opener, limit, memo))
             and _record_possessive_continuation(
                 text, index, opener, limit, ambiguous, memo)):
         # `The dogs’ “bones” are here,’`, `'The dogs' "bones",'` and
