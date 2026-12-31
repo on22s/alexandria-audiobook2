@@ -27,9 +27,9 @@ from core import (
 )
 from fastapi import APIRouter, BackgroundTasks, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
-from review_startup import read_trace, get_failure_log_path, get_safe_load_error
+from review_startup import read_trace, get_failure_log_path
 from pydantic import BaseModel, Field
-from diagnostics import redact_text
+from diagnostics import get_safe_load_error, redact_text
 from llm_provider import (
     manual_llm_dir,
     is_manual_request_owner_alive,

@@ -31,6 +31,16 @@ TITLED_CHAPTER_HEADING_RE = re.compile(
     + _NUMBER_WORD + r"(?:-" + _NUMBER_WORD + r")?)"
     r"|prologue|epilogue|prelude|interlude|introduction|conclusion|afterword|foreword)"
     r"\s*[:\-\u2013\u2014]\s*(\S)", re.IGNORECASE)
+# "Part One", "Preface" and a bare "1" are too weak to split chapters on, but they do open
+# a story or a front section (#4686). A year is no heading, so a number has at most 3 digits.
+_WEAK_HEADING_RE = re.compile(
+    r"(?:(?:chapter|part|book|act|section)\s+" + _NUMBER_WORD + r"(?:\s" + _NUMBER_WORD + r")?"
+    r"|preface|foreword|afterword|interlude|[0-9]{1,3}|(?-i:[IVXLC]+))[.:]?", re.IGNORECASE)
+
+
+def is_weak_chapter_heading(line):
+    """True for a whole line that is a heading, but one that no chapter split uses."""
+    return bool(_WEAK_HEADING_RE.fullmatch(line.strip()))
 
 
 def is_titled_chapter_heading(text):

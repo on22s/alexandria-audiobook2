@@ -25,6 +25,8 @@ FIELDS = frozenset(("status", "_prior_done", "audio_path", "audio_revision", "ta
                     "speech_verification", "speech_verification_failure", "speech_verification_recheck", "speech_retry_attempts", "take_publication", RETAINED_TAKE_KEY))
 logger = logging.getLogger(__name__)
 _MAX_CHUNK_STATE_BYTES = 512 * 1024**2
+_MAX_JOURNAL_GENERATION = (1 << 63) - 1
+_MAX_GENERATION_BYTES = 4096
 
 
 def get_chunk_status_journal_path(chunks_path):
@@ -203,13 +205,19 @@ class ChunkStatusJournal:
     def __init__(self, chunks_path, book_identity):
         self.snapshot = Path(chunks_path)
         self.path = Path(get_chunk_status_journal_path(chunks_path))
+        # The number of the last journal. It outlives every journal, so the name
+        # is hidden: git and the run information ignore it.
+        self._generation_path = self.path.with_name(f".{self.path.name}.generation")
         self.book_identity = copy.deepcopy(book_identity)
         self._versions = None
         self._checked_at_ns = 0
         self._journal_watch = None
         self._snapshot_sha256 = None
         self._journal_hash = None
-        self._journal_size = 0
+        # The part that a repair keeps: no torn bytes, no unpublished compaction.
+        self._kept_hash = None
+        self._kept_size = 0
+        self._journal_start = None
         self._rows = None
         self._by_uid = None
         self._uid_index = None
@@ -325,7 +333,7 @@ class ChunkStatusJournal:
                 or len({row["uid"] for row in rows}) != len(rows)):
             raise ValueError("Chunk status snapshot requires unique nonempty UIDs")
         by_uid = {row["uid"]: row for row in rows}
-        sequence, prefix, compacted = 0, None, False
+        sequence, prefix, compacted, start = 0, None, False, None
         digest = hashlib.sha256(raw).hexdigest()
         if journal is not None:
             complete = journal[:journal.rfind(b"\n") + 1]
@@ -339,6 +347,7 @@ class ChunkStatusJournal:
             if (not isinstance(header, dict) or header.get("version") != 1
                     or header.get("book_identity") != self.book_identity):
                 raise ValueError("Chunk status journal book identity mismatch")
+            start = self._get_journal_start(header)
             targets = [record.get("snapshot_sha256") for record in records
                        if isinstance(record, dict) and record.get("type") == "compact"]
             compacted = bool(targets and digest == targets[-1])
@@ -378,13 +387,21 @@ class ChunkStatusJournal:
             raise ValueError("Chunk status files changed outside this journal")
         if self._journal_hash is not None and journal_hash is not None:
             same = journal_hash.digest() == self._journal_hash.digest()
-            # A second app writer may have appended under the chunk lock.
-            # Replay can adopt a valid extension of our exact bytes. A stale
+            published = digest == self._snapshot_sha256
+            # A second app writer may have changed the files under the chunk
+            # lock. Replay can adopt what that writer leaves. A stale
             # compaction cannot adopt it on behalf of its caller's rows.
-            if not same and not compact and len(journal) > self._journal_size:
-                known = memoryview(journal)[:self._journal_size]
-                same = hashlib.sha256(known).digest() == self._journal_hash.digest()
-            if digest != self._snapshot_sha256 or not same:
+            if not compact:
+                if not same:
+                    known = memoryview(journal)[:self._kept_size]
+                    same = hashlib.sha256(known).digest() == self._kept_hash.digest()
+                # The compact record after our bytes names this snapshot.
+                published = published or compacted
+                if self._is_later_journal(start):
+                    # That writer compacted our journal and started this one.
+                    # The header check above ties it to this snapshot.
+                    same = published = True
+            if not (same and published):
                 raise ValueError("Chunk status files changed outside this journal")
         rows = list(by_uid.values())
         self._rows, self._by_uid = rows, by_uid
@@ -400,7 +417,9 @@ class ChunkStatusJournal:
         self._sequence, self._prefix, self._compacted = sequence, prefix, compacted
         self._snapshot_sha256 = digest
         self._journal_hash = journal_hash
-        self._journal_size = len(journal) if journal is not None else 0
+        self._kept_hash = hashlib.sha256(prefix) if prefix is not None else journal_hash
+        self._kept_size = len(prefix if prefix is not None else journal or b"")
+        self._journal_start = start
 
     def get_rows(self):
         self._load()
@@ -414,12 +433,108 @@ class ChunkStatusJournal:
         self._load()
         return self._audio_references[get_chunk_audio_key(self.snapshot, audio_path)] > 0
 
-    def _save_journal(self, data):
+    @staticmethod
+    def _is_token(value):
+        # The app writes hex. ASCII also proves that an epoch can be saved again.
+        return type(value) is str and bool(value) and value.isascii()
+
+    @staticmethod
+    def _is_generation(value):
+        return type(value) is int and 1 <= value <= _MAX_JOURNAL_GENERATION
+
+    @classmethod
+    def _get_journal_start(cls, header):
+        """Tell one journal from the next. Older app versions write no ID, epoch or generation."""
+        journal_id = header.get("journal_id")
+        epoch = header.get("journal_epoch")
+        generation = header.get("journal_generation")
+        if (not cls._is_token(journal_id) or not cls._is_token(epoch)
+                or not cls._is_generation(generation)):
+            journal_id = epoch = generation = None
+        return header.get("snapshot_sha256"), journal_id, epoch, generation
+
+    def _is_later_journal(self, start):
+        """Tell the journal that replaced ours from an older one that was restored.
+
+        The snapshot cannot show this. A compaction can publish the bytes it
+        started from, and a restore can replace or touch that file as well.
+        Times cannot show it either, because the clock can repeat or go back.
+        A different epoch means the counter was lost or replaced, so generation
+        numbers across epochs cannot be ordered.
+        """
+        old_snapshot, old_id, old_epoch, old_generation = self._journal_start
+        snapshot, journal_id, epoch, generation = start
+        if old_generation is None:
+            return generation is not None or snapshot != old_snapshot
+        return epoch == old_epoch and journal_id != old_id and generation > old_generation
+
+    def _get_saved_generation(self):
+        """Read the last journal's epoch and number, or (None, 0) if missing or damaged.
+
+        This file holds no saved progress, so damage here must not block a
+        save. A missing or damaged counter returns no epoch so the next journal
+        starts a fresh epoch and never reuses numbers from an older journal.
+        """
+        try:
+            version = get_chunk_state_file_version(self._generation_path)
+            if version is None:
+                return None, 0
+            flags = (os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
+                     | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0))
+            fd = os.open(self._generation_path, flags)
+            try:
+                info = os.fstat(fd)
+                if (not stat.S_ISREG(info.st_mode)
+                        or (info.st_dev, info.st_ino) != version[:2]
+                        or info.st_size > _MAX_GENERATION_BYTES):
+                    raise ValueError("Chunk status journal counter is invalid")
+                parts, total = [], 0
+                while True:
+                    block = os.read(fd, _MAX_GENERATION_BYTES + 1 - total)
+                    if not block:
+                        break
+                    total += len(block)
+                    if total > _MAX_GENERATION_BYTES:
+                        raise ValueError("Chunk status journal counter is invalid")
+                    parts.append(block)
+                raw = b"".join(parts)
+            finally:
+                os.close(fd)
+            saved = _decode_json(raw, "journal counter")
+            if (isinstance(saved, dict) and self._is_token(saved.get("epoch"))
+                    and self._is_generation(saved.get("generation"))):
+                return saved["epoch"], saved["generation"]
+        except (OSError, ValueError):
+            pass
+        logger.warning("Replacing a damaged chunk journal counter: %s", self._generation_path)
+        return None, 0
+
+    def _save_generation(self, epoch, generation):
+        save_adapter_publication_bytes(
+            str(self._generation_path),
+            _get_json_bytes({"epoch": epoch, "generation": generation}) + b"\n")
+
+    def _ensure_generation_saved(self):
+        """Record our journal's epoch and number before that journal is deleted."""
+        epoch, generation = self._journal_start[2], self._journal_start[3]
+        if generation is None:
+            return
+        saved_epoch, saved_generation = self._get_saved_generation()
+        if saved_epoch != epoch or saved_generation < generation:
+            if saved_epoch is not None and saved_epoch != epoch:
+                logger.warning(
+                    "Restoring chunk journal counter epoch to match active journal: %s",
+                    self._generation_path)
+            self._save_generation(epoch, generation)
+
+    def _save_journal(self, data, *, start=None):
         self._versions = None
         self._journal_watch = None
         save_adapter_publication_bytes(str(self.path), data)
-        self._journal_hash = hashlib.sha256(data)
-        self._journal_size = len(data)
+        self._journal_hash = self._kept_hash = hashlib.sha256(data)
+        self._kept_size = len(data)
+        if start is not None:
+            self._journal_start = start
         self._versions = self._get_versions()
 
     def ensure_writable(self, *, compact=False):
@@ -431,15 +546,29 @@ class ChunkStatusJournal:
             self._save_journal(self._prefix)
             self._prefix = None
         if self._compacted:
+            self._ensure_generation_saved()
             self._versions = None
             self.path.unlink()
             sync_adapter_directory(str(self.path.parent))
             self._compacted = False
             self._sequence = 0
         if not self.path.exists():
+            # A compaction can publish the snapshot it started from. Then only
+            # the ID and generation tell another manager this is the next
+            # journal, not an edit or an older one. Save the number first, so
+            # no later journal can get it again.
+            epoch, generation = self._get_saved_generation()
+            if epoch is None or generation >= _MAX_JOURNAL_GENERATION:
+                epoch, generation = uuid.uuid4().hex, 1
+            else:
+                generation += 1
+            self._save_generation(epoch, generation)
             header = {"version": 1, "book_identity": self.book_identity,
-                      "snapshot_sha256": self._snapshot_sha256}
-            self._save_journal(_get_json_bytes(header) + b"\n")
+                      "snapshot_sha256": self._snapshot_sha256,
+                      "journal_id": uuid.uuid4().hex, "journal_epoch": epoch,
+                      "journal_generation": generation}
+            self._save_journal(_get_json_bytes(header) + b"\n",
+                               start=self._get_journal_start(header))
 
     def _append(self, record, before_append=None):
         record = dict(record, sequence=self._sequence + 1)
@@ -493,7 +622,8 @@ class ChunkStatusJournal:
             if digest != updated_hash.hexdigest():
                 raise ValueError("Chunk status files changed outside this journal")
         self._journal_hash = updated_hash
-        self._journal_size = current[2]
+        if record["type"] == "update":
+            self._kept_hash, self._kept_size = updated_hash, current[2]
         self._sequence += 1
         self._versions = versions
 
@@ -528,6 +658,7 @@ class ChunkStatusJournal:
         payload = json.dumps(rows, ensure_ascii=False, indent=2, allow_nan=False).encode("utf-8")
         target = hashlib.sha256(payload).hexdigest()
         self.ensure_writable(compact=True)
+        self._ensure_generation_saved()
         versions = self._versions
 
         def check_before_append():
@@ -582,5 +713,4 @@ class ChunkStatusJournal:
         self._journal_watch = None
         self.path.unlink()
         self._journal_hash = None
-        self._journal_size = 0
         sync_adapter_directory(str(self.path.parent))
