@@ -17,6 +17,7 @@ import julie_config_validation
 import julie_gpu_stats
 from tests import hypothesis_profile
 from tests.refactor_patch_helpers import patch_family
+from attribution_prompt_variants import resolve_attribution_preset
 from config_settings import AppConfig
 
 
@@ -216,6 +217,8 @@ class AttributionPresetSaveTests(unittest.TestCase):
 PROFILE = {"base_url": "http://localhost:1234/v1", "api_key": "k", "model_name": "m"}
 SENT = {"llm": PROFILE, "llm_mode": "local", "llm_local": PROFILE, "tts": {"mode": "local"}}
 GENERATION = {"cast_list_incremental": False, "temperature": 0.123, "three_pass_chunk_size": 9000}
+VARIANT = "three_pass_attribute_prompt_variant"
+OWN_PRESET = {"name": "mine", "variant": "michel", "system_prompt": "S", "user_prompt": "U"}
 PROMPTS = {"cast_preset": "short", "review_labels_only": True,
            "cast_prompt_presets": [{"name": "short", "description": "", "whole_book_prompt": "W", "incremental_prompt": "I"}]}
 
@@ -260,6 +263,59 @@ class SectionLeftOutTests(unittest.TestCase):
         self.assertEqual((True, 0.6), (saved["generation"]["cast_list_incremental"], saved["generation"]["temperature"]))
         self.assertIsNone(saved["prompts"])
 
+    def test_a_save_keeps_the_variant_from_before_preset_selection(self):
+        legacy_generation = {**GENERATION, "three_pass_attribute_prompt_variant": "michel"}
+        for body, expected in (
+            ({}, "michel"),
+            ({"generation": {}}, "michel"),
+            ({"prompts": {"review_labels_only": False}}, "michel"),
+            ({"generation": {"three_pass_attribute_prompt_variant": "default"}}, "default"),
+            ({"prompts": {"attribution_preset": "michel2_full"}}, "michel2_full"),
+        ):
+            with self.subTest(body=body):
+                _, saved = self._post(body, generation=legacy_generation)
+                self.assertEqual(expected, saved["generation"]["three_pass_attribute_prompt_variant"])
+                self.assertEqual(expected, saved["prompts"]["attribution_preset"])
+                self.assertEqual(PROMPTS["cast_prompt_presets"], saved["prompts"]["cast_prompt_presets"])
+                self.assertIs(False, saved["generation"]["cast_list_incremental"])
+
+    def test_a_variant_sent_without_a_preset_replaces_the_saved_preset(self):
+        for preset, body, expected in (
+                ("michel", {"generation": {VARIANT: "default"}}, ("default", "default")),
+                ("mine", {"generation": {VARIANT: "default"}, "prompts": {}}, ("default", "default")),
+                ("mine", {"generation": {VARIANT: "michel"}}, ("michel", "mine")),       # It is the variant of this preset.
+                ("michel", {"generation": {VARIANT: "michel"}, "prompts": {"attribution_preset": "default"}}, ("default", "default"))):
+            with self.subTest(preset=preset, body=body):
+                _, saved = self._post(body, generation={**GENERATION, VARIANT: "michel"}, prompt_presets=[OWN_PRESET],
+                                      prompts={**PROMPTS, "attribution_preset": preset})
+                self.assertEqual(expected, (saved["generation"][VARIANT], saved["prompts"]["attribution_preset"]))
+                self.assertEqual(expected[0], resolve_attribution_preset(saved)[0], "the variant that a run uses")
+                self.assertEqual(PROMPTS["cast_prompt_presets"], saved["prompts"]["cast_prompt_presets"])
+        for prompts in ({"prompts": None}, {}):          # A sent null, and prompts that were never saved.
+            _, saved = self._post({"generation": {VARIANT: "default"}, **prompts}, prompts=None)
+            self.assertEqual(("default", None), (saved["generation"][VARIANT], saved["prompts"]))
+
+    @given(variant=st.sampled_from((None, "michel", "default", "michel2_full")),
+           preset=st.sampled_from((None, "michel", "default", "mine", "deleted")),
+           sent=st.sampled_from((None, "michel", "default", "michel2_full")),
+           sections=st.sets(st.sampled_from(("generation", "prompts"))))
+    @example(variant="michel", preset=None, sent=None, sections=set())
+    @example(variant="michel", preset="michel", sent="default", sections=set())
+    @example(variant="michel", preset="deleted", sent=None, sections=set())
+    def test_a_save_changes_the_attribution_prompt_only_on_request(self, variant, preset, sent, sections):
+        """A run uses the same prompt after a save that names no variant and no preset, and the sent variant otherwise."""
+        existing = {**SENT, "generation": {VARIANT: variant} if variant else {}, "prompt_presets": [OWN_PRESET],
+                    "prompts": {**PROMPTS, **({"attribution_preset": preset} if preset else {})}}
+        body = {**{section: {} for section in sections}, **({"generation": {VARIANT: sent}} if sent else {})}
+        saved = julie_config_secrets.get_config_to_save(AppConfig.model_validate({**SENT, **body}), existing).model_dump()
+        used, before = resolve_attribution_preset(saved), resolve_attribution_preset(existing)
+        self.assertEqual(used[0], saved["generation"][VARIANT])
+        if sent in (None, before[0]):
+            self.assertEqual(before, used)
+            self.assertEqual(preset or before[2], saved["prompts"]["attribution_preset"])
+        else:
+            self.assertEqual((sent, None), used[:2])
+
     def test_without_saved_values_the_defaults_are_written(self):
         for nothing in (None, "damaged", []):
             with self.subTest(nothing=nothing):
@@ -282,7 +338,7 @@ class SectionLeftOutTests(unittest.TestCase):
             self.assertEqual(expected, {name: (saved[section] or {}).get(name) for name in expected})
 
     def test_uses_shared_hypothesis_profile(self):
-        self.assertEqual([hypothesis_profile.ACTIVE_SETTINGS],
+        self.assertEqual([hypothesis_profile.ACTIVE_SETTINGS] * 2,
                          list(hypothesis_profile.given_test_settings(sys.modules[__name__]).values()))
 
 
