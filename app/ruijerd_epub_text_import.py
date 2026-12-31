@@ -1,4 +1,7 @@
 from array import array
+from bisect import bisect_right
+from collections import Counter
+from dataclasses import dataclass
 import difflib
 from functools import partial
 import hashlib
@@ -7,8 +10,10 @@ import io
 import logging
 import re
 import stat
+import struct
 import xml.parsers.expat as expat
 import zipfile
+import zlib
 from xml.etree.ElementTree import ParseError
 from xml.sax.saxutils import quoteattr
 from scene_breaks import is_scene_break_ornament
@@ -58,6 +63,8 @@ from epub_package import (
     EpubResourceResolver,
     MAX_EPUB_XML_MEMBER_BYTES,
     _prepare_navigation_import,
+    _read_bounded_zip_member,
+    _resolve_epub_href,
     get_declared_manifest_paths,
     get_epub_manifest,
     get_epub_package,
@@ -114,6 +121,62 @@ def _get_anchor_id(tag, attrs):
             or (attributes.get('name') if tag == 'a' else None))
 
 
+def _is_wide_image(archive, member):
+    """Read only small raster files. Never decode pixels or follow external links."""
+    try:
+        data = _read_bounded_zip_member(archive, member, 256 * 1024)
+    except ValueError:
+        return False
+    from PIL import Image
+    try:
+        with Image.open(io.BytesIO(data), formats=('PNG', 'JPEG', 'GIF')) as picture:
+            width, height = picture.size
+            picture.verify()
+            # Include 19-by-4 rules (4.8 to one decimal place).
+            return width > 0 and height > 0 and width >= 4.75 * height
+    except (OSError, ValueError, SyntaxError, EOFError, LookupError, OverflowError,
+            struct.error, zlib.error, Image.DecompressionBombError):
+        # Pillow's format readers raise different exceptions for damaged data.
+        # Leave the letters alone and include this picture in the upload warning.
+        return False
+
+
+class _InlineImages:
+    """Cache one size decision per ZIP member for this import only."""
+
+    def __init__(self, archive, resolver):
+        self.archive = archive
+        self.resolver = resolver
+        self.wide = {}
+
+    def read_text(self, chapter, attrs):
+        alt = ' '.join((attrs.get('alt') or '').split())
+        if (alt and not re.fullmatch(r'(?:img|image|picture|illustration)(?:[ _-]*\d+)?', alt, re.I)
+                and not re.search(r'\.(?:jpe?g|png|gif|webp|svg|bmp|tiff?|avif)$', alt, re.I)
+                and not get_unsafe_text_controls(alt)):
+            return alt
+        path, _ = _resolve_epub_href(chapter, attrs.get('src') or '', epub3_navigation=True)
+        if not path or not is_safe_epub_member_name(path):
+            return ''
+        try:
+            member, _ = self.resolver.resolve(path, allow_declared=True)
+        except EpubAmbiguousResourceError:
+            return ''
+        if member is None:
+            return ''
+        if member not in self.wide:
+            self.wide[member] = _is_wide_image(self.archive, member)
+        return '—' if self.wide[member] else ''
+
+
+@dataclass(slots=True)
+class _InlineGap:
+    # A block or line break before more text leaves this placeholder silent.
+    image: dict | None = None
+    style: str = ''
+    confirmed: bool = False
+
+
 class _HTMLTextExtractor(HtmlFlowParser):
     """Strip HTML tags from EPUB content, preserving block-level structure.
 
@@ -156,8 +219,18 @@ class _HTMLTextExtractor(HtmlFlowParser):
     # one enormous paragraph.
     PARAGRAPH_TAGS = BLOCK_TAGS - {'br', 'td', 'th'}
 
-    def __init__(self, anchor_ids=None, *, html_rcdata=False, joined_tags=frozenset(), older_ruby=False):
+    def __init__(self, anchor_ids=None, *, html_rcdata=False, joined_tags=frozenset(), older_ruby=False,
+                 image_text=None):
         super().__init__(html_rcdata=html_rcdata)
+        # Only fresh imports supply a reader. Keep the older read-along
+        # projection for previously saved text and its title decisions.
+        self._image_text = image_text
+        self._pending_gaps = []
+        self._line_has_text = self._paragraph_start = False
+        self._initial_tag = None
+        self.initials = []
+        self.unread_images = 0
+        self.changed_images = False
         # Read-along also reads a chapter by the ruby rule from before #4019.
         self._older_ruby = older_ruby
         # Read-along names the tags whose words an older version joined (#3702),
@@ -252,6 +325,20 @@ class _HTMLTextExtractor(HtmlFlowParser):
         if tag in self.HEADING_TAGS:
             self._heading_depth += 1
         page = self._is_page_marker(attrs)
+        if self._image_text is not None:
+            if tag in self.BLOCK_TAGS or tag == 'body':
+                self._reset_inline()
+                self._paragraph_start = tag in ('p', 'div')
+            elif self._paragraph_start and tag in ('span', 'big', 'font', 'strong', 'b', 'em', 'i', 'small', 'a'):
+                self._initial_tag = (tag, dict(attrs).get('class') or '')
+            else:
+                self._initial_tag = None
+                self._paragraph_start = False
+            if (tag == 'img' and self._line_has_text and self._ruby is None
+                    and not (page or self._page_stack or self._is_explicit_divider(attrs))):
+                image = dict(attrs)
+                if not re.search(r'(?:^|;)\s*display\s*:\s*(?:block|none)\b', image.get('style') or '', re.I):
+                    self._add_gap(_InlineGap(image=image))
         if tag not in HTML_VOID_TAGS and (page or self._page_stack):
             self._page_stack.append(tag)
         if self._is_explicit_divider(attrs):
@@ -291,12 +378,28 @@ class _HTMLTextExtractor(HtmlFlowParser):
                 self.anchor_counts[anchor_id] = self.anchor_counts.get(anchor_id, 0) + 1
                 self.parts.append(('anchor', anchor_id))
 
+    def _add_gap(self, gap):
+        self._pending_gaps.append(gap)
+        self.parts.append(('gap', gap))
+
+    def _reset_inline(self):
+        self._pending_gaps.clear()
+        self._line_has_text = self._paragraph_start = False
+        self._initial_tag = None
+
     def on_end(self, tag):
         tag = tag.lower()
         if self._skip_stack:
             if tag in self.SKIP_TAGS:
                 self._skip_stack.pop()
             return
+        if self._image_text is not None:
+            if tag in self.BLOCK_TAGS or tag == 'body':
+                self._reset_inline()
+            elif self._initial_tag and tag == self._initial_tag[0]:
+                if self._line_has_text:
+                    self._add_gap(_InlineGap(style=self._initial_tag[1]))
+                self._initial_tag = None
         # Malformed XHTML can close a marker's container before the marker.
         # A self-closing void tag has no corresponding entry to unwind.
         if tag not in HTML_VOID_TAGS:
@@ -528,6 +631,14 @@ class _HTMLTextExtractor(HtmlFlowParser):
         self._pending_newline = 0
         self.parts.append(data)
         if data.strip():
+            if self._image_text is not None:
+                for gap in self._pending_gaps:
+                    gap.confirmed = True
+                self._pending_gaps.clear()
+                if self._initial_tag and (self._line_has_text or not re.fullmatch(r"""\s*[“‘"']?[A-Z]""", data)):
+                    self._initial_tag = None
+                self._line_has_text = True
+                self._paragraph_start = False
             self._after_option = False
             self._at_divider = False
             self._after_block = None
@@ -611,11 +722,37 @@ class _HTMLTextExtractor(HtmlFlowParser):
         """
         self._resolve_pending_scene_break()
         rendered = []
+        last = ''
+        after_word = False
         for part in self.parts:
             if isinstance(part, str):
+                if after_word and part[:1].isalnum():
+                    part = ' ' + part
+                after_word = False
+                last = part[-1:]
                 rendered.append((part, None))
             elif part[0] == 'anchor':
                 rendered.append(('', part[1]))
+            elif part[0] == 'gap':
+                gap = part[1]
+                if not gap.confirmed:
+                    continue
+                if gap.image is None:
+                    rendered.append(('', gap))
+                else:
+                    replacement = self._image_text(gap.image)
+                    if not replacement:
+                        self.unread_images += 1
+                        continue
+                    # A letter belongs inside a word. A phrase needs its own
+                    # boundaries even when both sides touch the image.
+                    word = sum(ch.isalnum() for ch in replacement) > 1
+                    if word and last.isalnum() and replacement[0].isalnum():
+                        replacement = ' ' + replacement
+                    last = replacement[-1]
+                    after_word = word and last.isalnum()
+                    self.changed_images = True
+                    rendered.append((replacement, None))
             else:
                 # The paragraph break is part of the marker so a dropped
                 # placeholder leaves no stray blank line behind, and a
@@ -639,7 +776,9 @@ class _HTMLTextExtractor(HtmlFlowParser):
         positions = {}
         length = 0
         for text, anchor_id in self._render_parts():
-            if anchor_id is not None:
+            if isinstance(anchor_id, _InlineGap):
+                self.initials.append((length, anchor_id.style))
+            elif anchor_id is not None:
                 positions.setdefault(anchor_id, length)
             text_parts.append(text)
             length += len(text)
@@ -1050,7 +1189,7 @@ def _get_xhtml_with_html_references(content):
 
 
 def get_epub_resource_text_with_anchors(html_bytes, href, media_type, anchor_ids, *,
-                                        joined_tags=frozenset(), older_ruby=False, from_html5=False):
+                                        joined_tags=frozenset(), older_ruby=False, from_html5=False, image_text=None):
     """Extract a spine resource and retain the positions used for TOC insertions."""
     # text/html RCDATA (<title>, <textarea>) keeps literal markup as
     # text; XHTML stays on the strict XML path with element semantics.
@@ -1058,7 +1197,7 @@ def get_epub_resource_text_with_anchors(html_bytes, href, media_type, anchor_ids
         new_extractor = partial(_HTMLTextExtractor,
             anchor_ids,
             html_rcdata=media_type != 'application/xhtml+xml', joined_tags=joined_tags,
-            older_ruby=older_ruby)
+            older_ruby=older_ruby, image_text=image_text)
         extractor = new_extractor()
         if from_html5 and xml_semantics:
             try:
@@ -1076,6 +1215,9 @@ def get_epub_resource_text_with_anchors(html_bytes, href, media_type, anchor_ids
         # Ruby is the one collector that must still emit at EOF.
         extractor.flush_unclosed_ruby()
         text, positions = extractor.get_text_with_anchor_positions()
+        if image_text is not None:
+            xml_stats.update(initials=extractor.initials, unread_images=extractor.unread_images,
+                             changed_images=extractor.changed_images)
         if media_type != 'application/xhtml+xml':
             # XHTML counts these in its own XML pass, before the extractor.
             xml_stats.update(hidden_elements=extractor.hidden_elements,
@@ -1162,14 +1304,15 @@ def get_epub_resource_text_with_anchors(html_bytes, href, media_type, anchor_ids
     return text, positions, anchor_counts, xml_stats
 
 
-def _apply_epub_encoding_warnings(report, data, visible, member, spine_index):
-    """Report only text kept in the script, under its own source encoding."""
+def _get_epub_encoding_warnings(data, visible, *, recovered=False):
+    """Keep the warning counts for the report without retaining raw chapters."""
+    if recovered:
+        yield 'recovered_utf8', 1
     for reason, count in (
             ('literal_replacement_character', visible.count('\ufffd')),
             ('ambiguous_mixed_encoding', get_epub_mixed_encoding_count(data, visible))):
         if count:
-            report.apply_row('encoding_warning', resource=member, spine_index=spine_index,
-                             reason=reason, count=count)
+            yield reason, count
 
 
 def _get_control_character_warning(text, chapters, navigation_file):
@@ -1215,11 +1358,90 @@ def _get_control_character_warning(text, chapters, navigation_file):
             'readaloud_warning_key': 'script.upload.control-characters', 'readaloud_warning_values': values}
 
 
+@dataclass(slots=True)
+class _ChapterText:
+    resource: str
+    recovered: bool
+    text: str
+    anchors: dict
+    counts: dict
+    stats: dict
+    digest: str | None
+
+
+_INITIAL_REST = re.compile(r"[ \t\r\n\u00a0\u202f\u2009]+([A-Za-z][A-Za-z'’]*)(?!\w)")
+_WORD = re.compile(r"\b[A-Za-z][A-Za-z'’]*(?!\w)")
+
+
+def _get_initial_joins(pages):
+    """Count only candidate words in visible prose, before adding TOC labels."""
+    candidates = []
+    wanted = set()
+    for index, page in pages.items():
+        for start, style in page.stats['initials']:
+            match = _INITIAL_REST.match(page.text, start)
+            if not match:
+                continue
+            rest = match[1].rstrip("'’")
+            if rest[0].isupper() and not rest.isupper():
+                continue  # an initial followed by a name
+            letter = page.text[start - 1]
+            suffix = rest.lower().replace('’', "'")
+            whole = letter.lower() + suffix
+            candidates.append((index, start, match.start(1), style, whole, suffix))
+            wanted.update((whole, suffix))
+    if not candidates:
+        return {}
+    counts = Counter(word for page in pages.values() for match in _WORD.finditer(page.text)
+                     if (word := match[0].rstrip("'’").lower().replace('’', "'")) in wanted)
+    # For a possible one-letter word, require the same style on a different
+    # initial that the book also spells out as part of a word.
+    styles = {style for _, _, _, style, whole, suffix in candidates
+              if style and whole[0] not in 'aio' and counts[whole] > counts[suffix]}
+    split_counts = Counter(suffix for *_, suffix in candidates)
+    joins = {}
+    for index, start, end, style, whole, suffix in candidates:
+        if whole[0] in 'aio':
+            # If the suffix occurs independently ("A way"), require a
+            # fourfold lead as well as the matching drop-cap style.
+            independent = counts[suffix] > split_counts[suffix]
+            if style not in styles or (independent and counts[whole] < 4 * counts[suffix]):
+                continue
+        # Short excerpts may have no other instance of a common opener.
+        # A publisher's drop-cap style also resolves a tie such as T + he.
+        opener = (counts[suffix] == 1 and (not counts[whole] or 'dropcap' in style.lower())
+                  and whole in {'before', 'behind', 'between', 'during', 'the', 'then', 'when', 'while'})
+        if counts[whole] > counts[suffix] or opener:
+            joins.setdefault(index, []).append((start, end))
+    return joins
+
+
+def _get_joined_paragraphs(text, anchors, gaps):
+    """Remove the gaps in one pass and move anchors with their original text."""
+    if not gaps:
+        return text, anchors
+    parts, starts, removed = [], [], [0]
+    previous = 0
+    for start, end in gaps:
+        parts.append(text[previous:start])
+        starts.append(start)
+        removed.append(removed[-1] + end - start)
+        previous = end
+    parts.append(text[previous:])
+    positions = {}
+    for key, offset in anchors.items():
+        count = bisect_right(starts, offset)
+        if count:
+            offset = max(offset, gaps[count - 1][1])
+        positions[key] = offset - removed[count]
+    return ''.join(parts), positions
+
+
 def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, include_report=False,
                       include_navigation_only=False):
     """Extract plain text from an EPUB file, ordered by spine (reading order).
 
-    Parses the EPUB ZIP structure directly using stdlib only:
+    Parses the EPUB ZIP structure directly:
     META-INF/container.xml -> .opf manifest+spine -> XHTML content files.
 
     ``include_report`` returns ``(text, report)``. ``include_navigation_only``
@@ -1411,6 +1633,11 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
 
         # 4. Extract text from each spine item in order.
         chapters = []
+        images = _InlineImages(zf, resolver)
+        unread_images = 0
+        changed_images = False
+        pages = {}
+        skipped_spine = {}
         chapter_sources = []  # (file, added title lines), to name the file to correct
         has_body_text = False
         reader_warnings = {}  # by chapter
@@ -1463,25 +1690,11 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                     member, recovered = None, False
                 if member is None:
                     skipped_paths[declared_href] = 'missing_archive_resource'
-                    if report is not None:
-                        report.apply_row('spine', index=spine_index,
-                                         item_id=item_id,
-                                         resource=declared_href,
-                                         reason='missing_archive_resource')
+                    skipped_spine[spine_index] = declared_href, False, 'missing_archive_resource'
                     continue
                 navigation_documents += 1
                 skipped_paths[member] = 'navigation_document'
-                if report is not None:
-                    recovery_fields = {}
-                    if recovered:
-                        report.apply_resource_recovery(
-                            context='spine', spine_index=spine_index,
-                            item_id=item_id, href=declared_href, member=member)
-                        recovery_fields = {'declared_href': declared_href,
-                                           'path_resolution': 'normalized_full_path'}
-                    report.apply_row('spine', index=spine_index, item_id=item_id,
-                                     resource=member, reason='navigation_document',
-                                     **recovery_fields)
+                skipped_spine[spine_index] = member, recovered, 'navigation_document'
                 continue
             if not is_html_document(item['media_type']):
                 # A deliberately non-text entry is never read. Resolve it so a
@@ -1495,17 +1708,7 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                     member, recovered = None, False
                 reported_resource = member if member is not None else declared_href
                 skipped_paths[reported_resource] = 'non_html_resource'
-                if report is not None:
-                    recovery_fields = {}
-                    if recovered and member is not None:
-                        report.apply_resource_recovery(
-                            context='spine', spine_index=spine_index,
-                            item_id=item_id, href=declared_href, member=member)
-                        recovery_fields = {'declared_href': declared_href,
-                                           'path_resolution': 'normalized_full_path'}
-                    report.apply_row('spine', index=spine_index, item_id=item_id,
-                                     resource=reported_resource,
-                                     reason='non_html_resource', **recovery_fields)
+                skipped_spine[spine_index] = reported_resource, recovered, 'non_html_resource'
                 continue
             member, recovered = resolver.resolve(declared_href, spine_index=spine_index)
             if member is None:
@@ -1528,17 +1731,7 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                 # first, so a missing or ambiguous member still refuses with
                 # the same diagnostics as a linear spine item.
                 skipped_paths[href] = 'non_linear_spine_item'
-                if report is not None:
-                    recovery_fields = {}
-                    if recovered:
-                        report.apply_resource_recovery(
-                            context='spine', spine_index=spine_index,
-                            item_id=item_id, href=declared_href, member=href)
-                        recovery_fields = {'declared_href': declared_href,
-                                           'path_resolution': 'normalized_full_path'}
-                    report.apply_row('spine', index=spine_index, item_id=item_id,
-                                     resource=href, reason='non_linear_spine_item',
-                                     **recovery_fields)
+                skipped_spine[spine_index] = href, recovered, 'non_linear_spine_item'
                 continue
             if stat.S_ISLNK(zf.getinfo(href).external_attr >> 16):
                 # The bytes of a link are its target path, not a chapter (#4215).
@@ -1554,7 +1747,7 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                     html_bytes, media_type, href, on_warning=partial(reader_warnings.__setitem__, href))
                 text, anchor_positions, anchor_counts, xml_stats = get_epub_resource_text_with_anchors(
                     *((html5.xhtml, href, 'application/xhtml+xml') if html5 else (html_bytes, href, media_type)),
-                    anchor_ids, from_html5=html5 is not None)
+                    anchor_ids, from_html5=html5 is not None, image_text=partial(images.read_text, href))
             except ValueError as error:
                 # Report and ordinary extraction share this path, so a
                 # malformed resource is an actionable error in both. The
@@ -1576,16 +1769,44 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                 # Export converts any other text/html chapter to XHTML first.
                 check_chapter(html_bytes, href, item['media_type'])
             # The report names a line of the page in the book, not of the XHTML.
-            hidden = vars(html5) if html5 else xml_stats
-            hidden_count = hidden['hidden_elements']
-            first_hidden_location = hidden['first_hidden_location']
-            hidden_anchors = xml_stats['hidden_anchors']
+            if html5:
+                xml_stats.update(hidden_elements=html5.hidden_elements, first_hidden_location=html5.first_hidden_location)
+            unread_images += xml_stats['unread_images']
+            changed_images = changed_images or xml_stats['changed_images']
             if report is not None:
                 recovered_page = get_epub_utf8_recovery(html_bytes)
-                if recovered_page is not None:
-                    report.apply_row('encoding_warning', resource=href, spine_index=spine_index,
-                                     reason='recovered_utf8', count=1)
-                _apply_epub_encoding_warnings(report, recovered_page or html_bytes, text, href, spine_index)
+                xml_stats['encoding_warnings'] = list(_get_epub_encoding_warnings(
+                    recovered_page or html_bytes, text, recovered=recovered_page is not None))
+            pages[spine_index] = _ChapterText(
+                href, recovered, text, anchor_positions, anchor_counts, xml_stats,
+                hashlib.sha256(html_bytes).hexdigest() if report is not None else None)
+
+        # Later chapters can supply the only evidence for an earlier initial.
+        # Finish titles and report hashes in spine order, without reopening pages.
+        joins = _get_initial_joins(pages)
+        for spine_index, item_id in enumerate(spine_ids):
+            declared_href = manifest[item_id]['path']
+            if spine_index in skipped_spine:
+                if report is not None:
+                    member, recovered, reason = skipped_spine[spine_index]
+                    recovery_fields = {}
+                    if recovered:
+                        report.apply_resource_recovery(
+                            context='spine', spine_index=spine_index,
+                            item_id=item_id, href=declared_href, member=member)
+                        recovery_fields = {'declared_href': declared_href,
+                                           'path_resolution': 'normalized_full_path'}
+                    report.apply_row('spine', index=spine_index, item_id=item_id,
+                                     resource=member, reason=reason, **recovery_fields)
+                continue
+            page = pages.pop(spine_index)
+            href, recovered = page.resource, page.recovered
+            targets = toc_by_path.get(href, [])
+            text, anchor_positions = _get_joined_paragraphs(page.text, page.anchors, joins.get(spine_index))
+            anchor_counts, xml_stats = page.counts, page.stats
+            hidden_count = xml_stats['hidden_elements']
+            first_hidden_location = xml_stats['first_hidden_location']
+            hidden_anchors = xml_stats['hidden_anchors']
             body_characters = len(text.strip())
             has_body_text = has_body_text or bool(normalize_extracted_text(text).strip())
             processed_paths.add(href)
@@ -1598,6 +1819,9 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
             title_lines = _get_added_title_lines(body, text, decisions or ())
             text = text.strip()
             if report is not None:
+                for reason, count in xml_stats['encoding_warnings']:
+                    report.apply_row('encoding_warning', resource=href, spine_index=spine_index,
+                                     reason=reason, count=count)
                 if recovered:
                     report.apply_resource_recovery(
                         context='spine', spine_index=spine_index, item_id=item_id,
@@ -1606,7 +1830,9 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                     member, head = navigation_head
                     titles = '\n'.join(row['label'] for row in decisions
                                        if row['reason'] == 'insert_navigation_label')
-                    _apply_epub_encoding_warnings(report, head, titles, member, spine_index)
+                    for reason, count in _get_epub_encoding_warnings(head, titles):
+                        report.apply_row('encoding_warning', resource=member, spine_index=spine_index,
+                                         reason=reason, count=count)
                 for decision in decisions:
                     report.apply_row('navigation_target', resource=href, spine_index=spine_index,
                                      coordinate_scope='plain_resource_before_titles_and_normalization',
@@ -1637,7 +1863,7 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                     if recovered else {})
                 report.apply_row('spine', index=spine_index, item_id=item_id, resource=href,
                                  reason='included' if body_characters else 'navigation_label_only' if text else 'no_readable_text',
-                                 resource_sha256=hashlib.sha256(html_bytes).hexdigest(),
+                                 resource_sha256=page.digest,
                                  text_sha256=hashlib.sha256(normalize_extracted_text(text).encode('utf-8')).hexdigest(),
                                  **spine_recovery_fields)
             if text:
@@ -1718,13 +1944,30 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
         extracted.update(controls)
         if other:
             extracted['readaloud_warning'] += ' ' + other
+    inline_notice = bool(unread_images or ((changed_images or joins) and not blocker))
+    if inline_notice and (include_navigation_only or include_report):
+        extracted = extracted or {}
+        warnings = [extracted.get('readaloud_warning')]
+        if unread_images:
+            warnings.append(f'Check the text before recording. The EPUB has {unread_images} unreadable inline '
+                            f'{"image" if unread_images == 1 else "images"}. Letters or symbols may be missing.')
+        if (changed_images or joins) and not blocker:
+            warnings.append('Read-along export may fail because the imported words differ from the original EPUB '
+                            'where it uses pictures or separate capital letters.')
+        extracted['readaloud_warning'] = ' '.join(filter(None, warnings))
+        # As with control characters, show the complete message through
+        # getReadaloudExportWarning's plain-text fallback, once per upload.
+        if not controls:
+            extracted.pop('ambiguous_navigation_encoding', None)
+            extracted.update(readaloud_warning_key='script.upload.inline-text',
+                             readaloud_warning_values={'count': unread_images})
     if reader_warnings and (include_navigation_only or include_report):
         resource, warning = next(iter(reader_warnings.items()))
         if len(reader_warnings) > 1:
             warning += f' ({len(reader_warnings)} chapters)'
         if extracted is None:
             extracted = {}
-        if not controls:
+        if not (controls or inline_notice):
             extracted['readaloud_warning'] = ' '.join(filter(None, [extracted.get('readaloud_warning'), warning]))
         # The page writes this sentence in its own language, after any other.
         extracted['html_reader_warning'] = {
