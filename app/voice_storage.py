@@ -9,7 +9,7 @@ import ghislaine_book_path_identity
 import book_state_transaction as books
 from core import AppError
 from file_access import TakeCopyError
-from voice_config_store import VoiceConfigReadError
+from voice_config_store import VoiceConfigReadError, VoiceConfigTooLargeError
 import utils
 
 
@@ -89,6 +89,8 @@ def translate_voice_storage_errors(*, book=False, library=False):
                            key="error.voice.library_busy") from exc
         raise AppError(409, "The Voice Designer is busy. Try again in a moment.",
                        key="error.voice.design.busy") from exc
+    except VoiceConfigTooLargeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except (ValueError, OSError) as exc:
         # Mixed voice operations also read scripts and build previews. Leave
         # ordinary I/O and programmer recursion to their own handlers.

@@ -9,7 +9,7 @@ from book_state_transaction import ensure_book_state, get_book_snapshot, get_boo
 from typing import Dict, Optional
 from fastapi import HTTPException
 from config_settings import load_app_config
-from voice_config_store import ensure_voice_config_storable
+from voice_config_store import ensure_voice_config_storable, get_voice_config_write_options
 from speaker_identity import get_normalized_speaker_label
 from core import (
     CAST_MAJOR_LINE_THRESHOLD,
@@ -649,6 +649,7 @@ def _apply_voice_suggestions(suggestions: Dict[str, dict], cast_name: Optional[s
                         ensure_voice_config_storable(lib)
                     except ValueError as exc:
                         raise HTTPException(status_code=400, detail=str(exc)) from exc
+                    get_voice_config_write_options(voice_config, VOICE_CONFIG_PATH, needs_indents=True)
                 return voice_config
 
             def publish_pair(updated, path):

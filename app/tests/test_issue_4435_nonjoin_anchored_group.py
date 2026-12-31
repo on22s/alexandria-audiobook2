@@ -769,6 +769,58 @@ class GenerationAnchoredGroupTests(AnchoredGroupBookCase):
                 self.assert_kept(book, new[2], rows[0], "Alice")
                 self.assertLess(book.voices_path.stat().st_size, 2**20)
 
+    def test_a_join_saves_a_voice_file_of_15_mib(self):
+        """#4647: the limit is 16 MiB. A user with many saved voices must not lose the join to a smaller one."""
+        cards = {"Al": SERENA, "Bob": {**PRESET, "notes": "n" * 15 * 1024**2}}
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "voice_config.json").write_bytes(encode(cards))
+            raw, moved = binding._voice_remap_bytes(folder, "voice_config.json", {"Al": "Alice"},
+                                                    review_script._remapped_voice_config)
+        self.assertEqual((1, {"Alice": SERENA, "Bob": cards["Bob"]}), (moved, json.loads(raw)))
+        with self.assertRaisesRegex(ValueError, "too large; review was not published"):
+            binding._encode_voice_remap({"Bob": {"notes": "n" * 16 * 1024**2}})
+
+    def test_the_only_voice_change_of_a_card_keeps_the_line_that_the_user_saved(self):
+        """#4647: it can hide no other change. Its ID follows the line, and its number applies once the line is gone."""
+        entries = [{"speaker": speaker, "text": text} for speaker, text in
+                   zip(("Alice", "Carol", "Alice", "Carol"), self.TEXTS, strict=False)]
+        for publisher in (*self.PUBLISHERS, "review"):
+            for case, after, line in (
+                    ("moved", [{"speaker": "Bob", "text": "A new first line."}, *entries], 3),
+                    ("gone", [{"speaker": "Bob", "text": "A new first line."}, *entries[:2], entries[3]], 2)):
+                with self.subTest(publisher=publisher, case=case):
+                    book = self.seed_book(entries, {})
+                    book.voices_path.write_bytes(raw := encode({"Bob": PRESET, "Carol": PRESET, "Alice": {
+                        **SERENA, "versions": {"late": VIVIAN},
+                        "version_timeline": [{"from_index": 2, "from_uid": book.rows[2]["uid"], "version_id": "late"}]}}))
+                    new = (self.publish_nonjoin(book, after)[1] if publisher == "review"
+                           else self.publish_generation(book, after, publisher))
+                    self.assertEqual(raw, book.voices_path.read_bytes())
+                    change, = resolve_timeline_anchors(json.loads(raw), new)["Alice"]["version_timeline"]
+                    self.assertEqual(line, change["from_index"])
+
+    def test_a_voice_change_at_a_repeated_line_stays_there_when_a_line_before_it_changes(self):
+        """#4647: "No." comes twice, so only the lines around each of them tell which one has the change."""
+        entries = [{"speaker": speaker, "text": text} for speaker, text in (
+            ("Alice", "The gate was open."), ("Bob", "No."), ("Alice", "Nobody was home."), ("Carol", "Go on."),
+            ("Dan", "Wait here."), ("Bob", "No."), ("Alice", "The bell rang."))]
+        voices = {**dict.fromkeys(("Alice", "Carol", "Dan"), SERENA), "Bob": {
+            **PRESET, "versions": {"soft": VIVIAN, "loud": SERENA}}}
+        for publisher in (*self.PUBLISHERS, "review"):
+            for case, after in (("gone", [*entries[:4], *entries[5:]]),
+                                ("new", [*entries[:5], {"speaker": "Carol", "text": "Who is there?"}, *entries[5:]])):
+                with self.subTest(publisher=publisher, case=case):
+                    book = self.seed_book(entries, {})
+                    voices["Bob"]["version_timeline"] = [
+                        {"from_index": index, "from_uid": book.rows[index]["uid"], "version_id": version}
+                        for index, version in ((1, "soft"), (5, "loud"))]
+                    book.voices_path.write_bytes(encode(voices))
+                    new = (self.publish_nonjoin(book, after)[1] if publisher == "review"
+                           else self.publish_generation(book, after, publisher))
+                    changes = resolve_timeline_anchors(json.loads(book.voices_path.read_bytes()), new)["Bob"]["version_timeline"]
+                    self.assertEqual([index for index, row in enumerate(new) if row["text"] == "No."],
+                                     [change["from_index"] for change in changes])
+
     def test_voice_changes_that_do_not_fit_stay_in_a_new_script_and_stop_a_review(self):
         for publisher in (*self.PUBLISHERS, "review"):
             with self.subTest(publisher=publisher):
@@ -1094,6 +1146,25 @@ class NonJoinReviewRouteTests(NonJoinFixtureCase):
         self.assertTrue(rerun_calls)
 
 
+    def test_a_voice_change_at_a_repeated_line_stays_there_when_the_review_joins_its_speaker(self):
+        """#4647: the line of Al is the same line after the review gave it to Alice."""
+        entries = [{"speaker": speaker, "text": text} for speaker, text in (
+            ("Alice", "The gate was open."), ("Carol", "Go on."), ("Al", "No."), ("Bob", "Nobody was home."),
+            ("Dan", "Wait here."), ("Bob", "Who is there?"), ("Al", "No."), ("Carol", "The bell rang."))]
+        book = self.seed_book(entries, {})
+        book.manager.delete_chunk(5)  # the review adds this line again
+        rows = book.manager.load_chunks()
+        book.voices_path.write_bytes(encode({**dict.fromkeys(("Bob", "Carol", "Dan"), SERENA), "Al": {
+            **PRESET, "versions": {"soft": VIVIAN, "loud": SERENA}, "version_timeline": [
+                {"from_index": index, "from_uid": rows[index]["uid"], "version_id": version}
+                for index, version in ((2, "soft"), (5, "loud"))]}}))
+        self._run_route(book, entries, payload={"dedupe_speakers": True}, dedupe_reply={"Al": "Alice"})
+        published = book.manager.load_chunks()
+        self.assertEqual(["Alice", "Alice"], [row["speaker"] for row in published if row["text"] == "No."])
+        changes = resolve_timeline_anchors(json.loads(book.voices_path.read_bytes()), published)["Alice"]["version_timeline"]
+        self.assertEqual([index for index, row in enumerate(published) if row["text"] == "No."],
+                         [change["from_index"] for change in changes])
+
     def test_the_log_speaks_of_canonical_names_only_if_the_review_joined_names(self):
         """#4600: a voice change that followed its line is counted too, but it gives no card another name."""
         message = "voice config entr(y/ies) to canonical names."
@@ -1109,6 +1180,19 @@ class NonJoinReviewRouteTests(NonJoinFixtureCase):
         self._run_route(book, entries, payload={"dedupe_speakers": True}, dedupe_reply={"Al": "Alice"})
         self.assertEqual({"Alice": SERENA}, json.loads(book.voices_path.read_bytes()))
         self.assertIn(f"Remapped 1 {message}", self.review_log.getvalue())
+        # Carol joins Bob without a card, and the voice changes of Alice follow their lines in the same review (#4647).
+        for has_card in (False, True):
+            with self.subTest(has_card=has_card):
+                book, _, after = self._seed_route_book()
+                cards = json.loads(book.voices_path.read_bytes())
+                if not has_card:
+                    del cards["Carol"]
+                book.voices_path.write_bytes(encode(cards))
+                self._run_route(book, after, payload={"dedupe_speakers": True}, dedupe_reply={"Carol": "Bob"})
+                self.assertIn("Merged 1 alias label(s)", self.review_log.getvalue())
+                self.assertNotEqual(cards["Alice"], json.loads(book.voices_path.read_bytes())["Alice"])
+                self.assertEqual([f"Remapped 1 {message}"] if has_card else [],
+                                 [line for line in self.review_log.getvalue().splitlines() if message in line])
         # The names were joined, but nobody gave Al a card.
         book = self.seed_book(entries, {"Alice": SERENA})
         self._run_route(book, entries, payload={"dedupe_speakers": True}, dedupe_reply={"Al": "Alice"})

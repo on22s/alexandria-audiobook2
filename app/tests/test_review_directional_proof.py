@@ -117,6 +117,49 @@ class DirectionalProofTests(ProofHarness):
         self.cli('forward', path=target)
         self.assertTrue(self.calls, 'a post-publication replacement must be reviewed')
 
+    def test_the_log_of_a_saved_book_counts_only_the_cards_that_got_another_name(self):
+        """#4647: the publisher's count is about the file, and the log is about the names."""
+        scripts = self.root / 'scripts'
+        scripts.mkdir()
+        target, voices = scripts / 'book.json', scripts / 'book.voice_config.json'
+        for cards, expected in (({'ORIGINAL': {'voice': 'one'}}, 1), ({'OTHER': {'voice': 'one'}}, 0)):
+            with self.subTest(cards=cards):
+                target.write_text(json.dumps(self.rows))
+                voices.write_text(json.dumps(cards))
+                (self.root / 'aliases.json').write_text('{}')
+
+                def join_and_overcount(stack, expected=expected):
+                    joined = review.DedupeResult({'ORIGINAL': 'NEW'}, 3, [(index, 'speaker', 'NEW') for index in range(3)])
+                    stack.enter_context(patch.object(review, 'dedupe_speakers', return_value=joined))
+                    original = binding.publish_saved_script_edit
+
+                    def publish(*args, **kwargs):
+                        proof = original(*args, **kwargs)
+                        self.assertEqual(expected, int(proof))
+                        return binding.PublicationProof(7, **vars(proof))
+                    return patch.object(binding, 'publish_saved_script_edit', side_effect=publish)
+
+                out = self.cli('forward', path=target, publish_hook=join_and_overcount, extra=(
+                    '--force-review', '--dedupe-speakers', '--alias-registry', str(self.root / 'aliases.json'),
+                    '--remap-voice-config', str(voices)))
+                self.assertEqual(['Remapped 1 voice config entr(y/ies) to canonical names.'] * expected,
+                                 [line for line in out.splitlines() if line.startswith('Remapped')])
+
+    def test_a_character_does_not_get_the_voice_of_the_system_lines_that_stay_in_a_saved_book(self):
+        scripts = self.root / 'scripts'
+        scripts.mkdir()
+        target, voices = scripts / 'book.json', scripts / 'book.voice_config.json'
+        target.write_text(json.dumps([{'speaker': 'SYSTEM', 'text': '【Level up】', 'instruct': '', 'bracket_role': 'system'},
+                                      {'speaker': 'SYSTEM', 'text': 'You cannot leave yet.', 'instruct': ''}]))
+        voices.write_text(before := json.dumps({'SYSTEM': {'type': 'custom', 'voice': 'Ryan', 'seed': 1}, 'MARA': {'type': 'clone'}}))
+        (self.root / 'aliases.json').write_text('{}')
+        joined = review.DedupeResult({'SYSTEM': 'MARA'}, 1, [(1, 'speaker', 'MARA')])
+        self.cli('forward', path=target, extra=(
+            '--force-review', '--dedupe-speakers', '--alias-registry', str(self.root / 'aliases.json'),
+            '--remap-voice-config', str(voices)), publish_hook=lambda stack: patch.object(review, 'dedupe_speakers', return_value=joined))
+        self.assertEqual(['SYSTEM', 'MARA'], [row['speaker'] for row in json.loads(target.read_text())])
+        self.assertEqual(json.loads(before), json.loads(voices.read_text()))
+
     def test_unknown_version_and_malformed_path_are_cache_misses_even_when_forced(self):
         self.cli('forward')
         path = Path(receipts.get_review_receipt_path(str(self.book)))

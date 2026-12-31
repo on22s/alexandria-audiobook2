@@ -1839,6 +1839,33 @@ class LibraryConfigShapeTests(unittest.TestCase):
 
 
 class SuggestionSelectionMetadataTests(unittest.TestCase):
+    def test_a_suggestion_for_a_cast_never_makes_the_voice_file_too_large_to_read(self):
+        """#4663: a cast is saved together with the book, always with indents."""
+        import voice_config_store
+        candidate = {'adapter_id': 'new', 'type': 'lora', 'name': 'New'}
+        suggestion = {'adapter_id': 'new', 'character_style': 'calm', 'book_id': 'book'}
+        with tempfile.TemporaryDirectory() as tmp:
+            config, library_path = Path(tmp, 'voices.json'), Path(tmp, 'library.json')
+            library = json.dumps({'shared': {}, 'casts': {'series': {'members': {}}}})
+            with patch_family(VOICE_ROUTE_MODULES, 'VOICE_CONFIG_PATH', str(config)), \
+                 patch_family(VOICE_ROUTE_MODULES, 'VOICE_LIBRARY_PATH', str(library_path)), \
+                 patch.object(core_module, 'VOICE_LIBRARY_PATH', str(library_path)), \
+                 patch_family(VOICE_ROUTE_MODULES, '_script_line_counts', return_value={'Hero': 1}), \
+                 patch_family(VOICE_ROUTE_MODULES, 'get_active_book_id', return_value='book'), \
+                 patch_family(VOICE_ROUTE_MODULES, '_build_lora_candidates', return_value=[candidate]):
+                def apply(limit):
+                    config.write_text('{"Hero":{}}')
+                    library_path.write_text(library)
+                    with patch.object(voice_config_store, 'MAX_VOICE_CONFIG_BYTES', limit, create=True):
+                        voices_module._apply_voice_suggestions({'Hero': suggestion}, 'series')
+                    return config.stat().st_size
+                size = apply(16 * 1024**2)
+                self.assertEqual(size, apply(size))
+                with self.assertRaisesRegex(Exception, 'The voices were not saved') as refused:
+                    apply(size - 1)
+            self.assertEqual(400, refused.exception.status_code)
+            self.assertEqual(('{"Hero":{}}', library), (config.read_text(), library_path.read_text()))
+
     def test_new_adapter_clears_active_markers_and_preserves_history(self):
         candidate = {'adapter_id': 'new', 'type': 'lora', 'name': 'New'}
         suggestion = {'adapter_id': 'new', 'character_style': 'calm', 'book_id': 'book'}
