@@ -463,7 +463,7 @@ class CalibreImportService:
                             job.get("preview_token"), exc.destination_url,
                             exc.destination_origin)
                         review_token = review["review_token"]
-                        review_url = get_redacted_credentials(review["destination_url"])
+                        review_url = review["destination_url"]
                         review_operation = review["operation"]
                     except (CatalogError, OpdsError, ValueError):
                         review_token = None
@@ -471,7 +471,8 @@ class CalibreImportService:
                     live = self._jobs.get(job_token)
                     if live is not None:
                         live["status"] = "review_required"
-                        live["error"] = get_redacted_credentials(str(exc))
+                        # The exception and catalog already mask each URL component.
+                        live["error"] = str(exc)
                         live["review_token"] = review_token
                         live["review_destination_url"] = review_url
                         live["review_operation"] = review_operation
