@@ -40,7 +40,6 @@ from book_state_transaction import (
 )
 from script_recovery_guard import RECOVERY_CAST_INVALIDATED, get_fenced_recovery_status
 from review_report import save_review_report
-from file_access import get_task_failure_text
 from functools import partial
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
@@ -132,7 +131,7 @@ from alias_registry_apply import (
     get_nickname_book_key,
     save_alias_reasons,
 )
-from diagnostics import redact_text
+from diagnostics import get_task_failure_text, redact_text
 from llm_provider import (
     MANUAL_DATA_DIR_ENV,
     manual_llm_dir,

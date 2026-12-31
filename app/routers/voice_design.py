@@ -41,6 +41,7 @@ from core import (
     project_manager,
 )
 from delivery_clip_design import get_references_in_use, is_delivery_clip_filename
+from diagnostics import get_safe_error
 from link_check import is_link_or_junction
 import reference_cleanup
 from reference_cleanup import acquire_cleanup_slot, apply_affine_cleanup, plan_digest, sha256_file, verify_affine_candidate, validate_cleanup_plan
@@ -52,7 +53,7 @@ from audio_channel_staging import AudioChannelStaging
 from audio_channel_preview import render_audio_channel_preview
 from audio_channels import get_audio_channel_filter, get_audio_channel_count
 from subprocess_ownership import run_owned_capture
-from review_startup import get_path_free_text, get_safe_error, get_safe_file_name
+from review_startup import get_path_free_text, get_safe_file_name
 from tts import UnsupportedVoiceBackendError
 from windows_read_only_file import unlink_read_only_file
 
