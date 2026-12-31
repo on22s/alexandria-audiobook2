@@ -1360,6 +1360,58 @@ class AutoQuoteGateTests(unittest.TestCase):
                 unquoted = chunk.replace(f"“{pause}”", pause)
                 self.assert_split_recovery([unquoted], [rows], 0, True, True)
 
+    def test_resume_masks_neither_a_pause_nor_the_start_of_the_next_turn(self):
+        for gap, pause, final in itertools.product(
+                (" ", "\n\n"), ("…!", "…—", "⋯—"), ("¿Listo?", "—Go on.", "…Go on.")):
+            rows = [spoken("…??!"), {"type": "SYSTEM", "text": "“…?”"}, spoken(pause), spoken(final)]
+            chunk = gap.join(("“…??!”", "“…?”", f"“{pause}”", f"“{final}”"))
+            self.assert_split_recovery([chunk], [rows], 0, True, True)
+            rows[2] = {"type": "NARRATOR", "text": pause}
+            self.assert_split_recovery([chunk], [rows], 0, False, True)
+            unquoted = gap.join(("“…??!”", "“…?”", pause, f"“{final}”"))
+            self.assert_split_recovery([unquoted], [rows], 0, True, True)
+
+    def test_quoted_pause_keeps_compound_signs_beside_a_masked_system_row(self):
+        for gap, pause in itertools.product(("", " ", "\n\n"), ("… —", "…??!")):
+            rows = [spoken("…??!"), {"type": "SYSTEM", "text": "“…?”"}, spoken(pause), spoken("Go on.")]
+            chunk = gap.join(("“…??!”", "“…?”", f"“{pause}”", "“Go on.”"))
+            self.assert_split_recovery([chunk], [rows], 0, True, True)
+            rows[2] = {"type": "NARRATOR", "text": pause}
+            self.assert_split_recovery([chunk], [rows], 0, False, True)
+            if gap:
+                unquoted = gap.join(("“…??!”", "“…?”", pause, "“Go on.”"))
+                self.assert_split_recovery([unquoted], [rows], 0, True, True)
+
+    def test_long_japanese_dot_runs_keep_their_ellipsis_reading(self):
+        for (first, second), system in itertools.product(
+                (("・・・", "・・・・"), ("。。。", "。。。。"), ("・・・", "・・・・・・")), (False, True)):
+            chunk = f"「{first}」「{second}」「はい。」"
+            rows = [spoken("…"), spoken("……"), spoken("はい。")]
+            self.assert_pause_reply(chunk, rows, True, exact=False, counted=system, system=system)
+            self.assert_pause_reply(chunk, rows[1:], False, system=system)
+
+    def test_two_dot_pause_keeps_the_length_of_the_longer_runs_beside_it(self):
+        for short, (first, second), system in itertools.product(
+                ("・・", "。。"), (("・・・", "・・・・"), ("。。。", "・・・・・・")), (False, True)):
+            reply, options = [spoken("…"), spoken("……")], dict(system=system, exact=False, counted=system)
+            for chunk, place in ((f"「{short}」「{first}」「{second}」「はい。」", 0), (f"「{first}」「{short}」「{second}」「はい。」", 1),
+                                 (f"「{first}」「{second}」「{short}」「はい。」", 2)):
+                for turns, accepted in ((reply, True), (reply[::-1], False)):
+                    rows = [*turns[:place], spoken("…"), *turns[place:], spoken("はい。")]
+                    self.assert_pause_reply(chunk, rows, accepted, **(options if accepted else dict(system=system)))
+                self.assert_pause_reply(chunk, [*reply, spoken("はい。")], False, system=system)
+            # The two dots can also be in another part of the chunk.
+            chunk = f"「{first}」「{second}」「はい。」「{short}」「いいえ。」"
+            tail = [spoken("はい。"), spoken(short), spoken("いいえ。")]
+            self.assert_pause_reply(chunk, [*reply, *tail], True, **options)
+            self.assert_pause_reply(chunk, [reply[1], *tail], False, system=system)
+
+    def test_printed_one_dot_leaders_cannot_hide_a_lost_turn(self):
+        for dots, system in itertools.product(("\u2024\u2024", "\u2024\u2024\u2024"), (False, True)):
+            chunk = f"“{dots}” “…?” “Go on.”"
+            self.assert_pause_reply(chunk, [spoken(dots), spoken("…?"), spoken("Go on.")], True, system=system)
+            self.assert_pause_reply(chunk, [spoken("…"), spoken("Go on.")], False, system=system)
+
     def test_joined_pause_keeps_its_literal_inner_spacing(self):
         tag = narrated("he said.")
         for gap in (" ", "\n\n"):
@@ -1375,6 +1427,9 @@ class AutoQuoteGateTests(unittest.TestCase):
                 lead, tail = narrated("Tom waited."), [spoken("…?"), spoken("Go on.")]
                 self.assert_pause_reply(chunk, [*lead, spoken("…??! …!"), *tail], True, system=system)
                 self.assert_pause_reply(chunk, [*lead, spoken("…! …!"), *tail], False, system=system)
+                one_sign = chunk.replace("…??!", "…?!")
+                self.assert_pause_reply(one_sign, [*lead, spoken("…! …!"), *tail], True,
+                                        exact=False, counted=system, system=system)
 
     def test_two_dot_turn_can_change_ellipsis_glyph_without_borrowing_length(self):
         tag = narrated("he said.")

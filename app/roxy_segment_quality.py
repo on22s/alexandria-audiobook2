@@ -23,7 +23,6 @@ from chunk_quality import (
 from script_preflight import find_adjacent_duplicate_blocks, find_seam_duplicate_narration
 from bracket_roles import is_model_system_row, is_segment_type_allowed
 from lara_auto_quote_rows import _get_system_pieces
-from lara_single_quote_marks import _PAUSE_BODY
 
 from roxy_quote_vocabulary import (
     QUOTE_MARKS,
@@ -131,7 +130,8 @@ def _introduced_character_findings(source_text, output_text, entries, quote_anal
 
 # Keep a run intact until its word position identifies the source turns.
 # One ellipsis can itself contain spaced periods or several glyphs.
-_REPLY_ELLIPSIS = lazy_compile(r"(?:[.．](?:\s*[.．])+|[…‥⋯]|[・･。｡]{3,})+")
+# A run of one dot leaders (U+2024) is also how `_get_dot_leader_mismatch` prints Japanese dots.
+_REPLY_ELLIPSIS = lazy_compile(r"(?:[.．](?:\s*[.．])+|[…‥⋯]|[・･。｡]{3,}|\u2024{2,})+")
 _TWO_DOT_PAUSE = lazy_compile(r"[・･。｡]{2,}")
 _REPLY_PAUSE = lazy_compile(
     r"(?:[?!？！]{1,2}[\s—–―-]*|[—–―-]\s*)?(?P<dots>" + _REPLY_ELLIPSIS.pattern + r")(?:[\s—–-]*[?!？！]{1,2})?")
@@ -445,10 +445,12 @@ def _get_quoted_mark_turns(source, regions, leading_end):
     return turns
 
 
-# Use the source spelling here. The reply scanner leaves a trailing dash for the next turn.
+# Read the literal pair, including signs the reply scanner may leave outside the ellipsis.
+# Stop at the next delimiter if the following turn has no words.
 _MASKED_PAUSE_HEAD = lazy_compile(
-    rf"\s*(?P<left>{_ANY_DELIMITER})(?P<body>{_PAUSE_BODY.pattern})(?P<right>{_ANY_DELIMITER})"
-    rf"\s*(?P<next>{_ANY_DELIMITER})\s*[^\W_]")
+    rf"\s*(?P<left>{_ANY_DELIMITER})(?P<body>[\s.．…⋯‥・･。｡?!？！—–―-]+)(?P<right>{_ANY_DELIMITER})"
+    rf"\s*(?P<next>{_ANY_DELIMITER})(?P<lead>(?:(?!{_ANY_DELIMITER})[^\w])*)[^\W_]")
+_LEADING_MARKS = lazy_compile(r"[^\w]*")
 
 
 def _get_pause_windows(source, required, pos, heads, turns):
@@ -642,7 +644,7 @@ def _get_misplaced_pause_row(quoted, before, marks, words, offsets, *, respell_s
     sizes = [(_get_pause_dot_length(text), _get_pause_dot_length(mark.text))
              for text, mark in zip(quoted, marks, strict=True)]
     if respell_short_leaders:
-        sizes = [(printed if printed == 3 and _REPLY_ELLIPSIS.search(text)[0] == "‥‥" else size, printed)
+        sizes = [(printed if printed == 3 and _REPLY_ELLIPSIS.search(text)[0] == "\u2024\u2024" else size, printed)
                  for text, (size, printed) in zip(quoted, sizes, strict=True)]
     lost_sizes = {size for size, printed in sizes if printed != size}
     whole = {(old, size) for old, (size, _) in zip(turns, sizes, strict=True)}
@@ -888,13 +890,14 @@ def _get_source_label_mismatch(rows, regions, *, model_system=False):
     return None, normalized
 
 
-def _get_pause_mismatch(source, rows, pauses, model_system, regions, *, word_regions=None):
+def _get_pause_mismatch(source, rows, pauses, model_system, regions, *, word_regions=None, raw_source=None):
     """-> the index of the first row that breaks the order of the pauses, or None.
 
     In a reply, `。。` and `・・` are no ellipsis, so the marks of a quoted turn that prints one can fit another turn.
     Such a source gets a second reading, and both have to pass.
     """
-    mismatch = _get_printed_pause_mismatch(source, rows, pauses, model_system, regions, word_regions=word_regions)
+    mismatch = _get_printed_pause_mismatch(source, rows, pauses, model_system, regions, word_regions=word_regions,
+                                           raw_source=raw_source)
     if mismatch is None and (any(_TWO_DOT_PAUSE.search(source, start + 1, end) for start, end, _ in pauses) or any(
             _TWO_DOT_PAUSE.search(region["text"]) and not any(map(str.isalnum, region["text"]))
             for region in regions if region["type"] == "SPOKEN")):
@@ -906,10 +909,11 @@ def _get_pause_mismatch(source, rows, pauses, model_system, regions, *, word_reg
 def _get_dot_leader_mismatch(source, rows, pauses, model_system, regions):
     """-> `_get_printed_pause_mismatch` with two-dot runs printed as ellipses.
 
+    One dot leaders keep the length of each run and the offsets of `pauses`, and `・・・` stays as long as `…`.
     Full stops would join the one that ends the sentence before them.
     """
     def with_leaders(text):
-        return _TWO_DOT_PAUSE.sub(lambda run: "‥" * len(run[0]), text) if isinstance(text, str) else text
+        return _TWO_DOT_PAUSE.sub(lambda run: "\u2024" * len(run[0]), text) if isinstance(text, str) else text
 
     respell = _TWO_DOT_PAUSE.search(source) and not any(
         _TWO_DOT_PAUSE.search(text) for row in rows
@@ -920,7 +924,7 @@ def _get_dot_leader_mismatch(source, rows, pauses, model_system, regions):
 
 
 def _get_printed_pause_mismatch(source, rows, pauses, model_system, regions, *, word_regions=None,
-                                respell_short_leaders=False):
+                                respell_short_leaders=False, raw_source=None):
     """Consume each reply mark once, in source order at its word position.
 
     With `word_regions` (`_get_cut_word_regions`), also compare the role of each row that holds words.
@@ -1024,18 +1028,27 @@ def _get_printed_pause_mismatch(source, rows, pauses, model_system, regions, *, 
         candidates = marks[words]
         count = len(window) - window.count(None)
         if model_system and candidates:
-            last_row = candidates[-1].row
+            final_row = candidates[-1].row
+            last_row = final_row
+            if offsets[final_row] < offsets[final_row + 1]:
+                # An ellipsis at the start of the following worded turn may add its own candidate.
+                last_row = next((mark.row for mark in reversed(candidates) if mark.row != final_row), final_row)
             if (rows[last_row].get("type") == "NARRATOR" and offsets[last_row] == offsets[last_row + 1]
                     and any(is_model_system_row(rows[mark.row], True)
                             and offsets[mark.row] == offsets[mark.row + 1]
                             and re.search(_ANY_DELIMITER, texts[mark.row]) for mark in candidates)):
-                # Live checks the unmasked turns separately. Recovery can
-                # also see the original pair after this window's last pause.
-                head = _MASKED_PAUSE_HEAD.match(source, spans[words][-1][1] + 1)
+                # The mask preserves offsets. Read the original pair after this window's last pause.
+                head = _MASKED_PAUSE_HEAD.match(raw_source or source, spans[words][-1][1] + 1)
                 if (head and head["left"] in _SYSTEM_DOUBLE_CLOSER_OPENERS.get(head["right"], ())
                         and head["next"] in QUOTE_MARKS
+                        and (_REPLY_ELLIPSIS.search(head["body"]) or _TWO_DOT_PAUSE.search(head["body"]))
                         and _get_compact_marks(texts[last_row]) == _get_compact_marks(head["body"])):
-                    return last_row
+                    if final_row == last_row:
+                        return last_row
+                    # A joined row can legitimately include the pause before the worded turn.
+                    worded = texts[final_row].lstrip().removeprefix(head["next"])
+                    if _get_compact_marks(_LEADING_MARKS.match(worded)[0]) == _get_compact_marks(head["lead"]):
+                        return last_row
         # A neighbour's ellipsis is a separate source mark beside the
         # pauses. Without one, the attached mark is a pause's own (R45).
         # A reply that matched only through the pauses has none after them.
@@ -1449,7 +1462,8 @@ def _validate_typed_segment_quality(source_text, entries, quote_analysis=None, *
     if any(finding["code"] not in (*_COVERAGE_CODES, "segment_text_mismatch", "invalid_type")
            for finding in report["findings"]):
         return report
-    mismatch = _get_pause_mismatch(source, entries, pauses, model_system, analysis["regions"])
+    mismatch = _get_pause_mismatch(source, entries, pauses, model_system, analysis["regions"],
+                                   raw_source=source_text)
     if mismatch is None and (not report["passed"] or _matches_pause_route(entries, source, analysis, model_system)):
         return report
     return _get_pause_refusal(report, source_text, entries, analysis, mismatch)
