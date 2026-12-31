@@ -58,13 +58,12 @@ from ruijerd_upload_store import (
     _reuse_duplicate_upload,
     _select_upload,
 )
-from ruijerd_batch_script_jobs import BATCH_SOURCE_EXTENSIONS
+from ruijerd_batch_script_jobs import BATCH_SOURCE_EXTENSIONS, DigestCache, get_older_reading_verdict
 from ruijerd_script_requests import (
     MAX_UPLOAD_STORAGE_BYTES,
     _HELD_UPLOAD_DETAIL,
     _read_annotated_script_comparison,
 )
-from sylphiette_cast_context import DigestCache, get_older_reading_verdict
 
 router = APIRouter(route_class=ScriptJSONRoute)
 

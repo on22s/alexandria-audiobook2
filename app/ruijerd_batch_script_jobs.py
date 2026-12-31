@@ -1,7 +1,9 @@
+from collections import OrderedDict
 import hashlib
 import json
 import os
 import re
+import threading
 from pathlib import Path
 from config_settings import load_app_config
 from generate_script import fix_mojibake, validate_generation_output_path
@@ -29,7 +31,7 @@ from cast_list_settings import has_cast_build_choice
 from default_prompts import load_segment_prompts, load_attribute_prompts, load_instruct_prompts
 from core import CONFIG_PATH, DATA_DIR, SCRIPTS_DIR, UPLOADS_DIR
 from json_depth import SCRIPT_MAX_JSON_DEPTH
-from sylphiette_cast_context import get_older_reading_verdict
+import sylphiette_cast_context
 from utils import safe_load_json, secure_filename
 
 from ruijerd_upload_store import SELECTABLE_SOURCE_EXTENSIONS, _is_single_link_regular_file
@@ -418,6 +420,44 @@ def get_batch_script_sizing(job, text, settings, context, context_windows, cast_
 def get_batch_script_source_preflight(job, text, settings, context, context_windows, cast_path):
     report, _ = get_batch_script_sizing(job, text, settings, context, context_windows, cast_path)
     return report
+
+
+class DigestCache:
+    """The last few small results by the digests of everything that they depend on. Never keep a book in it.
+
+    The lock guards only the entries. Two threads that miss the same key both compute, and no thread waits for a book.
+    """
+
+    def __init__(self, maxsize):
+        self._maxsize = maxsize
+        self._entries = OrderedDict()
+        self._lock = threading.Lock()
+
+    def get(self, key, compute):
+        with self._lock:
+            if key in self._entries:
+                self._entries.move_to_end(key)
+                return self._entries[key]
+        result = compute()      # An error is no result, so the next caller tries again.
+        with self._lock:
+            self._entries[key] = result
+            self._entries.move_to_end(key)
+            while len(self._entries) > self._maxsize:
+                self._entries.popitem(last=False)
+        return result
+
+
+_OLDER_READING_VERDICTS = DigestCache(64)
+
+
+def get_older_reading_verdict(document, raw, source_sha256):
+    """is_cast_from_older_reading, asked once for the same book and cast (#4783). ``source_sha256`` is the hash of ``raw``.
+
+    The hash of the whole document covers the names, the refused rows and the strip_front_matter choice of the build.
+    """
+    cast_sha256 = hashlib.sha256(json.dumps(document, sort_keys=True).encode()).hexdigest()
+    return _OLDER_READING_VERDICTS.get(
+        (source_sha256, cast_sha256), lambda: sylphiette_cast_context.is_cast_from_older_reading(document, raw))
 
 
 def is_batch_cast_from_older_reading(job, source_sha256):

@@ -161,7 +161,7 @@ class BookTextCacheTests(unittest.TestCase):
 
 class DigestCacheTests(unittest.TestCase):
     def test_a_result_is_computed_once_and_the_oldest_unused_one_goes_first(self):
-        cache, asked = sylphiette_cast_context.DigestCache(2), []
+        cache, asked = script_batch_jobs.DigestCache(2), []
 
         def ask(key):
             return cache.get(key, lambda: asked.append(key) or key.upper())
@@ -169,7 +169,7 @@ class DigestCacheTests(unittest.TestCase):
         self.assertEqual(["a", "b", "c", "b"], asked)
 
     def test_a_false_result_counts_and_an_error_does_not(self):
-        cache, results = sylphiette_cast_context.DigestCache(2), iter((ValueError("busy"), False))
+        cache, results = script_batch_jobs.DigestCache(2), iter((ValueError("busy"), False))
 
         def compute():
             result = next(results)
@@ -181,7 +181,7 @@ class DigestCacheTests(unittest.TestCase):
         self.assertEqual([False, False], [cache.get("a", compute) for _ in range(2)])
 
     def test_threads_do_not_wait_for_each_other_or_break_the_limit(self):
-        cache, inside = sylphiette_cast_context.DigestCache(3), threading.Barrier(2, timeout=10)
+        cache, inside = script_batch_jobs.DigestCache(3), threading.Barrier(2, timeout=10)
         with ThreadPoolExecutor(max_workers=2) as pool:     # Both compute at once. A lock around compute() would time out.
             self.assertEqual(["a", "b"], list(pool.map(lambda key: cache.get(key, lambda: inside.wait() < 2 and key), "ab")))
         with ThreadPoolExecutor(max_workers=8) as pool:
@@ -194,9 +194,10 @@ class IngestStatusTests(unittest.TestCase):
     """The Script tab, through the real route."""
 
     def setUp(self):
-        for name, module in (("_SOURCE_FACTS", ruijerd_script_uploads), ("_OLDER_READING_VERDICTS", sylphiette_cast_context)):
+        for name, module in (("_SOURCE_FACTS", ruijerd_script_uploads), ("_OLDER_READING_VERDICTS", script_batch_jobs)):
             if hasattr(module, name):       # The fixtures of #4705 read the same bytes with different decoders.
-                patcher = patch.object(module, name, sylphiette_cast_context.DigestCache(8))
+                size = getattr(module, name)._maxsize       # An app cache that keeps nothing must fail here too.
+                patcher = patch.object(module, name, script_batch_jobs.DigestCache(size))
                 patcher.start()
                 self.addCleanup(patcher.stop)
 
@@ -287,7 +288,7 @@ class IngestStatusTests(unittest.TestCase):
                 slow.wait(0.05)     # A long book.
                 return real(raw)
             stack.enter_context(patch("source_encoding.get_decoded_source_text", decode))
-            stack.enter_context(patch.object(ruijerd_script_uploads, "_SOURCE_FACTS", sylphiette_cast_context.DigestCache(1)))
+            stack.enter_context(patch.object(ruijerd_script_uploads, "_SOURCE_FACTS", script_batch_jobs.DigestCache(1)))
             done, busy = threading.Event(), []
 
             def save():
@@ -360,6 +361,9 @@ class IngestStatusTests(unittest.TestCase):
             flagged = {"status": "available", "count": 2, "from_older_reading": True}
             self.assertEqual([flagged] * 3, [look() for _ in range(3)])
             self.assertEqual(1, judge.call_count)
+            self.write_cast(root, source, {key: old[key] for key in reversed(list(old))})
+            self.assertEqual(flagged, look())
+            self.assertEqual(1, judge.call_count, "reordered cast keys reuse the verdict")
             self.write_cast(root, source, {**old, "cast": [old["cast"][0], {"name": "STANISŁAW", "aliases": []}]})
             self.assertEqual([{"status": "available", "count": 2}] * 2, [look() for _ in range(2)])
             self.assertEqual(2, judge.call_count)
@@ -387,7 +391,7 @@ class IngestStatusTests(unittest.TestCase):
             self.write_cast(root, source, build_document(raw, "MAREK", get_misread("Stanisław")))
             for _ in range(2):
                 self.assertEqual(200, client.get("/api/script/ingest-status").status_code)
-            facts, verdicts = ruijerd_script_uploads._SOURCE_FACTS._entries, sylphiette_cast_context._OLDER_READING_VERDICTS._entries
+            facts, verdicts = ruijerd_script_uploads._SOURCE_FACTS._entries, script_batch_jobs._OLDER_READING_VERDICTS._entries
             self.assertEqual([1, 1], [len(facts), len(verdicts)])
             self.assertLess(len(repr(facts)) + len(repr(verdicts)), 6000)
             self.assertNotIn("text_start", client.get("/api/script/ingest-status").json()["source"])
@@ -437,7 +441,7 @@ class BatchPreflightTests(unittest.TestCase):
     def test_the_batch_question_judges_the_same_book_and_cast_once(self):
         raw = POLISH.encode("cp1250")
         with ExitStack() as stack:
-            stack.enter_context(patch.object(sylphiette_cast_context, "_OLDER_READING_VERDICTS", sylphiette_cast_context.DigestCache(8)))
+            stack.enter_context(patch.object(script_batch_jobs, "_OLDER_READING_VERDICTS", script_batch_jobs.DigestCache(8)))
             stack.enter_context(patch_reading("cp1250"))
             root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
             source = root / "book.txt"
