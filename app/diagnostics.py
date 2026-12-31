@@ -45,6 +45,7 @@ _URL_USERINFO = re.compile(r"[^/\s@?#]+@")
 # A color code, also when its ESC is written out or a log viewer removed it.
 _COLOR_CODE = (
     r"(?:\x1b|\\(?:x1[bB]|u001[bB]|033|e)|\^\[)\[[0-9;:?]*[A-Za-z]|\[[0-9;:]+m")
+_COLOR = re.compile(_COLOR_CODE)
 # Where a credential can start. An escape sequence ends in a letter or digit, so
 # `\b` alone misses a key right after a written-out "\n" or a color code (#4709).
 _START = (
@@ -53,19 +54,27 @@ _START = (
 # Credential names can follow a prefix, as in OPENAI_API_KEY or client_secret.
 # `token` needs a credential word or a variable name in capitals before it: the
 # app's own book_token and a model's eos_token are not secrets.
+# `authorization` is owned by `_HEADER_NAME` so `_INLINE_CREDENTIAL` cannot eat
+# a label on the following line ahead of `_HEADER_NEXT_LINE_CREDENTIAL` (#4709).
+# `_SPLIT_AUTHORIZATION` covers a separator that is on a later line.
 _CREDENTIAL_NAME = (
-    rf"(?:{_START}(?:token|authorization|bearer)|(?-i:(?<=[A-Z0-9]_)TOKEN)"
+    rf"(?:{_START}(?:token|bearer)|(?-i:(?<=[A-Z0-9]_)TOKEN)"
     rf"|(?:{_START}|(?<=_)|(?-i:(?=[A-Z])))"
     r"(?:(?:access|api|auth|bearer|hf|refresh|session)[_-]?token"
     r"|(?:access|api|private|secret)[_-]?key|passw(?:or)?d|passphrase|secret))")
+_HEADER_WORD = r"(?:proxy-authorization|authorization|set-cookie|cookie)"
+_HEADER_NAME = rf"(?:{_START}|(?<=_)){_HEADER_WORD}"
 _LABEL_END = rf"(?:\\?[\"'])?(?:\s|{_COLOR_CODE})*"
 _ASSIGNMENT = rf"{_LABEL_END}[=:](?:\s|{_COLOR_CODE})*"
+_SPLIT_AUTHORIZATION = (
+    rf"{_START}authorization(?:\\?[\"'])?(?:[ \t]|{_COLOR_CODE})*(?=\s)(?![ \t])"
+    rf"(?:\s|{_COLOR_CODE})*[=:](?:\s|{_COLOR_CODE})*")
 # A quote opens a value unless the text after it shows that it ended one.
 _OPENS = r"(?![,;:.)\]}]*(?:[\s\"\\]|$))"
 # A value ends where the next label starts. Without this, a quote that is never
 # closed runs to the next label's quote and leaves the next secret in the text.
 # The label needs an opening quote, because a value can itself end in "secret=".
-_LABEL_NAME = rf"(?:{_CREDENTIAL_NAME}|{_START}(?:set-)?cookie)"
+_LABEL_NAME = rf"(?:{_CREDENTIAL_NAME}|{_START}(?:authorization|(?:set-)?cookie))"
 _NEXT_LABEL = rf"(?i:{_LABEL_NAME}{_ASSIGNMENT})"
 _NEXT_QUOTED_LABEL = rf"{_NEXT_LABEL}\\?[\"']{_OPENS}"
 # So does a label on the next line, when the line break or color is written out.
@@ -78,20 +87,44 @@ _QUOTED_CREDENTIAL_VALUE = (
     rf"\\\"(?:\\\\.|\\(?!\")|[^\\])*?(?:\\\"|$|(?={_NEXT_LABEL}\\\"{_OPENS}))"
     rf"|\"(?:(?!{_NEXT_LABEL}\"{_OPENS})(?:\\.|[^\"\\]))*(?:\"|$|(?={_NEXT_LABEL}\"{_OPENS}))"
     rf"|'(?:(?!{_NEXT_LABEL}'{_OPENS})(?:\\.|[^'\\]))*(?:'|$|(?={_NEXT_LABEL}'{_OPENS}))")
+# Preserve closing punctuation/delimiters after an already-masked token so
+# re-scrubbing wrapped errors like `OSError (client_secret=[REDACTED]): x`
+# stays idempotent without letting `[REDACTED]tail` bypass masking (#4709).
+_ALREADY_REDACTED_INLINE = rf"{re.escape(REDACTED)}(?=[)\]}}.,;:!?\"']*(?:[\s,;]|$))"
+# A comma, semicolon or apostrophe can be part of a URL value, so on its own it
+# does not end one here.
+_ALREADY_REDACTED_QUERY = rf"{re.escape(REDACTED)}(?=[)\]}}.,;:!?]*(?:[\s&#\"<>\\]|'(?!{_OPENS})|$))"
 # key=secret / key: secret in free text (e.g. inside a log line)
 _INLINE_CREDENTIAL = re.compile(
-    rf"(?i)({_CREDENTIAL_NAME}{_ASSIGNMENT})"
-    rf"({_QUOTED_CREDENTIAL_VALUE}|(?:(?!{_NEXT_QUOTED_LABEL}|{_NEXT_LINE_LABEL})[^\s,;])+)")
+    rf"(?i)({_CREDENTIAL_NAME}{_ASSIGNMENT}|{_SPLIT_AUTHORIZATION})"
+    rf"({_ALREADY_REDACTED_INLINE}|{_QUOTED_CREDENTIAL_VALUE}|(?:(?!{_NEXT_QUOTED_LABEL}|{_NEXT_LINE_LABEL})[^\s,;])+)")
 # `key` is a credential only as a URL parameter. The rest of the URL stays, and
 # so does the quote that ends a quoted URL. A URL can contain an apostrophe.
+_QUERY_KEY_PREFIX = r"(?:[?&](?:amp;)?|\\u0026)key="
 _QUERY_KEY = re.compile(
-    rf"(?i)((?:[?&](?:amp;)?|\\u0026)key=)(?:(?!{_NEXT_LINE_LABEL})(?:[^\s&#\"'<>\\]|'{_OPENS}))+")
+    rf"(?i)({_QUERY_KEY_PREFIX})(?:{_ALREADY_REDACTED_QUERY}|(?:(?!{_NEXT_LINE_LABEL})(?:[^\s&#\"'<>\\]|'{_OPENS}))+)")
 # Unquoted headers occupy the rest of their line: cookie separators and an
 # authentication scheme must not leave the actual credential tail visible.
 _HEADER_CREDENTIAL = re.compile(
-    rf"(?i)((?:{_START}|(?<=_))(?:proxy-authorization|authorization|set-cookie|cookie)"
-    rf"(?:\\?[\"'])?(?:[ \t]|{_COLOR_CODE})*[=:][ \t]*)"
-    r"(" + _QUOTED_CREDENTIAL_VALUE + r"|[^\r\n]+)")
+    rf"(?i)({_HEADER_NAME}(?:\\?[\"'])?(?:[ \t]|{_COLOR_CODE})*[=:][ \t]*)"
+    rf"({_QUOTED_CREDENTIAL_VALUE}|(?![ \t]|(?:[ \t]|{_COLOR_CODE})+(?:[\r\n]|\Z))[^\r\n]+)")
+# The value can also start on a later line. Mask that line only after the inline
+# rule, or a label at its end is hidden and its own value stays readable (#4709).
+# Stop before a header label that ends the line, or its secret stays readable.
+_BLANK_HEADER_END = (
+    rf"(?:\\?[\"'])?(?:[ \t]|{_COLOR_CODE})*[=:]"
+    rf"(?:[ \t]|{_COLOR_CODE})*(?:[\r\n]|\Z)")
+_BLANK_HEADER = rf"{_HEADER_NAME}{_BLANK_HEADER_END}"
+_BLANK_QUOTED_HEADER = rf"\\?[\"']{_HEADER_WORD}(?=\\?[\"']){_BLANK_HEADER_END}"
+_HEADER_NEXT_LINE_CREDENTIAL = re.compile(
+    rf"(?i)({_HEADER_NAME}(?:\\?[\"'])?(?:[ \t]|{_COLOR_CODE})*[=:]"
+    rf"(?:[ \t]|{_COLOR_CODE})*[\r\n](?:\s|{_COLOR_CODE})*)"
+    rf"((?!{_COLOR_CODE}|{_HEADER_WORD}{_BLANK_HEADER_END}|{_BLANK_HEADER}|{_BLANK_QUOTED_HEADER})"
+    rf"(?:{_QUOTED_CREDENTIAL_VALUE}|\S(?:(?!{_BLANK_HEADER})[^\r\n])*))")
+# A line that ends with a credential label and no value yet, so a streamed
+# worker log can mask an opaque secret printed on the next line (#4709).
+_TRAILING_CREDENTIAL_LABEL = re.compile(
+    rf"(?i)(?:(?:{_CREDENTIAL_NAME}|{_HEADER_NAME}){_ASSIGNMENT}|{_QUERY_KEY_PREFIX}(?:\s|{_COLOR_CODE})*)\Z")
 # Bare secret tokens by their well-known *shape*, so a credential stored as a
 # plain string value under an innocent key name is still scrubbed. Deliberately
 # format-based (not "any long string"): the bundle intentionally surfaces git
@@ -215,7 +248,40 @@ def get_redacted_credentials(value):
                      value[0] if value[0] in "\"'" else "")
         return match.group(1) + delimiter + REDACTED + delimiter
     result = _HEADER_CREDENTIAL.sub(replace_credential, result)
-    return _INLINE_CREDENTIAL.sub(replace_credential, result)
+    result = _INLINE_CREDENTIAL.sub(replace_credential, result)
+    return _HEADER_NEXT_LINE_CREDENTIAL.sub(replace_credential, result)
+
+
+def is_pending_credential_label(value):
+    """Return True when a line ends with a credential label awaiting its value (#4709).
+
+    Drop color codes first. The one that ends a colored label is not a value.
+    """
+    if not isinstance(value, str) or (":" not in value and "=" not in value):
+        return False
+    line = get_redacted_credentials(_COLOR.sub(" ", value))
+    return _TRAILING_CREDENTIAL_LABEL.search(line) is not None
+
+
+def get_redacted_credentials_data(value):
+    """Recursively mask credential keys and values in JSON-like data without path or size changes (#4709)."""
+    if isinstance(value, dict):
+        cleaned = {}
+        for key, item in value.items():
+            safe_key = get_redacted_credentials(key) if isinstance(key, str) else key
+            cleaned[safe_key] = REDACTED if _key_is_sensitive(key) else get_redacted_credentials_data(item)
+        return cleaned
+    if isinstance(value, list):
+        return [get_redacted_credentials_data(item) for item in value]
+    if isinstance(value, str):
+        return get_redacted_credentials(value)
+    return value
+
+
+def get_safe_traceback(error):
+    """Return `review_startup.get_path_free_traceback` with credentials masked before path shortening (#4709)."""
+    from review_startup import get_path_free_traceback
+    return get_path_free_traceback(error, scrub_text=get_redacted_credentials)
 
 
 def get_shareable_text(value):

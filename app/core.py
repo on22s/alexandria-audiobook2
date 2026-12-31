@@ -35,7 +35,8 @@ from audio_generation_owner import (AUDIO_GENERATION_CANCELLED, AudioGenerationC
                                     ensure_audio_generation_owner, get_audio_generation_owner)
 from project import ProjectManager
 from config_settings import load_app_config
-from diagnostics import get_redacted_credentials, redact_text
+from diagnostics import (REDACTED, get_redacted_credentials, get_redacted_credentials_data,
+                         is_pending_credential_label, redact_text)
 from json_metadata import safe_load_json
 from utils import get_app_config_path, get_app_storage_path, get_runtime_data_dir, is_path_inside, secure_filename
 from lmstudio_settings import (get_active_llm_config, get_current_status, get_effective_max_tokens,
@@ -189,21 +190,41 @@ def get_task_failure_text(error):
 
 
 def _get_credential_free_log_line(line):
-    """-> a line that a worker printed, with its credentials masked for the task log (#4718).
+    """-> a line that a worker printed, with its credentials masked for the task log (#4718, #4709).
 
     `_extract_review_failure` reads the reason of a failed review back from the
     log. Masking that line as plain text can also remove the quote and the brace
-    that end its JSON. So mask the decoded reason.
+    that end its JSON. So scrub any prefix before the marker and recursively mask
+    sensitive keys, secret-shaped keys, and values inside the decoded payload.
     """
     match = _REVIEW_FAILURE_RE.search(line)
     if match:
+        has_duplicate_keys = False
+
+        def _collect_pairs(pairs):
+            nonlocal has_duplicate_keys
+            obj = {}
+            for key, value in pairs:
+                if key in obj:
+                    has_duplicate_keys = True
+                obj[key] = value
+            return obj
+
         try:
-            payload = loads_bounded(match.group(1), max_depth=SCRIPT_MAX_JSON_DEPTH)
+            payload = loads_bounded(
+                match.group(1),
+                max_depth=SCRIPT_MAX_JSON_DEPTH,
+                object_pairs_hook=_collect_pairs,
+            )
         except ValueError:
             return get_redacted_credentials(line)
-        masked = {key: get_redacted_credentials(value) if isinstance(value, str) else value
-                  for key, value in payload.items()}
-        return line if masked == payload else line[:match.start(1)] + json.dumps(masked)
+        prefix = line[:match.start()]
+        prefix_head = prefix.rstrip()
+        scrubbed_prefix = get_redacted_credentials(prefix_head) + prefix[len(prefix_head):]
+        masked = get_redacted_credentials_data(payload)
+        if not has_duplicate_keys and masked == payload:
+            return line if scrubbed_prefix == prefix else scrubbed_prefix + line[match.start():]
+        return scrubbed_prefix + line[match.start():match.start(1)] + json.dumps(masked)
     return get_redacted_credentials(line)
 
 
@@ -1935,6 +1956,7 @@ def _stream_subprocess_to_logs(command: List[str], cwd: str, state: dict, log_pr
     log_fh = None
     log_lines_since_flush = 0
     last_flush_time = time.time()
+    pending_secret = False
     task_name = next((name for name, task_state in process_state.items() if task_state is state), 'subprocess')
     if log_file:
         try:
@@ -2124,7 +2146,17 @@ def _stream_subprocess_to_logs(command: List[str], cwd: str, state: dict, log_pr
                         # Parsed from the returned lines; it quotes book
                         # text, so it stays out of the posted log (#2744).
                         continue
-                    entry = _get_credential_free_log_line(entry)
+                    is_structured_line = (
+                        log_line.startswith(AUTO_PAUSE_MARKER)
+                        or _REVIEW_FAILURE_RE.search(log_line) is not None
+                    )
+                    if pending_secret and not is_structured_line:
+                        masked = REDACTED
+                        pending_secret = is_pending_credential_label(log_line)
+                    else:
+                        masked = _get_credential_free_log_line(log_line)
+                        pending_secret = not is_structured_line and is_pending_credential_label(log_line)
+                    entry = f"{log_prefix}{masked}" if log_prefix else masked
                     log_entries.append(entry)
                     # The child froze itself (generate_script.pause_for_operator) after
                     # exhausting API retries. Mirror that here so the UI shows Paused
@@ -2378,6 +2410,8 @@ def _extract_review_failure(lines: List[str]) -> Optional[dict]:
                 kind = data.get("kind")
                 if not isinstance(kind, str) or not kind:
                     kind = None
+                else:
+                    kind = get_redacted_credentials(kind)
                 return {"message": message, "kind": kind}
             except (ValueError, AttributeError) as e:
                 logger.warning(f"Malformed REVIEW_FAILURE_JSON line: {e}")

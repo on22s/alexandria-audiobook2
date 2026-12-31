@@ -1,6 +1,7 @@
 """Step 1 scene-divider symbol rewrites and drops (#3271). Synthetic text only."""
 import copy
 import json
+import re
 import unittest
 from contextlib import ExitStack
 from dataclasses import replace
@@ -17,6 +18,25 @@ from tests.three_pass_family import THREE_PASS_FAMILY
 
 def _rows(*pairs):
     return [{"type": kind, "text": text} for kind, text in pairs]
+
+
+_LINES = ("Rain fell on the pier.", "Snow covered the boats.", "The wind blew through the gate.", "Bob walked home.")
+
+
+def _narrate(*texts):
+    return _rows(*(("NARRATOR", text) for text in texts))
+
+
+def _get_pauses(rows):
+    """-> (words before the pause, milliseconds) for each pause that the listener hears."""
+    from project import group_into_chunks
+
+    pauses, words = [], 0
+    for chunk in group_into_chunks([{"speaker": row["type"], "text": row["text"]} for row in rows]):
+        words += len(re.findall(r"[^\W_〇]+", chunk["text"]))
+        if chunk.get("pause_after"):
+            pauses.append((words, chunk["pause_after"]))
+    return pauses
 
 
 class DividerSymbolRewriteTests(unittest.TestCase):
@@ -1325,6 +1345,500 @@ class DividerRestoreTests(unittest.TestCase):
                      ("NARRATOR", "©"), ("NARRATOR", "The wind blew."))
         self.assertIs(rows, pq.get_divider_reconciled_rows(source, rows))
 
+    def check_modes(self, source, reply, expected, pauses=None):
+        """Every mode saves `expected`, and a second reading keeps it. The pauses are `pauses`, or those of the reply."""
+        for mode in ("auto", "llm", "lexical"):
+            with self.subTest(source=source, reply=[row["text"] for row in reply], mode=mode):
+                saved = self.run_step1(source, reply, LLMGenParams(segmentation=mode))
+                self.assertEqual(expected, saved)
+                self.assertEqual(expected, pq.get_divider_reconciled_rows(source, saved))
+                self.assertEqual(pauses or _get_pauses(reply), _get_pauses(saved))
+
+    def test_a_dropped_text_divider_returns_in_front_of_the_ornament_that_the_reply_kept(self):
+        first, second, last, _ = _LINES
+        for dropped in ("〇 〇 〇", "___"):
+            for kept in ("◆", "***"):
+                for moved in ("***", "…"):
+                    self.check_modes("\n\n".join((first, dropped, kept, second, last)),
+                                     _narrate(first, kept, second, moved, last),
+                                     _narrate(first, dropped, kept, second, moved, last))
+
+    def test_a_kept_ornament_keeps_its_place_in_each_layout_of_the_reply(self):
+        first, second, last, _ = _LINES
+        for run, typed, saved in (
+                (("〇 〇 〇", "◆"), (f"{first}\n\n◆\n\n{second}",), (f"{first}\n\n〇 〇 〇\n\n◆\n\n{second}",)),
+                (("〇 〇 〇", "◆"), (f"{first} ◆ {second}",), (f"{first}\n\n〇 〇 〇\n\n◆\n\n{second}",)),
+                # The voice pauses at a respelled ornament too, but not at the numeral in front of it.
+                (("〇 〇 〇", "◆"), (first, "***", second), (first, "〇 〇 〇", "◆", second)),
+                (("〇 〇 〇", "◆"), (first, "—", second), (first, "〇 〇 〇", "◆", second)),
+                (("〇 〇 〇", "◆", "***"), (first, "***", "◆", second), (first, "〇 〇 〇", "◆", "***", second)),
+                (("***", "〇 〇 〇", "⁂", "◆"), (first, "⁂", "◆", second), (first, "〇 〇 〇", "⁂", "◆", second)),
+                (("〇 〇 〇", "___", "◆"), (first, "◆", second), (first, "〇 〇 〇", "___", "◆", second)),
+                (("___", "◆", "◆"), (first, "◆", "◆", second), (first, "___", "◆", "◆", second)),
+                (("◆", "___", "[◆]"), (first, "◆ [◆]", second), (first, "◆\n\n___\n\n[◆]", second)),
+                # Each typed sign stands for the same sign of the book, if the signs behind it still find a place.
+                (("〇 〇 〇", "◆", "___", "■"), (first, "■", second), (first, "〇 〇 〇", "___", "■", second)),
+                (("〇 〇 〇", "⁂", "___", "◆", "■"), (first, "◆", "■", second), (first, "〇 〇 〇", "___", "◆", "■", second)),
+                (("〇 〇 〇", "___", "◆", "***"), (first, "***", "◆", second), (first, "〇 〇 〇", "___", "◆", second)),
+                # The moved pause stands for the dropped `⁂`, so that one stays out.
+                (("___", "⁂", "* * *"), (first, "***", second), (first, "___", "***", second)),
+                (("〇 〇 〇", "⁂", "◆"), (first, "◆", second), (first, "〇 〇 〇", "◆", second)),
+                # A complete run also gets its lines of literal signs back.
+                (("©", "©", "___", "◆"), (first, "© ©", "◆", second), (first, "©\n\n©", "___", "◆", second)),
+        ):
+            source = "\n\n".join((first, *run, second, last))
+            self.check_modes(source, _narrate(*typed, "***", last), _narrate(*saved, "***", last))
+
+    def test_a_kept_ornament_keeps_its_place_at_the_edge_of_a_chunk(self):
+        first, second, last, _ = _LINES
+        self.check_modes("\n\n".join((first, second, "〇 〇 〇", "◆")), _narrate(first, "***", second, "◆"),
+                         _narrate(first, "***", second, "〇 〇 〇", "◆"))
+        self.check_modes("\n\n".join((first, second, "[◆]", "◆")), _narrate(first, "***", f"{second} [◆] ◆"),
+                         _narrate(first, "***", f"{second}\n\n[◆]\n\n◆"))
+        self.check_modes("\n\n".join(("Stop!", "〇 〇 〇", "◆", second, last)),
+                         _narrate("Stop!", "◆", second, "***", last), _narrate("Stop!", "〇 〇 〇", "◆", second, "***", last))
+        later = {"chunk_quote_context": {"previous_tail": "He waited."}}
+        for run, typed, saved in ((("〇 〇 〇", "◆"), "◆", ("〇 〇 〇", "◆")),
+                                  (("〇 〇 〇", "[◆]"), "〇 〇 〇 [◆]", ("〇 〇 〇 [◆]",))):
+            with self.subTest(run=run):
+                self.assertEqual(_narrate(*saved, first, "***", second), pq.get_divider_reconciled_rows(
+                    "\n\n".join((*run, first, second)), _narrate(typed, first, "***", second), later))
+        # No voice stands in front of the first sign of a book, so there the run is written as printed.
+        for typed, saved in ((("[◆] ■", first), ("[◆]\n\n■", first)), ((f"[◆] ■ {first}",), (f"[◆]\n\n■\n\n{first}",))):
+            self.check_modes("\n\n".join(("[◆]", "■", first, second)), _narrate(*typed, "***", second),
+                             _narrate(*saved, "***", second))
+
+    def test_a_run_that_lost_only_ornaments_stays_as_typed_beside_a_moved_pause(self):
+        first, second, last, _ = _LINES
+        for run, typed in ((("***", "〇 〇 〇", "⁂", "[◆]"), ("***", "〇 〇 〇 [◆]")),
+                           (("◆", "[***]", "[◆]"), ("◆ [◆]",)), (("©", "©", "⁂", "◆"), ("© ©", "◆"))):
+            reply = _narrate(first, *typed, second, "***", last)
+            self.check_modes("\n\n".join((first, *run, second, last)), reply, reply)
+        # An extra sign beside a printed divider can stand for the dropped one as well.
+        reply = _narrate(first, "***", "■", second, last)
+        self.check_modes("\n\n".join((first, "***", second, "◆", last)), reply, reply)
+
+    def test_a_numeral_between_two_kept_ornaments_gives_both_pauses_of_the_book(self):
+        first, second, last, _ = _LINES
+        for kept in ("◆", "[◆]"):  # The numeral is text, so the two ornaments no longer share one pause.
+            self.check_modes("\n\n".join((first, "***", "〇 〇 〇", kept, second, last)),
+                             _narrate(first, "***", kept, second, "***", last),
+                             _narrate(first, "***", "〇 〇 〇", kept, second, "***", last),
+                             pauses=[(5, 500), (5, 500), (9, 500)])
+        self.check_modes("\n\n".join((first, "◆", "〇 〇 〇", "***", second, last)),
+                         _narrate(first, "◆", "■", second, "***", last),
+                         _narrate(first, "◆", "〇 〇 〇", "***", second, "***", last),
+                         pauses=[(5, 500), (5, 500), (9, 500)])
+        # A reply can type the whole run inside one row. The numeral still goes between the two signs.
+        self.check_modes("\n\n".join((first, "***", "〇 〇 〇", "◆", second, last)),
+                         _narrate(f"{first}\n\n***\n\n◆\n\n{second}", "***", last),
+                         _narrate(f"{first}\n\n***\n\n〇 〇 〇\n\n◆\n\n{second}", "***", last),
+                         pauses=[(5, 1000), (5, 1000), (9, 500)])
+
+    def test_an_ellipsis_typed_for_the_numeral_stays_and_adds_a_pause(self):
+        first, second, last, _ = _LINES
+        for moved in ((), ("***",)):  # Only a divider can be replaced. The numeral parts `…` and `◆`, so both pause.
+            self.check_modes("\n\n".join((first, "〇 〇 〇", "◆", second, last)),
+                             _narrate(first, "…", "◆", second, *moved, last),
+                             _narrate(first, "…", "〇 〇 〇", "◆", second, *moved, last),
+                             pauses=[(5, 500), (5, 500), *((9, 500) for _ in moved)])
+
+    def test_a_silent_ornament_gives_its_place_to_the_dropped_numeral(self):
+        first, second, last, _ = _LINES  # The voice skips `[◆]` in this sentence, so the pauses stay the same.
+        self.check_modes("\n\n".join((first, "〇 〇 〇", "[◆]", second, last)),
+                         _narrate(f"{first} [◆]", second, "***", last),
+                         _narrate(f"{first}\n\n〇 〇 〇", second, "***", last))
+        # An ornament cannot stand for two numerals. It gives its place to the first one, and Step 1 refuses the reply.
+        self.assertEqual(_narrate(first, "〇 〇 〇", second, "***", last), pq.get_divider_reconciled_rows(
+            "\n\n".join((first, "〇 〇 〇", "〇 〇 〇", second, last)), _narrate(first, "◆", second, "***", last)))
+
+    def test_a_run_beside_a_moved_blank_gets_only_the_signs_that_the_book_has(self):
+        first, second, last, _ = _LINES
+        source = "\n\n".join((first, "___", "◆", "___", second, last))
+        for typed, saved in ((("◆",), ("___", "◆")), (("◆", "—"), ("___", "◆", "___"))):
+            with self.subTest(typed=typed):
+                self.assertEqual(_narrate(first, *saved, second, "___", last), pq.get_divider_reconciled_rows(
+                    source, _narrate(first, *typed, second, "___", last)))
+        self.assertEqual(_narrate(first, "___", "◆", "—", second, "___", last), pq.get_divider_reconciled_rows(
+            "\n\n".join((first, "___", "⁂", "◆", "___", second, last)), _narrate(first, "◆", "—", second, "___", last)))
+        # The typed `***` stands for one of the two, and the other one moved.
+        self.assertEqual(_narrate(first, "___", second, "___", last), pq.get_divider_reconciled_rows(
+            "\n\n".join((first, "___", "___", second, last)), _narrate(first, "***", second, "___", last)))
+        for source, reply in (((first, "___", "◆", second, last), (first, "◆", second, "___", last)),  # It moved.
+                              # `___` counts as a word, so it stays. Step 1 refuses this reply without the numeral.
+                              ((first, "◆", "〇 〇 〇", "___", second, last), (first, "◆", "___", second, "***", last)),
+                              # The reply has one sign too many, or a second numeral.
+                              ((first, "⁂", second), (first, "⁂", "—", second)),
+                              ((first, "⁂", "〇 〇 〇", "___", second), ("〇 〇 〇", first, "〇 〇 〇", "***", second))):
+            with self.subTest(source=source):
+                reply = _narrate(*reply)
+                self.assertIs(reply, pq.get_divider_reconciled_rows("\n\n".join(source), reply))
+
+    def test_dividers_on_one_line_add_no_pause_beside_a_moved_one(self):
+        first, second, last, _ = _LINES
+        for run in (("〇 〇 〇", "[◆]"), ("[◆]", "〇 〇 〇")):
+            source, line = "\n\n".join((first, *run, second, last)), " ".join(run)
+            for typed, saved in (((f"{first} {line}", second), (f"{first}\n\n{line}", second)),
+                                 ((f"{first} {line} {second}",), (f"{first}\n\n{line}\n\n{second}",)),
+                                 ((first, f"{line} {second}"), (first, f"{line}\n\n{second}")),
+                                 ((first, line, second), (first, line, second))):
+                for moved in ("***", "…"):
+                    reply = _narrate(*typed, moved, last)
+                    self.assertEqual(1, len(_get_pauses(reply)))
+                    self.check_modes(source, reply, _narrate(*saved, moved, last))
+        # The moved `***` can stand in the same row. It is no pause of the line in front of it or behind it.
+        for source, typed, saved in (((first, "〇 〇 〇", "[◆]", second, last), f"{first} 〇 〇 〇 [◆] {second} *** {last}",
+                                      f"{first}\n\n〇 〇 〇 [◆]\n\n{second} *** {last}"),
+                                     ((first, second, "〇 〇 〇", "[◆]", last), f"{first} *** {second} 〇 〇 〇 [◆] {last}",
+                                      f"{first} *** {second}\n\n〇 〇 〇 [◆]\n\n{last}"),
+                                     (("Stop!", "〇 〇 〇", "[◆]", second, last), f"Stop! 〇 〇 〇 [◆] {second} *** {last}",
+                                      f"Stop!\n\n〇 〇 〇 [◆]\n\n{second} *** {last}"),
+                                     # `◆ [***]` makes a pause of its own, the second one of its line.
+                                     ((first, second, "◆", "[***]", last), f"{first} *** {second} ◆ [***] {last}",
+                                      f"{first} *** {second}\n\n◆\n\n[***]\n\n{last}")):
+            self.check_modes("\n\n".join(source), _narrate(typed), _narrate(saved))
+        for run, typed, saved in (
+                (("...", "〇 〇 〇", "[◆]"), (f"{first} ... 〇 〇 〇 [◆]",), (f"{first}\n\n...\n\n〇 〇 〇 [◆]",)),
+                (("***", "〇 〇 〇", "[◆]"), (first, "***", "〇 〇 〇 [◆]"), (first, "***", "〇 〇 〇 [◆]")),
+                (("***", "〇 〇 〇", "[◆]"), (first, "■", "〇〇〇 [◆]"), (first, "***", "〇 〇 〇 [◆]")),
+                (("〇 〇 〇", "[◆]", "***"), (first, "〇 〇 〇 [◆]", "***"), (first, "〇 〇 〇 [◆]", "***")),
+                # The line gets the words and the order of the book.
+                (("〇 〇 〇", "[◆]"), (f"{first} — [◆]",), (f"{first}\n\n〇 〇 〇 [◆]",)),
+                (("[◆]", "〇 〇 〇"), (f"{first} 〇 〇 〇 [◆]",), (f"{first}\n\n[◆] 〇 〇 〇",)),
+                # `〇 〇 〇 ◆` makes a pause on one line too, so the typed signs stay.
+                (("〇 〇 〇", "◆"), (f"{first} 〇 〇 〇 [◆]",), (f"{first} 〇 〇 〇 [◆]",)),
+                (("〇 〇 〇", "◆", "***"), (f"{first} 〇 〇 〇 [◆]", "—"), (f"{first} 〇 〇 〇 [◆]", "***")),
+                # A line that has its own pause keeps it.
+                (("〇 〇 〇", "[◆]", "〇 〇 〇"), (f"{first} 〇 〇 〇 [◆] ***",), (f"{first}\n\n〇 〇 〇\n\n[◆]\n\n〇 〇 〇",)),
+        ):
+            self.check_modes("\n\n".join((first, *run, second, last)), _narrate(*typed, second, "***", last),
+                             _narrate(*saved, second, "***", last))
+        # A single sign gets its own line where the voice already pauses.
+        self.check_modes("\n\n".join((first, "[***]", "___", second, last)),
+                         _narrate(f"{first} [***]", "___", second, "***", last),
+                         _narrate(f"{first}\n\n[***]", "___", second, "***", last), pauses=[(5, 1000), (9, 500)])
+        # A single silent sign stays silent, also behind a paragraph of one word.
+        reply = _narrate("Stop! [***]", second, "◆", last)
+        self.check_modes("\n\n".join(("Stop!", "[***]", second, last)), reply, reply)
+
+    def test_a_pause_that_moved_out_of_one_run_does_not_silence_another(self):
+        first, second, third, last = _LINES
+        for run in (("〇 〇 〇", "[◆]"), ("[◆]", "〇 〇 〇")):
+            source, line, lines = "\n\n".join((first, *run, second, "***", third, last)), " ".join(run), "\n\n".join(run)
+            for typed, saved in (((f"{first} {line}",), (f"{first}\n\n{lines}",)), ((first, line), (first, lines))):
+                self.check_modes(source, _narrate(*typed, second, third, "***", last),
+                                 _narrate(*saved, second, third, "***", last), pauses=[(5, 1000), (15, 500)])
+                # The lost `***` explains only one of two moved pauses. The other one can stand for the typed line.
+                self.check_modes(source, _narrate(*typed, second, third, "***", "Bob", "◆", "walked home."),
+                                 _narrate(*(text.replace(lines, line) for text in saved), second, third, "***",
+                                          "Bob", "◆", "walked home."))
+        # The first run lost its pause, the second one lost only its numeral, and the third one is complete.
+        self.check_modes("\n\n".join((first, "***", second, "〇 〇 〇", "◆", third, "〇 〇 〇", "[◆]", last)),
+                         _narrate(first, second, "◆", f"{third} 〇 〇 〇 [◆]", "Bob", "***", "walked home."),
+                         _narrate(first, second, "〇 〇 〇", "◆", f"{third}\n\n〇 〇 〇\n\n[◆]", "Bob", "***", "walked home."),
+                         pauses=[(9, 500), (15, 1000), (16, 500)])
+        # The book prints the first of these two pauses. The other one can be the pause of the typed line, which gets none.
+        self.check_modes("\n\n".join((first, "〇 〇 〇", "[◆]", second, "***", third, last)),
+                         _narrate(f"{first} 〇 〇 〇 [◆]", second, "***", "***", third, "***", last),
+                         _narrate(f"{first}\n\n〇 〇 〇 [◆]", second, "***", "***", third, "***", last))
+
+    def test_a_line_of_dividers_gets_a_pause_only_while_the_reply_has_fewer_than_the_book(self):
+        first, second, third, last = _LINES
+        run, line, lines = ("〇 〇 〇", "[◆]"), "〇 〇 〇 [◆]", "〇 〇 〇\n\n[◆]"
+        moved, moved_twice = (third, "***", last), (third, "***", "Bob", "◆", "walked home.")
+        for source, typed, saved, pauses in (
+                # The other pause of the book moved, or its sign stands inside a row where the voice skips it.
+                ((first, *run, second, "…", third, last), (f"{first} {line}", second, third, "…", last),
+                 (f"{first}\n\n{lines}", second, third, "…", last), [(5, 1000), (15, 500)]),
+                ((first, *run, second, "…", third, last), (f"{first} {line}", f"{second} … {third}", "***", last),
+                 (f"{first}\n\n{lines}", f"{second} … {third}", "***", last), [(5, 1000), (15, 500)]),
+                ((first, *run, second, "[◆]", third, last), (f"{first} {line}", f"{second} [◆]", *moved),
+                 (f"{first}\n\n{lines}", f"{second} [◆]", *moved), [(5, 1000), (15, 500)]),
+                ((first, "[◆]", second, *run, third, last), (f"{first} [◆]", f"{second} {line}", *moved),
+                 (f"{first} [◆]", f"{second}\n\n{lines}", *moved), [(9, 1000), (15, 500)]),
+                # A dash on a line of its own makes a pause only where it fills the row.
+                ((first, *run, second, "◆", "[◆]", third, last), (f"{first} {line}", f"{second}\n\n—", *moved),
+                 (f"{first}\n\n{lines}", f"{second}\n\n—", *moved), [(5, 1000), (15, 500)]),
+                ((first, *run, second, "◆", "[◆]", third, last), (f"{first} {line}", second, "—", *moved),
+                 (f"{first}\n\n{line}", second, "—", *moved), [(9, 500), (15, 500)]),
+                # Of two such lines, the one that is nearer to the moved pause stays on one line.
+                ((first, *run, second, *run, third, last), (f"{first} {line}", f"{second} {line}", *moved),
+                 (f"{first}\n\n{lines}", f"{second}\n\n{line}", *moved), [(5, 1000), (15, 500)]),
+                ((first, *run, second, *run, third, last), (f"{first} {line}", f"{second} {line}", *moved_twice),
+                 (f"{first}\n\n{line}", f"{second}\n\n{line}", *moved_twice), [(15, 500), (16, 500)]),
+                # Both lines can have a pause if the book has a third one that the reply lost.
+                ((first, *run, second, *run, third, "***", last),
+                 (f"{first} {line}", f"{second} {line}", third, "Bob", "***", "walked home."),
+                 (f"{first}\n\n{lines}", f"{second}\n\n{lines}", third, "Bob", "***", "walked home."),
+                 [(5, 1000), (9, 1000), (16, 500)]),
+                # A pause can stand behind the first word of the book.
+                (("Stop!", second, *run, third), ("Stop!", "***", f"{second} {line}", third),
+                 ("Stop!", "***", f"{second}\n\n{line}", third), [(1, 500)]),
+                (("Stop!", "***", second, *run, third, last), ("Stop!", f"{second} {line}", *moved),
+                 ("Stop!", f"{second}\n\n{lines}", *moved), [(5, 1000), (11, 500)]),
+                # No voice stands in front of the first divider of a book, so it had no pause to lose.
+                (("***", first, *run, second, third), (first, line, second, "***", third),
+                 (first, line, second, "***", third), [(9, 500)]),
+                ((first, second, *run, third, "***", last), ("***", first, "***", f"{second} {line}", third, last),
+                 ("***", first, "***", f"{second}\n\n{lines}", third, last), [(5, 500), (9, 1000)]),
+                ((*run, first, *run, second, "***", third, last), (f"{line} {first}", f"{line} {second}", *moved),
+                 (f"{lines}\n\n{first}", f"{lines}\n\n{second}", *moved), [(0, 1000), (5, 1000), (15, 500)]),
+                # `〇 〇 〇 ◆` makes a pause on one line too.
+                ((first, second, *run, third, "〇 〇 〇", "◆", last), (first, "***", second, line, third, "〇 〇 〇 ◆", last),
+                 (first, "***", second, line, third, "〇 〇 〇 ◆", last), [(5, 500), (15, 1000)]),
+        ):
+            self.check_modes("\n\n".join(source), _narrate(*typed), _narrate(*saved), pauses=pauses)
+        # An extra sign beside a printed pause is not a moved one.
+        for gap in ("\n", "\n\n"):
+            for extra in ("—", "***"):
+                self.check_modes(gap.join((first, *run, second, "…", third)),
+                                 _narrate(first, line, second, extra, "…", third),
+                                 _narrate(first, lines, second, extra, "…", third), pauses=[(5, 1000), (9, 500)])
+        self.check_modes("\n\n".join((first, "◆", *run, second, "…", third)),
+                         _narrate(first, "◆", line, second, "…", "***", third),
+                         _narrate(first, "◆", lines, second, "…", "***", third),
+                         pauses=[(5, 500), (5, 1000), (9, 500)])
+        # In a later chunk, the first divider follows a voice, so it lost a pause.
+        later = {"chunk_quote_context": {"previous_tail": "He waited."}}
+        self.assertEqual(_narrate(first, lines, second, "***", third), pq.get_divider_reconciled_rows(
+            "\n\n".join(("***", first, *run, second, third)), _narrate(first, line, second, "***", third), later))
+        self.assertEqual(_narrate("***", first, f"{second}\n\n{line}", third), pq.get_divider_reconciled_rows(
+            "\n\n".join((first, second, *run, third)), _narrate("***", first, f"{second} {line}", third), later))
+
+    def test_a_moved_pause_stands_for_the_nearest_line_of_dividers(self):
+        first, second, third, last = _LINES
+        run, line, lines = ("〇 〇 〇", "[◆]"), "〇 〇 〇 [◆]", "〇 〇 〇\n\n[◆]"
+        in_first, in_second = ("Rain fell on", "***", "the pier."), ("Snow", "***", "covered the boats.")
+        in_last, in_middle = ("Bob", "***", "walked home."), ("Snow covered", "***", "the boats.")
+        moved_three_times = (third, "***", "Bob", "◆", "walked", "***", "home.")
+        for source, typed, saved, pauses in (
+                ((first, *run, second, *run, third), (*in_first, line, second, line, third),
+                 (*in_first, line, second, lines, third), [(3, 500), (9, 1000)]),
+                ((first, *run, second, *run, third), (first, line, *in_second, line, third),
+                 (first, line, *in_second, lines, third), [(6, 500), (9, 1000)]),
+                ((first, *run, second, *run, third, *run, last), (first, line, *in_second, line, third, line, *in_last),
+                 (first, line, *in_second, lines, third, line, *in_last), [(6, 500), (9, 1000), (16, 500)]),
+                ((first, *run, second, *run, third, *run, last), (*in_first, line, second, line, third, line, *in_last),
+                 (*in_first, line, second, lines, third, line, *in_last), [(3, 500), (9, 1000), (16, 500)]),
+                # At the same distance, the first line gets the pause.
+                ((first, *run, second, *run, third), (first, line, *in_middle, line, third),
+                 (first, lines, *in_middle, line, third), [(5, 1000), (7, 500)]),
+                ((first, *run, second, *run, third, last), (first, line, second, line, *moved_three_times),
+                 (first, line, second, line, *moved_three_times), [(15, 500), (16, 500), (17, 500)]),
+        ):
+            self.check_modes("\n\n".join(source), _narrate(*typed), _narrate(*saved), pauses=pauses)
+
+    def test_each_moved_pause_accounts_for_a_distinct_printed_pause(self):
+        first, second, third, last = _LINES
+        numeral, ornament = "〇 〇 〇", "[◆]"
+        joined = f"{numeral} {ornament}"
+        split = f"{numeral}\n\n{ornament}"
+        source = "\n\n".join((first, numeral, ornament, second, numeral, ornament, third, numeral, ornament, last))
+        for lead, tail, moved, expected in (
+                ("The wind", "blew through the gate.", 11, (joined, joined, split, 15)),
+                ("The wind blew through the", "gate.", 14, (joined, split, joined, 9)),
+        ):
+            first_run, second_run, third_run, restored = expected
+            self.check_modes(source, _narrate("Rain", "***", "fell on the pier.", joined, second, joined, lead, "***",
+                                             tail, joined, last),
+                             _narrate("Rain", "***", "fell on the pier.", first_run, second, second_run, lead, "***",
+                                      tail, third_run, last), pauses=sorted([(1, 500), (moved, 500), (restored, 1000)]))
+
+    def test_a_line_that_gets_no_pause_leaves_it_to_the_next_line(self):
+        first, second, third, last = _LINES
+        run, line, lines = ("〇 〇 〇", "[◆]"), "〇 〇 〇 [◆]", "〇 〇 〇\n\n[◆]"
+        moved, in_last = (third, "***", last), (third, "Bob", "***", "walked home.")
+        extra = (third, "***", *in_last[1:])
+        for source, typed, saved, pauses in (
+                # The voice already pauses in front of the first line.
+                ((first, "◆", *run, second, *run, third, "***", last), (first, "◆", line, second, line, *in_last),
+                 (first, "◆", line, second, lines, *in_last), [(5, 500), (9, 1000), (16, 500)]),
+                # Two numerals make no pause.
+                ((first, "〇 〇 〇", "〇 〇 〇", second, *run, third, "***", last), (first, "〇 〇 〇 [***]", second, line, *in_last),
+                 (first, "〇 〇 〇\n\n〇 〇 〇", second, lines, *in_last), [(9, 1000), (16, 500)]),
+                # Two lines in one place share their pause.
+                ((first, *run, *run, second, *run, third, "***", last), (first, line, line, second, line, *in_last),
+                 (first, lines, lines, second, lines, *in_last), [(5, 1000), (5, 1000), (9, 1000), (16, 500)]),
+                # An ornament beside the words gets no pause back.
+                ((first, *run, second, *run, third, "***", last), (first, "〇 〇 〇", f"[◆] {second}", line, *extra),
+                 (first, "〇 〇 〇", f"[◆] {second}", lines, *extra), [(9, 1000), (15, 500), (16, 500)]),
+                # Ornaments alone stay as typed.
+                ((first, "[◆]", "[◆]", second, *run, third, last), (f"{first} [◆] [◆] {second}", line, *moved),
+                 (f"{first} [◆] [◆] {second}", lines, *moved), [(9, 1000), (15, 500)]),
+                # So does one line that stands for a longer run.
+                ((first, "[◆]", "〇 〇 〇\n〇 〇 〇", second, *run, third, last), (first, "[◆] 〇 〇 〇 〇 〇 〇", second, line, *moved),
+                 (first, "[◆] 〇 〇 〇 〇 〇 〇", second, lines, *moved), [(9, 1000), (15, 500)]),
+        ):
+            self.check_modes("\n\n".join(source), _narrate(*typed), _narrate(*saved), pauses=pauses)
+
+    def test_known_limits_of_a_line_of_dividers_beside_a_moved_pause(self):
+        first, second, third, _ = _LINES
+        run, line, moved = ("〇 〇 〇", "[◆]"), "〇 〇 〇 [◆]", ("Snow", "***", "covered the boats.")
+        # At the start of a book, the signs get lines of their own.
+        self.check_modes("\n\n".join((*run, first, second, third)), _narrate(line, first, *moved, third),
+                         _narrate("〇 〇 〇\n\n[◆]", first, *moved, third), pauses=[(0, 1000), (6, 500)])
+        # The book has one numeral here, so Step 1 refuses a reply that would read it twice.
+        for mode in ("auto", "llm", "lexical"):
+            with self.subTest(mode=mode):
+                self.assertFalse(self.run_step1(
+                    "\n\n".join((first, *run, "[◆]", second, third)),
+                    _narrate(first, line, "〇 〇 〇", *moved, third), LLMGenParams(segmentation=mode)))
+
+    def test_a_split_that_ends_a_pause_frame_restores_the_printed_pause(self):
+        first, second, third, _ = _LINES
+        framed = _narrate(f"*** {first} [◆] 〇 〇 〇 {second} [◆]")
+        self.assertEqual([(9, 1000)], _get_pauses(framed))
+        self.check_modes("\n\n".join((first, "[◆]", "〇 〇 〇", second)), framed,
+                         _narrate(f"*** {first}\n\n[◆]\n\n〇 〇 〇\n\n{second} [◆]"), pauses=[(5, 1000)])
+        # Both closing signs on the same line fall silent. A sign on another line still supplies the moved pause.
+        source = "\n\n".join((first, "[◆]", "〇 〇 〇", second, third))
+        self.check_modes(source, _narrate(f"*** {first} [◆] 〇 〇 〇 {second} [◆] [◆]", third),
+                         _narrate(f"*** {first}\n\n[◆]\n\n〇 〇 〇\n\n{second} [◆] [◆]", third), pauses=[(5, 1000)])
+        self.check_modes(source, _narrate(f"*** {first} [◆] 〇 〇 〇 {second} [◆]", "***", third),
+                         _narrate(f"*** {first}\n\n[◆] 〇 〇 〇\n\n{second} [◆]", "***", third), pauses=[(9, 500)])
+
+    def test_two_edited_frames_cannot_both_rely_on_the_same_moved_pause(self):
+        first, second, third, last = _LINES
+        run = "[◆]", "〇 〇 〇"
+        inline = " ".join(run)
+        printed = "\n\n".join(run)
+        source = "\n\n".join((first, *run, second, third, *run, last))
+        for closer in ("[◆]", "[◆] [◆]"):
+            reply = _narrate(f"*** {first} {inline} {second} [◆]",
+                             f"[◆] {third} {inline} {last} {closer}")
+            self.assertEqual([(9, 1000), (18, 1000)], _get_pauses(reply))
+            self.check_modes(source, reply,
+                             _narrate(f"*** {first}\n\n{printed}\n\n{second} [◆]",
+                                      f"[◆] {third}\n\n{printed}\n\n{last} {closer}"),
+                             pauses=[(5, 1000), (15, 1000)])
+        reply = _narrate(f"*** {first} {inline} {second} [◆]", f"◆ {third} {inline} {last} [◆]")
+        self.check_modes(source, reply,
+                         _narrate(f"*** {first}\n\n{inline}\n\n{second} [◆]",
+                                  f"◆ {third}\n\n{printed}\n\n{last} [◆]"), pauses=[(9, 1000), (15, 1000)])
+        reply = _narrate(f"{first} {inline} {second}", f"[◆] {third} {inline} {last} [◆]")
+        self.check_modes(source, reply,
+                         _narrate(f"{first}\n\n{printed}\n\n{second}",
+                                  f"[◆] {third}\n\n{printed}\n\n{last} [◆]"), pauses=[(5, 1000), (15, 1000)])
+        reply = _narrate(f"{first} {inline} {second}", f"[◆] {third} {inline} {last} ◆")
+        self.check_modes(source, reply,
+                         _narrate(f"{first}\n\n{printed}\n\n{second}",
+                                  f"[◆] {third}\n\n{inline}\n\n{last} ◆"), pauses=[(5, 1000), (18, 1000)])
+        # The second divider starts behind a line break, so its rewrite silences a frame on the next line.
+        self.check_modes("\n\n".join((first, *run, second, *run, third)),
+                         _narrate(f"{first} {inline}\n\n{second}\n{inline} {third} [◆] [◆]"),
+                         _narrate(f"{first}\n\n{printed}\n\n{second}\n\n{printed}\n\n{third} [◆] [◆]"),
+                         pauses=[(5, 1000), (9, 1000)])
+
+    def test_a_rewrite_that_silences_a_printed_frame_pause_keeps_the_remaining_break(self):
+        first, second, third, last = _LINES
+        run = "[◆]", "〇 〇 〇"
+        inline = " ".join(run)
+        printed = "\n\n".join(run)
+        # Splitting line 2 silences the printed frame pause after word 5 while the moved pause after word 15 survives.
+        source = "\n\n".join((first, *run, second, *run, third))
+        for reply, expected in (
+                (_narrate(f"{first} {inline}", f"[◆] {second} {inline} {third} ◆"),
+                 _narrate(f"{first} {inline}", f"[◆] {second}\n\n{printed}\n\n{third} ◆")),
+                (_narrate(f"{first} {inline}\n[◆] {second} {inline} {third} ◆"),
+                 _narrate(f"{first} {inline}\n[◆] {second}\n\n{printed}\n\n{third} ◆")),
+        ):
+            self.assertEqual([(5, 1000), (15, 1000)], _get_pauses(reply))
+            self.check_modes(source, reply, expected, pauses=[(9, 1000), (15, 1000)])
+        # The same loss happens when the edited line has only printed pauses and the moved pause sits on another line.
+        source_three = "\n\n".join((first, *run, second, *run, third, "***", last))
+        reply_three = _narrate(f"{first} {inline}", f"[◆] {second} {inline} {third} [◆]", f"{last} ***")
+        self.assertEqual([(5, 1000), (15, 1000), (18, 1000)], _get_pauses(reply_three))
+        self.check_modes(source_three, reply_three,
+                         _narrate(f"{first} {inline}",
+                                  f"[◆] {second}\n\n{printed}\n\n{third}\n\n***",
+                                  f"{last} ***"),
+                         pauses=[(9, 1000), (15, 1000), (18, 1000)])
+
+    def test_dividers_on_one_line_get_the_pause_of_the_book_where_no_pause_moved(self):
+        first, second, last, _ = _LINES
+        self.check_modes("\n\n".join((first, "〇 〇 〇", "[◆]", second, last)),
+                         _narrate(f"{first} 〇 〇 〇 [◆]", second, last),
+                         _narrate(f"{first}\n\n〇 〇 〇\n\n[◆]", second, last), pauses=[(5, 1000)])
+        # An extra sign beside a printed divider is not a moved pause.
+        self.check_modes("\n\n".join((first, "***", second, "〇 〇 〇", "[◆]", last)),
+                         _narrate(first, "***", "◆", f"{second} 〇 〇 〇 [◆]", last),
+                         _narrate(first, "***", "◆", f"{second}\n\n〇 〇 〇\n\n[◆]", last), pauses=[(5, 500), (9, 1000)])
+
+    def test_one_printed_line_keeps_its_own_pause_when_another_pause_moves(self):
+        first, second, third, last = _LINES
+        numeral = "〇 〇 〇"
+        ornament = f"{numeral} ◆"
+        source = "\n\n".join((first, ornament, second, "***", third, last))
+        self.check_modes(source, _narrate(first, numeral, second, third, "***", last),
+                         _narrate(first, ornament, second, third, "***", last), pauses=[(5, 1000), (15, 500)])
+
+    def test_a_line_of_dividers_gets_the_words_of_the_book_beside_a_moved_pause(self):
+        first, second, last, _ = _LINES
+        for typed in ("— [◆]", "〇 〇 〇 〇 [◆]"):  # Here the right words are worth a second pause.
+            self.check_modes("\n\n".join((first, "〇 〇 〇", "◆", second, last)),
+                             _narrate(f"{first} {typed}", second, "***", last),
+                             _narrate(f"{first}\n\n〇 〇 〇\n\n◆", second, "***", last), pauses=[(5, 1000), (9, 500)])
+
+    def test_a_printed_ellipsis_line_does_not_stop_a_repair_in_a_book_that_starts_a_paragraph_on_every_line(self):
+        first, second, third, last = _LINES
+        for divider, pause in (("***", [(5, 500)]), ("___", [(5, 500)]), ("〇 〇 〇", [])):  # The numeral is text.
+            for blank in ("", "\n"):
+                self.check_modes(f"{first}\n{divider}\n{second}\n{blank}{third}\n…\n{last}",
+                                 _narrate(first, second, third, "…", last),
+                                 _narrate(first, divider, second, third, "…", last), pauses=[*pause, (15, 500)])
+        # One divider between two lines of text shows the layout, also an indented or a later one.
+        self.check_modes(f"{first}\n  ***\n{second}\n…\n{last}", _narrate(first, second, "…", last),
+                         _narrate(first, "***", second, "…", last), pauses=[(5, 500), (9, 500)])
+        self.check_modes(f"{first}\n\n◆\n\n{second}\n***\n{third}\n…\n{last}",
+                         _narrate(first, "◆", second, third, "…", last),
+                         _narrate(first, "◆", second, "***", third, "…", last), pauses=[(5, 500), (9, 500), (15, 500)])
+        self.check_modes(f"Stop!\n***\n{second}\n…\n{last}", _narrate("Stop!", second, "…", last),
+                         _narrate("Stop!", "***", second, "…", last), pauses=[(1, 500), (5, 500)])
+        # Quotation marks do not hide the sign that the book prints first.
+        self.check_modes(f"“◆”\n{first}\n〇 〇 〇\n{second}", _narrate("—", first, second),
+                         _narrate("—", first, "〇 〇 〇", second))
+        # A chunk can begin or end with the divider. No voice stands in front of the first sign of a book.
+        for divider, pause in (("***", [(9, 500)]), ("___", [(9, 500)]), ("〇 〇 〇", [])):
+            for lead in ("", f"{third}\n\n"):
+                words = 6 * bool(lead)
+                typed = (*((third,) if lead else ()), first, "…", second)
+                self.check_modes(f"{divider}\n{lead}{first}\n…\n{second}", _narrate(*typed), _narrate(divider, *typed))
+                self.check_modes(f"{lead}{first}\n…\n{second}\n{divider}", _narrate(*typed), _narrate(*typed, divider),
+                                 pauses=[(words + 5, 500), *((words + at, ms) for at, ms in pause)])
+        later = {"chunk_quote_context": {"previous_tail": "He waited."}}
+        for texts in (("***", first, "…", second, last), ("…", first, "***", second, last)):
+            with self.subTest(later=texts):
+                self.assertEqual(_narrate(*texts), pq.get_divider_reconciled_rows(
+                    "\n".join(texts), _narrate(*(text for text in texts if text != "***")), later))
+        # The typed divider takes the pause of the printed ellipsis, as in a book with blank lines.
+        for gap in ("\n", "\n\n"):
+            self.check_modes(gap.join((first, "***", second, "…", third)), _narrate(first, second, "***", third),
+                             _narrate(first, "***", second, "***", third), pauses=[(5, 500), (9, 500)])
+
+    def test_a_divider_inside_a_verse_reads_each_line_as_a_row(self):
+        first, _, _, last = _LINES
+        verse, stanza = "Rain fell\n* * *\non the pier.", "Rain fell\n\n* * *\n\non the pier."
+        source = "\n\n".join((verse, "Snow fell\n…\non the boats.", "***", last))
+        # `***` is typed for the ellipsis here, so the printed one behind the verse still counts as dropped.
+        for typed in ("…", "***"):
+            self.check_modes(source, _narrate(verse, "Snow fell", typed, "on the boats.", last),
+                             _narrate(stanza, "Snow fell", typed, "on the boats.", "***", last),
+                             pauses=[(2, 1000), (7, 500), (10, 500)])
+
+    def test_a_printed_ellipsis_line_does_not_double_a_moved_pause(self):
+        first, second, third, last = _LINES
+        for source, rest in ((f"{first}\n***\n{second}\n{third}", ()),
+                             (f"{first}\n***\n{second}\n{third}\n…\n{last}", _narrate("…", last))):
+            reply = [*_narrate(f"{first} {second}", "***", third), *rest]
+            self.check_modes(source, reply, reply)
+        # These books set their paragraphs off with blank lines, so `…` is a wrapped line and not a row.
+        card = _rows(("SPOKEN", "The card read\n***\nand nothing else,"), ("NARRATOR", "said Bob."))
+        for source, rest in ((f"{first}\n***\n\n{second}\n…\n{third}", ()),
+                             (f"{first}\n\n***\n\n{second}\n…\n{third}\n\n"
+                              "“The card read\n***\nand nothing else,” said Bob.", card)):
+            reply = [*_narrate(f"{first} {second}", "…", third), *rest]
+            self.check_modes(source, reply, reply)
+
     def test_bracket_roles_read_system_marks_behind_a_rewritten_divider(self):
         report = pq.validate_segment_for_controls(
             '◇\n\nHP "+10\n\n"Bob walked opened." Door slowly bob.',
@@ -1370,6 +1884,42 @@ class DividerRecoveryTests(unittest.TestCase):
                 result = script.apply_manual_recovery(rows, "manual", expected_checkpoint_token=token)
                 self.assertTrue(result["accepted"], result)
                 self.assertEqual(rows, json.loads(path.read_bytes())["segmented"])
+
+    def test_both_pastes_keep_a_printed_ornament_and_the_pauses_of_the_reply(self):
+        from routers import script
+        from tests.test_issue_3250_3098_step1_recovery import (
+            ManualRecoveryAgreementTests,
+            ManualRecoveryLegacyGateTests,
+        )
+
+        first, second, last, _ = _LINES
+        cases = [("\n\n".join((first, dropped, "◆", second, last)), (first, "◆", second, "***", last),
+                  (first, dropped, "◆", second, "***", last), 2) for dropped in ("〇 〇 〇", "___")]
+        cases.append(("\n\n".join((first, "〇 〇 〇", "[◆]", second, last)), (f"{first} 〇 〇 〇 [◆]", second, "***", last),
+                      (f"{first}\n\n〇 〇 〇 [◆]", second, "***", last), 1))
+        cases.append(("\n".join((first, "***", second, "…", last)), (first, second, "…", last),
+                      (first, "***", second, "…", last), 2))
+        cases.append(("\n".join((first, "…", second, last, "〇 〇 〇")), (first, "…", second, last),
+                      (first, "…", second, last, "〇 〇 〇"), 1))
+        for source, typed, expected, pauses in cases:
+            with self.subTest(source=source), ExitStack() as stack:
+                legacy = ManualRecoveryLegacyGateTests()
+                stack.callback(legacy.doCleanups)
+                root, script_path = legacy._legacy(source)
+                result = legacy._apply(root, script_path, _narrate(*typed))
+                self.assertTrue(result["accepted"], result)
+                saved = json.loads(Path(worker.three_pass_checkpoint_path(script_path)).read_bytes())["segmented"]
+                self.assertEqual(_narrate(*expected), saved)
+                self.assertEqual(pauses, len(_get_pauses(saved)))
+            with self.subTest(source=source, recorded=True), ExitStack() as stack:
+                recorded = ManualRecoveryAgreementTests()
+                stack.callback(recorded.doCleanups)
+                path, token, admitted = recorded._failed_segment(source)
+                self.assertEqual(source, admitted)
+                result = script.apply_manual_recovery(_narrate(*typed), "manual", expected_checkpoint_token=token)
+                self.assertTrue(result["accepted"], result)
+                self.assertEqual(_narrate(*expected), json.loads(path.read_bytes())["segmented"])
+                self.assertTrue(script.ensure_script_recovery_response()["recoverable"])
 
     def test_recorded_paste_keeps_a_moved_standalone_speech_break(self):
         from project import DEFAULT_PAUSE_MS, EXPLICIT_SILENCE_MS, group_into_chunks
