@@ -6,13 +6,13 @@ between two parts of a pattern. A quote that starts with 70 dots kept a book
 busy for hours.
 
 The loops are checked by counting steps. A pattern has no steps to count, so its
-time at growing lengths is compared, never with a number of seconds. The guards
+CPU time at growing lengths is compared, never with a number of seconds and never
+by the clock on the wall, which other programs change (#4791). The guards
 that make a pattern fast must not change its matches: each guarded pattern is
 compared with its plain form.
 """
 import re
 import sys
-import time
 import unittest
 from unittest.mock import Mock
 
@@ -23,17 +23,16 @@ import pass_quality as pq
 from tests import hypothesis_profile  # noqa: F401  (registers the profile)
 from tests.pass_quality_family import PASS_QUALITY_FAMILY
 from tests.refactor_patch_helpers import patch_family
+from tests.test_support import get_cpu_seconds
 
 SPACE_RUNS = (' ', '\n', ' \n', '\u3000')
 
 
-def get_best_time(call, text):
-    """-> the shortest of up to five runs: another process can only make a run longer."""
+def get_best_time(call, text, calls=1):
+    """-> the least CPU time of up to five runs of `calls` calls: another process can only make a run longer."""
     best, spent = None, 0.0
     for _ in range(5):
-        start = time.perf_counter()
-        call(text)
-        took = time.perf_counter() - start
+        took = get_cpu_seconds(lambda: [call(text) for _ in range(calls)])
         best, spent = took if best is None else min(best, took), spent + took
         if spent > 0.05:
             break
@@ -145,7 +144,10 @@ class DottedLineTests(GrowthCase):
             with self.subTest(mark=mark):
                 self.assertTrue(pq._PAUSE_BODY.fullmatch(mark * 40 + '!'))
                 # Longer rows would keep the old pattern busy for minutes.
-                times = [get_best_time(pq._PAUSE_BODY.fullmatch, mark * n + ' name') for n in (16, 28)]
+                # One call takes about a microsecond, so enough of them for a clear reading run together.
+                short, long = (mark * n + ' name' for n in (16, 28))
+                calls = 1 + int(.002 / get_best_time(pq._PAUSE_BODY.fullmatch, short))
+                times = [get_best_time(pq._PAUSE_BODY.fullmatch, text, calls) for text in (short, long)]
                 self.assertLess(times[1] / times[0], 20)
 
     def test_a_quote_that_starts_with_dots(self):

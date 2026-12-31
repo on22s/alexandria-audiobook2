@@ -12601,6 +12601,12 @@
     , "tests.test_hypothesis_profile.ProfileTests.test_the_ci_profile_is_active"
     , "tests.test_hypothesis_profile.ProfileTests.test_the_local_constant_guard_is_installed"
   ]
+  , "test_hypothesis_profile_gate": [
+    "tests.test_hypothesis_profile_gate.HypothesisProfileGateTests.test_a_module_with_the_profile_passes"
+    , "tests.test_hypothesis_profile_gate.HypothesisProfileGateTests.test_a_module_without_the_profile_fails"
+    , "tests.test_hypothesis_profile_gate.HypothesisProfileGateTests.test_an_import_in_a_function_needs_the_profile_there_or_in_the_module"
+    , "tests.test_hypothesis_profile_gate.HypothesisProfileGateTests.test_other_names_are_no_hypothesis_import"
+  ]
   , "test_ideal_settings_endpoint": [
     "tests.test_ideal_settings_endpoint.IdealSettingsEndpointTest.test_a_llama_cpp_endpoint_is_left_alone"
     , "tests.test_ideal_settings_endpoint.IdealSettingsEndpointTest.test_a_real_lm_studio_endpoint_still_gets_configured"
@@ -22213,6 +22219,11 @@
     , "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_single_source_agreement_and_case_invariance"
     , "tests.test_property_cast_group_multilingual.MultilingualCastGroupPropertyTests.test_uses_shared_hypothesis_profile"
   ]
+  , "test_property_cast_parts_monotonic": [
+    "tests.test_property_cast_parts_monotonic.CastPartsProperties.test_a_part_without_news_about_a_person_costs_the_row_nothing"
+    , "tests.test_property_cast_parts_monotonic.CastPartsProperties.test_each_part_only_adds_what_it_says"
+    , "tests.test_property_cast_parts_monotonic.CastPartsProperties.test_uses_shared_hypothesis_profile"
+  ]
   , "test_property_comma_adjunct": [
     "tests.test_property_comma_adjunct.CommaAdjunctPropertyTests.test_patterns_match_linear_reference_and_legacy_forms"
     , "tests.test_property_comma_adjunct.CommaAdjunctPropertyTests.test_unclosed_comma_whitespace_runs_stay_fast_for_both_sites"
@@ -22237,6 +22248,11 @@
     , "tests.test_property_dialogue_spans.WellFormedDialogueTests.test_every_supported_convention_yields_exactly_its_speeches"
     , "tests.test_property_dialogue_spans.WellFormedDialogueTests.test_inch_marks_are_text_in_speech_and_narration"
     , "tests.test_property_dialogue_spans.WellFormedDialogueTests.test_the_two_functions_agree_which_text_is_spoken"
+  ]
+  , "test_property_earlier_voice_keys": [
+    "tests.test_property_earlier_voice_keys.EarlierVoiceKeyProperties.test_each_unicode_form_of_a_name_keeps_its_own_row"
+    , "tests.test_property_earlier_voice_keys.EarlierVoiceKeyProperties.test_two_names_that_look_alike_only_in_the_saved_build_stay_two_people"
+    , "tests.test_property_earlier_voice_keys.EarlierVoiceKeyProperties.test_uses_shared_hypothesis_profile"
   ]
   , "test_property_epub_package": [
     "tests.test_property_epub_package.EpubPackagePropertyTests.test_can_improve_fuzzy_heading_never_prunes_improving_pair"
@@ -22319,6 +22335,11 @@
     , "tests.test_property_log_redaction.LogRedactionDifferentialProperties.test_numeric_host_aliases_without_count_noun_always_redact"
     , "tests.test_property_log_redaction.LogRedactionDifferentialProperties.test_overlap_user_names_never_split_origin_main_hosts"
     , "tests.test_property_log_redaction.LogRedactionDifferentialProperties.test_property_module_uses_shared_hypothesis_profile"
+  ]
+  , "test_property_pause_divider_parity": [
+    "tests.test_property_pause_divider_parity.PauseDividerProperties.test_a_divider_that_the_model_changes_comes_back_at_its_place"
+    , "tests.test_property_pause_divider_parity.PauseDividerProperties.test_the_marks_of_a_book_change_neither_its_rows_nor_its_pauses"
+    , "tests.test_property_pause_divider_parity.PauseDividerProperties.test_uses_shared_hypothesis_profile"
   ]
   , "test_property_persona_name_lookup": [
     "tests.test_property_persona_name_lookup.PersonaNameLookupPropertyTests.test_first_publication_inherits_only_manual_and_referenced_versions"
@@ -22569,9 +22590,25 @@
     , "tests.test_property_spoken_signs.SpokenSignPropertyTests.test_same_text_twice_gives_same_result"
     , "tests.test_property_spoken_signs.SpokenSignPropertyTests.test_uses_shared_hypothesis_profile"
   ]
+  , "test_property_step1_save_resume_parity": [
+    "tests.test_property_step1_save_resume_parity.Step1ResumeProperties.test_a_changed_save_gets_one_answer_everywhere"
+    , "tests.test_property_step1_save_resume_parity.Step1ResumeProperties.test_a_stopped_run_ends_like_a_run_that_never_stopped"
+    , "tests.test_property_step1_save_resume_parity.Step1ResumeProperties.test_every_way_goes_on_after_every_chunk"
+    , "tests.test_property_step1_save_resume_parity.Step1ResumeProperties.test_uses_shared_hypothesis_profile"
+  ]
   , "test_property_voice_candidate_lists": [
     "tests.test_property_voice_candidate_lists.CandidateListTests.test_adding_never_replaces_a_malformed_candidate_collection"
     , "tests.test_property_voice_candidate_lists.CandidateListTests.test_the_shared_profile_is_in_force"
+  ]
+  , "test_property_voice_dedupe_remap": [
+    "tests.test_property_voice_dedupe_remap.VoiceRetryProperties.test_a_card_may_stay_when_it_ends_the_two_voices_of_a_person"
+    , "tests.test_property_voice_dedupe_remap.VoiceRetryProperties.test_a_damaged_change_hides_no_change_that_comes_after_it"
+    , "tests.test_property_voice_dedupe_remap.VoiceRetryProperties.test_a_line_is_compared_with_the_voice_that_it_had_on_that_line"
+    , "tests.test_property_voice_dedupe_remap.VoiceRetryProperties.test_a_listed_speaker_without_lines_changes_nothing"
+    , "tests.test_property_voice_dedupe_remap.VoiceRetryProperties.test_a_person_who_had_two_voices_already_excuses_no_other_one"
+    , "tests.test_property_voice_dedupe_remap.VoiceRetryProperties.test_a_person_with_two_saved_cards_and_one_spelling_in_the_script_changes_nothing"
+    , "tests.test_property_voice_dedupe_remap.VoiceRetryProperties.test_only_a_voice_that_somebody_chose_holds_a_card_back"
+    , "tests.test_property_voice_dedupe_remap.VoiceRetryProperties.test_uses_shared_hypothesis_profile"
   ]
   , "test_property_voice_suggestion_apply": [
     "tests.test_property_voice_suggestion_apply.VoiceSuggestionValidationPropertyTests.test_any_non_bool_value_for_bool_fields_fails_request_validation"

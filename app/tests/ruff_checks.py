@@ -3,6 +3,7 @@
 The general unit jobs have no Ruff dependency. Use real Git file discovery
 and real diagnostics here, including on an unstaged file in a subdirectory.
 """
+import ast
 import contextlib
 import io
 import json
@@ -17,6 +18,49 @@ from unittest.mock import patch
 import ruff_gate
 from tests.old_python_start import OLD_PYTHON_PROMISE
 from tests.test_support import get_isolated_git_environment
+
+
+def _is_import_of(node, module):
+    """Whether this statement imports `module` or something in it."""
+    if isinstance(node, ast.Import):
+        names = [alias.name for alias in node.names]
+    elif isinstance(node, ast.ImportFrom):
+        # `from . import x` in a test module is `from tests import x`.
+        start = ".".join(filter(None, ("tests" if node.level else "", node.module)))
+        names = [start, *(f"{start}.{alias.name}" for alias in node.names)]
+    else:
+        return False
+    return any(name == module or name.startswith(module + ".") for name in names)
+
+
+def get_hypothesis_imports_without_profile(source):
+    """-> the line of each `hypothesis` import that runs its properties without the shared profile (#4791).
+
+    `@given` reads the active settings when Python defines the test. So `tests.hypothesis_profile` must be imported in the
+    same module or function, before its first class or function. An import by a computed name is not found."""
+    missing = []
+
+    def visit(scope):
+        nodes, inner = list(ast.iter_child_nodes(scope)), []
+        imports, profiles, tests = [], [], []
+        while nodes:
+            node = nodes.pop()
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                inner.append(node)
+                tests.append(min([node.lineno, *(item.lineno for item in node.decorator_list)]))
+            elif _is_import_of(node, "tests.hypothesis_profile"):
+                profiles.append(node.lineno)
+            elif _is_import_of(node, "hypothesis"):
+                imports.append(node.lineno)
+            else:
+                nodes.extend(ast.iter_child_nodes(node))
+        if not any(line < min(tests, default=line + 1) for line in profiles):
+            missing.extend(imports)
+            for node in inner:
+                visit(node)
+
+    visit(ast.parse(source))
+    return sorted(missing)
 
 
 class RuffGateTests(unittest.TestCase):
@@ -103,6 +147,15 @@ class RuffGateTests(unittest.TestCase):
         output = self.check("from tests import hypothesis_profile, test_support\n", 1)
         self.assertIn("F401 `tests.test_support` imported but unused", output)
         self.assertNotIn("hypothesis_profile", output)
+
+    def test_every_hypothesis_test_uses_the_shared_profile(self):
+        tests = Path(__file__).parent
+        found = {path: get_hypothesis_imports_without_profile(path.read_text(encoding="utf-8"))
+                 for path in sorted(tests.rglob("*.py")) if path != tests / "hypothesis_profile.py"}
+        self.assertGreater(len(found), 1000, "the search must find the test modules")
+        self.assertEqual([], [f"{path.relative_to(tests.parent).as_posix()}:{line}" for path, lines in found.items() for line in lines],
+                         "Add `from tests import hypothesis_profile` above the tests. Without it, a run can be slow, can differ "
+                         "each time, and leaves a .hypothesis folder.")
 
     def test_redefinition_allowance_survives_edits_above_it(self):
         source = "def run():\n    pass\ndef run():\n    pass\n"

@@ -4,7 +4,6 @@ import hashlib
 import io
 import json
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -1942,10 +1941,7 @@ class ModelSystemTests(unittest.TestCase):
         # gate, #3130 round 13 nit 4 & nit 5), and elision apostrophes stay unmasked.
         import pass_quality
 
-        def time_call(fn):
-            start = time.perf_counter()
-            fn()
-            return time.perf_counter() - start
+        from tests.test_support import get_cpu_seconds as time_call  # the clock on the wall also counts other programs (#4791)
 
         # The smallest-mask search reads at most `_SYSTEM_MASK_SEARCH_BUDGET`
         # characters per window (#3130 round 14). A row of many strays passes
