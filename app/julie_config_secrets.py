@@ -4,8 +4,8 @@ import copy
 from fastapi import HTTPException
 from config_settings import AppConfig, GenerationConfig, LLMConfig, PromptConfig, load_app_config
 from llm_provider import is_api_key_reference
-from lmstudio_settings import get_active_llm_config, get_saved_llm_profile
-from core import CONFIG_PATH, _validate_local_llm_base_url
+from lmstudio_settings import get_active_llm_config, get_profile_neutral_values, get_saved_llm_profile
+from core import AppError, CONFIG_PATH, _validate_local_llm_base_url
 
 
 def _normalize_openai_base_url(base_url: str) -> str:
@@ -295,15 +295,23 @@ def keep_unsent_fields(config: AppConfig, existing: dict) -> AppConfig:
     the merge is decided by the request, not by whether a value happens to
     equal its default. A section that the client left out is one with no
     field sent (#4636). An explicit null still resets it."""
-    merged = config
-    # An LLM profile is not here: it has required fields, so one that is left out is still removed.
+    existing = existing or {}
+    omitted = {key: existing[key] for key in ("llm_mode", "llm_remote_ssh", "llm_failover")
+               if key not in config.model_fields_set and key in existing}
+    # Restore only the named slot. The mirror can belong to the other mode.
+    # Older profiles can lack required strings. Leave those blank so a stored
+    # key never acquires a different endpoint.
+    for section in ("llm_local", "llm_remote"):
+        profile = existing.get(section)
+        if section not in config.model_fields_set and isinstance(profile, dict):
+            omitted[section] = LLMConfig.model_validate({**get_profile_neutral_values(), **profile})
+    merged = config.model_copy(update=omitted)
     left_out = {"generation": GenerationConfig, "prompts": PromptConfig}
     for section in ("tts", "generation", "prompts", "llm_local", "llm_remote"):
         sent = getattr(config, section)
         if section in left_out and section not in config.model_fields_set:
             sent = left_out[section]()
-        saved = (get_config_local_profile(existing or {}) if section == "llm_local"
-                 else (existing or {}).get(section))
+        saved = get_config_local_profile(existing) if section == "llm_local" else existing.get(section)
         if sent is None or not isinstance(saved, dict):
             continue
         # This hidden response-format option is absent from the Setup form.
@@ -316,7 +324,7 @@ def keep_unsent_fields(config: AppConfig, existing: dict) -> AppConfig:
         if keep:
             merged = merged.model_copy(update={section: sent.model_copy(update=keep)}, deep=False)
     if "prompt_presets" not in config.model_fields_set:
-        saved_presets = (existing or {}).get("prompt_presets")
+        saved_presets = existing.get("prompt_presets")
         if isinstance(saved_presets, list):
             merged = merged.model_copy(update={"prompt_presets": saved_presets}, deep=False)
     return merged
@@ -338,11 +346,45 @@ def _get_attribution_selection(merged: AppConfig, sent: AppConfig):
     return variant, texts, (settings.get("prompts") or {}).get("attribution_preset") or name
 
 
+def validate_submitted_prompt_templates(config: AppConfig, existing: dict) -> None:
+    """Validate submitted text against the same saved settings as the proposal."""
+    if not config.model_fields_set.intersection(("prompts", "prompt_presets")):
+        return
+    from experimental_prompts import (
+        PromptTemplateBraceError, PromptTemplateEvidenceError, validate_user_prompt_templates)
+
+    submitted = config.model_dump(include={"prompts", "prompt_presets"}, exclude_unset=True)
+    try:
+        validate_user_prompt_templates(
+            submitted.get("prompts") or {}, prompt_presets=submitted.get("prompt_presets"),
+            saved_config=existing)
+    except PromptTemplateBraceError as error:
+        step, preset, allowed = error.step, error.preset, error.allowed
+        raise AppError(
+            422,
+            f'{step} prompt preset "{preset}" has single curly braces ({{ and }}) '
+            f"that are not a supported placeholder ({allowed}). If you included a "
+            f"JSON example, double every brace like {{{{ and }}}}, then save again.",
+            key="error.prompts.unescaped_braces",
+            values={"step": step, "preset": preset, "allowed": allowed},
+        ) from error
+    except PromptTemplateEvidenceError as error:
+        step, preset, needed = error.step, error.preset, error.needed
+        raise AppError(
+            400,  # the published 422 body has a list in detail, not a sentence
+            f'{step} prompt preset "{preset}" has no placeholder for the character\'s text. '
+            f"Add at least one of these, then save again: {needed}.",
+            key="error.prompts.missing_evidence",
+            values={"step": step, "preset": preset, "needed": needed},
+        ) from error
+
+
 def get_config_to_save(config: AppConfig, existing: dict) -> AppConfig:
     """Return the exact validated Save proposal without writing or resetting.
 
     Callers hold the config lock while reading and using existing settings.
     """
+    validate_submitted_prompt_templates(config, existing)
     # Preserve hidden settings in each named profile before deriving the active
     # mirror. The old `llm` mirror may belong to the other mode after a switch.
     normalized_config = keep_unsent_fields(config.model_copy(deep=True), existing)
@@ -350,19 +392,20 @@ def get_config_to_save(config: AppConfig, existing: dict) -> AppConfig:
         raise HTTPException(status_code=400, detail=(
             "Voice Design text length: the minimum is larger than the maximum."))
 
-    # Normalize/validate whichever profiles were sent. The local/remote profiles
-    # are persisted side-by-side so toggling never loses the other one's settings.
-    if (normalized_config.llm_local is not None and normalized_config.llm_local.base_url.strip()
-            and normalized_config.llm_local.transport != "manual"):
-        normalized_config.llm_local = _normalize_and_validate_llm(normalized_config.llm_local)
-    if (normalized_config.llm_remote is not None and normalized_config.llm_remote.base_url.strip()
-            and normalized_config.llm_remote.transport != "manual"):
-        normalized_config.llm_remote = _normalize_and_validate_llm(normalized_config.llm_remote)
+    # An omitted dormant profile may hold a retired URL. Validate it when
+    # submitted, selected, or eligible for failover.
+    active_section = "llm_" + normalized_config.llm_mode
+    for section in ("llm_local", "llm_remote"):
+        if (section not in config.model_fields_set and section != active_section
+                and not normalized_config.llm_failover):
+            continue
+        profile = getattr(normalized_config, section)
+        if profile is not None and profile.base_url.strip() and profile.transport != "manual":
+            setattr(normalized_config, section, _normalize_and_validate_llm(profile))
 
     # Pick the active profile from the toggle, then mirror it into `llm` - the
     # section every consumer (review/generate/personas/nicknames) reads.
-    active = (normalized_config.llm_remote if normalized_config.llm_mode == "remote"
-              else normalized_config.llm_local)
+    active = getattr(normalized_config, active_section)
     if active is None:
         raise HTTPException(status_code=400, detail=(
             f"llm_mode is '{normalized_config.llm_mode}' but no llm_{normalized_config.llm_mode} "
@@ -374,8 +417,7 @@ def get_config_to_save(config: AppConfig, existing: dict) -> AppConfig:
     # shared resolver when the mirror itself points somewhere else.
     normalized_config.llm = active.model_copy(deep=True)
     normalized_config = _restore_redacted_secrets(normalized_config, existing)
-    active = (normalized_config.llm_remote if normalized_config.llm_mode == "remote"
-              else normalized_config.llm_local)
+    active = getattr(normalized_config, active_section)
     # Manual transport has no endpoint to normalize or validate: every request
     # is handed to the operator instead of sent over HTTP, and a URL-less
     # profile is a deliberate, round-trippable configuration.

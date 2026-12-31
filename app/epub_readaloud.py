@@ -45,10 +45,13 @@ import re
 import zipfile
 import xml.etree.ElementTree as ET
 import xml.parsers.expat as expat
+from bisect import bisect_left, bisect_right
 from functools import cache, partial
+from itertools import chain, groupby, islice, takewhile
 from pathlib import PurePosixPath
 from urllib.parse import unquote
 
+import source_normalization
 from norn_epub_xml_safety import (
     CONTAINER_NS,
     MAX_EPUB_READALOUD_XML_BYTES,
@@ -175,6 +178,7 @@ from norn_readaloud_markup import (
     _ensure_not_cancelled,
     _event_index,
     _format_clock_ms,
+    _get_script_words,
     _inline_events,
     _is_textless_element,
     _overlay_duration_ms,
@@ -218,6 +222,14 @@ from norn_readaloud_alignment import (
     get_word_alignment_score,
     map_spine_to_chunks,
 )
+from source_normalization import (
+    _GutenbergBook,
+    _get_gutenberg_notice_ranges,
+    iter_source_paragraph_ranges,
+    strip_known_front_matter,
+    strip_publisher_matter,
+)
+from speech_policy import SCENE_BREAK_MARKER
 
 __all__ = [
     "EPUB_MAX_EXPANDED_BYTES",
@@ -505,6 +517,7 @@ def _build_matching_book(script_entries, **inputs):
     """
     from speech_text import SAVED_SPEECH_READINGS, SPEECH_BEFORE_4343, get_speech_normalization
     texts = {}
+    inputs["get_source_texts"] = cache(partial(_get_source_texts, inputs["retained_epub_bytes"]))
     today = _matched_book.set((True, texts))
     try:
         return _build_from_either_html(script_entries=script_entries, **inputs), script_entries
@@ -662,6 +675,12 @@ _RUBY_SCAN_ERRORS = (ValueError, ET.ParseError, OSError, EOFError, RuntimeError,
                      *EPUB_CORRUPT_ARCHIVE_ERRORS, *_EXTRA_CORRUPT_ZIP_ERRORS)
 
 
+def _is_narrated_spine_item(item, manifest):
+    return (item.get("linear") is not False
+            and not is_navigation_document(manifest.get(item.get("idref"), {}).get("properties"))
+            and is_html_document(item.get("media_type") or ""))
+
+
 def _has_decomposed_chapter(archive_bytes, *, seen=(), cancel_check=None, legacy_bodyless_root=False):
     """Return whether an unread narrated chapter has a decomposed ruby reading."""
     opf_path, _package, _namespace, manifest, spine, _meta = get_spine_documents(archive_bytes)
@@ -670,11 +689,7 @@ def _has_decomposed_chapter(archive_bytes, *, seen=(), cancel_check=None, legacy
     for item in spine:
         _ensure_not_cancelled(cancel_check)
         media_type = item.get("media_type") or ""
-        manifest_item = manifest.get(item.get("idref"), {})
-        if (item.get("linear") is False
-                or is_navigation_document(manifest_item.get("properties"))
-                or not is_html_document(media_type)
-                or (item["path"], media_type) in checked):
+        if not _is_narrated_spine_item(item, manifest) or (item["path"], media_type) in checked:
             continue
         root, segments, _full = get_xhtml_segments(
             archive_bytes, item["path"], media_type=media_type,
@@ -696,7 +711,7 @@ def _build_by_either_ruby_rule(**options):
     decomposed = []
     checked = []
     try:
-        return _build_epub_readaloud(
+        return _build_with_or_without_removed_text(
             on_decomposed_reading=decomposed.append,
             on_chapter_checked=checked.append,
             **options)
@@ -715,7 +730,7 @@ def _build_by_either_ruby_rule(**options):
                     seen=checked,
                     cancel_check=cancel_check,
                     legacy_bodyless_root=options.get("aligned_rows") is None):
-                return _build_epub_readaloud(older_ruby=True, **options)
+                return _build_with_or_without_removed_text(older_ruby=True, **options)
         except _ExportCancelledError:
             raise
         except _SynchronizationRefusal as older:
@@ -729,9 +744,248 @@ def _build_by_either_ruby_rule(**options):
         raise
 
 
+# Compare at most this many lines at a place, and at most this many places for a line.
+# A contents list and the story share fewer lines in a row. The list itself can be
+# longer, so the places are counted: a limit on their distance would end inside it.
+_MAX_FIT_LINES = 50
+
+
+def _get_source_texts(archive_bytes):
+    """Return the text of this book, the text that source preparation keeps of it, and the ranges that it cuts.
+
+    The functions that prepare the narration decide this, so the export can
+    never leave out a page that they keep (#4720).
+    """
+    from routers.script import extract_epub_text
+    text = extract_epub_text("retained.epub", archive_bytes=archive_bytes)
+    front_stripped, _report = strip_known_front_matter(text)
+    kept, report = strip_publisher_matter(front_stripped)
+    if isinstance(front_stripped, _GutenbergBook):
+        ranges = _get_gutenberg_notice_ranges(text)
+    else:
+        ranges = [(0, len(text) - len(front_stripped))]
+    # The last range first, because a cut moves the text behind it.
+    for start, end in reversed(_get_publisher_ranges(front_stripped, kept, report["back_paragraphs"])):
+        ranges = _get_original_cut_ranges(len(text), ranges, start, end)
+    return text, kept, ranges
+
+
+def _get_publisher_ranges(text, kept, back_paragraphs):
+    """Return the ranges that ``strip_publisher_matter`` cut from ``text``, or () if it did not cut like this.
+
+    It cuts a run at each end, and #4694 adds a contents list near the front.
+    """
+    if kept == text:
+        return ()
+    starts = [start for start, _end in iter_source_paragraph_ranges(text)]
+    stop = starts[-back_paragraphs] if back_paragraphs else len(text)
+    get_contents = getattr(source_normalization, "_cut_contents_list", None)
+    # The list goes first. Its last entry can be the title, and then a cut from
+    # the start of the book to that entry leaves the same text.
+    page = get_contents(text, len(text)) if get_contents else None
+    for before, after in (*([page[:2]] if page else []), ("", text)):
+        story = len(text) - len(after)
+        head = len(kept) - len(text[story:stop])
+        if head < 0 and text.endswith(kept, story, stop):
+            return (0, stop - len(kept)), (stop, len(text))
+        if head >= 0 and kept.endswith(text[story:stop]) and before.endswith(kept[:head]):
+            return (0, len(before) - head), (len(before), story), (stop, len(text))
+    return ()
+
+
+def _get_original_cut_ranges(length, ranges, left, right):
+    """Return ``ranges`` and the cut from ``left`` to ``right``, which count without the text in ``ranges``."""
+    result, source_start, kept_start = [], 0, 0
+    for cut_start, cut_end in chain(ranges, ((length, length),)):
+        kept_end = kept_start + cut_start - source_start
+        start, end = max(left, kept_start), min(right, kept_end)
+        if start < end:
+            result.append((source_start + start - kept_start, source_start + end - kept_start))
+        if cut_start < cut_end:
+            result.append((cut_start, cut_end))
+        source_start, kept_start = cut_end, kept_end
+    return result
+
+
+def _get_letters(text):
+    """Extraction and segments differ in spaces, and in the pause that extraction adds."""
+    return "".join(text.replace(SCENE_BREAK_MARKER, "").split())
+
+
+def _get_source_lines(text, kept, cut_ranges=()):
+    """Return [(line, whether source preparation cut it)], or [] if ``kept`` has other lines than ``text``.
+
+    A cut page can repeat a kept line, so only ``cut_ranges`` can tell which copy was
+    cut. Any other cut is found by its lines. It can lie between two kept pieces, such
+    as a contents list below the title page. The list has the chapter titles too, so a
+    piece goes where most lines fit.
+    """
+    source, cursor = [], 0
+    for start, end in cut_ranges:
+        source.extend((line, False) for line in text[cursor:start].splitlines() if _get_letters(line))
+        source.extend((line, True) for line in text[start:end].splitlines() if _get_letters(line))
+        cursor = end
+    source.extend((line, False) for line in text[cursor:].splitlines() if _get_letters(line))
+    lines = [line.strip() for line, cut in source if not cut]
+    kept_lines = [line.strip() for line in kept.splitlines() if _get_letters(line)]
+    if lines == kept_lines:
+        return source
+
+    places = {}
+    for index, line in enumerate(lines):
+        places.setdefault(line, []).append(index)
+
+    # A local match is useful only if it leaves room for the remaining lines.
+    latest, stop = [], len(lines)
+    for line in reversed(kept_lines):
+        positions = places.get(line, ())
+        at = bisect_left(positions, stop)
+        if not at:
+            return []
+        stop = positions[at - 1]
+        latest.append(stop)
+    latest.reverse()
+
+    cut_flags, row = [], 0
+    while row < len(kept_lines):
+        window = kept_lines[row:row + _MAX_FIT_LINES]
+        positions = places[window[0]]
+        first = bisect_left(positions, len(cut_flags))
+        last = min(bisect_right(positions, latest[row], lo=first), first + _MAX_FIT_LINES)
+        start, best_fit = positions[first], 0
+        for index in range(first, last):
+            position = positions[index]
+            pairs = zip(lines[position:position + len(window)], window, strict=False)
+            fit = sum(1 for _pair in takewhile(lambda pair: pair[0] == pair[1], pairs))
+            if fit > best_fit:
+                start, best_fit = position, fit
+            if fit == len(window):
+                break
+        cut_flags.extend([True] * (start - len(cut_flags)))
+        while row < len(kept_lines) and len(cut_flags) < len(lines) and lines[len(cut_flags)] == kept_lines[row]:
+            cut_flags.append(False)
+            row += 1
+    cut_flags.extend([True] * (len(lines) - len(cut_flags)))
+    flags = iter(cut_flags)
+    return [(line, already_cut or next(flags)) for line, already_cut in source]
+
+
+def _get_cut_ends(rows):
+    """Return the lines from each end of the book up to the last cut there. The closing lines come last first."""
+    story_end = next((index for index in range(len(rows), 0, -1) if not rows[index - 1][1]), 0)
+    front_end = next((index for index in range(story_end, 0, -1) if rows[index - 1][1]), 0)
+    return rows[:front_end], rows[story_end:][::-1]
+
+
+def _get_unspoken_lines(rows, script_entries, step):
+    """Return the lines of one end, with a cut undone where this script speaks the lines next to the kept text.
+
+    An older version of the app may have cut less than today's.
+    """
+    words = [get_spoken_words(line)[::step] for line, _cut in rows]
+    spoken = list(islice(chain.from_iterable(
+        _get_script_words(entry["prepared_text"])[::step] for entry in script_entries[::step]),
+        sum(map(len, words))))
+    result, at = [], 0
+    for cut, group in groupby(range(len(rows)), key=lambda index: rows[index][1]):
+        indexes = list(group)
+        start, end = indexes[0], indexes[-1] + 1
+        while cut and start < end:
+            said = list(chain.from_iterable(words[start:end]))
+            if said and said == spoken[at:at + len(said)]:
+                break
+            start += 1
+        at += sum(map(len, words[start:end]))
+        result += [(rows[index][0], cut and index < start) for index in indexes]
+    return result
+
+
+def _get_end_after(text, at, start, labels):
+    """Return where ``start`` ends in ``text`` from ``at``, or None. Navigation labels, on no page, may be first."""
+    while not text.startswith(start, at):
+        label = next((label for label in labels if text.startswith(label, at)), None)
+        if label is None:
+            return None
+        at += len(label)
+    return at + len(start)
+
+
+def _get_removed_segments(archive_bytes, ends, *, legacy_bodyless_root=False, cancel_check=None):
+    """Return {path: {segment index: text}} of the segments that hold cut lines only.
+
+    Each end of the book is read toward the story, and stops at the first segment
+    that does not fit its lines.
+    """
+    opf_path, _package, _namespace, manifest, spine, meta = get_spine_documents(archive_bytes)
+    declared_paths = get_declared_manifest_paths(manifest)
+    chapters = [item for item in spine if _is_narrated_spine_item(item, manifest)]
+    removed = {}
+    for rows, step in zip(ends, (1, -1), strict=True):
+        text = "".join(_get_letters(line)[::step] for line, _cut in rows)
+        # One mark for each letter: "x" for a cut one.
+        marks = "".join(("x" if cut else "-") * len(_get_letters(line)) for line, cut in rows)
+        labels = sorted(filter(None, (_get_letters(entry["label"])[::step] for entry in meta["toc"])),
+                        key=len, reverse=True)
+        at = 0
+        for item in chapters[::step]:
+            if at is None or at >= len(text):
+                break
+            _ensure_not_cancelled(cancel_check)
+            _root, segments, _full = get_xhtml_segments(
+                archive_bytes, item["path"], media_type=item["media_type"], declared_paths=declared_paths,
+                package_path=opf_path, legacy_bodyless_root=legacy_bodyless_root)
+            for index, segment in list(enumerate(segments))[::step]:
+                letters = _get_letters(segment["text"])[::step]
+                at = _get_end_after(text, at, letters, labels) if at < len(text) else None
+                if at is None:
+                    break
+                # A segment without letters goes with the text around it.
+                around = marks[at - len(letters):at] if letters else marks[max(at - 1, 0):at + 1]
+                if "-" not in around:
+                    removed.setdefault(item["path"], {})[index] = segment["text"]
+    return removed
+
+
+def _build_with_or_without_removed_text(*, get_source_texts, **options):
+    """Build from all of the book, then without the text that source preparation removed (#4720)."""
+    try:
+        return _build_epub_readaloud(**options)
+    except _SynchronizationRefusal as error:
+        refusal = error
+    tried = [{}]
+    get_removed = partial(
+        _get_removed_segments, options["retained_epub_bytes"],
+        legacy_bodyless_root=options.get("aligned_rows") is None, cancel_check=options.get("cancel_check"))
+    try:
+        source_texts = get_source_texts()
+        _ensure_not_cancelled(options.get("cancel_check"))
+        ends = _get_cut_ends(_get_source_lines(*source_texts))
+        spoken_ends = [_get_unspoken_lines(rows, options["script_entries"], step)
+                       for rows, step in zip(ends, (1, -1), strict=True)]
+        for lines in (ends, spoken_ends):
+            unspoken = get_removed(lines) if any(ends) else {}
+            if unspoken not in tried:
+                tried.append(unspoken)
+    except _ExportCancelledError:
+        raise
+    except Exception as error:
+        if not isinstance(error, _RUBY_SCAN_ERRORS):
+            logging.getLogger("AlexandriaUI").exception("Unexpected error while reading the source text again.")
+    for unspoken in tried[1:]:
+        try:
+            return _build_epub_readaloud(unspoken=unspoken, **options)
+        except _SynchronizationRefusal as other:
+            # Name the place in the story, unless more of the script fitted before.
+            fitted, other_fitted = (getattr(error, "fitted", None) for error in (refusal, other))
+            if fitted is not None and (other_fitted is None or other_fitted >= fitted):
+                refusal = other
+    raise refusal
+
+
 def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, script_entries,
                           cancel_check=None, aligned_rows=None, source_normalizations=None,
-                          older_ruby=False, on_decomposed_reading=None, on_chapter_checked=None):
+                          older_ruby=False, on_decomposed_reading=None, on_chapter_checked=None,
+                          unspoken=None):
     """Build the archive from the chapters as they are.
 
     audio_bytes: exported MP3 bytes bound to the sidecar timeline.
@@ -743,6 +997,7 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
     older_ruby: read every chapter by the ruby rule from before #4019.
     on_decomposed_reading: called with the path of each chapter that this rule reads differently.
     on_chapter_checked: called with (path, media_type) after each narrated chapter is read.
+    unspoken: {path: {segment index: text}} that source preparation removed and the script leaves out.
     Returns (epub_bytes, report).
     """
     if not script_entries:
@@ -801,8 +1056,11 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
 
     def _sync_chapter(spine_path, mtype, ch_root, ch_segments, *,
                       start_cursor, start_carry, start_consumed, legacy_joined):
+        removed = (unspoken or {}).get(spine_path, {})
         ch_mapping, ch_cursor, ch_consumed = map_spine_to_chunks(
-            ch_segments, script_entries, start=start_cursor, allow_span=True,
+            [{**segment, "text": ""} if removed.get(index) == segment["text"] else segment
+             for index, segment in enumerate(ch_segments)],
+            script_entries, start=start_cursor, allow_span=True,
             optional_titles=_get_optional_titles(ch_root, ch_segments, meta.get("toc") or [],
                                                  spine_path, _get_excluded_tags(mtype)),
             carry=start_carry, allow_open_end=True,
@@ -996,6 +1254,24 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
             # Image-only / empty XHTML (cover, title page): no narration
             # required and no chunks consumed; real visible text still maps.
             continue
+        removed = (unspoken or {}).get(spine_item["path"])
+        if removed:
+            whole = len(removed) == len(segments)
+            skipped_spine_items.append({
+                "resource": spine_item["path"],
+                "reason": "removed_from_source" if whole else "partly_removed_from_source",
+                "message": ("Source preparation removed this page, so it is not narrated." if whole else
+                            "Source preparation removed part of this page. "
+                            "That part is not narrated and has no highlight.")})
+            if whole:
+                # A closing page can leave its navigation label in the narration, without a highlight.
+                labels = _get_optional_titles(root, segments, meta["toc"], spine_item["path"],
+                                              _get_excluded_tags(mtype))
+                for label in chain.from_iterable(labels.values()):
+                    if smil_records and cursor < len(script_entries) and (
+                            _get_script_words(script_entries[cursor]["prepared_text"]) == get_spoken_words(label)):
+                        cursor += 1
+                continue
 
         try:
             synced = _sync_chapter(
