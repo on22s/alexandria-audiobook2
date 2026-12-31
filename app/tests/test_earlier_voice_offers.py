@@ -8,6 +8,7 @@ import itertools
 import json
 from pathlib import Path
 import shutil
+import tracemalloc
 from unittest.mock import patch
 
 import tests.hypothesis_profile  # noqa: F401
@@ -387,6 +388,64 @@ class OfferTests(OfferCase):
                     self.edit_cast(row("TOM"), row("HARRY"), row("MABEL"), *own_row)
                     self.assertEqual([(YARD, ["TOM"] if build in self.BUILDS_FOR_HARRY else ["TOM", "HARRY"])], self.names())
 
+    def test_a_new_alias_without_lines_keeps_an_earlier_voice_on_offer(self):
+        for name, alternate, text in (
+                (YARD, "THE MAN IN THE YARD",
+                 "Tom spoke. Harry laughed. Mabel listened. I saw a man in the yard. Later I saw a man in the yard."),
+                ("AN NGUYEN", "NGUYEN VAN AN",
+                 "Tom spoke. Harry laughed. Mabel listened. I recognized An Nguyen at once. I asked An Nguyen about the house.")):
+            with self.subTest(name=name):
+                built = self.build_cast(text, [row(name, "TOM")], [row(name, "HARRY"), row("MABEL")])
+                self.assertEqual({_DESCRIPTION_JOIN_REASON},
+                                 {item["reason"] for item in built["provenance"]["dropped_aliases"]})
+                self.write_book({name: OLD}, ["TOM", "HARRY", "MABEL"])
+                self.assertEqual([(name, ["TOM", "HARRY"])], self.names())
+                self.edit_cast(*(row(name, alternate) if item["name"] == name else item for item in built["cast"]))
+                self.assertEqual([(name, ["TOM", "HARRY"])], self.names())
+                self.assertEqual(200, self.give(name, "TOM").status_code)
+
+    def test_a_name_without_lines_does_not_decide_who_the_new_owner_is(self):
+        """It hides no offer, and beside MABEL or HARRY it brings no old offer back."""
+        tom, harry, mabel, cook, otto = row("TOM"), row("HARRY", YARD), row("MABEL"), row("MABEL", "THE COOK", "MAY"), row("OTTO", YARD)
+        cards = {"OTTO": BASS, "OTTO REED": {**PLAIN, "alias_of": "OTTO"}}
+        for label, built, edited, speakers, offered in (
+                ("an alias of MABEL goes to him", [tom, cook, row(YARD)], [tom, mabel, row(YARD, "THE COOK")], ["MABEL"], ["TOM"]),
+                ("another alias of MABEL goes to him", [tom, cook, row(YARD)], [tom, mabel, row(YARD, "MAY")], ["MABEL"], ["TOM"]),
+                ("the alias has lines", [tom, cook, row(YARD)], [tom, mabel, row(YARD, "THE COOK")], ["THE COOK"], ["THE COOK"]),
+                ("MABEL gets one more alias", [tom, harry, mabel], [tom, row("MABEL", YARD, "MISS MABEL")], ["MABEL"], ["MABEL"]),
+                ("MABEL gets a longer name", [tom, harry, mabel], [tom, row("MISS MABEL", "MABEL", YARD)], ["MABEL"], ["MABEL"]),
+                ("HARRY gets one more alias", [tom, row("HARRY"), row(YARD, "THE BAKER")], [tom, row("HARRY", YARD, "HARRY REED")], ["HARRY"], ["HARRY"]),
+                ("one of two descriptions has lines", [tom, row(YARD, "THE GUARD")], [tom, row(YARD, "THE GUARD", "THE SMITH")],
+                 ["THE GUARD"], ["TOM", "THE GUARD"]),
+                ("HARRY gets a longer name, and he is the tall man", [tom, harry, row("THE TALL MAN")],
+                 [tom, row("HARRY REED", YARD, "THE TALL MAN")], ["HARRY"], ["TOM"]),
+                ("HARRY gets a longer name, and an alias of MABEL", [tom, harry, cook], [tom, row("HARRY REED", YARD, "MAY"), mabel], ["HARRY"], ["TOM"]),
+                ("the tall man gets one more alias", [tom, harry, row("THE TALL MAN")], [tom, row("THE TALL MAN", YARD, "THE VERY TALL MAN")],
+                 ["THE TALL MAN"], ["THE TALL MAN"]),
+                ("OTTO is new, and only his card is there", [tom, row(YARD)], [tom, otto], [], ["TOM"]),
+                ("OTTO is new and has lines", [tom, row(YARD)], [tom, otto], ["OTTO"], ["OTTO"]),
+                ("OTTO REED uses the card of OTTO", [tom, row(YARD)], [tom, otto], ["OTTO REED"], ["TOM"])):
+            with self.subTest(label):
+                self.write_cast(*built, dropped_aliases=[dropped("TOM", name, _DESCRIPTION_JOIN_REASON) for name in (YARD, "THE GUARD")])
+                self.edit_cast(*edited)
+                self.write_book({YARD: OLD, **({} if speakers == ["OTTO"] else cards)}, ["TOM", *speakers])
+                self.assertEqual([(YARD, offered)], self.names())
+                self.assertEqual(200 if "TOM" in offered else 409, self.give(YARD, "TOM").status_code)
+
+    def test_a_name_of_the_build_shows_who_got_a_label_without_an_article(self):
+        """OTTO can be the name of OLD MAN. But the build knew THE COOK, and MAY beside MABEL REED, as MABEL."""
+        for others in ([], ["THE BAKER"]):
+            for owner, rows, offered in (("THE COOK", [row("MABEL", "MAY"), row("THE COOK", "OLD MAN", *others)], ["THE COOK"]),
+                                         ("MABEL REED", [row("MABEL REED", "MAY", "OLD MAN", *others)], ["MABEL REED"]),
+                                         ("OTTO", [row("MABEL", "MAY", "THE COOK"), row("OTTO", "OLD MAN", *others)], ["TOM", "OTTO"]),
+                                         ("OTTO", [row("MABEL", "MAY"), row("OTTO", "OLD MAN", "THE COOK", *others)], ["TOM", "OTTO"])):
+                with self.subTest(owner, rows=rows):
+                    self.write_cast(row("TOM"), row("MABEL", "MAY", "THE COOK"), row("OLD MAN", *others),
+                                    dropped_aliases=[dropped("TOM", "OLD MAN", _DESCRIPTION_JOIN_REASON)])
+                    self.edit_cast(row("TOM"), *rows)
+                    self.write_book({"OLD MAN": OLD}, ["TOM", owner])
+                    self.assertEqual([("OLD MAN", offered)], self.names())
+
     def test_a_character_with_a_new_name_keeps_its_offers(self):
         """A new name for a row is no new place for the other names of the row, also if the old name is gone."""
         new_names = (["HARRY REED", "HARRY", YARD], ["HARRY REED", YARD], [YARD, "HARRY REED"])
@@ -689,6 +748,22 @@ class OfferTests(OfferCase):
                 atomic_json_write(content, path)
                 self.edit_cast(row("TOM"), row("MABEL", YARD))
                 self.assertNotIn("built_cast", json.loads(Path(path).read_text(encoding="utf-8"))["provenance"])
+
+    def test_a_wide_row_of_the_build_does_not_take_memory_for_each_alias_again(self):
+        """The aliases of one row have the same row. With a copy for each alias, 1,000 aliases took 33 MB for one answer."""
+        aliases = [f"ALIAS {number}" for number in range(1000)]
+        path = self.write_cast(row("TOM"), row("MABEL"), row(YARD, *aliases), dropped_aliases=[dropped(YARD, "TOM")])
+        self.edit_cast(row("TOM"), row("MABEL", YARD))
+        document = json.loads(Path(path).read_text(encoding="utf-8"))
+        self.assertEqual(aliases, document["provenance"]["built_cast"][2]["aliases"])
+        tracemalloc.start()
+        try:
+            offers = voice_library.get_earlier_voices(document, {YARD: OLD}, ["TOM", "MABEL"])
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertEqual([{"name": YARD, "speakers": ["MABEL"]}], offers)
+        self.assertLess(peak, 4 * 1024**2)
 
     PLACES = (None, YARD, "TOM", "HARRY", "MABEL")
 

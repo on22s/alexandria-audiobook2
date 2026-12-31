@@ -1319,9 +1319,10 @@ def _is_description(label):
     return re.match(r"the \S|an? (\d|\w[^\s.]|\w\.\w)", label.lower()) is not None  # A J RAFFLES has no article.
 
 
-def _get_labels_with_a_new_owner(rows, built_cast, descriptions, unclear):
+def _get_labels_with_a_new_owner(rows, built_cast, descriptions, unclear, speaking_keys):
     """The keys of the separated labels in ``rows`` that the user gave to somebody after the build. ``descriptions``
     has the keys of labels such as A MAN IN THE YARD, and ``unclear`` of labels such as OLD MAN, which can be a name.
+    ``speaking_keys`` has the keys of the names with lines.
 
     The rows alone can't tell this: the builder also puts a separated description in a row of its own, or in the row of
     a third character. Without the rows of the build, nobody knows who put a label where it is, so the answer is empty."""
@@ -1332,29 +1333,35 @@ def _get_labels_with_a_new_owner(rows, built_cast, descriptions, unclear):
     built, now = {}, {key for row in rows for key in row}
     unnamed = unclear | {key for row in built_rows for key, label in row.items() if _is_description(label)}
     for row in built_rows:
-        for key in row:
-            built.setdefault(key, []).append({*row})
+        keys = frozenset(row)
+        for key in keys:
+            built.setdefault(key, []).append(keys)
 
     def is_as_built(old, new):
-        people, added = old - descriptions, [name for name in new if name not in old]
-        still_there = people.intersection(new)
-        # MABEL was another character in the build. THE COOK was one only if he brings each name of his row.
-        is_known = any(name not in unnamed or row <= new.keys() for name in added for row in built.get(name, ()))
-        if not added or still_there - unnamed:  # Nobody came to the label, or it is still with HARRY.
+        people, added = old - descriptions, new.keys() - old
+        still_there, speaking = people.intersection(new), speaking_keys & added
+        if still_there - unnamed:  # The label is still with HARRY.
             return True
-        if still_there and not is_known:  # OTTO can be the name of OLD MAN, or of THE BAKER in the same row.
+        # A name with no lines does not identify a destination for the old voice, unless the build knew it and each name of
+        # its row came too. MABEL also counts beside MABEL REED, who has lines. OTTO has lines, but alone he can be the name
+        # of OLD MAN, or of THE BAKER in the same row.
+        is_known = any(name in speaking or (speaking and name not in unnamed) or row <= new.keys()
+                       for name in added for row in built.get(name, ()))
+        if not is_known and (still_there or not speaking):
             return True
-        return not people <= now and any(name not in built for name in added)  # OTTO can be the new name of HARRY.
+        # OTTO can be the new name of HARRY. If MABEL came and has lines, a name with no lines is only one more alias of hers.
+        return not people <= now and any(name not in built for name in speaking or added)
     return {key for new in rows for key in new if key in descriptions | unclear
             and not any(is_as_built(old, new) for old in built.get(key, [{key}]))}
 
 
-def _get_connected_names(document):
+def _get_connected_names(document, speaking_keys):
     """-> {key of a name: the keys of the other names that the cast list connects with it}.
 
     A renamed character has its old name among its aliases. `dropped_aliases` has each label that left a row, and why.
     Only some reasons mean that the builder separated a row. The others are for a guess of the model that it refused.
-    After the user gives a separated label to another character, its record no longer leads to an offer of its voice."""
+    After the user gives a separated label to another character, its record no longer leads to an offer of its voice.
+    A new character counts when it has lines, see ``speaking_keys`` in `_get_labels_with_a_new_owner`."""
     groups = _get_name_rows(document)
     rows = {key: group for group in groups for key in group}
     connected = {key: {*row} - {key} for key, row in rows.items()}
@@ -1383,7 +1390,7 @@ def _get_connected_names(document):
             # The roster can assign a label after the builder recorded its dispute.
             elif reason == _DISPUTED_REASON and one in disputed and one not in rows:
                 disputes.append((one, other))
-    owned = _get_labels_with_a_new_owner(groups, provenance.get("built_cast"), descriptions, unclear - names)
+    owned = _get_labels_with_a_new_owner(groups, provenance.get("built_cast"), descriptions, unclear - names, speaking_keys)
     for pairs, closed in ((disputes, ()), (separations, owned)):
         for one, other in pairs:
             for here, there in ((one, other), (other, one)):
@@ -1403,7 +1410,7 @@ def get_earlier_voices(document, voices, speakers):
 
     An offer needs a character without a voice, and an old name that has a voice and no lines. If one of the
     characters has the old voice already, there is no offer: the voice belongs to one of them."""
-    connected = _get_connected_names(document)
+    connected = _get_connected_names(document, {get_speaker_identity_key(speaker) for speaker in speakers})
     cards = {speaker: get_voice_card_entry(voices, speaker, same_person_only=True)[1] for speaker in speakers}
     in_use = {get_speaker_identity_key(name) for speaker in speakers for name in (
         speaker, get_speaking_name(speaker, voices)) if name}
