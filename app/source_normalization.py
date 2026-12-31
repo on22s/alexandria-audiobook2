@@ -742,17 +742,58 @@ def _cut_contents_list(text, limit):
     return None
 
 
-def _is_contents_page(paragraph):
-    """True for a contents heading, or for a list in one paragraph that names a chapter or a section.
+def _has_bulleted_headings(paragraph, index, get_openings):
+    parts = [part.strip() for part in paragraph.split("•")]
+    for part in parts:
+        if part.rstrip(".:").isdecimal():
+            continue
+        if any(not heading.startswith("volume") for heading in get_chapter_heading_offsets(part).values()):
+            return True
+        if is_weak_chapter_heading(part):
+            return True
 
-    Bullets alone show no list. A rights page has them between web addresses, cities or numbers.
-    """
+    # A label-free list can use the chapter titles alone. Use the same evidence as
+    # the multiline matcher: two distinct headings that recur in the order of the book.
+    keys = dict.fromkeys(_get_contents_key(part) for part in parts
+                         if 0 < len(part) <= _MAX_CONTENTS_LINE_CHARS and not part.rstrip(".:").isdecimal())
+    keys.pop("", None)
+    if len(keys) < 2:
+        return False
+    openings = get_openings()
+    first = None
+    for key in keys:
+        places = openings.get(key, ())
+        next_place = bisect_right(places, index)
+        if next_place == len(places):
+            continue
+        if first is not None and places[-1] > first:
+            return True
+        if first is None or places[next_place] < first:
+            first = places[next_place]
+    return False
+
+
+def _is_contents_page(paragraph, index, get_openings):
+    """Check the front scan for an explicit title or evidence of chapter entries."""
     if any(map(_CONTENTS_HEADING.fullmatch, paragraph.splitlines())):
         return True
-    return _is_navigation_paragraph(paragraph) and (
-        set(_TOC_MARKERS.findall(paragraph)) != {"•"}
-        or any(get_chapter_heading_offsets(part) or is_weak_chapter_heading(part) and not part.strip().isdecimal()
-               for part in paragraph.split("•")))
+    if not _is_navigation_paragraph(paragraph):
+        return False
+    if "•" not in paragraph or _is_navigation_paragraph(paragraph.replace("•", " ")):
+        return True
+    return _has_bulleted_headings(paragraph, index, get_openings)
+
+
+def _strip_rights_lines_before_contents(paragraph):
+    """Remove rights lines joined directly to the retained contents heading."""
+    offset = 0
+    for line in paragraph.splitlines(keepends=True):
+        if _CONTENTS_HEADING.fullmatch(line.strip()):
+            return paragraph[offset:]
+        if len(line) > _MAX_RIGHTS_NOTICE_CHARS or not _RIGHTS_LINE.match(line):
+            break
+        offset += len(line)
+    return paragraph
 
 
 def _colophon_run(paragraphs, limit, reverse=False, *, keep_contents=False):
@@ -769,6 +810,16 @@ def _colophon_run(paragraphs, limit, reverse=False, *, keep_contents=False):
     is part of the title on a rights page, so it ends the run only before a sentence.
     With `keep_contents`, a contents page ends the run too.
     """
+    @lru_cache(maxsize=1)
+    def get_openings():
+        places = defaultdict(list)
+        for position, paragraph in enumerate(paragraphs):
+            lines = paragraph.splitlines()
+            if lines and len(lines[0].strip()) <= _MAX_CONTENTS_LINE_CHARS:
+                key = _get_contents_key(lines[0])
+                places[key].append(position)
+        return places
+
     order = range(len(paragraphs) - 1, -1, -1) if reverse else range(len(paragraphs))
     run, last_signature = 0, -1
     after_sentence = after_volume = False         # since the last signature line
@@ -786,7 +837,7 @@ def _colophon_run(paragraphs, limit, reverse=False, *, keep_contents=False):
             paragraph = _ATTENTION_LINE.sub(r"\1", paragraph)
         # A blank line between the lines, because "Prologue" counts only on a line of its own.
         lines = paragraph.splitlines()
-        if keep_contents and _is_contents_page(paragraph):
+        if keep_contents and _is_contents_page(paragraph, index, get_openings):
             break
         headings = get_chapter_heading_offsets("\n\n".join(lines)).values()
         if any(not heading.startswith("volume") for heading in headings) and (
@@ -859,6 +910,11 @@ def strip_publisher_matter(text, strip_contents=True):
     kept = [*head[front:], *tail[max(0, front - len(head) - len(contents)):len(tail) - back]]
     # A page that shared its paragraph with other lines counts as one.
     front = max(len(contents), len(ranges) - len(kept) - back)
+    if not strip_contents and front < limit and kept:
+        first = _strip_rights_lines_before_contents(kept[0])
+        if first != kept[0]:
+            kept[0] = first
+            front += 1
     return "".join(kept), {"front_paragraphs": front, "back_paragraphs": back}
 
 

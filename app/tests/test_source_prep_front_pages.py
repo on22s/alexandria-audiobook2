@@ -501,6 +501,8 @@ class ContentsPageTests(unittest.TestCase):
     def test_bullets_on_a_rights_page_are_no_list(self):
         for line in ("Visit us at lantern.example.com • ash.example.com/lantern • harbor.example.com • tobin.example.com",
                      "OSLO • ROME • CAIRO • LIMA", "10 • 9 • 8 • 7 • 6 • 5",
+                     "Book design • Volume I • Volume II • Design and Printing",
+                     "Permissions contact Chapter City Press • Oslo • Rome • Lima",
                      "Book design by Mara Venn • Part of Lantern Media • Section editor Ida Holm • Oslo"):
             page = ["© 2019 Tobin Ash", line, "First Lantern edition 2019", "ISBN: 978-0-00-000000-0"]
             for option in (True, False):
@@ -509,11 +511,90 @@ class ContentsPageTests(unittest.TestCase):
                     self.assertEqual(STORY, text.split("\n\n"))
                     self.assertEqual({"front_paragraphs": 4, "back_paragraphs": 0}, report["publisher_matter"])
 
+    @given(suffixes=st.lists(st.sampled_from(("", ".", ":")), min_size=4, max_size=4))
+    @example(suffixes=["", "", "", "."])
+    def test_a_printers_key_with_punctuation_does_not_stop_the_scan(self, suffixes):
+        key = " • ".join(f"{number}{suffix}" for number, suffix in zip(range(10, 6, -1), suffixes, strict=True))
+        rights = ["Copyright © 2026 Alder Press", key, "ISBN: 978-0-00-000000-0"]
+        text, report = get_preprocessed_source("\n\n".join([*rights, "Contents", *STORY]), strip_front_matter=False)
+        self.assertEqual(["Contents", *STORY], text.split("\n\n"))
+        self.assertEqual({"front_paragraphs": 3, "back_paragraphs": 0}, report["publisher_matter"])
+
+    def test_bulleted_titles_recur_in_the_order_of_the_book(self):
+        rights = "Copyright © 2026 Alder Press"
+        back = "Contents\nCopyright\nPreface\nChapter 1\nChapter 2\nChapter 3\nAfterword"
+        for titles in (["The Gate", "The Road", "The Harbor", "The Sea"], ["Volume I", "Volume II"]):
+            body = "\n\n".join([*get_chapters(titles), "Cover", *STORY[:2]])
+            for entries, kept in ((titles, True), (titles[::-1], False)):
+                page = "• Cover • " + " • ".join(entries)
+                with self.subTest(titles=titles, kept=kept):
+                    text, report = get_preprocessed_source("\n\n".join([rights, page, body, back]), strip_front_matter=False)
+                    expected = f"{page}\n\n{body}" if kept else body
+                    self.assertEqual(expected, text.rstrip("\n"))
+                    self.assertEqual({"front_paragraphs": 1 if kept else 2, "back_paragraphs": 1}, report["publisher_matter"])
+
+    def test_rights_lines_joined_to_retained_contents_are_removed(self):
+        titles = [f"Chapter {i}" for i in range(1, 5)]
+        book = "\n\n".join(get_chapters(titles))
+        page = "Contents\n" + " • ".join(titles)
+        for prefix in ("Copyright © 2026 Alder Press\nAll rights reserved.\n", "The Lantern\n"):
+            with self.subTest(prefix=prefix):
+                source = f"{prefix}{page}\n\n{book}"
+                text, _ = get_preprocessed_source(source, strip_front_matter=False)
+                expected = f"{page}\n\n{book}" if prefix.startswith("Copyright") else source
+                self.assertEqual(expected, text)
+
+    def test_what_proves_a_bulleted_list(self):
+        gate, road, dots = "The Gate", "The Road", " ." * 80
+        pair = f"• {gate} • {road} •"
+        for line, headings, kept in (
+                # A title can come more than once in the book.
+                (pair, [gate, road, gate], True), (pair, [road, gate, road], True),
+                ("The Gate (Chapter 1) • The Road (Chapter 2) • The Harbor (Chapter 3)", [gate, road], True),
+                ("The gate in chapter I•Chapter II has the road•Chapter III has the harbor", [gate, road], True),
+                # Only one title comes back below the line. The book's title stands above it, or in it.
+                (f"The Lantern • {gate} • Oslo • Rome", [gate, road], False),
+                (f"The Lantern\n• {gate} • Oslo • Rome", [gate, road], False),
+                (f"— • {gate} • Oslo • Rome", [road, "* * *", gate], False),
+                ("1 • 3. • 5: • 4 • 2", ["1", "2", "3", "4", "5"], False),
+                # A line of more than 160 characters is no title.
+                (f"• {gate}{dots} • {road} • Oslo", [gate, road], False), (pair, [f"{gate}{dots}", road], False)):
+            page = [line, "ISBN: 978-0-00-000000-0"]
+            body = get_chapters(headings)
+            for option in (True, False):
+                with self.subTest(line=line[:60], headings=headings, option=option):
+                    text, report = get_preprocessed_source(
+                        "\n\n".join(["The Lantern", "© 2019 Tobin Ash", *page, *body]), strip_front_matter=option)
+                    self.assertEqual([*page, *body] if kept and not option else body, text.split("\n\n"))
+                    self.assertEqual(2 if kept and not option else 4, report["publisher_matter"]["front_paragraphs"])
+
+    def test_only_rights_lines_above_a_kept_contents_heading_go(self):
+        rights, page = "Copyright © 2026 Alder Press", "Contents\nThe Gate\nThe Road"
+        body = get_chapters(["The Gate", "The Road"])
+        for front, option, kept, count, story in (
+                ([rights, f"{rights}\nAll rights reserved.\n{page}"], False, [page], 2, body),
+                ([f"© {BY_MEANS}\n{page}"], False, None, 0, body),             # too long for a rights line
+                ([f"{rights}\nChapter 1"], False, None, 0, body),              # no contents page
+                ([f"{rights}\nContents\nChapter 9"], True, None, 0, body),     # the option is on
+                ([*[rights] * 4, f"{rights}\n{page}"], False, [f"{rights}\n{page}"], 4, body[:3])):  # past the front window
+            with self.subTest(front=[part[:60] for part in front], option=option):
+                text, report = get_preprocessed_source("\n\n".join([*front, *story]), strip_front_matter=option)
+                self.assertEqual([*(front if kept is None else kept), *story], text.split("\n\n"))
+                self.assertEqual({"front_paragraphs": count, "back_paragraphs": 0}, report["publisher_matter"])
+
+    def test_many_bulleted_lines_are_read_in_a_moment(self):
+        rights = ["© 2019 Tobin Ash", *["ISBN: 978-0-00-000000-0\nOslo • Rome • Cairo • Lima"] * 1000]
+        body = get_chapters([f"The {i} Gate" for i in range(1000)])
+        started = time.process_time()
+        text, _report = strip_publisher_matter("\n\n".join([*rights, *body]), strip_contents=False)
+        self.assertEqual(body, text.split("\n\n"))
+        self.assertLess(time.process_time() - started, 5)
+
 
 class ProfileTests(unittest.TestCase):
     def test_the_property_test_uses_the_bounded_profile(self):
         configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
-        self.assertEqual(2, len(configured))
+        self.assertEqual(3, len(configured))
         for name, active in configured.items():
             self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)
 
