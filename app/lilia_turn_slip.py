@@ -441,9 +441,8 @@ def get_split_speaker(part, found, get_speaker):
     if verdict == "against":
         # That "she" is not Olaf proves nothing about a second person whom the book has not shown to be a woman.
         return other if found["read"](tagged, other)[0] in ("own", "fits") else None
-    # "she said" is never the first-person teller, nor the man of the two. Between two women it decides nothing.
-    genders = found["genders"]
-    if other == found["teller"] or {genders.get(speaker), genders.get(other)} == {"he", "she"}:
+    # "She said" can rule out the other speaker. A surname they share cannot, even with different titles.
+    if found["read"](tagged, other)[0] == "against":
         return speaker
     return None
 

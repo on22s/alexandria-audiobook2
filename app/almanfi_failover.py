@@ -45,6 +45,10 @@ class FailoverClient:
     def get_active_profile_index(self):
         return self._dispatch_state["active"]
 
+    def get_profile_clients(self):
+        """Return the primary and secondary clients without switching profiles."""
+        return tuple(client for client, _model, _label in self._pair)
+
     def get_profile_base_url(self, index):
         return str(getattr(self._pair[index][0], "base_url", ""))
 
