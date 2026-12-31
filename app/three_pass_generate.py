@@ -981,7 +981,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                     run_id=None, run_spec_receipt=None, source_normalizations=None,
                     attribution_attempt_sink=None, on_completed_checkpoint=None,
                     relocate_source_cuts=None, on_run_start=None, count_unspaced_scripts=True,
-                    turn_slip_recheck=False, runtime_available=None):
+                    turn_slip_recheck=False, runtime_available=None, batch_inputs=None):
     """Full flow. Returns the assembled [{speaker,text,instruct}] list, or raises
     RuntimeError if pass 1 exhausts a chunk. first_person_narrator optionally
     seeds that exact character into the pass-2 roster. When output_path is given, saves a
@@ -1399,7 +1399,8 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                         telemetry={
                             "model_name": model_name,
                             "context_length": params.context_length,
-                            "runtime_available": runtime_available,
+                            **({"batch_inputs": batch_inputs, "runtime_available": runtime_available}
+                               if batch_inputs is not None else {}),
                             "first_person_narrator": narrator or None,
                             "thinking_mode": thinking_mode or "default",
                             "pass2_keep_scope": keep_scope,
@@ -2335,29 +2336,38 @@ def get_prepared_source(path, strip_front_matter=True, report=lambda message: No
     return book, unicode_report
 
 
-def is_finished_batch_current(output_path, book, model_name, chunk_size, params, options, binding):
+def is_finished_batch_current(output_path, book, model_name, chunk_size, params, options, client, batch_inputs):
     """Can this batch keep the completed book without replacing it or removing its sound design?"""
     from project_scope_files import MAX_SCRIPT_BYTES, capture_scope_file
 
     manifest = _refuse_checkpoint_replay_over_edited_publication(output_path)
     if not manifest or manifest.get("status") != "complete":
         return False
-    # An offline server cannot report the context it had when the book finished. Use the saved value
-    # only to reproduce the fingerprint. No request can use it as a budget.
+    # Only a missing field identifies a legacy run. A partial or damaged record cannot prove a match.
     telemetry = manifest.get("telemetry")
+    if not isinstance(telemetry, dict):
+        telemetry = {}
+    saved_inputs = telemetry.get("batch_inputs")
+    if "batch_inputs" in telemetry and (
+            not isinstance(saved_inputs, dict) or type(saved_inputs.get("strip_front_matter")) is not bool
+            or saved_inputs != batch_inputs):
+        return False
     # Some working APIs never expose a native runtime. The same negative probe as on their
     # successful run is no evidence of an outage. Keep normal replacement and crash recovery.
-    if isinstance(telemetry, dict) and telemetry.get("runtime_available") is False:
+    if telemetry.get("runtime_available") is False:
         return False
-    context = telemetry.get("context_length") if isinstance(telemetry, dict) else None
-    if params.context_length is None and type(context) is int and context > 0:
-        params = copy_run_params(params, context_length=context)
+    # The server may have capped a declared context. Use the saved limit only to reproduce
+    # the fingerprint, never to size a request or override a different profile.
+    context = telemetry.get("context_length")
+    if type(context) is int and context > 0:
+        if params.context_length is None or (isinstance(saved_inputs, dict) and saved_inputs.get("config_sha256")):
+            params = copy_run_params(params, context_length=min(context, params.context_length or context))
     if params.cast_aliases:
         params = copy_run_params(params, cast_alias_groups=(options["cast"] or {}).get("alias_groups"))
     plan = get_context_cut_plan(options["relocate_source_cuts"], chunk_size, params)
     fingerprint = _get_worker_checkpoint_fingerprint(
         book, model_name, chunk_size, params, options, scope=options["keep_scope"], plan=plan,
-        count_unspaced_scripts=options["count_unspaced_scripts"], binding=binding)
+        count_unspaced_scripts=options["count_unspaced_scripts"], binding=get_run_model_binding(client, model_name))
     if get_run_fingerprint_identity(manifest.get("fingerprint")) != get_run_fingerprint_identity(fingerprint):
         return False
     records = get_segment_chunk_records(
@@ -2377,8 +2387,19 @@ def is_finished_batch_current(output_path, book, model_name, chunk_size, params,
     script = Path(output_path)
     current, _ = capture_scope_file(script.parent, script.name, limit=MAX_SCRIPT_BYTES)
     staged = json.dumps(checkpoint["annotated"], ensure_ascii=False, indent=2, allow_nan=False).encode("utf-8")
-    return current["exists"] and not get_three_pass_publication_blocker(
-        manifest, staged_script_sha256=current["sha256"], staged_script_bytes=staged, require_receipt_free=True)
+    if not current["exists"] or get_three_pass_publication_blocker(
+            manifest, staged_script_sha256=current["sha256"], staged_script_bytes=staged, require_receipt_free=True):
+        return False
+    if telemetry.get("runtime_available") is True:
+        return True
+    # A legacy run has no native-runtime history. An HTTP answer, including a
+    # missing model-list route, leaves replacement to the ordinary worker.
+    from openai import APIConnectionError, APIStatusError
+    _, problem = try_turn_slip_step(
+        lambda: client.with_options(timeout=3, max_retries=0).models.with_raw_response.list())
+    if problem is not None and not isinstance(problem, (APIConnectionError, APIStatusError)):
+        print(f"Could not check the model list ({type(problem).__name__}). Continuing with replacement.")
+    return isinstance(problem, APIConnectionError)
 
 
 def publish_batch_replacement(data_dir, output_path, script_bytes, manifest_bytes, *,
@@ -2692,8 +2713,13 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
 
     try:
         config = load_app_config(get_app_config_path(data_dir, root, app_dir))
-        if args.batch_config_sha256 is not None and get_batch_config_digest(config) != args.batch_config_sha256:
-            raise ValueError("Batch generation settings changed after sizing. Run preflight again.")
+        batch_inputs = None
+        if args.batch_source_snapshot:
+            config_sha256 = get_batch_config_digest(config)
+            if args.batch_config_sha256 is not None and config_sha256 != args.batch_config_sha256:
+                raise ValueError("Batch generation settings changed after sizing. Run preflight again.")
+            batch_inputs = {"source_sha256": input_source_sha256, "config_sha256": config_sha256,
+                            "strip_front_matter": args.strip_front_matter}
         config = get_generation_config(config, args.model)
     except (OSError, ValueError) as exc:
         parser.error(get_path_free_text(exc))
@@ -3071,7 +3097,7 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
     if (args.batch_backup_output and chunks_path is None and saved_checkpoint and saved_checkpoint["stage"] == "done"
             and lm_status.get("available") is False and llm.get("transport") != "manual"
             and is_finished_batch_current(output_path, book, model_name, chunk_size, params, run_options,
-                                          get_run_model_binding(client, model_name))):
+                                          client, batch_inputs)):
         from script_selection_binding import require_unchanged_source
         require_unchanged_source(args.input_file, input_source_sha256, owning_root=owning_root)
         record_generation_run_info("resumed", relocate)
@@ -3082,7 +3108,8 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
                                  output_path=output_path,
                                  planned_calls=planned_calls,
                                  run_id=run_id,
-                                 **({"runtime_available": lm_status.get("available")} if args.batch_source_snapshot else {}),
+                                 **({"runtime_available": lm_status.get("available"), "batch_inputs": batch_inputs}
+                                    if batch_inputs is not None else {}),
                                  source_normalizations=preprocessing["source_normalizations"],
                                  **({'defer_final_publication': True}
                                     if defer_publication else {}),

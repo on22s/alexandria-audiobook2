@@ -16,6 +16,8 @@ from unittest.mock import patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+import httpx2
+from openai import APIConnectionError, NotFoundError
 
 import book_state_transaction as books
 import bracket_roles as br
@@ -175,20 +177,25 @@ class BatchReplacementTests(unittest.TestCase):
                 self.assertEqual(hashlib.sha256(self.output.read_bytes()).hexdigest(),
                                  manifest["completion"]["script_sha256"])
 
-    def run_finished_book(self, *, replace, available, before_run=None, declare_context=True, manual=False):
+    def run_finished_book(self, *, replace, available, before_run=None, declared_context=32768,
+                          manual=False, models_response=None, recheck=True, client=None,
+                          batch=True, send_digest=True, strip_front_matter=True):
         """Use the batch command and the real worker. Only the initial run needs speakers and notes."""
         settings = config()
-        if declare_context:
-            settings["llm_local"]["context_length"] = 32768
+        if declared_context is not None:
+            settings["llm_local"]["context_length"] = declared_context
         if manual:
             settings["llm_local"]["transport"] = "manual"
         settings["generation"]["three_pass_segmentation"] = "quotes"
+        settings["generation"]["three_pass_turn_slip_recheck"] = recheck
         cast = self.root / "cast.json"
         command = script.build_generate_script_command(
             str(self.source), output_path=str(self.output), cast_file=str(cast) if cast.exists() else None,
-            cast_aliases=cast.exists())
-        command.extend(["--batch-source-snapshot", str(self.source), hashlib.sha256(self.source.read_bytes()).hexdigest(),
-                        "--batch-config-sha256", worker.get_batch_config_digest(settings)])
+            cast_aliases=cast.exists(), strip_front_matter=strip_front_matter)
+        if batch:
+            command.extend(["--batch-source-snapshot", str(self.source), hashlib.sha256(self.source.read_bytes()).hexdigest()])
+            if send_digest:
+                command.extend(["--batch-config-sha256", worker.get_batch_config_digest(settings)])
         if replace:
             command.append("--batch-backup-output")
 
@@ -205,6 +212,23 @@ class BatchReplacementTests(unittest.TestCase):
             self.assertFalse(replace)
             return {"speakers": [row["speaker"] for row in named], "answers": answers, "summary": {}}
 
+        def client_factory(*_args):
+            if before_run:
+                before_run()
+            if client is not None:
+                return client
+            request = httpx2.Request("GET", "http://localhost:1234/v1/models")
+
+            def list_models():
+                if models_response is None:
+                    raise APIConnectionError(request=request)
+                if models_response == 404:
+                    raise NotFoundError("No model list", response=httpx2.Response(404, request=request), body=None)
+                return object()
+
+            models = SimpleNamespace(with_raw_response=SimpleNamespace(list=list_models))
+            return SimpleNamespace(with_options=lambda **_: SimpleNamespace(models=models))
+
         status = {"available": available, "context_length": 32768 if available else None}
         with patch.dict(os.environ, {"ALEXANDRIA_DATA_DIR": str(self.root)}), \
                 patch.object(sys, "argv", command[2:]), patch.object(worker, "load_app_config", return_value=settings), \
@@ -213,24 +237,28 @@ class BatchReplacementTests(unittest.TestCase):
                 patch.object(worker, "instruct_batch", side_effect=instruct), \
                 patch.object(worker, "recheck_turn_slips", side_effect=old_step), \
                 contextlib.redirect_stdout(io.StringIO()) as log:
-            worker.main(client_factory=lambda *_: before_run() if before_run else object())
+            worker.main(client_factory=client_factory)
         return log.getvalue()
 
-    def finish_old_book(self, *, declare_context=True):
+    def finish_old_book(self, *, declared_context=32768, available=True, batch=True, send_digest=True):
         self.output.unlink()
         self.meta.unlink()
         self.source.write_text("“It was late,” said Olaf, “and it was dark by then.”", encoding="utf-8")
-        self.run_finished_book(replace=False, available=True, declare_context=declare_context)
+        self.run_finished_book(replace=False, available=available, declared_context=declared_context,
+                               batch=batch, send_digest=send_digest)
         self.assertEqual("NITA", json.loads(self.output.read_bytes())[0]["speaker"])
         self.meta.write_bytes(META)
         Path(get_saved_sound_design_path(str(self.output))).write_bytes(b"{}")
 
-    def test_offline_replace_keeps_the_finished_book_and_all_its_companions(self):
-        self.finish_old_book()
+    def remove_batch_telemetry(self):
         manifest = json.loads(self.manifest.read_bytes())
-        for key in ("runtime_available", "context_length"):
+        for key in ("runtime_available", "context_length", "batch_inputs"):
             manifest["telemetry"].pop(key, None)
         self.manifest.write_text(json.dumps(manifest), encoding="utf-8")
+
+    def test_offline_replace_keeps_the_finished_book_and_all_its_companions(self):
+        self.finish_old_book()
+        self.remove_batch_telemetry()
 
         def files():
             return {p.name: p.read_bytes() for p in self.library.iterdir() if p.is_file() and p.suffix != ".lock"}
@@ -256,12 +284,122 @@ class BatchReplacementTests(unittest.TestCase):
     def test_offline_replace_can_verify_a_previously_detected_context(self):
         (self.root / "cast.json").write_text(json.dumps({
             "cast": [{"name": "OLAF", "aliases": ["OLF"]}, {"name": "NITA", "aliases": ["NIA"]}]}), encoding="utf-8")
-        self.finish_old_book(declare_context=False)
+        self.finish_old_book(declared_context=None)
         before = self.manifest.read_bytes()
-        log = self.run_finished_book(replace=True, available=False, declare_context=False)
+        log = self.run_finished_book(replace=True, available=False, declared_context=None)
         self.assertIn("Kept the finished script", log)
         self.assertEqual(before, self.manifest.read_bytes())
         self.assertEqual(META, self.meta.read_bytes())
+
+    def test_offline_replace_keeps_a_book_whose_live_context_was_below_its_declaration(self):
+        self.finish_old_book(declared_context=65536)
+        before = {path: path.read_bytes() for path in (self.output, self.meta, self.manifest)}
+        log = self.run_finished_book(replace=True, available=False, declared_context=65536)
+        self.assertIn("Kept the finished script", log)
+        self.assertEqual(before, {path: path.read_bytes() for path in before})
+        self.assertEqual([], list(self.library.glob("my.book.json.bak-*")))
+
+    def test_legacy_replace_with_no_native_probe_still_backs_up_when_the_server_answers(self):
+        self.finish_old_book(available=False)
+        self.remove_batch_telemetry()
+        original = self.output.read_bytes()
+        log = self.run_finished_book(replace=True, available=False, models_response=404)
+        self.assertIn("Backed up existing script", log)
+        self.assertEqual(original, next(self.library.glob("my.book.json.bak-*")).read_bytes())
+
+    def test_offline_replace_keeps_normal_backup_for_changed_source_bytes(self):
+        self.finish_old_book()
+        original = self.output.read_bytes()
+        self.source.write_bytes(b"\xef\xbb\xbf" + self.source.read_bytes())
+        log = self.run_finished_book(replace=True, available=False)
+        self.assertIn("Backed up existing script", log)
+        self.assertEqual(original, next(self.library.glob("my.book.json.bak-*")).read_bytes())
+
+    def test_offline_replace_keeps_normal_backup_for_changed_recheck_settings(self):
+        self.finish_old_book()
+        original = self.output.read_bytes()
+        log = self.run_finished_book(replace=True, available=False, recheck=False)
+        self.assertIn("Backed up existing script", log)
+        self.assertEqual(original, next(self.library.glob("my.book.json.bak-*")).read_bytes())
+
+    def test_legacy_probe_uses_one_bounded_model_list_request(self):
+        from llm_provider import OpenAI
+
+        self.finish_old_book()
+        for result in ("timeout", "connection", 200, 404, 503):
+            self.remove_batch_telemetry()
+            calls = []
+
+            def respond(request, result=result, calls=calls):
+                calls.append((request.method, request.url.path, request.extensions["timeout"]["read"]))
+                if result == "timeout":
+                    raise httpx2.ReadTimeout("Slow model list", request=request)
+                if result == "connection":
+                    raise httpx2.ConnectError("No connection", request=request)
+                return httpx2.Response(result, text="No model details")
+
+            with self.subTest(result=result), OpenAI(
+                    api_key="fixture", base_url="http://localhost:1234/v1",
+                    http_client=httpx2.Client(transport=httpx2.MockTransport(respond))) as client:
+                before = self.manifest.read_bytes()
+                count = len(list(self.library.glob("my.book.json.bak-*")))
+                log = self.run_finished_book(replace=True, available=False, client=client)
+                self.assertEqual([("GET", "/v1/models", 3)], calls)
+                if result in ("timeout", "connection"):
+                    self.assertIn("Kept the finished script", log)
+                    self.assertEqual(before, self.manifest.read_bytes())
+                else:
+                    self.assertIn("Backed up existing script", log)
+                    count += 1
+                self.assertEqual(count, len(list(self.library.glob("my.book.json.bak-*"))))
+
+    def test_legacy_probe_without_a_model_list_leaves_replacement_to_the_worker(self):
+        self.finish_old_book()
+        self.remove_batch_telemetry()
+        log = self.run_finished_book(replace=True, available=False, client=object())
+        self.assertIn("Backed up existing script", log)
+        self.assertEqual(META, next(self.library.glob("my.book.meta.json.bak-*")).read_bytes())
+
+    def test_batch_inputs_are_absent_on_a_single_book(self):
+        self.finish_old_book(batch=False)
+        telemetry = json.loads(self.manifest.read_bytes())["telemetry"]
+        self.assertNotIn("batch_inputs", telemetry)
+        self.assertNotIn("runtime_available", telemetry)
+        log = self.run_finished_book(replace=True, available=False, models_response=200)
+        self.assertIn("Backed up existing script", log)
+
+    def test_batch_without_a_dispatch_digest_still_records_the_settings(self):
+        self.finish_old_book(send_digest=False)
+        telemetry = json.loads(self.manifest.read_bytes())["telemetry"]
+        self.assertIn("batch_inputs", telemetry)
+        inputs = telemetry["batch_inputs"]
+        self.assertEqual(hashlib.sha256(self.source.read_bytes()).hexdigest(), inputs["source_sha256"])
+        self.assertRegex(inputs["config_sha256"], r"^[0-9a-f]{64}$")
+        self.assertIs(inputs["strip_front_matter"], True)
+        self.assertIs(telemetry["runtime_available"], True)
+        log = self.run_finished_book(replace=True, available=False)
+        self.assertIn("Kept the finished script", log)
+        log = self.run_finished_book(replace=True, available=False, recheck=False, send_digest=False)
+        self.assertIn("Backed up existing script", log)
+
+    def test_damaged_batch_inputs_cannot_authorize_an_offline_skip(self):
+        self.finish_old_book()
+        manifest = json.loads(self.manifest.read_bytes())
+        inputs = manifest["telemetry"]["batch_inputs"]
+        for bad in (None, [], "invalid", {}, dict(inputs, config_sha256=None), dict(inputs, strip_front_matter=1),
+                    *({k: v for k, v in inputs.items() if k != missing} for missing in inputs)):
+            with self.subTest(inputs=bad), patch.object(worker, "run_three_pass", side_effect=KeyboardInterrupt):
+                manifest["telemetry"]["batch_inputs"] = bad
+                self.manifest.write_text(json.dumps(manifest), encoding="utf-8")
+                with self.assertRaises(KeyboardInterrupt):
+                    self.run_finished_book(replace=True, available=False)
+
+    def test_offline_replace_honors_a_new_front_matter_choice(self):
+        self.finish_old_book()
+        log = self.run_finished_book(replace=True, available=False, strip_front_matter=False)
+        self.assertIn("Backed up existing script", log)
+        self.assertEqual(META, next(self.library.glob("my.book.meta.json.bak-*")).read_bytes())
+        self.assertIs(json.loads(self.meta.read_bytes())["strip_front_matter"], False)
 
     def test_offline_replace_needs_matching_completion_evidence(self):
         self.finish_old_book()
