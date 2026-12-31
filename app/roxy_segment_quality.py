@@ -134,6 +134,8 @@ def _introduced_character_findings(source_text, output_text, entries, quote_anal
 _REPLY_ELLIPSIS = lazy_compile(r"(?:[.．](?:\s*[.．])+|[…‥⋯]|[・･。｡]{3,}|\u2024{2,})+")
 _TWO_DOT_PAUSE = lazy_compile(r"(?<![・･。｡])[・･。｡]{2}(?![・･。｡])")
 _DOT_LEADER_RUN = lazy_compile(r"[・･。｡]{2,}")
+# The dots of a whole turn, which a reply can print as one ellipsis.
+_TWO_DOT_TURN = lazy_compile(rf"{_TWO_DOT_PAUSE.pattern}|(?<![.．\u2024])[.．\u2024]{{2}}(?![.．\u2024])")
 _REPLY_PAUSE = lazy_compile(
     r"(?:[?!？！]{1,2}[\s—–―-]*|[—–―-]\s*)?(?P<dots>" + _REPLY_ELLIPSIS.pattern + r")(?:[\s—–-]*[?!？！]{1,2})?")
 _SINGLE_PAUSE_DASH = lazy_compile(r"([—–-])\s*’")
@@ -317,7 +319,7 @@ def _get_pause_row_marks(texts, label_words, windows, heads, tails, adjacent, se
         # such a turn, only the required pauses have to match.
         split, rest = deque(), deque(pieces)
         seen = _has_reply_ellipses(pieces)
-        needed = max((i + 1 for i, (_, _, own) in enumerate(pieces) if own or seen and own is None), default=0)
+        needed = max((i + 1 for i, (_, _, own) in enumerate(pieces) if own or seen and own is not False), default=0)
         read = len(pieces)
         for index, raw in runs[words]:
             literal, pos = " ".join(unicodedata.normalize("NFKC", raw).split()), 0
@@ -436,7 +438,11 @@ def _get_quoted_mark_turns(source, regions, leading_end):
               and not 0 <= start < leading_end):
             # A leading cut half has no opening delimiter in this chunk.
             # Searching past it can claim the narrator's dots.
-            quoted = re.compile(rf"{_ANY_DELIMITER}\s*({re.escape(text)})\s*{_ANY_DELIMITER}").search(source, at)
+            # The closing mark of one turn and the opening mark of the next one enclose the narrator's dots.
+            quoted = next((match for match in re.compile(
+                rf"{_ANY_DELIMITER}\s*({re.escape(text)})\s*(?={_ANY_DELIMITER})").finditer(source, at)
+                if match[0][0] not in _PAIRED_CLOSERS
+                or match[0][0] in _SYSTEM_DOUBLE_CLOSER_OPENERS.get(source[match.end()], ())), None)
             start = quoted.start(1) if quoted else -1
             found = [(start, text)] if quoted else ()
         for first, body in found:
@@ -501,8 +507,8 @@ def _get_pause_sequence(source, spans, turns, first=0):
     word after the last one. Quote delimiters are dropped and a space is
     kept as " ". Each piece is (compact marks, its mark or None, and the
     opening delimiter of the pause it belongs to, None for another quoted
-    turn (``turns``), or False for any other piece). A consumed cut half
-    before ``first`` is not part of it (R45).
+    turn (``turns``), "" if that turn has single quotes, or False for any
+    other piece). A consumed cut half before ``first`` is not part of it (R45).
     """
     lo, hi = max(0, spans[0][0]), min(len(source), spans[-1][1] + 1)
     while lo > first and not source[lo - 1].isalnum():
@@ -544,7 +550,9 @@ def _get_pause_sequence(source, spans, turns, first=0):
     def get_opener(owner):
         if owner and owner[0] in own:
             return owner[0] < 0 or owner[0] in cut or source[owner[0]]
-        return None if owner and owner[0] in turns else False
+        if not owner or owner[0] not in turns:
+            return False
+        return "" if source[:owner[0]].endswith("‘") else None
 
     return [(_get_compact_marks(text) or text, name, get_opener(owner)) for text, name, owner in pieces]
 
@@ -692,7 +700,9 @@ def _get_moved_stop_row(source, texts, label_words, pauses):
                    - _get_mark_counts(_get_edge_marks(texts[row], last=True), marks))
         if not missing:
             continue
-        allowed = _get_mark_counts(_get_edge_marks(source[stop.end():]), marks)
+        behind = _get_edge_marks(source[stop.end():])
+        allowed = _get_mark_counts(behind, marks)
+        allowed["…"] += sum(not _get_mark_counts(run[0], marks)["…"] for run in _TWO_DOT_TURN.finditer(behind))
         held = Counter()
         for index in range(row + 1, len(texts)):
             held += _get_mark_counts(_get_edge_marks(texts[index]), marks)
@@ -1080,7 +1090,11 @@ def _get_printed_pause_mismatch(source, rows, pauses, model_system, regions, *, 
 
         # Reserve a neighbouring quote's own ellipsis. If a single mark
         # could still be part of that worded row, it cannot prove a pause.
-        for before, attached in ((True, tails.get(words)), (False, heads.get(words))):
+        sides = [(True, tails.get(words)), (False, heads.get(words))]
+        if candidates and offsets[candidates[0].row] == words:
+            # The words before the pause have no ellipsis in their row, so only the next words can have one there.
+            sides.reverse()
+        for before, attached in sides:
             if not attached or not candidates or not beside[not before]:
                 continue
             if before and window[0] is None:
@@ -1111,6 +1125,9 @@ def _get_printed_pause_mismatch(source, rows, pauses, model_system, regions, *, 
                             for mark, (_, mine) in zip(candidates, places, strict=True))):
             # Each source mark has its own reply mark. SYSTEM can have a line of narration, but a speaker cannot.
             for number, (_, mine) in enumerate(places):
+                if mine is None and rows[candidates[number].row].get("type") == "NARRATOR":
+                    # A quoted turn outside the pause list is speech too, but the narrator can use single quotes.
+                    return candidates[number].row
                 candidates[number] = candidates[number]._replace(optional=not mine)
             voiced = quoted
         if readable and len(voiced) == len(quoted):
@@ -1399,6 +1416,27 @@ def _get_voiced_retold_tags(source_text, entries, analysis):
     return entries if all(map(operator.is_, rows, entries)) else rows
 
 
+def _get_checked_pauses(source, regions, pauses):
+    """-> `pauses`, and the first quoted turn with an ellipsis at each place in the text that has no pause.
+
+    The pause list leaves out a turn with more signs (`… —`, `…??!`), but a mask can hide it as well. One pause is
+    enough to check all the turns at its place, also when a row joins them.
+    """
+    turns = []
+    for first, body in set(_get_quoted_mark_turns(source, regions, 0).values()):
+        end = first + len(body)
+        start, end = len(source[:first].rstrip()) - 1, end + len(source[end:]) - len(source[end:].lstrip())
+        if _REPLY_ELLIPSIS.search(body) or _TWO_DOT_PAUSE.search(body):
+            turns.append((start, end, "SPOKEN"))
+    checked, places = list(pauses), {sum(map(str.isalnum, source[:max(0, start)])) for start, _, _ in pauses}
+    for turn in sorted(turns):
+        place = sum(map(str.isalnum, source[:turn[0]]))
+        if place not in places:
+            places.add(place)
+            checked.append(turn)
+    return sorted(checked)
+
+
 def _get_hidden_pause_mismatch(source, entries, analysis):
     """-> the index of the first row that breaks the order of the pauses when each SYSTEM pause is speech, or None.
 
@@ -1411,10 +1449,10 @@ def _get_hidden_pause_mismatch(source, entries, analysis):
     rows = [{**row, "text": re.sub(_ANY_DELIMITER, " ", row["text"]).strip()} if pause else row
             for row, pause in zip(entries, silent, strict=True)]
     for view in get_system_mask_views(get_system_quote_analysis(source, rows, analysis, auto_quote_roles=True)):
-        pauses = view.get("auto_quote_pauses")
+        masked = view.get("system_masked_source", source)
+        pauses = _get_checked_pauses(masked, view["regions"], view.get("auto_quote_pauses") or ())
         mismatch = _get_dot_leader_mismatch(
-            view.get("system_masked_source", source), rows, pauses, True, view["regions"],
-            raw_source=source) if pauses else None
+            masked, rows, pauses, True, view["regions"], raw_source=source) if pauses else None
         if mismatch is not None:
             return mismatch
     return None
