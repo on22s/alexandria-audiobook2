@@ -204,6 +204,10 @@ def _crosses_joined_speech(breaks, start, stop):
 _applies_older_reading = ContextVar("applies_older_quote_reading", default=False)
 
 
+def is_older_quote_reading_applied():
+    return _applies_older_reading.get()
+
+
 @contextmanager
 def apply_older_quote_reading(applies):
     """If `applies`, each reading within it is the one of `before_paragraph_join`.
