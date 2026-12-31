@@ -711,10 +711,15 @@ async def get_cast_list():
 
 
 def get_saved_cast_rows(document):
-    """The rows of a saved cast with nothing but their names, or [] when generation would refuse the file."""
+    """The names in a saved cast, or [] when we cannot read and write the whole snapshot."""
     from three_pass_generate import get_cast_from_data
     try:
-        return [{"name": name, "aliases": aliases} for name, *aliases in get_cast_from_data(document)["alias_groups"]]
+        groups = get_cast_from_data(document)["alias_groups"]
+        # JSON can contain an escaped lone surrogate. Copying it would prevent the editor from repairing the cast.
+        for group in groups:
+            for label in group:
+                label.encode("utf-8")
+        return [{"name": name, "aliases": aliases} for name, *aliases in groups]
     except (TypeError, ValueError):
         return []
 

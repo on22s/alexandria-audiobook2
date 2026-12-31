@@ -570,6 +570,161 @@ class OfferTests(OfferCase):
         self.assertEqual([], self.names())
         self.assertEqual(409, self.give(YARD, "TOM").status_code)
 
+    def test_a_canonical_name_can_move_in_either_unicode_form(self):
+        composed, decomposed = "RENÉ", "RENE\u0301"
+        pair = ((composed, decomposed), (decomposed, composed))
+        for reason, (saved, edited) in itertools.product(SEPARATED, pair):
+            with self.subTest(reason=reason, saved=saved):
+                tom, other = row("TOM"), row("RENE", "ROBIN")
+                yard, owner = row(YARD), row(saved, "RAY")
+                record = (YARD, "TOM") if reason != _DESCRIPTION_JOIN_REASON else ("TOM", YARD)
+                self.write_cast(tom, yard, owner, other, dropped_aliases=[dropped(*record, reason=reason)])
+                self.write_book({YARD: OLD}, ["TOM"])
+                old_token = self.get_offers()["book_token"]
+                self.edit_cast(tom, row(edited, YARD), other)
+                self.assertEqual([], self.names())
+                before = self.config.read_bytes()
+                for token in (None, old_token):
+                    refusal = self.give(YARD, "TOM", token)
+                    self.assertEqual((409, CHANGED), (refusal.status_code, refusal.json().get("message_key")))
+                    self.assertEqual(before, self.config.read_bytes())
+                self.edit_cast(tom, yard, owner, other)
+                self.assertEqual([(YARD, ["TOM"])], self.names())
+
+    def test_a_speaker_with_a_shared_key_gets_only_the_offers_of_their_row(self):
+        tom, harry = row("TOM"), row("HARRY")
+        for canonical, alias in (("MR. SMITH", "MR SMITH"), ("RENÉ", "RENE")):
+            for other_first in (True, False):
+                with self.subTest(canonical=canonical, other_first=other_first):
+                    owner = row(canonical, "ALEX")
+                    other = row("ROBERT", alias, "BOB")
+                    self.write_cast(tom, harry, row(YARD), owner, other,
+                                    dropped_aliases=[dropped(YARD, name) for name in ("TOM", "HARRY")])
+                    self.write_book({YARD: OLD}, ["TOM", "HARRY", canonical])
+                    for rows, eligible in (
+                            ([owner, row("ROBERT", "BOB"), row(YARD, alias)], ["TOM", "HARRY"]),
+                            ([row(canonical, YARD), other], [canonical])):
+                        ordered = rows[::-1] if other_first else rows
+                        self.edit_cast(tom, harry, *ordered)
+                        token = self.get_offers()["book_token"]
+                        self.assertEqual([(YARD, eligible)], self.names())
+                        before = self.config.read_bytes()
+                        for speaker in {"TOM", "HARRY", canonical} - set(eligible):
+                            refusal = self.give(YARD, speaker, token)
+                            self.assertEqual((409, CHANGED), (refusal.status_code, refusal.json().get("message_key")))
+                            self.assertEqual(before, self.config.read_bytes())
+                        response = self.give(YARD, eligible[0], token)
+                        self.assertEqual(200, response.status_code, response.text)
+                        self.assertEqual(OLD, {key: self.read_voices()[eligible[0]][key] for key in OLD})
+                        self.config.write_bytes(before)
+
+    @given(pair=st.sampled_from((("MR. SMITH", "MR SMITH"), ("RENÉ", "RENE"), ("ANNA BELL", "ANN ABELL"))),
+           reason=st.sampled_from(SEPARATED), reverse=st.booleans(), speaks=st.booleans())
+    @example(pair=("MR. SMITH", "MR SMITH"), reason=_SHARED_DESCRIPTION_REASON, reverse=False, speaks=True)
+    def test_a_description_can_move_between_two_existing_rows_with_the_same_key(self, pair, reason, reverse, speaks):
+        former, owner = pair
+        record = ("TOM", YARD) if reason == _DESCRIPTION_JOIN_REASON else (YARD, "TOM")
+        before = [row("TOM"), row(former, YARD), row(owner)]
+        after = [row("TOM"), row(former), row(owner, YARD)]
+        document = {"cast": after[::-1] if reverse else after, "provenance": {
+            "built_cast": before, "dropped_aliases": [dropped(*record, reason)]}}
+        expected = [{"name": YARD, "speakers": [owner]}] if speaks else []
+        speakers = ["TOM", former, owner] if speaks else ["TOM", former]
+        self.assertEqual(expected, voice_library.get_earlier_voices(document, {YARD: OLD}, speakers))
+
+    def test_spacing_and_case_do_not_change_which_row_owns_a_name(self):
+        tom, other, yard = row("TOM"), row("MR SMITH", "BOB"), row(YARD)
+        owner = row("MR. SMITH", "ALEX")
+        for speakers in (["TOM"], ["TOM", "Mr. Smith"]):
+            with self.subTest(speakers=speakers):
+                self.write_cast(tom, owner, other, yard, dropped_aliases=[dropped(YARD, "TOM")])
+                self.write_book({YARD: OLD}, speakers)
+                for spelling in ("  mr.   smith  ", "Mr.\tSmith", "MR. SMITH"):
+                    self.edit_cast(tom, row(spelling, YARD), other)
+                    self.assertEqual([(YARD, speakers[1:])] if speakers[1:] else [], self.names())
+                    self.assertEqual(409, self.give(YARD, "TOM").status_code)
+                self.edit_cast(tom, owner, other, yard)
+                self.assertEqual([(YARD, ["TOM"])], self.names())
+        self.write_cast(tom, owner, other, yard, dropped_aliases=[dropped(YARD, " mr.  smith ")])
+        self.write_book({YARD: OLD}, ["Mr. Smith", "MR SMITH"])
+        self.assertEqual([(YARD, ["Mr. Smith"])], self.names())
+        self.assertEqual(409, self.give(YARD, "MR SMITH").status_code)
+
+    def test_the_old_voice_and_the_reverse_offer_belong_to_one_spelling(self):
+        for name, other in (("ANN ABELL", "ANNA BELL"), ("MR. SMITH", "MR SMITH"), ("RENÉ", "RENE"), ("AN NA", "ANNA")):
+            with self.subTest(name=name):
+                left, right = row("TOM", name), row("HARRY", other)
+                self.write_cast(left, right, row(YARD), dropped_aliases=[dropped(YARD, name)])
+                self.write_book({name: OLD}, ["TOM", "HARRY", YARD])
+                self.assertEqual([(name, ["TOM", YARD])], self.names())
+                self.edit_cast(right, left, row(YARD))
+                before = self.config.read_bytes()
+                self.assertEqual(409, self.give(name, "HARRY").status_code)
+                self.assertEqual(before, self.config.read_bytes())
+                self.assertEqual(200, self.give(name, "TOM").status_code)
+                self.write_book({other: OLD}, ["TOM", "HARRY", YARD])
+                self.assertEqual([(other, ["HARRY"])], self.names())
+                self.assertEqual(409, self.give(other, YARD).status_code)
+                self.write_book({other: OLD, name: BASS}, [name, "HARRY"])
+                self.assertEqual([(other, ["HARRY"])], self.names())
+                self.write_book({other: OLD}, [name, "HARRY"])  # The renderer now uses the other card for name.
+                self.assertEqual([], self.names())
+
+    def test_a_silent_alias_cannot_replace_a_removed_spelling_of_another_row(self):
+        tom = row("TOM")
+        self.write_cast(tom, row(YARD), row("MABEL", "MAY"), row("JUNE", "MÁY"), dropped_aliases=[dropped(YARD, "TOM")])
+        self.write_book({YARD: OLD}, ["TOM"])
+        self.edit_cast(tom, row(YARD, "MÁY"), row("JUNE"))
+        self.assertEqual([(YARD, ["TOM"])], self.names())
+        self.assertEqual(200, self.give(YARD, "TOM").status_code)
+        # Both Unicode forms are present in the build. Only one leaves the row.
+        peer = row("RENE", "ROBIN")
+        self.write_cast(tom, row(YARD), row("RENÉ", "RENE\u0301", "RAY"), peer, dropped_aliases=[dropped(YARD, "TOM")])
+        self.write_book({YARD: OLD}, ["TOM"])
+        self.edit_cast(tom, row("RENÉ", "RAY"), peer, row(YARD, "RENE\u0301"))
+        self.assertEqual([(YARD, ["TOM"])], self.names())
+        self.edit_cast(tom, row("RENÉ", YARD), row("RAY", "RENE\u0301"), peer)
+        self.assertEqual([], self.names())
+
+    def test_a_description_with_extra_spaces_in_the_record_still_moves(self):
+        self.write_cast(row("TOM"), row(YARD), row("MABEL"),
+                        dropped_aliases=[dropped("  a   man in the yard ", "TOM", _GROUP_MERGE_DROPPED_REASON)])
+        self.write_book({YARD: OLD}, ["TOM"])
+        self.assertEqual([(YARD, ["TOM"])], self.names())
+        self.edit_cast(row("TOM"), row("MABEL", YARD))
+        self.assertEqual([], self.names())
+        self.assertEqual(409, self.give(YARD, "TOM").status_code)
+
+    def test_an_accented_initial_stays_an_initial_in_either_unicode_form(self):
+        composed, decomposed = "A É RAFFLES", "A E\u0301 RAFFLES"
+        for saved, edited in ((composed, decomposed), (decomposed, composed)):
+            with self.subTest(saved=saved):
+                self.write_cast(row("TOM"), row(saved), row("MABEL"),
+                                dropped_aliases=[dropped("TOM", saved, _GROUP_MERGE_DROPPED_REASON)])
+                self.edit_cast(row("TOM"), row("MABEL", edited))
+                self.write_book({saved: OLD}, ["TOM", "MABEL"])
+                self.assertEqual([(saved, ["TOM", "MABEL"])], self.names())
+                self.assertEqual(200, self.give(saved, "TOM").status_code)
+
+    def test_a_default_seed_belongs_to_the_saved_spelling_of_the_card(self):
+        self.write_cast(row("RENÉ", YARD), row("RENE"))
+        self.write_book({YARD: OLD, "RENÉ": get_seeded("RENÉ")}, ["Rene\u0301"])
+        self.assertEqual([(YARD, ["Rene\u0301"])], self.names())
+        self.assertEqual(200, self.give(YARD, "Rene\u0301").status_code)
+
+    def test_a_wide_edited_row_shares_its_links_between_speakers(self):
+        aliases = [f"ALIAS {number}" for number in range(1000)]
+        document = {"cast": [row("TOM"), row("MABEL", YARD, *aliases)], "provenance": {
+            "built_cast": [row("TOM"), row("MABEL", *aliases), row(YARD)], "dropped_aliases": [dropped(YARD, "TOM")]}}
+        tracemalloc.start()
+        try:
+            offers = voice_library.get_earlier_voices(document, {YARD: OLD}, ["TOM", "MABEL", *aliases])
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertEqual([{"name": YARD, "speakers": ["MABEL", *aliases]}], offers)
+        self.assertLess(peak, 4 * 1024**2)
+
     def test_a_new_name_with_lines_does_not_hide_a_character_of_the_build(self):
         """THE BAKER still has the description, and OTTO alone can be his name. If a name of MABEL comes too, OTTO is a new owner."""
         both = ["TOM", "OTTO"]
@@ -875,6 +1030,23 @@ class OfferTests(OfferCase):
                 self.assertEqual([(YARD, ["TOM", "HARRY"])], self.names())
                 self.edit_cast(row("TOM"), row("HARRY"), row("MABEL", YARD))
                 self.assertEqual([(YARD, ["MABEL"])], self.names())
+
+    def test_an_edit_can_replace_a_cast_with_a_lone_surrogate(self):
+        gone = [dropped(YARD, "TOM")]
+        for damaged in (row("\ud800"), row("MABEL", "AL\udfff")):
+            with self.subTest(damaged=damaged):
+                path = Path(self.write_cast(row("TOM"), dropped_aliases=gone))
+                previous = json.loads(path.read_text(encoding="utf-8"))
+                previous["cast"].append(damaged)
+                path.write_text(json.dumps(previous), encoding="utf-8")
+                clean = [row("TOM"), row("MABEL", "STAR 🌟")]
+                self.edit_cast(*clean)
+                saved = json.loads(path.read_text(encoding="utf-8"))
+                self.assertEqual(clean, saved["cast"])
+                self.assertEqual(gone, saved["provenance"]["dropped_aliases"])
+                self.assertNotIn("built_cast", saved["provenance"])
+                self.edit_cast(row("TOM"))
+                self.assertEqual(clean, json.loads(path.read_text(encoding="utf-8"))["provenance"].get("built_cast"))
 
     def test_the_first_edit_keeps_the_rows_of_the_build(self):
         gone, extra = [dropped(YARD, "TOM")], {**row("TOM"), "note": [[["deep"]]]}
