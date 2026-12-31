@@ -1,3 +1,4 @@
+import errno
 import json
 import os
 import shutil
@@ -7,8 +8,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from core import AppError
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from file_access import DENIED, IN_USE, FileProblem
 from pydub import AudioSegment
 from routers import voice_design as vd
 from tests.test_windows_read_only_file import refuse_read_only_deletes
@@ -44,6 +47,33 @@ class VoiceAssetPublicationTests(unittest.TestCase):
                 self.assertEqual(200, client.delete('/api/clone_voices/v1').status_code)
                 self.assertFalse(wav.exists())
                 self.assertEqual([], json.loads(manifest.read_text()))
+
+    def test_a_refused_deletion_names_the_file_of_the_voice_and_not_its_helper_file(self):
+        """#4661: a stopped deletion can leave `.del-voice.wav`, and the system names that file if it is there."""
+        with tempfile.TemporaryDirectory() as tmp:
+            voice, helper = Path(tmp, 'voice.wav'), Path(tmp, '.del-voice.wav')
+            files = {voice: b'RIFF voice', helper: b'RIFF of the stopped deletion'}
+            for path, content in files.items():
+                path.write_bytes(content)
+            denied = PermissionError(errno.EACCES, 'Permission denied', str(voice), None, str(helper))
+            inside = str(Path(tmp, 'voice.wav', 'source.wav'))  # a voice can be a folder of files too
+            for problem, key, name in (
+                    (None, 'error.voice.file_denied', 'voice.wav'),
+                    (FileProblem(DENIED, str(helper)), 'error.voice.file_denied', 'voice.wav'),
+                    (FileProblem(IN_USE, str(helper)), 'error.voice.file_in_use', 'voice.wav'),
+                    (FileProblem(IN_USE, str(voice)), 'error.voice.file_in_use', 'voice.wav'),
+                    (FileProblem(IN_USE, inside), 'error.voice.file_in_use', 'source.wav')):
+                found = patch.object(voice_file_removal, 'get_file_problem',
+                                     **({'return_value': problem} if problem else {'wraps': voice_file_removal.get_file_problem}))
+                with self.subTest(problem=problem), found, \
+                        patch.object(voice_file_removal.os, 'replace', side_effect=denied), \
+                        self.assertRaises(AppError) as refused, set_files_aside() as aside:
+                    aside.hide(voice)
+                self.assertEqual((409, key, {'name': name}),
+                                 (refused.exception.status_code, refused.exception.message_key, refused.exception.message_values))
+                self.assertIn(f' file {name}', refused.exception.detail)
+                self.assertNotIn('.del-', refused.exception.detail)
+                self.assertEqual(files, {path: path.read_bytes() for path in files})
 
     def test_designed_rollback_failure_keeps_original_audio_backup(self):
         with tempfile.TemporaryDirectory() as tmp:

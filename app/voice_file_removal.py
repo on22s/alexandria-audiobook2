@@ -23,17 +23,19 @@ logger = logging.getLogger("AlexandriaUI")
 ASIDE_PREFIX = '.del-'
 
 
-def _raise_voice_file_refusal(error, path):
+def _raise_voice_file_refusal(error, path, aside):
     problem = get_file_problem(error, path)
     if problem is None:
         raise error
+    # The user knows the voice file, not the name it gets for the deletion (#4661).
+    name = os.path.basename(path) if problem.name == os.path.basename(aside) else problem.name
     if problem.kind == IN_USE:
-        raise AppError(409, f"The voice was not deleted, because another program has its file {problem.name} open. "
+        raise AppError(409, f"The voice was not deleted, because another program has its file {name} open. "
                        "Close that program, then try again.",
-                       key="error.voice.file_in_use", values={"name": problem.name}) from error
+                       key="error.voice.file_in_use", values={"name": name}) from error
     raise AppError(409, "The voice was not deleted, because the system did not let the app remove its file "
-                   f"{problem.name}. Check the permissions of the file and its folder, then try again.",
-                   key="error.voice.file_denied", values={"name": problem.name}) from error
+                   f"{name}. Check the permissions of the file and its folder, then try again.",
+                   key="error.voice.file_denied", values={"name": name}) from error
 
 
 def _is_real_folder(path):
@@ -81,7 +83,7 @@ class _FilesAside:
                 raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), path)
             os.replace(path, aside)
         except OSError as error:
-            _raise_voice_file_refusal(error, path)
+            _raise_voice_file_refusal(error, path, aside)
         self._moved.append((path, aside))
 
     def restore(self):

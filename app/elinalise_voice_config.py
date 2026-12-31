@@ -24,6 +24,7 @@ from replaced_voice_lines import (
 )
 from json_metadata import safe_load_json
 from utils import atomic_json_write as _atomic_json_write, file_lock
+from voice_config_store import get_voice_config_write_options
 from speaker_identity import get_validated_alias_graph
 from elinalise_speaker_aliases import _is_card_voice_set, get_safe_persona_alias_proposals
 from elinalise_failed_previews import PERSONA_TEXT_FIELDS, FailedPreviews
@@ -304,8 +305,9 @@ def save_generated_voice_config(path, generated, initial, roster, alias_proposal
             final = previews.get_voices_with_texts(on_disk, merged, replaced)
         written = merged != current or not os.path.exists(path)
         if written:
+            options = get_voice_config_write_options({**empty, **final}, path)  # refuse before the lines change
             reset_replaced_voice_lines_locked(lines, on_disk, final)
-            _atomic_json_write({**empty, **final}, path, allow_nonatomic_fallback=False)
+            _atomic_json_write({**empty, **final}, path, allow_nonatomic_fallback=False, **options)
         if previews is not None:
             previews.save(on_disk, final, texts)
         if on_added is not None:
