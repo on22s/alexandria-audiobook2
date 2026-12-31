@@ -210,6 +210,8 @@
                     document.getElementById('btn-cancel-batch-script').style.display = 'none';
                     return;
                 }
+                const oldCasts = preflight.books.filter(book => book.cast_from_older_reading).map(book => '\n' + book.filename + ': '
+                    + t('script.cast_list.older-version', 'An older version of the app built this cast list. Newer versions fix mistakes, such as two characters in one row. You can keep this list or rebuild it.')).join('');
                 const preflightHeading = preflight.book_count === 1
                     ? t('script.batch.preflight-heading.one', 'Batch preflight ({count} book):', {count: preflight.book_count})
                     : t('script.batch.preflight-heading.many', 'Batch preflight ({count} books):', {count: preflight.book_count});
@@ -218,7 +220,7 @@
                     t('script.batch.preflight-concurrency', 'Concurrency: {workers} (LM Studio loaded for {loaded})', {workers: preflight.workers, loaded: preflight.loaded_parallel}) + '\n' +
                     t('script.batch.preflight-context', 'Context per worker: {tokens} tokens', {tokens: preflight.per_slot_context.toLocaleString()}) + '\n' +
                     t('script.batch.preflight-largest', 'Largest predicted request: {tokens} tokens', {tokens: preflight.worst_request_tokens.toLocaleString()}) + '\n' +
-                    t('script.batch.preflight-scripts', 'Writing systems detected: {systems}', {systems: scripts.join(', ') || t('script.batch.preflight-none', 'none')}) + fallback + '\n\n' +
+                    t('script.batch.preflight-scripts', 'Writing systems detected: {systems}', {systems: scripts.join(', ') || t('script.batch.preflight-none', 'none')}) + fallback + (oldCasts && '\n' + oldCasts) + '\n\n' +
                     t('script.batch.preflight-start', 'Start generation?'),
                     {title: t('script.batch.start-title', 'Start batch generation?'), actionLabel: t('script.batch.start-action', 'Start generation'), danger: false});
                 if (!ensureCurrentQueue()) { return; }

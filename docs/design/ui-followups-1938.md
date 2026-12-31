@@ -52,6 +52,9 @@ An accepted selection awaiting script publication reports not built while keepin
 its source facts; it does not inspect the previous book's saved script. Existing
 published-script admission remains unchanged. Duplicate in-flight refreshes are
 coalesced; the bounded full-byte reads are retained for source freshness.
+If an older version misread the same bytes and the saved roster still shows it, the
+`cast` fact also has `from_older_reading`, and the page shows the notice with the
+**Rebuild cast list** button (#4705). The check never changes the saved roster.
 Source characters, whitespace-delimited words, and detected chapter headings
 describe accepted source text. The 150-words/minute duration is an explicitly
 labelled estimate; it is not reliable for every language or an audio plan.
