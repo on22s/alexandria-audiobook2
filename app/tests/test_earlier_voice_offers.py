@@ -4,10 +4,15 @@ A new script has new names, so the card of the old name has a voice and no lines
 the old name belongs to. The tests send the real requests and run the real page code. All text is synthetic.
 """
 import io
+import itertools
 import json
 from pathlib import Path
 import shutil
 from unittest.mock import patch
+
+import tests.hypothesis_profile  # noqa: F401
+from hypothesis import example, given
+from hypothesis import strategies as st
 
 import badigadi_artifacts
 import badigadi_llm
@@ -29,6 +34,7 @@ OLD = {**TENOR, "description": "A dry old gardener.", "character_style": "slow",
 CHANGED = "error.voice.earlier_voice_changed"
 YARD = "A MAN IN THE YARD"
 DISPUTED = "more than one character claims it"
+SEPARATED = (_SHARED_DESCRIPTION_REASON, _DESCRIPTION_JOIN_REASON, _GROUP_MERGE_DROPPED_REASON)
 
 
 def get_seeded(name):
@@ -73,6 +79,13 @@ class OfferCase(ApplyCase):
                                                         *mode, "--no-strip-front-matter", output=output)
         self.assertEqual(0, code, output.getvalue())
         return json.loads(path.read_text(encoding="utf-8"))
+
+    def edit_cast(self, *rows):
+        """Save these rows with the cast editor."""
+        self.replace(ruijerd_script_review, DATA_DIR=str(self.root))
+        with collisions.api_client(ruijerd_script_review.router) as client:
+            saved = client.post("/api/cast_list", json={"cast": [*rows]})
+        self.assertEqual(200, saved.status_code, saved.text)
 
     def get_offers(self):
         with collisions.api_client(voice_library.router) as client:
@@ -288,6 +301,424 @@ class OfferTests(OfferCase):
         self.assertEqual(409, self.give(YARD, "HARRY").status_code)
         self.assertEqual(before, self.config.read_bytes())
         self.assertEqual(200, self.give(YARD, "TOM").status_code)
+
+    def build_with_a_separated_description(self, build):
+        """-> the rows of a real build that separated the description from somebody. TOM, HARRY and MABEL are in each one.
+        The open book has these three and OTTO, and the description has a voice."""
+        text = 'Tom spoke. Harry spoke. Mabel spoke. "Good morning," said a man in the yard. Tom and Harry laughed.'
+        tom, harry, mabel, yard = row("TOM"), row("HARRY"), row("MABEL"), row(YARD)
+        windows, reason, home, offered = {
+            "a description joined two names": (
+                [[row(YARD, "TOM")], [row(YARD, "HARRY"), mabel]], _DESCRIPTION_JOIN_REASON, YARD, ["TOM", "HARRY"]),
+            "two names shared the description": (
+                [[row("TOM", YARD), mabel], [tom, yard, harry], [row("HARRY", YARD)]], _SHARED_DESCRIPTION_REASON, YARD, ["TOM", "HARRY"]),
+            "the builder gave the description to HARRY": (
+                [[row("HARRY", YARD), mabel], [tom, row(YARD, "TOM")]], _DESCRIPTION_JOIN_REASON, "HARRY", ["TOM", "HARRY"]),
+            "the builder gave HARRY to the description": (
+                [[row("TOM", YARD), yard, mabel], [row(YARD, "HARRY")]], _SHARED_DESCRIPTION_REASON, YARD, ["TOM", "HARRY"])}[build]
+        cast = self.build_cast(text, *windows)
+        self.assertEqual({reason}, {item["reason"] for item in cast["provenance"]["dropped_aliases"]})
+        self.assertEqual([home], [item["name"] for item in cast["cast"] if YARD in (item["name"], *item["aliases"])])
+        self.write_book({YARD: OLD}, ["TOM", "HARRY", "MABEL", "OTTO"])
+        self.assertEqual([(YARD, offered)], self.names())
+        return cast["cast"]
+
+    BUILDS_FOR_HARRY = ("the builder gave the description to HARRY", "the builder gave HARRY to the description")
+    BUILDS = ("a description joined two names", "two names shared the description", *BUILDS_FOR_HARRY)
+
+    def test_a_roster_edit_can_give_a_separated_description_to_one_character(self):
+        """The characters that the builder separated from the description have no claim to its voice any more (#4690)."""
+        for build in self.BUILDS:
+            for owner in ("MABEL", "OTTO", "TOM", "HARRY"):
+                if owner == "HARRY" and build in self.BUILDS_FOR_HARRY:
+                    continue  # HARRY had it from the builder: the user changed nothing
+                with self.subTest(build, owner=owner):
+                    self.build_with_a_separated_description(build)
+                    self.edit_cast(*(row(name, *[YARD] * (name == owner)) for name in ("TOM", "HARRY", "MABEL", "OTTO")))
+                    self.assertEqual([(YARD, [owner])], self.names())
+                    before = self.config.read_bytes()
+                    for other in {"TOM", "HARRY", "MABEL", "OTTO"} - {owner}:
+                        response = self.give(YARD, other)
+                        self.assertEqual((409, CHANGED), (response.status_code, response.json().get("message_key")), other)
+                    self.assertEqual(before, self.config.read_bytes())
+                    self.assertEqual(200, self.give(YARD, owner).status_code)
+                    self.assertEqual(OLD, {key: self.read_voices()[owner][key] for key in OLD})
+
+    def test_the_description_can_also_get_the_name_of_the_character(self):
+        """One row is one person. It makes no difference which of the two names comes first in it, or if the build knew both."""
+        for build in self.BUILDS:
+            for owner in ("MABEL", "TOM", "OTTO"):
+                with self.subTest(build, owner=owner):
+                    self.build_with_a_separated_description(build)
+                    self.edit_cast(row(YARD, owner), *(row(name) for name in ("TOM", "HARRY", "MABEL") if name != owner))
+                    self.assertEqual([(YARD, [owner])], self.names())
+                    self.assertEqual(409, self.give(YARD, "HARRY").status_code)
+                    self.assertEqual(200, self.give(YARD, owner).status_code)
+
+    def test_another_spelling_of_the_description_counts_in_each_row(self):
+        """The editor saves two spellings of one name with a warning. The order of the rows decides nothing."""
+        old_name, typed = "THE FIANCÉE", "THE FIANCEE"
+        rows = [row("TOM"), row(old_name), row("MABEL", typed)]
+        for order in itertools.permutations(rows):
+            with self.subTest([item["name"] for item in order]):
+                self.write_cast(row("TOM"), row(old_name), row("MABEL"), dropped_aliases=[dropped(old_name, "TOM")])
+                self.write_book({old_name: OLD}, ["TOM", "MABEL"])
+                self.assertEqual([(old_name, ["TOM"])], self.names())
+                self.edit_cast(*order)
+                self.assertEqual([(old_name, ["MABEL"])], self.names())
+                self.write_cast(*order, dropped_aliases=[dropped(old_name, "TOM")])  # the same rows, not from the user
+                self.edit_cast(*order)
+                self.assertEqual([(old_name, ["TOM", "MABEL"])], self.names())
+
+    def test_a_roster_edit_of_something_else_keeps_the_offers_of_a_separated_description(self):
+        """Without a new owner, each record still counts. In two of the builds, HARRY has the description only through his row."""
+        for build in self.BUILDS:
+            for edit, change in (("nothing", lambda rows: rows), ("one more character", lambda rows: [*rows, row("OTTO")]),
+                                 ("another order", lambda rows: rows[::-1]),
+                                 ("another alias", lambda rows: [
+                                     item if item == row(YARD) else row(item["name"], *item["aliases"], item["name"] + " REED") for item in rows])):
+                with self.subTest(build, edit=edit):
+                    self.edit_cast(*change(self.build_with_a_separated_description(build)))
+                    self.assertEqual([(YARD, ["TOM", "HARRY"])], self.names())
+                    self.assertEqual(200, self.give(YARD, "TOM").status_code)
+            for edit, own_row in (("the description is in no row", []), ("the description has a row of its own", [row(YARD)])):
+                with self.subTest(build, edit=edit):
+                    self.build_with_a_separated_description(build)
+                    self.edit_cast(row("TOM"), row("HARRY"), row("MABEL"), *own_row)
+                    self.assertEqual([(YARD, ["TOM"] if build in self.BUILDS_FOR_HARRY else ["TOM", "HARRY"])], self.names())
+
+    def test_a_character_with_a_new_name_keeps_its_offers(self):
+        """A new name for a row is no new place for the other names of the row, also if the old name is gone."""
+        new_names = (["HARRY REED", "HARRY", YARD], ["HARRY REED", YARD], [YARD, "HARRY REED"])
+        for build, names in itertools.product(self.BUILDS_FOR_HARRY, new_names):
+            with self.subTest(build, names=names):
+                self.build_with_a_separated_description(build)
+                self.edit_cast(row("TOM REED", "TOM"), row(*names), row("MABEL"))
+                self.write_book({YARD: OLD}, ["TOM REED", "HARRY REED", "MABEL"])
+                self.assertEqual([(YARD, ["TOM REED", "HARRY REED"])], self.names())
+        self.build_with_a_separated_description(self.BUILDS_FOR_HARRY[0])
+        self.edit_cast(row("TOM"), row(YARD, "HARRY"), row("MABEL"))  # the two names of one row change places
+        self.write_book({YARD: OLD, "HARRY": BASS}, ["TOM", "MABEL"])
+        self.assertEqual([(YARD, ["TOM"])], self.names())
+
+    def test_a_person_keeps_the_description_from_the_builder_until_it_leaves_the_row(self):
+        edits = (("MABEL is HARRY", [row("TOM"), row("HARRY", YARD, "MABEL")], ["TOM", "HARRY", "MABEL"]),
+                 ("HARRY is MABEL", [row("TOM"), row("MABEL", "HARRY", YARD)], ["TOM", "HARRY", "MABEL"]),
+                 ("MABEL gets it, and HARRY is gone", [row("TOM"), row("MABEL", YARD)], ["MABEL"]),
+                 # If HARRY was first in the row, the editor sends the same rows when the user types OTTO over HARRY.
+                 ("OTTO gets it, and HARRY is gone", [row("TOM"), row("OTTO", YARD), row("MABEL")], ["TOM", "OTTO"]))
+        for build, (label, rows, offered) in itertools.product(self.BUILDS_FOR_HARRY, edits):
+            with self.subTest(build, edit=label):
+                self.build_with_a_separated_description(build)
+                self.edit_cast(*rows)
+                self.assertEqual([(YARD, offered)], self.names())
+
+    def test_the_voice_of_a_character_stays_on_offer_for_the_separated_description(self):
+        """TOM had the lines of the description before the builder separated them. No edit of TOM changes that."""
+        for build, (label, rows, offered) in itertools.product(self.BUILDS[:2], (
+                ("nothing", [row("TOM"), row("MABEL")], [YARD]), ("a new name", [row("TOM REED", "TOM"), row("MABEL")], [YARD, "TOM REED"]),
+                ("MABEL is TOM", [row("TOM", "MABEL")], [YARD, "MABEL"]), ("TOM is MABEL", [row("MABEL", "TOM")], [YARD, "MABEL"]))):
+            with self.subTest(build, edit=label):
+                self.build_with_a_separated_description(build)
+                self.edit_cast(*rows, row("HARRY"), row(YARD))
+                self.write_book({"TOM": OLD}, [YARD, "HARRY", "MABEL", "TOM REED"])
+                self.assertEqual([("TOM", offered)], self.names())
+        self.write_cast(row("HARRY", "TOM"), row(YARD), dropped_aliases=[dropped("TOM", YARD, _DESCRIPTION_JOIN_REASON)])
+        self.edit_cast(row("HARRY"), row("TOM"), row(YARD))  # TOM is not HARRY
+        self.assertEqual([("TOM", [YARD])], self.names())
+        for name in (YARD, "OLD MAN"):
+            self.write_cast(row("TOM"), row(name), row("THE GUARD"), dropped_aliases=[
+                dropped("TOM", other, _DESCRIPTION_JOIN_REASON) for other in (name, "THE GUARD")])
+            self.write_book({"TOM": OLD}, [name, "THE GUARD"])
+            for names in ((name, "TOM"), ("TOM", name)):  # The user says who TOM is. That says nothing about the guard.
+                with self.subTest(names=names):
+                    self.edit_cast(row(*names), row("THE GUARD"))
+                    self.assertEqual([("TOM", [name, "THE GUARD"])], self.names())
+
+    def test_each_description_of_a_row_goes_with_the_row(self):
+        old_names = [YARD, "THE OLD MAN"]
+        self.write_cast(row("HARRY"), row("TOM"), row(*old_names), dropped_aliases=[dropped(name, "HARRY") for name in old_names])
+        self.write_book(dict.fromkeys(old_names, OLD), ["HARRY", "TOM"])
+        self.assertEqual([(name, ["HARRY"]) for name in old_names], self.names())
+        self.edit_cast(row("HARRY"), row("TOM"), *map(row, old_names))  # still nobody
+        self.assertEqual([(name, ["HARRY"]) for name in old_names], self.names())
+        for owner in ("TOM", "OTTO"):  # OTTO is new
+            self.edit_cast(*(row(name, *(old_names if name == owner else [])) for name in ("HARRY", "TOM", "OTTO")))
+            self.write_book(dict.fromkeys(old_names, OLD), ["HARRY", "TOM", "OTTO"])
+            self.assertEqual([(name, [owner]) for name in old_names], self.names())
+
+    def test_a_second_description_without_a_record_is_not_the_owner(self):
+        """The builder can leave THE BAKER in the row of the description, with a record only for each name that left it."""
+        text = "Tom spoke. Harry spoke. Mabel spoke. A man in the yard waved. The baker waved. Tom and Harry laughed."
+        both, tom, harry, mabel = [YARD, "THE BAKER"], row("TOM"), row("HARRY"), row("MABEL")
+        for label, edited, offered in (
+                ("MABEL gets the row", [tom, harry, row("MABEL", *both)], ["MABEL"]),
+                ("MABEL in the row", [tom, harry, row(*both, "MABEL")], ["MABEL"]),
+                ("TOM gets the row", [row("TOM", *both), harry, mabel], ["TOM"]),
+                ("MABEL gets one of the two", [tom, harry, row("MABEL", YARD), row("THE BAKER")], ["MABEL"]),
+                ("MABEL gets the other", [tom, harry, row(YARD), row("MABEL", "THE BAKER")], ["TOM", "HARRY"]),
+                ("OTTO gets one of the two", [tom, harry, mabel, row("OTTO", YARD), row("THE BAKER")], ["OTTO"]),
+                # These two can be a new name of the baker.
+                ("OTTO gets the row", [tom, harry, mabel, row("OTTO", *both)], ["TOM", "HARRY", "OTTO"]),
+                ("one more alias", [tom, harry, mabel, row(*both, "THE OLD BAKER")], ["TOM", "HARRY"])):
+            with self.subTest(label):
+                built = self.build_cast(text, [row(YARD, "TOM"), row(YARD, "THE BAKER"), row(YARD, "HARRY"), mabel])
+                self.assertIn(row(*both), built["cast"])
+                self.assertEqual({"TOM", "HARRY", YARD}, {item[key] for item in built["provenance"]["dropped_aliases"] for key in ("alias", "name")})
+                self.write_book({YARD: OLD}, ["TOM", "HARRY", "MABEL", "OTTO"])
+                self.assertEqual([(YARD, ["TOM", "HARRY"])], self.names())
+                self.edit_cast(*edited)
+                self.assertEqual([(YARD, offered)], self.names())
+        guard, tall = ["THE GUARD", YARD], row("THE TALL MAN")
+        for built, edited, offered in (
+                (row("HARRY", *both), [harry, row("MABEL", *both)], ["MABEL"]),
+                (row("HARRY", *both), [harry, row("MABEL", YARD)], ["MABEL"]),
+                (row("HARRY", *both), [row("HARRY", *both, "MABEL")], ["TOM", "HARRY", "MABEL"]),
+                (row("HARRY", *both), [row("HARRY REED", *both)], ["TOM", "HARRY REED"]),
+                (row("HARRY", *both), [harry, row("OTTO", *both)], ["TOM", "OTTO"]),
+                (row("HARRY", *both), [harry, row("OTTO", YARD)], ["TOM", "OTTO"]),
+                (row("HARRY", *both), [harry, row("OTTO", YARD), row("THE BAKER")], ["OTTO"]),
+                (row("THE GUARD", "HARRY", YARD), [harry, row(*guard, "THE OLD GUARD")], ["TOM"]),
+                (row("THE GUARD", "HARRY", YARD), [harry, row("OTTO", *guard)], ["TOM", "OTTO"]),
+                (row("THE GUARD", "HARRY", YARD), [harry, row("MABEL", *guard)], ["MABEL"]),
+                (row(*both), [row("MABEL"), row(*both, "THE TALL MAN")], [])):
+            with self.subTest(built=built, edited=edited):
+                self.write_cast(tom, built, mabel, tall, dropped_aliases=[dropped("TOM", YARD, _DESCRIPTION_JOIN_REASON)])
+                self.edit_cast(tom, *edited)
+                self.write_book({YARD: OLD}, ["TOM", "HARRY", "MABEL", "OTTO", "HARRY REED"])
+                self.assertEqual([(YARD, offered)] if offered else [], self.names())
+
+    def test_a_label_without_an_article_goes_with_the_row(self):
+        """The record of OLD MAN tells that the builder saw no clear name in him. Without a record, he can be a man such as HAL."""
+        labels = [YARD, "OLD MAN"]
+        for built, owner, offered in ((row(*labels), "MABEL", ["MABEL"]), (row("HARRY", *labels), "MABEL", ["MABEL"]),
+                                      (row(*labels), "OTTO", ["TOM", "OTTO"])):
+            for label in labels:
+                with self.subTest(label, built=built, owner=owner):
+                    self.write_cast(row("TOM"), built, row("MABEL"), dropped_aliases=[dropped(name, "TOM") for name in labels])
+                    self.edit_cast(row("TOM"), row("HARRY"), row(owner, *labels))
+                    self.write_book({label: OLD}, ["TOM", "MABEL", "OTTO"])
+                    self.assertEqual([(label, offered)], self.names())
+        self.write_cast(row("TOM"), row(*labels), row("MABEL"), dropped_aliases=[dropped("TOM", YARD, _DESCRIPTION_JOIN_REASON)])
+        self.edit_cast(row("TOM"), row("MABEL", *labels))
+        self.write_book({YARD: OLD}, ["TOM", "MABEL"])
+        self.assertEqual([(YARD, ["TOM", "MABEL"])], self.names())
+
+    def test_an_alias_that_changes_its_row_is_no_new_owner(self):
+        """THE COOK is MABEL in the build. Without her, the label is one more alias of the baker or of OLD MAN."""
+        for name, others in ((YARD, ["THE BAKER"]), ("OLD MAN", [])):
+            for added, rest, offered in ((["THE COOK"], [row("MABEL")], ["TOM"]), (["MABEL"], [row("THE COOK")], ["MABEL"]),
+                                         (["THE COOK", "MABEL"], [], ["MABEL"]), (["THE TALL MAN", "THE LODGER"], [row("MABEL", "THE COOK")], []),
+                                         (["THE LODGER"], [row("MABEL", "THE COOK"), row("THE TALL MAN")], ["TOM"])):
+                with self.subTest(name, added=added):
+                    self.write_cast(row("TOM"), row(name, *others), row("MABEL", "THE COOK"), row("THE TALL MAN", "THE LODGER"),
+                                    dropped_aliases=[dropped("TOM", name, _DESCRIPTION_JOIN_REASON)])
+                    self.edit_cast(row("TOM"), row(name, *others, *added), *rest)
+                    self.write_book({name: OLD}, ["TOM", "MABEL"])
+                    self.assertEqual([(name, offered)] if offered else [], self.names())
+
+    def test_a_description_that_stays_with_its_character_keeps_its_offers(self):
+        """The user changes who else is in the row. That is no new owner of the description."""
+        for name in (YARD, "OLD MAN"):
+            guard, hal = [row("THE GUARD", "HARRY", name), row("MABEL")], [row("HARRY", "HAL", name)]
+            for label, built, edited, offered in (
+                    ("the guard is MABEL", guard, [row("HARRY", name), row("MABEL", "THE GUARD")], ["TOM", "HARRY"]),
+                    ("the same, and a new name", guard, [row("HARRY REED", name), row("MABEL", "THE GUARD")], ["TOM", "HARRY REED"]),
+                    ("the old woman is MABEL", [row(name, "THE OLD WOMAN"), row("MABEL")], [row(name), row("MABEL", "THE OLD WOMAN")], ["TOM"]),
+                    ("HAL is not HARRY", hal, [row("HARRY"), row("HAL", name, "HAL REED")], ["TOM", "HAL"]),
+                    ("HAL is MABEL", [*hal, row("MABEL")], [row("HARRY"), row("MABEL", "HAL", name)], ["TOM", "HAL", "MABEL"]),
+                    ("HARRY is not HAL", hal, [row("HAL"), row("HARRY", name, "HARRY REED")], ["TOM", "HARRY", "HARRY REED"]),
+                    ("the same, and a new name", hal, [row("HAL"), row("HARRY REED", name)], ["TOM", "HARRY REED"]),
+                    ("a new name, and he is the tall man", [row("HARRY", name), row("THE TALL MAN")],
+                     [row("HARRY REED", name, "THE TALL MAN")], ["TOM", "HARRY REED"]),
+                    ("a new name, and he is MABEL", [row("HARRY", name), row("MABEL")],
+                     [row("MABEL", "HARRY REED", name)], ["TOM", "HARRY REED", "MABEL"])):
+                with self.subTest(label, name=name, built=built):
+                    self.write_cast(row("TOM"), *built, dropped_aliases=[dropped("TOM", name, _DESCRIPTION_JOIN_REASON)])
+                    self.edit_cast(row("TOM"), *edited)
+                    self.write_book({name: OLD}, ["TOM", "HARRY", "HAL", "HARRY REED", "MABEL"])
+                    self.assertEqual([(name, offered)], self.names())
+
+    def test_a_new_character_can_be_the_old_one_with_a_new_name(self):
+        """The rows of the build don't tell who OTTO is, if a name of the row is gone. So TOM keeps the offer. MABEL is not HARRY."""
+        for label, built, edits in (("HAL is gone", row("HARRY", "HAL", YARD), [[row("HARRY")]]),
+                                    ("HARRY got a new name", row("HARRY", YARD), [[row("HARRY REED", YARD)], [row("HARRY REED")]])):
+            for owner, offered in (("OTTO", ["TOM", "OTTO"]), ("MABEL", ["MABEL"])):
+                with self.subTest(label, owner=owner):
+                    self.write_cast(row("TOM"), built, row("MABEL"), dropped_aliases=[dropped("TOM", YARD, _DESCRIPTION_JOIN_REASON)])
+                    for rows in edits[:-1]:
+                        self.edit_cast(row("TOM"), *rows, row("MABEL"))
+                    self.edit_cast(row("TOM"), *edits[-1], *(row(name, *[YARD] * (name == owner)) for name in ("MABEL", "OTTO")))
+                    self.write_book({YARD: OLD}, ["TOM", "HARRY", "HARRY REED", "MABEL", "OTTO"])
+                    self.assertEqual([(YARD, offered)], self.names())
+
+    def test_a_character_can_have_a_name_that_the_builder_did_not_see_as_one(self):
+        """WILL and MIA are also words, and A can be an initial. A new alias of such a character changes nothing."""
+        for name in ("WILL", "MIA REED", "A. J. RAFFLES", "A J RAFFLES", "A J. RAFFLES", "THE", "THEO", "ANNA"):
+            with self.subTest(name):
+                self.write_cast(row(name, YARD), row("HARRY", "THE GUARD"), row("TOM"), dropped_aliases=[
+                    dropped("TOM", YARD, _DESCRIPTION_JOIN_REASON), dropped(name, "THE GUARD", _SHARED_DESCRIPTION_REASON)])
+                self.edit_cast(row(name + " SENIOR", name, YARD), row("HARRY", "THE GUARD"), row("TOM"))
+                self.write_book({YARD: OLD, name: BASS}, ["TOM", "HARRY", name + " SENIOR"])
+                self.assertEqual([(YARD, ["TOM", name + " SENIOR"]), (name, ["HARRY", name + " SENIOR"])], self.names())
+
+    def test_each_label_of_a_record_can_be_a_description(self):
+        for label, rows, offered in (("HARRY is MABEL", [row("MABEL", "HARRY", YARD)], ["THE DOCTOR", "HARRY", "MABEL"]),
+                                     ("MABEL gets it", [row("HARRY"), row("MABEL", YARD)], ["MABEL"]),
+                                     ("OTTO gets it", [row("HARRY"), row("MABEL"), row("OTTO", YARD)], ["OTTO"])):
+            for labels in (("THE DOCTOR", YARD), (YARD, "THE DOCTOR")):
+                with self.subTest(label, record=labels):
+                    self.write_cast(row("HARRY", YARD), row("MABEL"), row("THE DOCTOR"),
+                                    dropped_aliases=[dropped(*labels, _SHARED_DESCRIPTION_REASON)])
+                    self.edit_cast(*rows, row("THE DOCTOR"))
+                    self.write_book({YARD: OLD}, ["THE DOCTOR", "HARRY", "MABEL", "OTTO"])
+                    self.assertEqual([(YARD, offered)], self.names())
+
+    def test_a_label_without_an_article_can_be_a_name(self):
+        """So OTTO can be the new name of OLD MAN, and TOM keeps the offer. MABEL was another character in the build."""
+        for name, names, offered in (("OLD MAN", ["MABEL", "OLD MAN"], ["MABEL"]), ("OLD MAN", ["OLD MAN", "MABEL"], ["MABEL"]),
+                                     ("OLD MAN", ["OTTO", "OLD MAN"], ["TOM", "OTTO"]), ("OLD MAN", ["OLD MAN", "OTTO"], ["TOM", "OTTO"]),
+                                     ("OLD MAN", ["OTTO", "OLD MAN", "MABEL"], ["MABEL", "OTTO"]),
+                                     ("AN OLD MAN", ["MABEL", "AN OLD MAN"], ["MABEL"]),
+                                     ("AN OLD MAN", ["AN OLD MAN", "MABEL"], ["MABEL"]), ("AN OLD MAN", ["OTTO", "AN OLD MAN"], ["OTTO"]),
+                                     ("THE G-MAN", ["OTTO", "THE G-MAN"], ["OTTO"]), ("A 9-YEAR-OLD BOY", ["OTTO", "A 9-YEAR-OLD BOY"], ["OTTO"]),
+                                     ("A 9 YEAR OLD BOY", ["OTTO", "A 9 YEAR OLD BOY"], ["OTTO"]),
+                                     ("THE M.P.", ["OTTO", "THE M.P."], ["OTTO"]), ("A T-SHIRT VENDOR", ["OTTO", "A T-SHIRT VENDOR"], ["OTTO"]),
+                                     ("A U.S. MARSHAL", ["OTTO", "A U.S. MARSHAL"], ["OTTO"]),
+                                     ("A J RAFFLES", ["OTTO", "A J RAFFLES"], ["TOM", "OTTO"])):
+            for labels, reason in ((("TOM", name), _DESCRIPTION_JOIN_REASON), ((name, "TOM"), _SHARED_DESCRIPTION_REASON)):
+                with self.subTest(names=names, record=labels):
+                    self.write_cast(row("TOM"), row(name), row("MABEL"), dropped_aliases=[dropped(*labels, reason)])
+                    self.edit_cast(row("TOM"), row(*names))
+                    self.write_book({name: OLD}, ["TOM", "MABEL", "OTTO"])
+                    self.assertEqual([(name, offered)], self.names())
+
+    def test_the_place_in_the_record_can_be_wrong_for_a_label_without_an_article(self):
+        """A record has no better sign of a name. An old cast can have TOM in the place of a description, and then the offer
+        of HARRY is lost. OLD MAN can be in the place of a name, and then the offer of the baker stays, as before #4690."""
+        for alias, name, reason, offered in (("HARRY", "TOM", _DESCRIPTION_JOIN_REASON, ["MABEL"]),
+                                             ("THE BAKER", "OLD MAN", _SHARED_DESCRIPTION_REASON, ["THE BAKER", "MABEL"])):
+            with self.subTest(name):
+                self.write_cast(row(alias), row(name), row("MABEL"), dropped_aliases=[dropped(alias, name, reason)])
+                self.edit_cast(row(alias), row("MABEL", name))
+                self.write_book({name: OLD}, [alias, "MABEL"])
+                self.assertEqual([(name, offered)], self.names())
+
+    def test_a_clear_name_can_be_in_the_place_of_a_description(self):
+        """MABEL had the shared label and TOBY HART here, so each record has her name last. A merge of her row is no new owner."""
+        text = "Mabel spoke. Miss Vane spoke. Toby Hart spoke. A man in the crowd waved. The guard waved."
+        crowd, mabel, vane = "A MAN IN THE CROWD", row("MABEL"), row("MISS VANE")
+        for names in (("MISS VANE", "MABEL"), ("MABEL", "MISS VANE")):
+            with self.subTest(names=names):
+                built = self.build_cast(text, [row(crowd, "MABEL", "THE GUARD")], [mabel, vane], [row(crowd, "TOBY HART", "THE GUARD")])
+                self.assertIn(dropped("TOBY HART", "MABEL", _DESCRIPTION_JOIN_REASON), built["provenance"]["dropped_aliases"])
+                self.write_book({"MABEL": OLD}, ["MISS VANE", "TOBY HART"])
+                self.assertEqual([("MABEL", ["TOBY HART"])], self.names())
+                self.edit_cast(row(*names), *(item for item in built["cast"] if item["name"] not in names))
+                self.assertEqual([("MABEL", ["MISS VANE", "TOBY HART"])], self.names())
+
+    def test_a_record_of_a_group_can_have_a_name_or_the_description_last(self):
+        """The builder writes the same reason for TOM in the row of HARRY and of THE MEN. So OLD MEN can also be a name."""
+        for name, rows, offered in (("HARRY", [row("HARRY REED", "HARRY"), row("MABEL")], ["TOM", "HARRY REED"]),
+                                    ("HARRY", [row("HARRY", "MABEL")], ["TOM", "MABEL"]),
+                                    ("OLD MEN", [row("MABEL", "OLD MEN")], ["TOM", "MABEL"]),
+                                    ("THE MEN", [row("MABEL", "THE MEN")], ["MABEL"]),
+                                    ("THE MEN", [row("THE MEN", "MABEL")], ["MABEL"])):
+            with self.subTest(name, rows=rows):
+                self.write_cast(row("TOM"), row(name), row("MABEL"), dropped_aliases=[dropped("TOM", name, _GROUP_MERGE_DROPPED_REASON)])
+                self.edit_cast(row("TOM"), *rows)
+                self.write_book({name: OLD}, ["TOM", "MABEL", "HARRY REED"])
+                self.assertEqual([(name, offered)], self.names())
+
+    def test_an_edit_does_not_change_the_offers_of_a_disputed_name(self):
+        """A dispute is over when the name gets a row. Until then, a new name or a merge of another character is no answer."""
+        for rows, offered in (([row("TOM REED", "TOM"), row("HARRY"), row("MABEL")], [YARD, "TOM REED"]),
+                              ([row("HARRY"), row("MABEL", "TOM")], [YARD, "MABEL"])):
+            with self.subTest(rows=rows):
+                self.write_cast(row("TOM"), row("HARRY"), row("MABEL"), contested_aliases=[{"key": "amanintheyard", "label": YARD}],
+                                dropped_aliases=[dropped(YARD, "TOM", DISPUTED), dropped(YARD, "HARRY", DISPUTED)])
+                self.edit_cast(*rows)
+                self.write_book({"TOM": OLD}, [YARD, "MABEL", "TOM REED"])
+                self.assertEqual([("TOM", offered)], self.names())
+        self.write_cast(row("TOM"), row("THE OLD MAN"), row("MABEL"), contested_aliases=[{"key": "amanintheyard", "label": YARD}],
+                        dropped_aliases=[dropped("TOM", "THE OLD MAN", _DESCRIPTION_JOIN_REASON), dropped(YARD, "THE OLD MAN", DISPUTED)])
+        self.edit_cast(row("TOM"), row("MABEL", "THE OLD MAN"))  # The man in the yard can still be the old man.
+        self.write_book({"THE OLD MAN": OLD}, ["TOM", YARD, "MABEL"])
+        self.assertEqual([("THE OLD MAN", [YARD, "MABEL"])], self.names())
+
+    def test_a_roster_edit_that_is_undone_brings_the_offers_back(self):
+        for build in self.BUILDS:
+            with self.subTest(build):
+                built = self.build_with_a_separated_description(build)
+                for owner in ("MABEL", "OTTO"):
+                    self.edit_cast(*(row(name, *[YARD] * (name == owner)) for name in ("TOM", "HARRY", "MABEL", "OTTO")))
+                    self.assertEqual([(YARD, [owner])], self.names())
+                self.edit_cast(*built)
+                self.assertEqual([(YARD, ["TOM", "HARRY"])], self.names())
+
+    def test_an_edited_cast_without_readable_rows_of_its_build_keeps_the_offers(self):
+        """An edit before #4690 left no such rows. Nobody knows then who put the description where it is."""
+        for rows in (None, 5, [], [5], [{"name": 5}], [row("TOM"), row("TOM")], {"cast": 5}):
+            with self.subTest(rows=rows):
+                self.write_cast(row("TOM"), row("MABEL", YARD), dropped_aliases=[dropped(YARD, "TOM")], edited="2026-12-30", built_cast=rows)
+                self.write_book({YARD: OLD}, ["TOM", "MABEL"])
+                self.assertEqual([(YARD, ["TOM", "MABEL"])], self.names())
+
+    def test_an_edit_counts_in_a_cast_that_an_older_version_edited(self):
+        for old_rows in ([row("TOM"), row("HARRY"), row(YARD), row("MABEL")], [row("TOM"), row("HARRY", YARD), row("MABEL")]):
+            with self.subTest(rows=old_rows):
+                self.write_cast(*old_rows, dropped_aliases=[dropped(YARD, "TOM"), dropped(YARD, "HARRY")], edited="2026-12-30")
+                self.write_book({YARD: OLD}, ["TOM", "HARRY", "MABEL"])
+                self.edit_cast(*old_rows, row("OTTO"))
+                self.assertEqual([(YARD, ["TOM", "HARRY"])], self.names())
+                self.edit_cast(row("TOM"), row("HARRY"), row("MABEL", YARD))
+                self.assertEqual([(YARD, ["MABEL"])], self.names())
+
+    def test_the_first_edit_keeps_the_rows_of_the_build(self):
+        gone, extra = [dropped(YARD, "TOM")], {**row("TOM"), "note": [[["deep"]]]}
+        path = self.write_cast(extra, row(YARD), dropped_aliases=gone)
+        for rows in ([row("TOM", YARD)], [row("TOM"), row("MABEL", YARD)]):
+            self.edit_cast(*rows)
+            saved = json.loads(Path(path).read_text(encoding="utf-8"))
+            self.assertEqual((rows, [row("TOM"), row(YARD)], gone),
+                             (saved["cast"], saved["provenance"]["built_cast"], saved["provenance"]["dropped_aliases"]))
+        for label, content in (("no name left a row", {"cast": [row("TOM")], "provenance": {"written": 1}}),
+                               ("no provenance", {"cast": [row("TOM")]}), ("a list that a person wrote", [row("TOM")]),
+                               ("a cast that generation refuses", {"cast": [row("TOM"), row("TOM")], "provenance": {"dropped_aliases": gone}})):
+            with self.subTest(label):
+                atomic_json_write(content, path)
+                self.edit_cast(row("TOM"), row("MABEL", YARD))
+                self.assertNotIn("built_cast", json.loads(Path(path).read_text(encoding="utf-8"))["provenance"])
+
+    PLACES = (None, YARD, "TOM", "HARRY", "MABEL")
+
+    @given(built=st.sampled_from(PLACES), before=st.sampled_from(PLACES), now=st.sampled_from(PLACES), led=st.booleans(), leads=st.booleans(),
+           claims=st.dictionaries(st.sampled_from(("TOM", "HARRY", "MABEL")), st.sampled_from(SEPARATED), min_size=1))
+    @example(built=YARD, before=YARD, now="MABEL", led=False, leads=False, claims=dict.fromkeys(("TOM", "HARRY"), _DESCRIPTION_JOIN_REASON))
+    @example(built=YARD, before=YARD, now="MABEL", led=False, leads=True, claims=dict.fromkeys(("TOM", "HARRY"), _SHARED_DESCRIPTION_REASON))
+    @example(built="HARRY", before="MABEL", now="HARRY", led=False, leads=True, claims={"TOM": _DESCRIPTION_JOIN_REASON})
+    @example(built=None, before="TOM", now=YARD, led=False, leads=False, claims=dict.fromkeys(("TOM", "HARRY"), _SHARED_DESCRIPTION_REASON))
+    def test_only_a_new_owner_of_the_description_decides_whose_voice_it_is(self, built, before, now, led, leads, claims):
+        """Whatever the builder wrote and the user saved in between, the last save counts. ``led`` and ``leads``: the
+        description is the main name of the row that it shares, in the cast of the builder and in the last save."""
+        speakers = ["TOM", "HARRY", "MABEL"]
+
+        def rows(owner, leads=False):
+            shared = row(YARD, owner) if leads else row(owner, YARD)
+            return [*(shared if name == owner else row(name) for name in speakers), *[row(YARD)] * (owner == YARD)]
+        # The builder writes the description first for one reason and last for the others.
+        gone = [dropped(*((YARD, name) if reason == _SHARED_DESCRIPTION_REASON else (name, YARD)), reason) for name, reason in claims.items()]
+        self.write_cast(*rows(built, led), dropped_aliases=gone)
+        self.write_book({YARD: OLD}, speakers)
+        offered = [name for name in speakers if name in claims or name == built]
+        self.assertEqual([(YARD, offered)], self.names())
+        self.edit_cast(*rows(before))
+        self.edit_cast(*rows(now, leads))
+        if now in (None, YARD):
+            offered = [name for name in speakers if name in claims]
+        elif now != built:
+            offered = [name for name in speakers if name == now]
+        self.assertEqual([(YARD, offered)] if offered else [], self.names())
 
     def test_a_book_without_a_readable_source_has_no_offers(self):
         self.write_cast(row("MR. HOLT", "THE GARDENER"))

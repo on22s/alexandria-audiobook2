@@ -1309,33 +1309,87 @@ _SEPARATED_REASONS = (_DESCRIPTION_JOIN_REASON, _SHARED_DESCRIPTION_REASON, _GRO
 _DISPUTED_REASON = "more than one character claims it"
 
 
+def _get_name_rows(cast):
+    """-> for each row of a cast {key of a name: the name}, the main name first."""
+    return [{get_speaker_identity_key(label): label for label in group} for group in get_cast_from_data(cast)["alias_groups"]]
+
+
+def _is_description(label):
+    """If a label is one such as A MAN IN THE YARD. A label without an article, such as OLD MAN or WILL, can be a name."""
+    return re.match(r"the \S|an? (\d|\w[^\s.]|\w\.\w)", label.lower()) is not None  # A J RAFFLES has no article.
+
+
+def _get_labels_with_a_new_owner(rows, built_cast, descriptions, unclear):
+    """The keys of the separated labels in ``rows`` that the user gave to somebody after the build. ``descriptions``
+    has the keys of labels such as A MAN IN THE YARD, and ``unclear`` of labels such as OLD MAN, which can be a name.
+
+    The rows alone can't tell this: the builder also puts a separated description in a row of its own, or in the row of
+    a third character. Without the rows of the build, nobody knows who put a label where it is, so the answer is empty."""
+    try:
+        built_rows = _get_name_rows(built_cast)
+    except (TypeError, ValueError):
+        return set()
+    built, now = {}, {key for row in rows for key in row}
+    unnamed = unclear | {key for row in built_rows for key, label in row.items() if _is_description(label)}
+    for row in built_rows:
+        for key in row:
+            built.setdefault(key, []).append({*row})
+
+    def is_as_built(old, new):
+        people, added = old - descriptions, [name for name in new if name not in old]
+        still_there = people.intersection(new)
+        # MABEL was another character in the build. THE COOK was one only if he brings each name of his row.
+        is_known = any(name not in unnamed or row <= new.keys() for name in added for row in built.get(name, ()))
+        if not added or still_there - unnamed:  # Nobody came to the label, or it is still with HARRY.
+            return True
+        if still_there and not is_known:  # OTTO can be the name of OLD MAN, or of THE BAKER in the same row.
+            return True
+        return not people <= now and any(name not in built for name in added)  # OTTO can be the new name of HARRY.
+    return {key for new in rows for key in new if key in descriptions | unclear
+            and not any(is_as_built(old, new) for old in built.get(key, [{key}]))}
+
+
 def _get_connected_names(document):
     """-> {key of a name: the keys of the other names that the cast list connects with it}.
 
     A renamed character has its old name among its aliases. `dropped_aliases` has each label that left a row, and why.
-    Only some reasons mean that the builder separated a row. The others are for a guess of the model that it refused."""
-    rows = {}
-    for group in get_cast_from_data(document)["alias_groups"]:
-        keys = {get_speaker_identity_key(label) for label in group}
-        rows.update(dict.fromkeys(keys, keys))
-    connected = {key: row - {key} for key, row in rows.items()}
+    Only some reasons mean that the builder separated a row. The others are for a guess of the model that it refused.
+    After the user gives a separated label to another character, its record no longer leads to an offer of its voice."""
+    groups = _get_name_rows(document)
+    rows = {key: group for group in groups for key in group}
+    connected = {key: {*row} - {key} for key, row in rows.items()}
     provenance = document.get("provenance") if isinstance(document, dict) else None
+    provenance = provenance if isinstance(provenance, dict) else {}
 
     def get_records(field):
-        items = provenance.get(field) if isinstance(provenance, dict) else None
+        items = provenance.get(field)
         return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
     disputed = [item.get("key") for item in get_records("contested_aliases")]
+    disputes, separations, descriptions, unclear, names = [], [], set(), set(), set()
     for item in get_records("dropped_aliases"):
         labels, reason = [item.get("alias"), item.get("name")], item.get("reason")
         if all(isinstance(label, str) and label.strip() for label in labels):
             one, other = map(get_speaker_identity_key, labels)
+            if reason in _SEPARATED_REASONS:
+                separations.append((one, other))
+                descriptions.update(key for key, label in zip((one, other), labels, strict=True) if _is_description(label))
+                # The builder writes a label that was no clear name to it first for this reason, and last for a join. But if
+                # MABEL and TOBY shared a label, her name is last for both reasons. A label of a group can also be a name.
+                if reason == _SHARED_DESCRIPTION_REASON:
+                    unclear.add(one)
+                    names.add(other)
+                elif reason == _DESCRIPTION_JOIN_REASON:
+                    unclear.add(other)
             # The roster can assign a label after the builder recorded its dispute.
-            is_open_dispute = reason == _DISPUTED_REASON and one in disputed and one not in rows
-            if reason not in _SEPARATED_REASONS and not is_open_dispute:
-                continue
+            elif reason == _DISPUTED_REASON and one in disputed and one not in rows:
+                disputes.append((one, other))
+    owned = _get_labels_with_a_new_owner(groups, provenance.get("built_cast"), descriptions, unclear - names)
+    for pairs, closed in ((disputes, ()), (separations, owned)):
+        for one, other in pairs:
             for here, there in ((one, other), (other, one)):
-                for key in rows.get(here, {here}):
-                    connected.setdefault(key, set()).add(there)
+                if there not in closed:
+                    for key in rows.get(here, {here}):
+                        connected.setdefault(key, set()).add(there)
     return connected
 
 
