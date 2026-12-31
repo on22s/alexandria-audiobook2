@@ -148,6 +148,23 @@ class QuoteReadingVersionTests(unittest.TestCase):
                 self.assertEqual(expected, prefix.has_required_llm_single_quote_roles(chunks, len(chunks), params))
                 self.assertFalse(prefix.has_required_llm_single_quote_roles(chunks, 0, params))
 
+    def test_the_second_build_can_go_on_where_the_latest_build_changes_the_label(self):
+        """A chunk from the second build must be matched against that build's own label, not the latest build's."""
+        credit = "The word “closed” hung there.\n\n— Excerpt from “War and Peace”."
+        second_rows = (
+            *NEW_SPLIT[:-1],
+            "-Ma said.\n\nThe word",
+            "+closed",
+            "-hung there.\n\n— Excerpt from",
+            "+War and Peace",
+            "-.",
+        )
+        chunks = [JOINED, f"{JOINED}\n\n{credit}"]
+        labels = [MARKS, "quote_forced"]
+        self.check_save(True, "quotes", chunks, [OLD_SPLIT, second_rows], labels, WAYS[:2])
+        self.check_save(False, "quotes", chunks, [_flip(OLD_SPLIT, 1), second_rows], labels, WAYS[:2])
+        self.check_save(False, "quotes", chunks, [OLD_SPLIT, _flip(second_rows, 4)], labels, WAYS[:2])
+
     def test_rows_that_lost_a_word_beside_the_saves_of_two_builds(self):
         """Without row counts the lost word hides the cuts, so the walk finds where the later build went on."""
         for mode in ("auto", "lexical"):

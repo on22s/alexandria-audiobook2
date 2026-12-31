@@ -2905,9 +2905,9 @@ def _iter_older_saves(rows, chunks, chunks_done, quote_resolutions, resolutions,
     counts = segment_chunk_counts or _get_compact_chunk_counts(rows, chunks[:chunks_done], _is_exact_mark) or ()
     own = [rows[end - count:end] for end, count in zip(itertools.accumulate(counts), counts, strict=True)]
 
-    def is_matching(index, analysis):
+    def is_matching(index, analysis, decision):
         return _matches_accepted_segment_chunk(
-            own[index], chunks[index], analysis, quote_settled=expected[index] is not None,
+            own[index], chunks[index], analysis, quote_settled=decision is not None,
             compact=saved[index:index + 1] == ["compact"], counted=segment_chunk_counts is not None,
             allow_near_miss=allow_saved_near_miss, **controls)
 
@@ -2921,7 +2921,7 @@ def _iter_older_saves(rows, chunks, chunks_done, quote_resolutions, resolutions,
             anew.add(index)
         elif (now.get("unverified_carried_ranges") or now.get("auto_quote_unverified")
               or has_system or own and any(is_model_system_row(row, model_system) for row in own[index])
-              ) and not (own and is_matching(index, now) == is_matching(index, old)):
+              ) and not (own and is_matching(index, now, expected[index]) == is_matching(index, old, expected[index])):
             anew.add(index)
     if not anew:
         return
@@ -2931,9 +2931,20 @@ def _iter_older_saves(rows, chunks, chunks_done, quote_resolutions, resolutions,
     if len(saved) < chunks_done:
         return  # A later build saves a label for every chunk (#3645).
     # Where the rows don't reveal the cuts, find the switch of readings in the same walk as the cuts.
-    left = anew if not own else {index for index in anew if not (
-        _is_resolution_consistent(saved[index], expected[index])
-        and any(is_matching(index, reading) for reading in (analyses[index], first[index])))}
+    # Each later build (`analyses` or `first`) is matched against its own quote-mark decision.
+    first_expected = (_get_prior_resolutions(
+        chunks, [first[index] if index in anew and first[index] is not analyses[index] else None
+                 for index in range(chunks_done)],
+        segment_controls, auto_quote_roles=auto_quote_roles, model_system=model_system) if own else ())
+
+    def matches_later(index):
+        if _is_resolution_consistent(saved[index], expected[index]) and is_matching(index, analyses[index], expected[index]):
+            return True
+        return (first[index] is not analyses[index]
+                and _is_resolution_consistent(saved[index], first_expected[index])
+                and is_matching(index, first[index], first_expected[index]))
+
+    left = anew if not own else {index for index in anew if not matches_later(index)}
     # A chunk that had no label has the one of today's decision.
     labels = [old or "resumed" if index in left and label == (now or "resumed") else label
               for index, (label, now, old) in enumerate(zip(saved, expected, older, strict=True))]

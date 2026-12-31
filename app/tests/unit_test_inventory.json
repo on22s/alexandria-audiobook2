@@ -22824,6 +22824,7 @@
     , "tests.test_quote_reading_versions.QuoteReadingVersionTests.test_the_latest_build_can_go_on_where_only_its_own_rules_change_the_next_chunk"
     , "tests.test_quote_reading_versions.QuoteReadingVersionTests.test_the_readings_have_one_order"
     , "tests.test_quote_reading_versions.QuoteReadingVersionTests.test_the_save_of_each_build_resumes_with_its_own_rows_only"
+    , "tests.test_quote_reading_versions.QuoteReadingVersionTests.test_the_second_build_can_go_on_where_the_latest_build_changes_the_label"
   ]
   , "test_quote_role_parse_gate": [
     "tests.test_quote_role_parse_gate.ParseGateChunkTests.test_a_clock_time_or_adverb_before_a_qualifiers_past_day_never_forces_speech"
