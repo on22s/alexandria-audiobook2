@@ -40,7 +40,7 @@ from json_metadata import safe_load_json
 from utils import atomic_json_write, file_lock
 
 from sylphiette_three_pass_settings import (
-    BATCH_SIZE, copy_run_params, get_endpoint_identity, get_provider_body_identity,
+    BATCH_SIZE, copy_run_params, get_endpoint_case_parts, get_endpoint_identity, get_provider_body_identity,
 )
 from sylphiette_segment_step import (
     LEXICAL_QUOTE_CLASSIFIER_VERSION,
@@ -259,12 +259,12 @@ def _get_legacy_endpoints(raw, endpoint):
     yield raw
     if not isinstance(endpoint, str) or not endpoint.startswith(("http://", "https://")):
         return
-    yield raw.strip()
-    scheme, _, rest = endpoint.partition("://")
-    authority = re.split(r"[/#?]", rest, maxsplit=1)[0]
+    if get_endpoint_identity(raw.strip()) == endpoint:
+        yield raw.strip()
+    scheme, userinfo, host, tail = get_endpoint_case_parts(endpoint)
     for prefix in (scheme, scheme.upper()):
-        for host in (authority, authority.upper()):
-            url = prefix + "://" + host + rest[len(authority):]
+        for spelling in (host, host.upper()):
+            url = prefix + "://" + userinfo + spelling + tail
             # Never vary a credential, a scoped interface name or another case-sensitive part.
             if get_endpoint_identity(url) == endpoint:
                 yield url

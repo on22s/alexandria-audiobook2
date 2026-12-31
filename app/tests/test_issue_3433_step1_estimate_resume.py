@@ -329,6 +329,55 @@ class Step1EstimateResumeTests(unittest.TestCase):
         self.assertEqual([], self._run_worker(self._admit_before_receipts(harness), _exact_regions))
         self.assertEqual(before, Path(checkpoint_path).read_bytes())
 
+    def test_generate_and_retry_resume_a_native_checkpoint_with_the_original_url_spelling(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+
+        app = FastAPI()
+        app.include_router(script.router)
+        with TestClient(app) as client:
+            for route in ("/api/generate_script", "/api/generate_script/retry"):
+                with self.subTest(route=route):
+                    harness = self._harness(120, 40000)
+                    url = "HTTP://LOCALHOST:1234/v1"
+                    config = harness.root / "config.json"
+                    harness.config["llm"]["base_url"] = url
+                    atomic_json_write(harness.config, config)
+                    layout = _layout(harness.source.read_text(encoding="utf-8"), relocate_source_cuts=False)
+                    # Only the old writer used the exact spelling from Setup. Fail on chunk two.
+                    with patch("sylphiette_three_pass_checkpoint.get_endpoint_identity", lambda value: value):
+                        self._run_worker(self._admit_before_receipts(harness), lambda chunk, layout=layout: (
+                            _exact_regions(chunk) if chunk == layout[0] else [{"type": "NARRATOR", "text": "x"}]))
+                    checkpoint = worker.three_pass_checkpoint_path(str(harness.script_path))
+                    saved = worker.load_generation_delta_checkpoint(checkpoint)
+                    self.assertIsInstance(saved["failed"], dict)
+                    self.assertEqual(1, saved["chunks_done"])
+
+                    def saved_files(root=harness.root):
+                        return {path: path.read_bytes() for path in root.rglob("*")
+                                if path.is_file() and path.suffix != ".lock"}
+
+                    harness.config["llm"]["base_url"] = url + "/other"
+                    atomic_json_write(harness.config, config)
+                    before = saved_files()
+                    response = client.post(route, json={"strip_front_matter": True})
+                    self.assertEqual(409, response.status_code, response.text)
+                    self.assertEqual([], harness.scheduled)
+                    self.assertEqual(before, saved_files())
+
+                    harness.config["llm"]["base_url"] = url
+                    atomic_json_write(harness.config, config)
+                    response = client.post(route, json={"strip_front_matter": True})
+                    self.assertEqual(200, response.status_code, response.text)
+                    self.assertEqual(1, len(harness.scheduled))
+                    receipt = script.run_spec_receipt.load_receipt(str(harness.root))
+                    self.assertTrue(receipt["spec"]["legacy_runtime"])
+                    self.assertEqual(saved["fingerprint"]["settings_sha256"], receipt["fingerprint"]["settings_sha256"])
+                    self.assertEqual(layout[1:], self._run_worker(harness.scheduled[0][4], _exact_regions))
+                    resumed = worker.load_generation_delta_checkpoint(checkpoint)
+                    self.assertEqual(len(layout), resumed["chunks_done"])
+                    self.assertEqual(saved["segmented"], resumed["segmented"][:len(saved["segmented"])])
+
     def test_failed_run_from_before_receipts_is_upgraded_on_its_own_layout(self):
         # S2: Retry upgrades a failed native run that has no receipt. The new
         # receipt keeps the checkpoint's identity and the layout its estimate

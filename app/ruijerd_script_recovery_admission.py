@@ -950,6 +950,13 @@ def resolve_authoritative_run_spec(prepared_text, input_file, options, captured,
             if _recovery_fingerprint_identity(old_fingerprint) == _recovery_fingerprint_identity(saved_identity):
                 params, native_fingerprint = old_params, old_fingerprint
                 settings = {key: value for key, value in settings.items() if key != 'cast_aliases'}
+        # The native checkpoint and any later receipt share the saved
+        # encoding after the current settings verify the whole fingerprint.
+        if (isinstance(saved_identity, dict)
+                and _recovery_fingerprint_identity(native_fingerprint)
+                == _recovery_fingerprint_identity(saved_identity)):
+            native_fingerprint = dict(native_fingerprint,
+                                      settings_sha256=saved_identity['settings_sha256'])
     else:
         native_fingerprint = three_pass_fingerprint(
             prepared_text, llm.get('model_name'), settings['chunk_size'], params,

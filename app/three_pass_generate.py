@@ -1097,10 +1097,11 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
 
     if run_spec_receipt is not None:
         fingerprint = dict(run_spec_receipt['fingerprint'])
-        if run_spec_receipt['spec'].get('legacy_runtime') and {
-                **make_fingerprint(keep_scope, binding=None),
-                **get_inert_parser_fields(fingerprint, plan, params)} != fingerprint:
-            raise RuntimeError('The native recovery settings changed; saved progress was preserved.')
+        if run_spec_receipt['spec'].get('legacy_runtime'):
+            current_fingerprint = make_fingerprint(keep_scope, binding=None)
+            current_fingerprint.update(get_inert_parser_fields(fingerprint, plan, params))
+            if current_fingerprint != fingerprint:
+                raise RuntimeError('The native recovery settings changed; saved progress was preserved.')
         scope_fingerprints = {scope: dict(fingerprint) for scope in PASS2_KEEP_SCOPES}
         legacy_fingerprint = dict(fingerprint)
     else:

@@ -9,7 +9,6 @@ import math
 import os
 import re
 from dataclasses import replace
-from urllib.parse import urlsplit
 from llm_provider import get_provider_extra_body, SERVING_EFFORT_LEVELS
 from llm_request_budget import get_prompt_token_estimate
 from generate_script import LLMGenParams
@@ -129,16 +128,23 @@ _UNSHARED_DEFAULTS = frozenset((
     "context_rescue_windows", "context_rescue_retries", "cast_list_incremental"))
 
 
+def get_endpoint_case_parts(endpoint):
+    """Split an HTTP URL around its case-insensitive components."""
+    scheme, _, rest = endpoint.partition("://")
+    authority = re.split(r"[/#?]", rest, maxsplit=1)[0]
+    userinfo, at, host_port = authority.rpartition("@")
+    # Keep a scoped IPv6 interface name in its original spelling.
+    host, percent, scope = host_port.partition("%")
+    return scheme, userinfo + at, host, percent + scope + rest[len(authority):]
+
+
 def get_endpoint_identity(url):
     """Ignore padding and scheme/host case. Keep path, port and gateway options exact."""
     endpoint = normalize_llm_endpoint(url)
     if endpoint is None:
         return url
-    parts = urlsplit(endpoint)
-    user, separator, host_port = parts.netloc.rpartition("@")
-    # A scoped IPv6 address can have a case-sensitive interface name after '%'.
-    host, percent, scope = host_port.partition("%")
-    return parts._replace(netloc=user + separator + host.lower() + percent + scope).geturl()
+    scheme, userinfo, host, tail = get_endpoint_case_parts(endpoint)
+    return scheme.lower() + "://" + userinfo + host.lower() + tail
 
 
 def get_provider_body_identity(body):
@@ -179,9 +185,11 @@ def get_batch_config_digest(config):
 
     def safe_profile(profile):
         saved = _get_settings_off_default(profile, LLMConfig)
-        if "base_url" in saved:
-            saved["base_url"] = get_endpoint_identity(saved["base_url"])
-        return get_safe_llm_profile(saved)
+        endpoint = saved.pop("base_url", None)
+        safe = get_safe_llm_profile(saved)
+        if endpoint is not None:
+            safe["base_url"] = spec_digest(get_endpoint_identity(endpoint))
+        return safe
 
     generation, prompts = config.get("generation") or {}, dict(config.get("prompts") or {})
     # A batch reads the active preset. Only a single-pass run reads the text that Setup shows for it.

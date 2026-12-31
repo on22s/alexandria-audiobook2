@@ -108,6 +108,47 @@ class BatchCheckpointSettingsTests(unittest.TestCase):
                 with self.subTest(changes=changes):
                     self.assertNotEqual(dict(old, **changes), current)
 
+    def test_an_empty_gateway_query_keeps_the_sdk_request_target_distinct(self):
+        from almanfi_sdk_client import _DeterministicErrorOpenAI
+
+        targets = []
+        for url in (_URL, _URL + "?"):
+            with _DeterministicErrorOpenAI(base_url=url, api_key="synthetic-key") as client:
+                targets.append(client._prepare_url("/chat/completions").raw_path)
+        self.assertEqual([b"/Model/chat/completions", b"/Model/chat/completions?"], targets)
+        before, after = (_get_identity({"base_url": url}) for url in (_URL, _URL + "?"))
+        self.assertNotEqual(before[0], after[0])
+        self.assertNotEqual(before[1], after[1])
+
+    def test_old_host_case_is_compatible_with_intact_userinfo_and_ipv6_scope(self):
+        from unittest.mock import patch
+        for old_url, new_url in (("http://Name:Key@GATEWAY.INVALID/v1", "http://Name:Key@gateway.invalid/v1"),
+                                 ("http://[FE80::A%25Lan]:1234/v1", "http://[fe80::a%25Lan]:1234/v1")):
+            with self.subTest(new_url=new_url):
+                with patch("sylphiette_three_pass_checkpoint.get_endpoint_identity", side_effect=lambda url: url):
+                    old = dict(_get_identity({"base_url": old_url})[1])
+                self.assertEqual(old, _get_identity({"base_url": new_url})[1])
+
+    def test_endpoint_identity_keeps_the_exact_suffix_and_hides_gateway_values(self):
+        from sylphiette_three_pass_settings import get_endpoint_identity
+
+        for suffix in ("?", "#", "?#", "?route=North#Key"):
+            with self.subTest(suffix=suffix):
+                url = " HTTP://Name:Secret@[FE80::A%25Lan]:1234/Model" + suffix + " "
+                expected = "http://Name:Secret@[fe80::a%25Lan]:1234/Model" + suffix
+                self.assertEqual(expected, get_endpoint_identity(url))
+                actual = _get_identity({"base_url": url})
+                self.assertEqual(_get_identity({"base_url": expected}), actual)
+                plain = _get_identity({"base_url": expected.removesuffix(suffix)})
+                self.assertNotEqual(plain[0], actual[0])
+                self.assertNotEqual(plain[1], actual[1])
+                for token in ("Name", "Secret", "North", "Key", "Lan"):
+                    self.assertNotIn(token, json.dumps(actual))
+        for malformed in ("HTTP://[BAD/v1?", "http://host:99999/#", "http:///v1", "file:///Tmp"):
+            with self.subTest(malformed=malformed):
+                self.assertEqual(malformed, get_endpoint_identity(malformed))
+                self.assertNotEqual(_get_identity({"base_url": malformed}), _get_identity({}))
+
     def test_gateway_and_ipv6_scope_keep_their_case(self):
         for url, changed in (("https://HOST.invalid/v1?route=Alpha", "https://host.invalid/v1?route=alpha"),
                              ("http://[fe80::A%25Lan]:1234/v1", "http://[fe80::a%25lan]:1234/v1")):
