@@ -2466,7 +2466,7 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
                                        model_system=False, segment_controls=None,
                                        quote_resolutions=None, resolutions=None,
                                        segment_chunk_counts=None, marks=None, check_llm_roles=False,
-                                       allow_saved_near_miss=False, older_chunks=frozenset()):
+                                       allow_saved_near_miss=False, older_chunks=frozenset(), newer=None):
     if chunks_done < 0 or chunks_done > len(admitted_chunks):
         return False
     if chunks_done == 0:
@@ -2487,6 +2487,84 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
     if any(not isinstance(resolution, str) or resolution == "fail" for resolution in resolutions):
         return False
 
+    def get_checks(decisions, labels, older):
+        return _get_accepted_chunk_checks(
+            segmented, admitted_chunks, chunks_done, decisions, labels, older,
+            auto_quote_roles=auto_quote_roles, bracket_roles=bracket_roles, model_system=model_system,
+            segment_controls=segment_controls, segment_chunk_counts=segment_chunk_counts, marks=marks,
+            check_llm_roles=check_llm_roles, allow_saved_near_miss=allow_saved_near_miss)
+
+    check_chunk, first_reading = get_checks(expected, resolutions, older_chunks)
+    if segment_chunk_counts is not None:
+        offset = 0
+        for index, count in enumerate(segment_chunk_counts):
+            if not check_chunk(index, segmented[offset:offset + count]):
+                return False
+            offset += count
+        return offset == len(segmented)
+
+    if chunks_done == 1:
+        return check_chunk(0, segmented)
+
+    # Checkpoints saved before `segment_chunk_counts` existed: find the chunk
+    # boundaries. A quote-settled chunk has one exact end. A model chunk can
+    # only end inside the gate's length band, after the rows that can only
+    # belong to it and before the rows that can only belong to a later chunk.
+    row_tokens = []
+    for row in segmented:
+        if not isinstance(row, dict) or not isinstance(row.get("text"), str):
+            return False
+        row_tokens.append(tokens(row["text"]))
+    cum_tokens = list(itertools.accumulate(map(len, row_tokens), initial=0))
+    chunk_tokens = [tokens(chunk) for chunk in admitted_chunks[:chunks_done]]
+    fences = _get_chunk_end_fences(_get_row_chunk_anchors(row_tokens, chunk_tokens), chunks_done, len(segmented))
+    if fences is None:
+        return False
+    seen = {}
+
+    def get_model_chunk_ends(index, cursor, max_end, labelled):
+        low, high = ((0, math.inf) if index in labelled
+                     else _get_gate_token_band(len(chunk_tokens[index])))
+        first_end, last_end = fences[index]
+        first = max(cursor + 1, first_end, bisect.bisect_left(cum_tokens, cum_tokens[cursor] + low))
+        last = min(max_end, last_end, bisect.bisect_right(cum_tokens, cum_tokens[cursor] + high) - 1)
+        target = cum_tokens[cursor] + len(chunk_tokens[index])
+        return sorted(range(first, last + 1), key=lambda end: (abs(cum_tokens[end] - target), end))
+
+    readers = [first_reading]
+    if newer:
+        readers.append(get_checks(*newer, frozenset())[1])
+
+    def match_from(index, cursor, reading):
+        # A later build can continue an old save at any chunk boundary. Once it does,
+        # only its own reading applies. All possible cuts share the same suffix checks.
+        if newer and not reading and index:
+            child = (index, cursor, 1)
+            if child not in seen:
+                yield child
+            if seen[child]:
+                return True
+        return (yield from readers[reading](index, cursor, reading, seen, get_model_chunk_ends))
+
+    # Keep the suspended candidate iterators off Python's call stack. A long
+    # book without row counts can need one frame per completed chunk.
+    stack = [((0, 0, 0), match_from(0, 0, 0))]
+    while stack:
+        key, candidates = stack[-1]
+        try:
+            child = next(candidates)
+        except StopIteration as done:
+            seen[key] = done.value
+            stack.pop()
+        else:
+            stack.append((child, match_from(*child)))
+    return seen[0, 0, 0]
+
+
+def _get_accepted_chunk_checks(segmented, admitted_chunks, chunks_done, expected, resolutions, older_chunks, *,
+                               auto_quote_roles, bracket_roles, model_system, segment_controls, segment_chunk_counts,
+                               marks, check_llm_roles, allow_saved_near_miss):
+    """Build the counted and uncounted checks for one reading of the book."""
     segmentation = _get_control_value(segment_controls, "segmentation", "auto")
     quoted = bool(_get_control_value(segment_controls, "quoted_must_be_spoken", True))
     unquoted = bool(_get_control_value(segment_controls, "unquoted_must_be_narrator", True))
@@ -2602,12 +2680,13 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
         splits = [[_get_plain_rows(rows)] if resolution == "quote_continuation_fallback"
                   and (rows := _get_overflow_split(chunk, now, segment_controls)) else []
                   for chunk, now, resolution in zip(admitted_chunks, analyses, resolutions, strict=False)]
-    if not all(reading or split or prior for reading, split, prior in zip(readings, splits, prior_settled, strict=True)):
-        return False
+    available = [bool(reading or split or prior) for reading, split, prior in zip(readings, splits, prior_settled, strict=True)]
     # The run's own format decides this. A label alone cannot ask for it.
     compact_run = _get_control_value(segment_controls, "pass1_format", "ordinary") == "compact"
 
     def check_chunk(index, chunk_rows):
+        if not available[index]:
+            return False
         if splits[index] and _get_plain_rows(chunk_rows) in splits[index]:
             return True
         if prior_settled[index]:
@@ -2639,31 +2718,6 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
                 "near_miss", "recombination_near_miss", "context_rescue_near_miss"),
             compact=compact_run and resolutions[index] == "compact", counted=segment_chunk_counts is not None)
 
-    if segment_chunk_counts is not None:
-        offset = 0
-        for index, count in enumerate(segment_chunk_counts):
-            if not check_chunk(index, segmented[offset:offset + count]):
-                return False
-            offset += count
-        return offset == len(segmented)
-
-    if chunks_done == 1:
-        return check_chunk(0, segmented)
-
-    # Checkpoints saved before `segment_chunk_counts` existed: find the chunk
-    # boundaries. A quote-settled chunk has one exact end. A model chunk can
-    # only end inside the gate's length band, after the rows that can only
-    # belong to it and before the rows that can only belong to a later chunk.
-    row_tokens = []
-    for row in segmented:
-        if not isinstance(row, dict) or not isinstance(row.get("text"), str):
-            return False
-        row_tokens.append(tokens(row["text"]))
-    cum_tokens = list(itertools.accumulate(map(len, row_tokens), initial=0))
-    chunk_tokens = [tokens(chunk) for chunk in admitted_chunks[:chunks_done]]
-    fences = _get_chunk_end_fences(_get_row_chunk_anchors(row_tokens, chunk_tokens), chunks_done, len(segmented))
-    if fences is None:
-        return False
     # A reply that drops printed speaker labels is measured against other
     # source text (`_get_label_rewritten_source`): no band, every end is tried.
     # Decided from the source, never a row's own `source_label` flag: a
@@ -2672,29 +2726,21 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
         index for index, analysis in enumerate(analyses)
         if any(region.get("source_label") for region in analysis.get("regions") or ())
     }
-    seen = {}
 
-    def get_model_chunk_ends(index, cursor, max_end):
-        low, high = ((0, math.inf) if index in labelled
-                     else _get_gate_token_band(len(chunk_tokens[index])))
-        first_end, last_end = fences[index]
-        first = max(cursor + 1, first_end, bisect.bisect_left(cum_tokens, cum_tokens[cursor] + low))
-        last = min(max_end, last_end, bisect.bisect_right(cum_tokens, cum_tokens[cursor] + high) - 1)
-        target = cum_tokens[cursor] + len(chunk_tokens[index])
-        return sorted(range(first, last + 1), key=lambda end: (abs(cum_tokens[end] - target), end))
-
-    def match_from(index, cursor):
+    def match_from(index, cursor, reading, seen, get_model_chunk_ends):
         """Yield each missing suffix, then resume once its result is in seen."""
+        if not available[index]:
+            return False
         if index == chunks_done - 1:
             # The gate reads every row again for each row it refuses, so ask it only about a length it can accept.
             return ((settled[index] or bool(prior_settled[index])
-                     or len(segmented) in get_model_chunk_ends(index, cursor, len(segmented)))
+                     or len(segmented) in get_model_chunk_ends(index, cursor, len(segmented), labelled))
                     and check_chunk(index, segmented[cursor:]))
         max_end = len(segmented) - (chunks_done - index - 1)
         for split in splits[index]:
             end = cursor + len(split)
             if end <= max_end and _get_plain_rows(segmented[cursor:end]) == split:
-                child = (index + 1, end)
+                child = (index + 1, end, reading)
                 if child not in seen:
                     yield child
                 if seen[child]:
@@ -2706,7 +2752,7 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
                 for analysis in (*(readings[index] if settled[index] else ()), *prior_settled[index])}
             for end in ends:
                 if end is not None and cursor < end <= max_end:
-                    child = (index + 1, end)
+                    child = (index + 1, end, reading)
                     if child not in seen:
                         yield child
                     if seen[child] and (prior_settled[index] or any(
@@ -2715,8 +2761,8 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
                         return True
             if settled[index] and not analyses[index].get("dash_quote_marks") and not older_replies[index]:
                 return False
-        for end in get_model_chunk_ends(index, cursor, max_end):
-            child = (index + 1, end)
+        for end in get_model_chunk_ends(index, cursor, max_end, labelled):
+            child = (index + 1, end, reading)
             if child not in seen:
                 yield child
             # Do not run the gate until every later chunk has matched.
@@ -2724,19 +2770,7 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
                 return True
         return False
 
-    # Keep the suspended candidate iterators off Python's call stack. A long
-    # book without row counts can need one frame per completed chunk.
-    stack = [((0, 0), match_from(0, 0))]
-    while stack:
-        key, candidates = stack[-1]
-        try:
-            child = next(candidates)
-        except StopIteration as done:
-            seen[key] = done.value
-            stack.pop()
-        else:
-            stack.append((child, match_from(*child)))
-    return seen[0, 0]
+    return check_chunk, match_from
 
 
 _GLUED_GUILLEMET_PAUSE = lazy_compile(r"[«»]\s*((?:…|\.{3}|[?!])[…?!]*)\s*[«»](?=[^\s.,;:!?…«»])")
@@ -2779,7 +2813,7 @@ def _is_read_anew(chunk, before, now, segmentation):
 
 def _iter_older_saves(rows, chunks, chunks_done, quote_resolutions, resolutions, *, marks, segment_controls,
                       segment_chunk_counts, auto_quote_roles, bracket_roles, model_system, allow_saved_near_miss):
-    """-> (older_chunks, quote_resolutions, resolutions) for each way in which an older build can have made this save.
+    """Yield the older chunks, their decisions and labels, and any later reading with an unknown starting row.
 
     That build read the marks as before #3191, #3245 and #4525. Either it saved all the chunks, or a later build went on
     with its save. Then `older_chunks` has only the chunks that read anew and that the later build did not write.
@@ -2791,9 +2825,17 @@ def _iter_older_saves(rows, chunks, chunks_done, quote_resolutions, resolutions,
     if expected is None:
         return
     reader = dict(auto_quote_roles=auto_quote_roles, bracket_roles=bracket_roles)
+    controls = _get_gate_controls(segment_controls, model_system=model_system, **reader)
+    # Quotes never asks a model. Dropping delimiters or a printed name can shorten its rows,
+    # but no older split can supply extra letters. Compare canonical forms across row cuts.
+    if segment_chunk_counts is None and controls["segmentation"] == "quotes":
+        def letter_count(parts):
+            return sum(char.isalnum() for part in parts for char in unicodedata.normalize("NFD", part))
+
+        if letter_count(row["text"] for row in rows) > letter_count(chunks[:chunks_done]):
+            return
     analyses, before = (list(itertools.islice(iter_chunk_quote_analyses(
         chunks, before_paragraph_join=older, style="", marks=marks, **reader), chunks_done)) for older in (False, True))
-    controls = _get_gate_controls(segment_controls, model_system=model_system, **reader)
     saved = resolutions[:chunks_done] if isinstance(resolutions, list) else []
     counts = segment_chunk_counts or _get_compact_chunk_counts(rows, chunks[:chunks_done], _is_exact_mark) or ()
     own = [rows[end - count:end] for end, count in zip(itertools.accumulate(counts), counts, strict=True)]
@@ -2804,37 +2846,34 @@ def _iter_older_saves(rows, chunks, chunks_done, quote_resolutions, resolutions,
             compact=saved[index:index + 1] == ["compact"], counted=segment_chunk_counts is not None,
             allow_near_miss=allow_saved_near_miss, **controls)
 
-    anew, ends = set(), [chunks_done]
+    anew = set()
+    has_system = not own and any(is_model_system_row(row, model_system) for row in rows)
     for index, (chunk, old, now) in enumerate(zip(chunks, before, analyses, strict=False)):
         # The gate reads a part of some chunks on its own: the text behind a speech that runs in, the text beside marks
         # that Auto cannot pair, and a chunk without the marks of its SYSTEM rows. Its answer shows whether that part
         # reads anew.
         if _is_read_anew(chunk, old, now, controls["segmentation"]):
             anew.add(index)
-            ends.append(index)
         elif (now.get("unverified_carried_ranges") or now.get("auto_quote_unverified")
-              or any(is_model_system_row(row, model_system) for row in (own[index] if own else rows))
+              or has_system or own and any(is_model_system_row(row, model_system) for row in own[index])
               ) and not (own and is_matching(index, now) == is_matching(index, old)):
             anew.add(index)
     if not anew:
         return
     older = _get_prior_resolutions(
         chunks, before, segment_controls, auto_quote_roles=auto_quote_roles, model_system=model_system)
-    yield range(len(chunks)), older, resolutions
+    yield range(len(chunks)), older, resolutions, None
     if len(saved) < chunks_done:
         return  # A later build saves a label for every chunk (#3645).
-    if own:  # Today's reading explains the chunks of the later build.
-        parts = [{index for index in anew if not (
-            _is_resolution_consistent(saved[index], expected[index]) and is_matching(index, analyses[index]))}]
-    else:  # Without the rows of each chunk only the order is known: the older build wrote the first ones.
-        parts = [{index for index in anew if index < end} for end in ends]
-    for left in parts:
-        # A chunk that had no label has the one of today's decision.
-        labels = [old or "resumed" if index in left and label == (now or "resumed") else label
-                  for index, (label, now, old) in enumerate(zip(saved, expected, older, strict=True))]
-        if left and (left != anew or labels != saved):
-            yield (left, [old if index in left else now for index, (now, old) in enumerate(zip(expected, older, strict=True))],
-                   labels)
+    # Where the rows don't reveal the cuts, find the switch of readings in the same walk as the cuts.
+    left = anew if not own else {index for index in anew if not (
+        _is_resolution_consistent(saved[index], expected[index]) and is_matching(index, analyses[index]))}
+    # A chunk that had no label has the one of today's decision.
+    labels = [old or "resumed" if index in left and label == (now or "resumed") else label
+              for index, (label, now, old) in enumerate(zip(saved, expected, older, strict=True))]
+    if left and (not own or left != anew or labels != saved):
+        decisions = [old if index in left else now for index, (now, old) in enumerate(zip(expected, older, strict=True))]
+        yield left, decisions, labels, None if own else (expected, saved)
 
 
 def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, auto_quote_roles=False,
@@ -2904,12 +2943,19 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
     options = dict(auto_quote_roles=auto_quote_roles, bracket_roles=bracket_roles, model_system=model_system)
     rules = dict(options, marks=marks, segment_controls=segment_controls, segment_chunk_counts=segment_chunk_counts,
                  allow_saved_near_miss=allow_saved_near_miss)
-    return _matches_completed_prefix(
-        segmented, admitted_chunks, chunks_done, quote_resolutions, resolutions, counts=counts, **rules) or any(
-        _matches_completed_prefix(segmented, admitted_chunks, chunks_done, decisions, labels, counts=counts,
-                                  older_chunks=older_chunks, **rules)
-        for older_chunks, decisions, labels in _iter_older_saves(
-            segmented, admitted_chunks, chunks_done, quote_resolutions, resolutions, **rules))
+    if _matches_completed_prefix(
+            segmented, admitted_chunks, chunks_done, quote_resolutions, resolutions, counts=counts, **rules):
+        return True
+    for older_chunks, decisions, labels, newer in _iter_older_saves(
+            segmented, admitted_chunks, chunks_done, quote_resolutions, resolutions, **rules):
+        if newer:
+            return segment_controls is not None and _matches_accepted_completed_prefix(
+                segmented, admitted_chunks, chunks_done, quote_resolutions=decisions, resolutions=labels,
+                check_llm_roles=_requires_llm_quote_roles(segment_controls), older_chunks=older_chunks, newer=newer, **rules)
+        if _matches_completed_prefix(segmented, admitted_chunks, chunks_done, decisions, labels, counts=counts,
+                                     older_chunks=older_chunks, **rules):
+            return True
+    return False
 
 
 def _matches_completed_prefix(segmented, admitted_chunks, chunks_done, quote_resolutions, resolutions, *,

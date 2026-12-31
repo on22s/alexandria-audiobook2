@@ -1216,6 +1216,35 @@ def apply_dialogue_map(entries, source_text, speaker_names=None):
                 "narration_changes": []}
     mapped = mark_entries(entries, source_text, convention, speaker_names=speaker_names)
     mapped, speaker_changes = apply_source_speakers(mapped)
+    # One Step 1 speech can have a row per paragraph. Pass 2 keeps the voice but drops the type.
+    # Check the same joined spans as Step 1 before treating the second paragraph as narration.
+    if any(row.get("spoken") is False and row.get("speaker") != "NARRATOR" for row in mapped):
+        from roxy_quote_regions import get_joined_single_quote_paragraphs
+
+        joined = get_joined_single_quote_paragraphs(source_text)
+        if joined:
+            located = sorted((*row["source_span"], i) for i, row in enumerate(mapped) if "source_span" in row)
+            for opener, parts in joined.items():
+                end = parts[-1][1]
+                rows = located[bisect_left(located, (opener,)):bisect_left(located, (end,))]
+                if len(rows) < 2:
+                    continue
+                speaker = mapped[rows[0][2]].get("speaker")
+                if (not isinstance(speaker, str) or not get_speaker_identity_key(speaker)
+                        or not is_speaker_merge_allowed(speaker, speaker)):
+                    continue
+                cursor = opener + 1
+                for expected, (left, right, index) in enumerate(rows, rows[0][2]):
+                    row = mapped[index]
+                    if (index != expected or row.get("speaker") != speaker or row.get("type", "SPOKEN") != "SPOKEN"
+                            or right > end + 1 or _normalize(source_text[cursor:left])):
+                        break
+                    cursor = right
+                else:
+                    if not _normalize(source_text[cursor:end]):
+                        for _, _, index in rows:
+                            mapped[index]["spoken"] = True
+                            mapped[index].pop("dialogue_ambiguity", None)
     mapped, narration_changes = apply_source_narration(mapped)
     ambiguous = sum(1 for entry in mapped if entry.get("dialogue_ambiguity"))
     if ambiguous:

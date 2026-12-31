@@ -1108,7 +1108,7 @@ def _get_tag_source_index(source_text):
     if "‘" in source_text or "'" in source_text:
         paired = [(start - 1, end) for start, end in spans]
         singles = get_unambiguous_single_quoted_speech_spans(
-            source_text, paired_openers=[start for start, _ in paired])
+            source_text, paired_openers=[start for start, _ in paired], joins_paragraphs=True)
         if singles:
             outer = _get_outer_quote_intervals(paired, singles, skip_crossings=True)
             spans = [(start + 1, end) for start, end in outer]

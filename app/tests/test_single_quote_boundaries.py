@@ -7,11 +7,17 @@ from unittest.mock import patch
 from hypothesis import example, given, strategies as st
 
 import pass_quality as pq
+import roxy_checkpoint_prefix as prefix
 import roxy_quote_marks as marks
 import three_pass_generate as worker
+from bracket_roles import get_model_system_rows
+from dialogue_spans import apply_dialogue_map
 from generate_script import LLMGenParams, split_into_chunk_records
 from lara_auto_quote_spans import _get_auto_quote_spans
+from lara_pause_readings import _get_uncut_reading
+from roxy_quote_regions import _analyze_quote_remainder
 from roxy_quote_vocabulary import GROUNDED_AUTO_QUOTE_ROLES
+from sylphiette_annotate_steps import get_named_from_answer
 from sylphiette_segment_step import get_segment_auto_quote_policy
 from tests import hypothesis_profile  # noqa: F401
 from tests import test_issue_2901_single_quote_doubts as recovery
@@ -233,6 +239,23 @@ class SingleQuoteBoundaryTests(unittest.TestCase):
             analysis = next(pq.iter_chunk_quote_analyses([chunk], auto_quote_roles=False))
             rows = pq.classify_lexical_quote_regions(chunk, analysis)["regions"]
             self.assertEqual(expected, [row.get("quote_role") for row in rows if row["text"] == "Go!"])
+        # A narrated row can omit the marks around a title. Its words still locate the next ellipsis.
+        chunk = "It was named “…” once. ‘…’ Bob said. It was named “…”"
+        analysis = next(pq.iter_chunk_quote_analyses([chunk], auto_quote_roles=False))
+        analysis["regions"] = _read("-It was named … once.", "+…", "-Bob said. It was named", "+…")
+        rows = pq.classify_lexical_quote_regions(chunk, analysis)["regions"]
+        self.assertEqual(["NARRATOR", "SPOKEN", "NARRATOR", "NARRATOR"], [row["type"] for row in rows])
+
+    def test_silent_character_cleanup_leaves_double_quotes_alone(self):
+        chunk = SILENT_TAG.replace("‘", "“").replace("’", "”")
+        analysis = next(pq.iter_chunk_quote_analyses([chunk], style=""))
+        self.assertEqual([(chunk.index("“"), chunk.index("”"), "SPOKEN")], analysis.get("auto_quote_spans"))
+
+    def test_a_pair_must_end_inside_the_possessive_window(self):
+        text = "‘The dogs’ “bones” fell,’"
+        end = text.index("”")
+        for limit, expected in ((end, False), (end + 1, True)):
+            self.assertEqual(expected, marks._needs_possessive_lookahead(text, text.index("’"), 0, limit, {}))
 
     def test_a_distant_quote_does_not_start_a_possessive_search(self):
         dense = "‘a s’ " * 100
@@ -336,9 +359,82 @@ class JoinedSpeechTests(unittest.TestCase):
             self.assertTrue(_passes(chunks, (*lead, *speech, *NEW_REPLY[1:]), "auto"), speech)
         for rows in ((*lead, *OLD_SPLIT), ("+now,", "-he said. ‘He said “run” and ran.\n\nThen we left,’ she said.", *NEW_REPLY[2:])):
             self.assertFalse(_passes(chunks, rows, "auto"), rows)
+        # The only independent double pair can be on the other side of the cut.
+        before = "“Then we go,” he said. "
+        after = JOINED.split(" “Fine,”")[0]
+        rest = _analyze_quote_remainder(before + after, len(before), {"chunk_quote_context": {"earlier_reading": False}}, True)
+        self.assertEqual(_read("+He said run and ran.\n\nThen we left,", "-she said."), rest["regions"])
+
+    def test_a_system_message_cannot_take_both_paragraphs_of_a_speech(self):
+        for gap, mode, tag, kept in itertools.product(
+                (" ", "\n\n", "\r\n\r\n"), ("auto", "lexical", "llm"), ("NARRATOR", "SYSTEM", None), (True, False)):
+            chunk = JOINED.replace("\n\n", gap)
+            params = _get_params(mode)
+            params.model_system = True
+            policy = get_segment_auto_quote_policy(params)
+            analysis = next(pq.iter_chunk_quote_analyses([chunk], auto_quote_roles=policy, style=""))
+            body = NEW_REPLY[0][1:].replace("\n\n", " ")
+            message = f"‘{body}’" if kept else body
+            rows = ([dict(type="SYSTEM", text=message), dict(type=tag, text="she said.")] if tag else
+                    [dict(type="SYSTEM", text=message + " she said.")])
+            rows.extend(_read(*NEW_REPLY[2:]))
+            # A single-paragraph message drops its own delimiters and keeps internal quotation marks.
+            valid = gap == " " and kept == (tag is None)
+            with self.subTest(gap=gap, mode=mode, tag=tag, kept=kept):
+                self.assertEqual(valid, worker.validate_segment_for_params(chunk, rows, params, analysis)["passed"])
+                for counts in ([len(rows)], None):
+                    self.assertEqual(valid, pq.is_completed_prefix_matching(
+                        get_model_system_rows(rows), [chunk], 1, segment_controls=vars(params), auto_quote_roles=policy,
+                        model_system=True, quote_resolutions=worker.get_step1_quote_resolutions([chunk], vars(params), 1),
+                        resolutions=[REPLY], segment_chunk_counts=counts))
+
+    def test_a_tag_after_the_second_paragraph_names_the_outer_speaker(self):
+        first, last = "He shouted “fire” at us.", "Nobody came,"
+        source = f"‘{first}\n\n{last}’ Tom said. “Fine,” Ma said."
+        names = ["TOM", "MA", "BOB"]
+        for speech in ((f"+{first}\n\n{last}",), (f"+{first}", f"+{last}")):
+            rows = _read(*speech, "-Tom said.")
+            proof, _ = pq.get_attribution_tag_proofs(rows, source, names)
+            self.assertEqual({len(speech) - 1: "TOM"}, {i: item["speaker"] for i, item in proof.items()})
+            tag = proof[len(speech) - 1]
+            self.assertEqual((0, source.index("’")), (tag["opener_offset"], tag["closing_offset"]))
+            self.assertEqual("Tom", source[slice(*tag["name_bounds"])])
+        for rows in (_read(f"+{last}"), _read(f"-{first}", f"+{last}"), _read("+fire")):
+            self.assertEqual(({}, {}), pq.get_attribution_tag_proofs(rows, source, names))
+
+    @given(gap=st.sampled_from(("\n\n", "\r\n\r\n", "\n \t\n")), pair=st.sampled_from(("‘’", "''")),
+           count=st.integers(min_value=0, max_value=15))
+    @example(gap="\n\n", pair="‘’", count=0)
+    @example(gap="\n\n", pair="‘’", count=12)
+    def test_a_character_keeps_both_paragraphs_after_attribution(self, gap, pair, count):
+        first = "He said “run” and ran" + " up the road" * count + "."
+        last = "Then we left" + " in the rain" * count + ","
+        chunk = f"{pair[0]}{first}{gap}{last}{pair[1]} she said. “Fine,” Ma said."
+        rows = (f"+{first}", f"+{last}", *NEW_REPLY[1:])
+        self.assertTrue(_passes([chunk], rows, "auto"))
+        book = chunk + "\n\n" + "“Yes.” " * 6
+        voices = ["ADA", "ADA", "NARRATOR", "MA", "NARRATOR"]
+        entries = get_named_from_answer(_read(*rows), [{"speaker": voice} for voice in voices])
+        result = apply_dialogue_map(entries, book)
+        self.assertEqual(voices, [row["speaker"] for row in result["entries"]])
+        self.assertEqual([True, True, False, True, False], [row.get("spoken") for row in result["entries"]])
+        self.assertEqual([], result["narration_changes"])
+
+    def test_the_map_requires_one_character_and_a_complete_joined_speech(self):
+        book = JOINED + "\n\n" + "“Yes.” " * 6
+        first = dict(text="He said “run” and ran.", speaker="ADA")
+        last = dict(text="Then we left,", speaker="ADA")
+        for rows in ([dict(first, speaker="BOB"), last], [dict(first, type="NARRATOR"), last],
+                     [dict(first, text="He said “run”"), last], [first, dict(last, text="Then we")],
+                     [first, dict(last, text="Then we left,’ she said.")], [first, dict(last, text="Missing."), last],
+                     [dict(first, speaker="UNKNOWN"), dict(last, speaker="UNKNOWN")], [last]):
+            with self.subTest(rows=rows):
+                result = apply_dialogue_map(rows, book)
+                self.assertEqual("NARRATOR", result["entries"][-1]["speaker"])
+                self.assertEqual("ADA", last["speaker"])
 
     def test_only_the_current_reading_joins_the_paragraphs(self):
-        """The cuts of a book, saved rows and Pass 2 still read these chunks as before."""
+        """The cuts of a book and earlier checkpoints still read these chunks as before."""
         for chunk, old, new in (
                 (JOINED, OLD_SPLIT, ("+He said run and ran.\n\nThen we left,", *NEW_REPLY[1:])),
                 ("‘He said “run” and ran.\n\n— Then we left,’ she said. “Fine,” Ma said.",  # this dash opens no turn
@@ -404,6 +500,38 @@ class OlderSaveTests(unittest.TestCase):
         self.check_save(True, "lexical", ["— Hello!\n‘...’ Bob said.\nIt was named “...”", JOINED],
                         [title, NEW_REPLY], [MARKS, REPLY], WAYS[:2])
 
+    def test_uncounted_saves_do_not_retry_the_book_at_each_changed_chunk(self):
+        new = ("+He said run and ran.\n\nThen we left,", *NEW_REPLY[1:])
+        for count in (4, 12):
+            with patch.object(prefix, "_matches_completed_prefix", wraps=prefix._matches_completed_prefix) as match:
+                damaged = (*OLD_SPLIT[:-1], "-Mai said.")
+                self.check_save(False, "quotes", [JOINED] * count, [OLD_SPLIT] * (count - 1) + [damaged],
+                                [MARKS] * count, WAYS[1:2])
+                self.assertEqual(1, match.call_count)
+                shortened = (*OLD_SPLIT[:-1], "-M said.")
+                self.check_save(False, "quotes", [JOINED] * count, [OLD_SPLIT] * (count - 1) + [shortened],
+                                [MARKS] * count, WAYS[1:2])
+                self.assertLessEqual(match.call_count, 3)
+            for cut in (1, count // 2, count - 1):
+                self.check_save(True, "quotes", [JOINED] * count, [OLD_SPLIT] * cut + [new] * (count - cut),
+                                [MARKS] * count, WAYS[1:2])
+        # A model reply with a missing word leaves the row cuts unknown.
+        for mode in ("auto", "lexical"):
+            chunks = [JOINED, RAIN, JOINED, JOINED]
+            self.check_save(True, mode, chunks, [OLD_SPLIT, LOST_WORD, OLD_SPLIT, NEW_REPLY],
+                            [MARKS, REPLY, MARKS, REPLY], WAYS[1:2])
+        # Auto fills in missing labels on restart. Only the older build can supply the unlabelled split.
+        self.check_save(True, "auto", chunks, [OLD_SPLIT, LOST_WORD, OLD_SPLIT, NEW_REPLY],
+                        ["resumed", REPLY, "resumed", REPLY], WAYS[1:2])
+        self.check_save(False, "auto", chunks, [OLD_SPLIT, LOST_WORD, NEW_REPLY, OLD_SPLIT],
+                        ["resumed", REPLY, REPLY, "resumed"], WAYS[1:2])
+
+    def test_a_cut_pause_keeps_the_reading_of_its_save(self):
+        for older, expected in ((True, OLD_SPLIT), (False, ("+He said run and ran.\n\nThen we left,", *NEW_REPLY[1:]))):
+            context = {"earlier_reading": False, "before_paragraph_join": older}
+            reading = _get_uncut_reading("?’ " + JOINED, "", "", "?’ ", "", None, {"chunk_quote_context": context})
+            self.assertEqual(_read(*expected), reading["regions"])
+
     def test_a_restart_from_the_checkpoint_asks_for_no_new_proof(self):
         """This save has no labels, so nothing shows that the short line without "old" was a near miss of the model."""
         records = [{"text": JOINED}, {"text": "The rain fell on the old road."}]
@@ -448,6 +576,11 @@ class OlderSaveTests(unittest.TestCase):
         for kinds, labels in (("-+--", [REPLY]), ("-+-+", [REPLY]), ("++--", []), ("-++-", [])):
             rows = [kind + text for kind, text in zip(kinds, ("Bob asked her", "Ready?", "and sa\u00adid,", "now."), strict=True)]
             self.check_run(labels, chunk, [{"type": "SYSTEM", "text": head}, *_read(*rows)], model_system=True)
+        # A stray single mark in the message can hide the tag without leaving an unverified carry.
+        head = "[Notice: ‘West]"
+        chunk = f"{head} Bob asked her ‘Ready?’ and sa\u00adid, ‘now.’"
+        rows = [dict(type="SYSTEM", text=head), *_read("-Bob asked her", "+Ready?", "-and sa\u00adid,", "-now.")]
+        self.check_run([REPLY], chunk, rows, model_system=True)
 
     def test_a_save_of_a_book_with_single_quote_marks_resumes_with_the_older_rule(self):
         for chunk, rows, labels in (
@@ -485,6 +618,18 @@ class OlderSaveTests(unittest.TestCase):
             self.check_save(True, "auto", [chunk], [rows], [REPLY])
             for index in range(len(rows)):
                 self.check_save(False, "auto", [chunk], [_flip(rows, index)], [REPLY])
+
+    def test_a_carried_lexical_speech_keeps_the_roles_of_the_joined_turn(self):
+        for separator, ending in itertools.product((" ", "\n\n"), ("left,", "left", "left.")):
+            chunks = ["“We wait here.", f"“Then we go,” he said.{separator}"
+                      f"‘He said “run” and ran.\n\nThen we {ending}’ she said. ‘Go home,’ he said."]
+            head = ("+“Then we go,”", "-he said.")
+            tail = ("-she said.", "+‘Go home,’", "-he said.")
+            labels = ["quote_presegmented_continuation", REPLY]
+            right = (*head, f"+‘He said “run” and ran.\n\nThen we {ending}’", *tail)
+            wrong = (*head, "+‘He said", "+“run”", "-and ran.", f"-Then we {ending}’", *tail)
+            self.check_save(True, "lexical", chunks, [("+We wait here.",), right], labels)
+            self.check_save(False, "lexical", chunks, [("+We wait here.",), wrong], labels)
 
     def test_a_call_without_the_settings_of_the_run_still_takes_the_older_split(self):
         for rows, resumes in ((OLD_SPLIT, True), (_flip(OLD_SPLIT, 1), False)):

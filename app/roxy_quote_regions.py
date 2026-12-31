@@ -184,6 +184,23 @@ def _get_joined_paragraphs(text, spans):
     return joined
 
 
+def get_joined_single_quote_paragraphs(text):
+    """Find complete, unambiguous joined speeches in the original text before masking any SYSTEM marks."""
+    if not any(mark in text for mark in _SINGLE_QUOTE_OPEN_CLOSE) or not _BLANK_LINE.search(text):
+        return {}
+    return _get_joined_paragraphs(text, get_unambiguous_single_quoted_speech_spans(text, joins_paragraphs=True))
+
+
+def _get_joined_speech_breaks(text):
+    return sorted(end for parts in get_joined_single_quote_paragraphs(text).values() for _, end in parts[:-1])
+
+
+def _crosses_joined_speech(breaks, start, stop):
+    """A SYSTEM row cannot take both paragraphs of one speech, even if it keeps the outer marks."""
+    at = bisect.bisect_left(breaks, start)
+    return at < len(breaks) and breaks[at] < stop
+
+
 _applies_older_reading = ContextVar("applies_older_quote_reading", default=False)
 
 
@@ -1766,7 +1783,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     joined = is_current and _get_joined_paragraphs(text, opened_single_spans)
     if joined:
         # A row can put a space between these paragraphs and still keep the marks inside them. Skip saves this split too.
-        result.update(quoted_term_ranges=[part for parts in joined.values() for part in parts], tagged_single_speech=True)
+        result.update(joined_single_quote_paragraphs=True,
+                      quoted_term_ranges=[part for parts in joined.values() for part in parts], tagged_single_speech=True)
     if exact_siblings:
         result["exact_sibling_regions"] = True
     reply_decides = {start for start, *_ in open_ranges}

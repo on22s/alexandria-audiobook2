@@ -228,8 +228,8 @@ def _scan_single_quoted_speech_spans(text, *, mixed_siblings=True, pieces=None, 
     reads it, and its end stands (#3784). With `pieces`, a mark right behind
     a word opens nothing here either, and no other quotation reaches into a piece.
     With `joins_paragraphs`, a speech that quotes someone can go on behind a blank
-    line (#3191). Only the current reading of a Step 1 chunk asks for that. The
-    cuts and the rows of a saved book need the scan that they were made with.
+    line (#3191). Step 1, speaker tags and the dialogue map share that reading.
+    Cuts and saved rows need the scan that they were made with.
     With `follows_pair`, `text` is the rest of a chunk behind a double-quoted speech.
     """
     spans, failed_ranges, ambiguous, index, length = [], [], [], 0, len(text)
@@ -356,7 +356,7 @@ def get_single_quoted_speech_spans(text, *, mixed_siblings=True, joins_paragraph
         text, mixed_siblings=mixed_siblings, joins_paragraphs=joins_paragraphs)[0]
 
 
-def get_unambiguous_single_quoted_speech_spans(text, *, paired_openers=()):
+def get_unambiguous_single_quoted_speech_spans(text, *, paired_openers=(), joins_paragraphs=False):
     """-> the `get_single_quoted_speech_spans` spans that cannot be apostrophes.
 
     The duplicate gate reads these spans as quotation bodies, and a body cut
@@ -378,7 +378,8 @@ def get_unambiguous_single_quoted_speech_spans(text, *, paired_openers=()):
     duplicate gate supplies the openers of its trusted paired quotes,
     so the next speech can use either convention.
     """
-    spans, _failed, ambiguous, elisions, _settled = _scan_single_quoted_speech_spans(text)
+    spans, _failed, ambiguous, elisions, _settled = _scan_single_quoted_speech_spans(
+        text, joins_paragraphs=joins_paragraphs)
     marks = sorted(ambiguous)
     bodies = [span for span in spans
               if bisect.bisect_left(marks, span[0]) == bisect.bisect_right(marks, span[3])

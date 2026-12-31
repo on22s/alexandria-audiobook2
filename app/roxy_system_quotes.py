@@ -92,6 +92,8 @@ from roxy_quote_regions import (
     BEFORE_DAMAGED_MARKS,
     BEFORE_LATER_MARKS,
     _analyze_quote_remainder,
+    _crosses_joined_speech,
+    _get_joined_speech_breaks,
     _get_line_layout,
     _get_text_without_marks,
     _is_enclosing_cut_speech,
@@ -839,6 +841,9 @@ def _get_pre_carry_analysis(chunk, analysis, auto_quote_roles):
 
     Where that one settles the chunk as today and the last reading does not, that is the last one.
     """
+    if analysis.get("joined_single_quote_paragraphs"):
+        # Check this speech in the whole older reading, which has its own split and resolution.
+        return None
     older, last = analysis.get("older_quote_analysis"), analysis.get(LAST_READING_KEY)
     if last and (not older or all(older[key] == analysis[key] for key in ("initial_depth", "regions"))):
         return last
@@ -1003,6 +1008,7 @@ def _get_model_system_mismatch(source, source_tokens, entries, analysis, outer_r
     # A mark the SYSTEM mask hid quotes nothing, so the row's whole-message
     # pair is read past it, as past a format character (#3130 round 15).
     hidden = _get_system_hidden_marks(source, gate_source)
+    breaks = _get_joined_speech_breaks(source)
     cursor = consumed = 0
     for number, row in enumerate(entries, 1):
         if not isinstance(row, dict) or not isinstance(row.get("text"), str):
@@ -1052,6 +1058,8 @@ def _get_model_system_mismatch(source, source_tokens, entries, analysis, outer_r
             if cursor == start:
                 return number
             right = pieces[cursor - 1].end()
+            if _crosses_joined_speech(breaks, left, right):
+                return number
             text = source[left:right]
             if outer and close < right:
                 if first in pair_conts:
