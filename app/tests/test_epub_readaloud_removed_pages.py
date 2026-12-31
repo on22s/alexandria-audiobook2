@@ -219,6 +219,26 @@ class RemovedPagesTests(unittest.TestCase):
         self.assertEqual(_get_spoken(_book()), texts)
         self.assert_exports(raw, texts, [('front0.xhtml', WHOLE), ('back0.xhtml', WHOLE), ('back1.xhtml', WHOLE)])
 
+    def test_the_epilogue_keeps_its_newsletter_notice_and_highlights(self):
+        epilogue = ('<h1>Epilogue</h1><p>She read the last notice on the door:</p>'
+                    '<p>Sign up for our newsletter!</p><p>https://example.org/notice</p>')
+        raw = _book(after=[epilogue, RIGHTS])
+        texts = _get_spoken(raw)
+        self.assertIn('Sign up for our newsletter!', ' '.join(texts))
+        highlights = self.assert_exports(raw, texts, [('back1.xhtml', WHOLE)], pages=(*CHAPTERS, 'back0.xhtml'))
+        self.assertIn('Sign up for our newsletter!', ' '.join(highlights['back0.xhtml']))
+
+    def test_soft_breaks_in_the_closing_rights_page_do_not_affect_export(self):
+        contacts = ''.join(f'https://example.org/publisher/contact/department/{n}<br/>' for n in range(12))
+        rights = f'<p>Copyright © 2019 Tobin Ash<br/>{contacts}ISBN 978-1-4028-9462-6</p>'
+        advert = '<p>Sign up for our newsletter!</p><p>https://example.org/join</p>'
+        for after in ([rights, advert], [advert, rights]):
+            with self.subTest(after=after):
+                raw = _book(after=after)
+                texts = _get_spoken(raw)
+                self.assertEqual(_get_spoken(_book()), texts)
+                self.assert_exports(raw, texts, [('back0.xhtml', WHOLE), ('back1.xhtml', WHOLE)])
+
     def test_story_text_on_the_same_page_keeps_its_highlight(self):
         for name, front, back, page, kept in (
                 ('front', [RIGHTS + '<p>For Ines, who kept the light burning.</p>'], [], 'front0.xhtml',

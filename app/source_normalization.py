@@ -7,7 +7,8 @@ import re
 import unicodedata
 
 from orsted_chapter_headings import (
-    get_chapter_heading_offsets, is_heading_lookalike, is_keyword_chapter_heading, is_weak_chapter_heading)
+    get_chapter_heading_offsets, get_heading_core, is_heading_lookalike, is_keyword_chapter_heading,
+    is_weak_chapter_heading)
 from speech_policy import is_sentence_terminated
 
 
@@ -513,15 +514,25 @@ _MAX_COLOPHON_GAP = 4
 # only single line breaks can have just as many markers in one paragraph.
 _TOC_MARKERS = re.compile(r"chapter\s+[0-9IVXLC]+|•|\u25a0\s*\d", re.IGNORECASE)
 _MIN_TOC_MARKERS = 3
-_MAX_NAVIGATION_CHARS = 32_768
+_NAVIGATION_SENTENCE_END = re.compile(r"[.!?](?=\s|$)")
 
 
 def _is_navigation_paragraph(text):
-    if len(text) > _MAX_NAVIGATION_CHARS:
-        return False
-    # Leave room for wrapped titles, but not pages of prose between entries.
-    entries = _TOC_MARKERS.split(text)
-    return len(entries) > _MIN_TOC_MARKERS and all(len(entry) <= _MAX_COLOPHON_PARAGRAPH_CHARS for entry in entries)
+    # Bound each entry. The total length says little about a flattened list.
+    start = count = 0
+    for marker in _TOC_MARKERS.finditer(text):
+        if not _is_navigation_entry(text, start, marker.start()):
+            return False
+        start = marker.end()
+        count += 1
+    return count >= _MIN_TOC_MARKERS and _is_navigation_entry(text, start, len(text))
+
+
+def _is_navigation_entry(text, start, end):
+    # Wrapped titles can be sentences. Two sentences together can be a short
+    # chapter, even when its heading and prose share the same paragraph.
+    return (end - start <= _MAX_COLOPHON_PARAGRAPH_CHARS
+            and len(_NAVIGATION_SENTENCE_END.findall(text, start, end)) < 2)
 
 
 def _is_colophon_paragraph(paragraph):
@@ -532,9 +543,16 @@ def _is_colophon_paragraph(paragraph):
         return False
     if _is_navigation_paragraph(text):
         return True
-    if len(text) > _MAX_COLOPHON_PARAGRAPH_CHARS:
-        return len(text) <= _MAX_RIGHTS_NOTICE_CHARS and bool(_RIGHTS_NOTICE.match(text))
-    return bool(_PUBLISHER_SIGNATURES.search(text))
+    if len(text) > _MAX_RIGHTS_NOTICE_CHARS:
+        return False
+    if _RIGHTS_NOTICE.match(text):
+        return True
+    # A leading copyright alone is not enough when a short page mixes
+    # contacts with prose. Check the whole page on either side of 400 chars.
+    lines = [line.strip() for line in text.splitlines()]
+    if len(lines) > 1 and any(_CONTACT_LINE.fullmatch(line) for line in lines):
+        return _is_joined_contact_page(lines)
+    return len(text) <= _MAX_COLOPHON_PARAGRAPH_CHARS and bool(_PUBLISHER_SIGNATURES.search(text))
 
 
 def _has_joined_heading(lines, following):
@@ -802,13 +820,22 @@ def _strip_rights_lines_before_contents(paragraph):
 
 # A contact line can bridge two parts of a rights page. It cannot establish
 # the page or move its boundary into a letter at the start or end of the story.
-_WEB_ADDRESS = r"(?:https?://)?(?:[\w-]{1,63}\.){1,10}[a-z]{2,24}(?:/[^\s\"“”]{0,240})?\.?"
+_DOMAIN = r"(?:[\w-]{1,63}\.){1,10}[a-z]{2,24}"
+_WEB_ADDRESS = rf"(?:https?://)?{_DOMAIN}(?:/[^\s\"“”]{{0,240}})?\.?"
 _STREET_TYPE = r"(?:street|st|avenue|ave|road|rd|lane|ln|boulevard|blvd|drive|dr|way|place|pl)"
 _CONTACT_LINE = re.compile(
     rf"(?:visit us (?:at|online:?) )?{_WEB_ADDRESS}|"
+    rf"[\w.%+-]{{1,64}}@{_DOMAIN}|"
     r"[a-z][a-z .’'-]{0,60},? [a-z]{2},? \d{5}(?:-\d{4})?|"
     rf"\d{{1,6}} (?:[\w .’'-]{{1,70}} {_STREET_TYPE}\.?|{_STREET_TYPE} of [\w ’'-]{{1,60}})"
     r"(?:,? (?:(?:suite|ste\.?|unit|floor|#) ?[\w-]{1,10}|\d{1,3}(?:st|nd|rd|th) floor))?", re.IGNORECASE)
+
+
+def _is_joined_contact_page(lines):
+    """Recognize a whole rights page whose soft breaks keep it in one paragraph."""
+    return (all(_RIGHTS_LINE.match(line) and not _CONTACT_LINE.fullmatch(line) for line in (lines[0], lines[-1]))
+            and all(_CONTACT_LINE.fullmatch(line) or _RIGHTS_LINE.match(line) for line in lines[1:-1]))
+
 
 # Read a closing advert from the link or button back to the invitation. A
 # title, a link, or a thank-you alone says nothing about who wrote the page.
@@ -824,22 +851,40 @@ _NEWSLETTER_INTRO = re.compile(
     rf"{_NEWS_PITCH}:?|thank you for buying this e-?book\b[\w ,’'&-]{{0,80}}[.!]?|"
     r"our (?:small )?press hopes [\w ,’'&-]{1,100}[.!]?", re.IGNORECASE)
 _NEWSLETTER_TITLE = re.compile(r"(?:[A-Z][\w'’-]{0,23} ){0,4}(?:Newsletter|NEWSLETTER|Letter|LETTER)")
+_NEWSLETTER_AUTHOR_SECTION = re.compile(
+    r"(?:afterword|epilogue|author(?:['’]s|s['’]?)? notes?)(?:\.| {0,8}[:\u2013\u2014-].{0,160})?", re.IGNORECASE)
 # Some EPUBs keep only link labels. The heading, invitation and last link
 # must name the same publisher before we can drop the intervening text.
 _NEWSLETTER_LINKS = re.compile(
     r"about (?P<press>[\w ’'&-]{1,60})\n"
     rf"{_SIGN_UP} at (?P=press) to [\w ’'-]{{1,100}}[.!]?\nnewsletter\n"
-    r"[\w ,()!.’'&-]{1,140}\b(?:books|series|chapters|titles)\b[\w ,()!.’'&-]{0,140}:\n"
+    r"(?=[^\n]{0,288}\byou (?:can|may|might|will|could|should)\b|"
+    r"(?:please )?(?:read|find|see|browse|discover|check|visit)\b)"
+    r"[\w ,()!.’'&-]{0,140}\b(?:books|series|chapters|titles)\b[\w ,()!.’'&-]{0,140}:\n"
     r"(?P=press)(?: [\w'-]{1,24})?", re.IGNORECASE)
 
 
-def _get_newsletter_length(paragraphs):
-    """Count whole trailing paragraphs only. An EPUB can wrap the advert into one paragraph."""
+def _get_newsletter_length(paragraphs, limit):
+    """Count trailing advert paragraphs after checking the preceding text."""
+    start = len(paragraphs) - limit
+    run, has_page_cue = _get_newsletter_suffix(paragraphs[start:])
+    if not run:
+        return 0
+    before = paragraphs[:-run]
+    if before and before[-1].rstrip().endswith(":"):
+        return 0
+    if not has_page_cue and _continues_closing_text(before):
+        return 0
+    return run
+
+
+def _get_newsletter_suffix(paragraphs):
+    """Return the length and whether the advert has its own title or introduction."""
     links = paragraphs[-5:]
     if len(links) == 5 and all(len(part) <= _MAX_COLOPHON_PARAGRAPH_CHARS for part in links):
         if _NEWSLETTER_LINKS.fullmatch("\n".join(part.strip() for part in links)):
-            return len(links)
-    invited = has_intro = False
+            return len(links), True
+    invited = has_intro = has_kept_intro = False
     run = 0
     for step, paragraph in enumerate(reversed(paragraphs), 1):
         text = paragraph.strip()
@@ -855,16 +900,59 @@ def _get_newsletter_length(paragraphs):
                 if _NEWSLETTER_INVITATION.fullmatch(line) and (has_footer or not line.endswith("-")):
                     invited = True
                 elif not _NEWSLETTER_FOOTER.fullmatch(line):
-                    return 0
+                    return 0, False
             elif _NEWSLETTER_INTRO.fullmatch(line):
                 has_intro = True
             elif index == 0 and (has_intro or line.lower().endswith("newsletter")) and _NEWSLETTER_TITLE.fullmatch(line):
-                return step
+                return step, True
             else:
-                return run
+                return run, has_kept_intro
         if invited:
             run = step
-    return run
+            has_kept_intro = has_intro
+    return run, has_kept_intro
+
+
+def _continues_closing_text(paragraphs):
+    # An unlabelled invitation in an author's closing section can belong to the book.
+    for paragraph in reversed(paragraphs):
+        for line in reversed(paragraph.splitlines()):
+            line = line.strip()
+            if not line or len(line) > _MAX_CONTENTS_LINE_CHARS:
+                continue
+            if _NEWSLETTER_AUTHOR_SECTION.fullmatch(get_heading_core(line)):
+                return True
+            if _RIGHTS_LINE.match(line) or is_keyword_chapter_heading(line):
+                return False
+    return False
+
+
+_PUBLICATION_LINE = re.compile(
+    r"(?:published|printed|distributed) (?:in|by|as) (?:the )?(?-i:[A-Z])[\w &’'-]{0,79}\.?", re.IGNORECASE)
+_IMPRINT_NAME = re.compile(r"[A-Z][\w’&-]{0,30}(?: [A-Z][\w’&-]{0,30}){0,2}")
+_COLOPHON_CREDIT = re.compile(
+    r"(?:printed on [\w -]{0,60}paper|(?:edited|designed|illustrated|translated) by [\w .’'-]{1,80}|"
+    r"(?:the )?publisher is not responsible for [^.!?\n]{1,160}|"
+    r"(?:[\w-]{1,24} ){0,3}(?:edition|printing|version|e-?book): [\w ,-]{0,50}\d{4}|"
+    r"[\w'-]{1,24} (?:map|drawings|artist|edition)|"
+    r"(?:the )?(?:author|artist|illustrator|translator) "
+    r"(?:drew|designed|edited|illustrated|translated|wrote|prepared) the "
+    r"(?:book|cover|maps|illustrations|artwork|translation|text|foreword|afterword|notes))\.?", re.IGNORECASE)
+
+
+def _is_credit_gap(gap):
+    """Allow a separate imprint name only alongside a publication line."""
+    has_name = has_publication = False
+    for paragraph in gap:
+        if _PUBLICATION_LINE.fullmatch(paragraph):
+            has_publication = True
+        elif _COLOPHON_CREDIT.fullmatch(paragraph):
+            continue
+        elif not has_name and _IMPRINT_NAME.fullmatch(paragraph) and not _NEWSLETTER_AUTHOR_SECTION.fullmatch(paragraph):
+            has_name = True
+        else:
+            return False
+    return not has_name or has_publication
 
 
 def _colophon_run(paragraphs, limit, reverse=False, *, keep_contents=False):
@@ -892,7 +980,8 @@ def _colophon_run(paragraphs, limit, reverse=False, *, keep_contents=False):
         return places
 
     order = range(len(paragraphs) - 1, -1, -1) if reverse else range(len(paragraphs))
-    run = gap = 0
+    run = 0
+    gap = []
     seen_rights = False
     after_sentence = after_volume = False         # since the last signature line
     for step, index in enumerate(order):
@@ -918,20 +1007,24 @@ def _colophon_run(paragraphs, limit, reverse=False, *, keep_contents=False):
         if not _is_navigation_paragraph(paragraph) and _has_joined_heading(
                 lines, [part.strip() for part in paragraphs[index + 1:index + 2]]):
             break
-        signature = _is_colophon_paragraph(paragraph)
+        contact = len(paragraph) <= _MAX_COLOPHON_PARAGRAPH_CHARS and all(
+            _CONTACT_LINE.fullmatch(line.strip()) for line in lines)
+        signature = not contact and _is_colophon_paragraph(paragraph)
         rights = signature and bool(_RIGHTS_LINE.match(paragraph))
         # Beyond the usual gap, require rights evidence on both sides of
-        # the contacts. A book title or a contents label cannot close it.
-        if signature and (rights or not after_sentence and step - run <= _MAX_COLOPHON_GAP):
+        # the contacts. Neither ordinary prose nor a bare link can close it.
+        near_signature = step - run <= _MAX_COLOPHON_GAP
+        closes_short_gap = near_signature and (rights or not after_sentence)
+        if signature and (closes_short_gap or rights and _is_credit_gap(gap)):
             seen_rights = seen_rights or rights
-            gap = 0
+            gap.clear()
             run = step + 1
             after_sentence = after_volume = False
             continue
         if (reserved and not signature or len(paragraph) > _MAX_COLOPHON_PARAGRAPH_CHARS
                 or any(mark in paragraph for mark in ('"', "“", "”", "「", "」"))):
             break                      # real prose: stop here
-        if seen_rights and _CONTACT_LINE.fullmatch(paragraph):
+        if seen_rights and contact:
             continue
         after_volume = after_volume or bool(headings)
         if paragraph.rstrip(
@@ -939,8 +1032,8 @@ def _colophon_run(paragraphs, limit, reverse=False, *, keep_contents=False):
             after_sentence = True
         if after_sentence and (after_volume or not run):
             break                      # the story has begun
-        gap += 1
-        if gap > _MAX_COLOPHON_GAP:
+        gap.append(paragraph)
+        if len(gap) > _MAX_COLOPHON_GAP:
             break                      # drifted too far from the last signature
     return run
 
@@ -982,10 +1075,10 @@ def strip_publisher_matter(text, strip_contents=True):
         front = _colophon_run(paragraphs, min(limit, opening), keep_contents=not strip_contents)
         back_limit = min(limit, len(tail))
         # A closing advert can sit on either side of the rights page.
-        advert = _get_newsletter_length(tail[len(tail) - back_limit:])
+        advert = _get_newsletter_length(tail, back_limit)
         back = _colophon_run(paragraphs[:-advert] if advert else paragraphs, back_limit - advert, reverse=True)
         if back and not advert:
-            advert = _get_newsletter_length(tail[len(tail) - back_limit:-back])
+            advert = _get_newsletter_length(tail[:-back], back_limit - back)
         back += advert
     if front + back > len(paragraphs) * 0.8:
         # Nearly all of it looks like a colophon: a broken or truncated source,

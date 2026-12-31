@@ -1,11 +1,14 @@
 """Invented books with an advert, a long copyright page or chapters in one paragraph."""
+import re
 import sys
 import time
 import unittest
+from unittest.mock import patch
 
 from hypothesis import example, given, strategies as st
 
 from generate_script import get_preprocessed_source
+import source_normalization
 from source_normalization import strip_publisher_matter
 from tests import hypothesis_profile
 from tests.test_source_prep_clean_text import STORY
@@ -65,6 +68,10 @@ class PublisherPageTests(unittest.TestCase):
         self.check([], BODY, ad)
         self.check([], BODY, ad + RIGHTS)
         self.check([], BODY, RIGHTS + ad)
+        alternate = [*ad[:3], "To learn more about the books in this series, you can follow this link:", ad[-1]]
+        self.check([], BODY, alternate + RIGHTS)
+        self.check([], BODY, [*ad[:3], "And you can find more books at our store:", ad[-1]])
+        self.check([], BODY, [*ad[:3], "Please browse our other books:", ad[-1]])
         for index, other in ((0, "Author's Note"), (1, "He asked about the mailing list at Gull Press."),
                              (1, ad[1].replace("Gull Press", "Oak Books")),
                              (2, "Her letter"), (3, "She read two books."), (4, "Other Books")):
@@ -97,6 +104,57 @@ class PublisherPageTests(unittest.TestCase):
                 with self.subTest(ending=ending, tail=tail):
                     self.check([], f"{BODY}\n\n{ending}", tail)
 
+    def test_an_unlabelled_invitation_in_closing_text_is_kept(self):
+        for section in (
+                ["Afterword", "The volunteers still publish their own field reports.",
+                 "Join our mailing list to receive their field reports.", "https://example.org/field-notes"],
+                ["Afterword", *(f"The volunteers completed survey {n}." for n in range(45)),
+                 "Join our mailing list to receive their field reports.", "https://example.org/field-notes"],
+                ["Afterword: Field reports", "We publish the results each spring.", "Join our mailing list!"],
+                ["Day seven\nEpilogue: One Year Later\nThe sign was still there.", "Sign up for our newsletter!"],
+                ["Author’s Note:", "The volunteers kept in touch.", "Join our mailing list!"],
+                ["[Epilogue]", "We opened the last letter.", "Join our mailing list!"],
+                ["Epilogue", "The paper on the empty stall still showed its notice:",
+                 "Sign up for our newsletter!", "https://example.org/join"],
+                ["Epilogue", "She unfolded the sheet and read its heading:",
+                 "Harbor Newsletter", "Sign up for our newsletter!", "https://example.org/join"],
+                ["She stood up just as Theo began to speak:", "Sign up for our newsletter -",
+                 "https://example.org/letters"],
+                ["Author's Note", "The volunteers have my thanks.", "Sign up for our newsletter!"]):
+            for option in (True, False):
+                ending = "\n\n".join([BODY, *section])
+                with self.subTest(section=section, option=option):
+                    self.check([], ending, [], option)
+                    self.check([], ending, RIGHTS, option)
+                    self.check([], ending, ADVERT, option)
+        note = f"{BODY}\n\nAfterword\n\nWe finished at dawn."
+        invitation = ["Sign up for our newsletter!"]
+        self.check([], note, ["Thank you for buying this ebook.", *invitation])
+        self.check([], note, [*RIGHTS, *invitation])
+        self.check([], note + "\n\nChapter 12\n\nShe waved.", invitation)
+        self.check([], note + "\n\nShe read on.\nThank you for buying this ebook.\n\n" + invitation[0], [])
+
+    def test_link_labels_do_not_turn_a_story_sentence_into_an_advert(self):
+        ending = ["About Gull Press", "Sign up for our mailing list at Gull Press to hear about new releases!",
+                  "Newsletter", "She wrote a note about the books and tapped on the screen:", "Gull Press Books"]
+        self.check([], "\n\n".join([BODY, *ending]), [])
+        for sentence in ("She thought of your books in the attic:", "She made you count the books on the shelf:",
+                         "You carried the books down the stairs and paused:"):
+            self.check([], "\n\n".join([BODY, *ending[:3], sentence, ending[-1]]), [])
+
+    def test_contact_lines_do_not_bridge_ordinary_prose(self):
+        for count in (5, 7, 12):
+            links = [f"https://example.org/office/{n}" for n in range(count)]
+            letter = ["ISBN 9780000000000", "She tucked the letter into her pocket.", *links]
+            for option in (True, False):
+                self.check([], "\n\n".join([BODY, *letter]), RIGHTS, option)
+                opening = [*links, "She tucked the letter into her pocket.", "ISBN 9780000000000"]
+                self.check(RIGHTS, "\n\n".join([*opening, BODY]), [], option)
+        for prose in ("She read the following addresses:", "She folded the last letter", "She waited…",
+                      "Printed on the door was a map.", "The author wrote the book in a truck."):
+            with self.subTest(prose=prose):
+                self.check([], "\n\n".join([BODY, RIGHTS[-1], prose, *CONTACTS]), RIGHTS)
+
     @given(contacts=st.lists(st.sampled_from(CONTACTS), min_size=5, max_size=14),
            back=st.booleans(), option=st.booleans())
     @example(contacts=CONTACTS[:5], back=False, option=True)
@@ -104,6 +162,25 @@ class PublisherPageTests(unittest.TestCase):
     def test_addresses_between_rights_lines(self, contacts, back, option):
         page = RIGHTS[:2] + contacts + RIGHTS[2:] + ["First published in 2025."]
         self.check([] if back else page, BODY, page if back else [], option)
+        letter = [RIGHTS[-1], "She folded the letter.", *contacts]
+        kept = [BODY, *letter] if back else [*reversed(letter), BODY]
+        self.check([] if back else RIGHTS, "\n\n".join(kept), RIGHTS if back else [], option)
+
+    def test_soft_breaks_keep_the_contact_lines_inside_one_rights_paragraph(self):
+        contacts = [f"https://example.org/publisher/contact/department/{n}" for n in range(12)]
+        page = "\n".join([*RIGHTS[:2], *contacts, RIGHTS[2]])
+        mixed = "\n".join([*RIGHTS[:2], "She wrote down the last number.", *contacts, RIGHTS[2]])
+        for option in (True, False):
+            self.check([page], BODY, [page], option)
+            self.check([], f"{BODY}\n\n{mixed}", [], option)
+        short = "\n".join([*RIGHTS[:2], *contacts[:5], RIGHTS[-1]])
+        self.check([short], BODY, [short])
+        for lines in ([*RIGHTS[:2], *contacts[:5], "She waited.", RIGHTS[-1]],
+                      ["She waited.", *contacts, RIGHTS[-1]], [RIGHTS[0], *contacts, "She waited."],
+                      [RIGHTS[0], *contacts, *contacts, *contacts, RIGHTS[-1]],
+                      [RIGHTS[0], *(f"ISBN 97800000000{n}" for n in range(10, 34)), RIGHTS[-1]]):
+            paragraph = "\n".join(lines)
+            self.check([], f"{paragraph}\n\n{BODY}\n\n{paragraph}", [])
 
     def test_each_contact_format_can_continue_a_copyright_page(self):
         for line in [*CONTACTS, "12 Harbor St., Suite 10", "48 W. 2nd Street, 11th Floor", "12 Avenue of the Stars",
@@ -121,6 +198,13 @@ class PublisherPageTests(unittest.TestCase):
                 with self.subTest(lines=lines, page=page):
                     self.check(page, "\n\n".join([*lines, BODY, *lines]), page)
 
+    def test_a_domain_on_the_publisher_list_cannot_start_a_cut(self):
+        domain = "fake-imprint.example"
+        configured = source_normalization._PUBLISHER_SIGNATURES
+        signatures = re.compile(rf"{configured.pattern}|^{re.escape(domain)}$", configured.flags)
+        with patch.object(source_normalization, "_PUBLISHER_SIGNATURES", signatures):
+            self.check([], f"{BODY}\n\nShe signed the letter.\n\n{domain}", [])
+
     def test_contact_lines_need_rights_evidence_at_both_ends_of_a_long_gap(self):
         weak = "Title: The Last Letter"
         for first, last in ((weak, RIGHTS[0]), (RIGHTS[0], weak)):
@@ -132,6 +216,15 @@ class PublisherPageTests(unittest.TestCase):
         self.check([RIGHTS[0], *credits, RIGHTS[1], *CONTACTS, *credits, RIGHTS[2]], BODY, [])
         more = ["Printed on recycled paper.", "The author drew the maps.", "The artist drew the cover.", "Third edition"]
         self.check([*RIGHTS, *CONTACTS, *more, "Library of Congress Cataloging-in-Publication Data"], BODY, [])
+        details = ["Published in the United States", "First edition: May 2019", "Gull House"]
+        contacts = [*CONTACTS, "desk@example.org\nwww.example.org"]
+        page = [RIGHTS[0], *details, *contacts, RIGHTS[-1]]
+        self.check(page, BODY, page)
+        for gap in (["Gull House"], [*details, "She Returned"], [details[0], "Afterword"],
+                    [*details, "She wrote to desk@example.org\nwww.example.org"],
+                    ["Published in May, she sold her books."]):
+            kept = "\n\n".join([BODY, RIGHTS[-1], *gap, *contacts])
+            self.check([], kept, RIGHTS)
 
     def test_long_near_matches_do_not_delay_or_extend_a_cut(self):
         started = time.process_time()
@@ -153,6 +246,7 @@ class PublisherPageTests(unittest.TestCase):
             page = separator.join(f"Chapter {i}: The ferry" for i in range(1, 501))
             self.check([page], BODY, [page])
             self.check([], f"{page}\n\n{BODY}", [page], False)
+        self.check(["Chapter 1: Who came? Chapter 2: Rain! Chapter 3: We left."], BODY, [])
         self.check([], "Chapter 1\nChapter 2\n\n" + BODY, [])
 
     def test_prose_between_chapters_and_a_dense_book_of_short_chapters_are_kept(self):
@@ -160,6 +254,26 @@ class PublisherPageTests(unittest.TestCase):
             paragraph = "\n".join(f"Chapter {i}\n" + "Rain fell over the bay. " * repeat for i in range(count))
             source = "\n\n".join([BODY, paragraph, "Home", "Fin"])
             self.assertEqual(source, strip_publisher_matter(source)[0])
+
+    def test_flattened_contents_can_exceed_32768_characters(self):
+        page = " ".join(f"Chapter {n}: A title that stretches through the length of the hallway"
+                        for n in range(1, 501))
+        self.assertGreater(len(page), 32_768)
+        self.check([page], BODY, [page])
+        self.check([], f"{page}\n\n{BODY}", [page], False)
+
+    def test_short_chapters_with_two_sentences_each_are_kept(self):
+        chapter_body = "\n".join(f"Chapter {n}\nThe door opened. A guard stepped inside."
+                                 for n in range(1, 5))
+        ending = "\n\n".join([BODY, chapter_body, "Home", "Fin"])
+        for option in (True, False):
+            self.check([], ending, [], option)
+        long_sentence = ", ".join(f"she passed house {n}" for n in range(30)) + "."
+        for prose in ("The door opened. A guard stepped inside.", long_sentence):
+            for index in (0, 2, 3):
+                parts = ["Chapter 1", "Chapter 2", "Chapter 3"]
+                parts.insert(index, prose)
+                self.check([], "\n\n".join([BODY, "\n".join(parts), "Home", "Fin"]), [])
 
     def test_uses_the_bounded_profile(self):
         configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
