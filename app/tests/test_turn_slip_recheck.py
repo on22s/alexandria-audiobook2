@@ -342,6 +342,15 @@ class WholeRunTests(RecheckCase):
 
 
 class TroubleTests(RecheckCase):
+    def test_the_breaker_explains_what_happens_after_completion(self):
+        model = StubModel(act=lambda _number, _names: build_server_error())
+        rows, printed = self.run_book(model)
+        self.assert_speakers(REPAIRED, rows)
+        self.assertEqual("done", self.get_checkpoint()["stage"])
+        self.assertNotIn("A resumed run asks them again", printed)
+        self.assertIn("Generate and Retry cannot reopen a finished script", printed)
+        self.assertIn("Start over", printed)
+
     def test_a_refused_answer_keeps_the_speakers_and_is_not_asked_again(self):
         model = StubModel(act=lambda number, names: "I cannot help with that." if "house two" in model.requests[-1][1].split(
             "|0|")[1] else names)
@@ -736,6 +745,30 @@ class ResumeTests(RecheckCase):
                 "no list": {**manifest, "recovered_units": [{**unit, "batch_indices": 4}, "x"]}}.items():
             with self.subTest(name):
                 self.assertEqual(set(), get_pasted_entries(damaged, run))
+
+    def test_a_legacy_paste_is_durable_before_the_first_recheck_request(self):
+        def stop(_texts):
+            raise KeyboardInterrupt
+
+        self.run_older_version(instruct=stop)
+        state = self.get_checkpoint()
+        pasted = [i for i, row in enumerate(state["named"]) if row["text"] in ("It was late,", "Then we walk to house one.")]
+        self.assertEqual(2, len(pasted))
+        atomic_json_write({**state, "stage": "attribute"}, tp.three_pass_checkpoint_path(str(self.output)))
+        manifest = Path(tp.three_pass_manifest_path(str(self.output)))
+        atomic_json_write({"status": "incomplete", "fingerprint": state["fingerprint"], "recovered_units": [
+            {"pass": "attribute", "resolution": "manual", "batch_indices": [*pasted, -1, len(state["named"])]},
+            {"pass": "attribute", "resolution": "narrated_as_is", "batch_indices": [1]}]}, str(manifest))
+        self.interrupt(StubModel(act=lambda *_: KeyboardInterrupt()))
+        checkpoint = self.get_checkpoint()
+        self.assertEqual(pasted, checkpoint.get("turn_slip", {}).get("by_hand"))
+        self.assertEqual(state["named"], checkpoint["named"])
+        self.assertEqual("attribute", checkpoint["stage"])
+        # Even when a later manifest no longer lists recovered units, both kinds of repair must respect the paste.
+        manifest.unlink()
+        rows, _ = self.run_book(StubModel())
+        self.assert_speakers({**TRUTH, "It was late,": "NITA", "Then we walk to house one.": "OLAF"}, rows)
+        self.assertEqual(pasted, self.get_checkpoint()["turn_slip"]["by_hand"])
 
     def test_a_speaker_given_by_hand_stays(self):
         """The recovery panel lets the user answer a failed batch of Step 2; neither part of the look changes it."""

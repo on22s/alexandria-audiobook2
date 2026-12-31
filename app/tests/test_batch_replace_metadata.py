@@ -175,6 +175,134 @@ class BatchReplacementTests(unittest.TestCase):
                 self.assertEqual(hashlib.sha256(self.output.read_bytes()).hexdigest(),
                                  manifest["completion"]["script_sha256"])
 
+    def run_finished_book(self, *, replace, available, before_run=None, declare_context=True, manual=False):
+        """Use the batch command and the real worker. Only the initial run needs speakers and notes."""
+        settings = config()
+        if declare_context:
+            settings["llm_local"]["context_length"] = 32768
+        if manual:
+            settings["llm_local"]["transport"] = "manual"
+        settings["generation"]["three_pass_segmentation"] = "quotes"
+        cast = self.root / "cast.json"
+        command = script.build_generate_script_command(
+            str(self.source), output_path=str(self.output), cast_file=str(cast) if cast.exists() else None,
+            cast_aliases=cast.exists())
+        command.extend(["--batch-source-snapshot", str(self.source), hashlib.sha256(self.source.read_bytes()).hexdigest(),
+                        "--batch-config-sha256", worker.get_batch_config_digest(settings)])
+        if replace:
+            command.append("--batch-backup-output")
+
+        def attribute(_client, _model, batch, *_args, **_kwargs):
+            self.assertFalse(replace)
+            return ([{"text": row["text"], "speaker": "NITA" if row["text"] == "It was late," else "OLAF"}
+                     for row in batch], [])
+
+        def instruct(_client, _model, batch, *_args, **_kwargs):
+            self.assertFalse(replace)
+            return [dict(row, instruct="Read calmly.") for row in batch]
+
+        def old_step(_client, _model, _params, _segmented, named, *_args, answers, **_kwargs):
+            self.assertFalse(replace)
+            return {"speakers": [row["speaker"] for row in named], "answers": answers, "summary": {}}
+
+        status = {"available": available, "context_length": 32768 if available else None}
+        with patch.dict(os.environ, {"ALEXANDRIA_DATA_DIR": str(self.root)}), \
+                patch.object(sys, "argv", command[2:]), patch.object(worker, "load_app_config", return_value=settings), \
+                patch.object(worker, "ensure_ideal_settings", return_value=(False, status, "fixture")), \
+                patch.object(worker, "attribute_batch_voted", side_effect=attribute), \
+                patch.object(worker, "instruct_batch", side_effect=instruct), \
+                patch.object(worker, "recheck_turn_slips", side_effect=old_step), \
+                contextlib.redirect_stdout(io.StringIO()) as log:
+            worker.main(client_factory=lambda *_: before_run() if before_run else object())
+        return log.getvalue()
+
+    def finish_old_book(self, *, declare_context=True):
+        self.output.unlink()
+        self.meta.unlink()
+        self.source.write_text("“It was late,” said Olaf, “and it was dark by then.”", encoding="utf-8")
+        self.run_finished_book(replace=False, available=True, declare_context=declare_context)
+        self.assertEqual("NITA", json.loads(self.output.read_bytes())[0]["speaker"])
+        self.meta.write_bytes(META)
+        Path(get_saved_sound_design_path(str(self.output))).write_bytes(b"{}")
+
+    def test_offline_replace_keeps_the_finished_book_and_all_its_companions(self):
+        self.finish_old_book()
+        manifest = json.loads(self.manifest.read_bytes())
+        for key in ("runtime_available", "context_length"):
+            manifest["telemetry"].pop(key, None)
+        self.manifest.write_text(json.dumps(manifest), encoding="utf-8")
+
+        def files():
+            return {p.name: p.read_bytes() for p in self.library.iterdir() if p.is_file() and p.suffix != ".lock"}
+
+        before = files()
+        for _ in range(2):
+            log = self.run_finished_book(replace=True, available=False)
+            self.assertEqual(before, files())
+            self.assertIn("Kept the finished script", log)
+        log = self.run_finished_book(replace=True, available=True)
+        self.assertIn("Backed up existing script", log)
+        self.assertEqual(META, next(self.library.glob("my.book.meta.json.bak-*")).read_bytes())
+
+    def test_offline_replace_rechecks_the_upload_before_reporting_success(self):
+        self.finish_old_book()
+        before = self.output.read_bytes()
+        with self.assertRaises(ValueError):
+            self.run_finished_book(replace=True, available=False,
+                                   before_run=lambda: self.source.write_text("The upload changed.", encoding="utf-8"))
+        self.assertEqual(before, self.output.read_bytes())
+        self.assertEqual(META, self.meta.read_bytes())
+
+    def test_offline_replace_can_verify_a_previously_detected_context(self):
+        (self.root / "cast.json").write_text(json.dumps({
+            "cast": [{"name": "OLAF", "aliases": ["OLF"]}, {"name": "NITA", "aliases": ["NIA"]}]}), encoding="utf-8")
+        self.finish_old_book(declare_context=False)
+        before = self.manifest.read_bytes()
+        log = self.run_finished_book(replace=True, available=False, declare_context=False)
+        self.assertIn("Kept the finished script", log)
+        self.assertEqual(before, self.manifest.read_bytes())
+        self.assertEqual(META, self.meta.read_bytes())
+
+    def test_offline_replace_needs_matching_completion_evidence(self):
+        self.finish_old_book()
+        checkpoint = Path(worker.three_pass_checkpoint_path(str(self.output)))
+        original = {path: path.read_bytes() for path in (checkpoint, self.manifest, self.output)}
+        saved = json.loads(original[checkpoint])
+        manifest = json.loads(original[self.manifest])
+        first, *rest = saved["annotated"]
+        # A normal worker must decide these cases. Stop it before it can write new progress.
+        with patch.object(worker, "run_three_pass", side_effect=KeyboardInterrupt):
+            for case, path, changed in (
+                    ("manual transport", None, None),
+                    ("unverified even on success", self.manifest, dict(
+                        manifest, telemetry=dict(manifest["telemetry"], runtime_available=False))),
+                    ("active receipt", self.manifest, dict(manifest, publication={
+                        "script_sha256": manifest["completion"]["script_sha256"]})),
+                    ("edited output", self.output, NEW),
+                    ("other settings", self.manifest, dict(manifest, fingerprint={})),
+                    ("publishing", self.manifest, dict(manifest, status="publishing",
+                                                       completion=dict(manifest["completion"], status="publishing"))),
+                    ("wrong count", self.manifest, dict(manifest, completion=dict(manifest["completion"], entries=0))),
+                    ("not finished", checkpoint, dict(saved, stage="instruct")),
+                    ("failed", checkpoint, dict(saved, failed={"pass": "instruct"})),
+                    ("failed segment", checkpoint, dict(saved, resolutions=["fail"])),
+                    ("diagnostic", checkpoint, dict(saved, diagnostic_failures=[{"pass": "dialogue_map"}])),
+                    ("pending", checkpoint, dict(saved, annotated=[None, *rest])),
+                    ("missing row", checkpoint, dict(saved, annotated=saved["annotated"][:-1])),
+                    ("unchecked note", checkpoint, dict(saved, annotated=[dict(first, instruct_unchecked=True), *rest])),
+                    ("unchecked speaker", checkpoint, dict(saved, named=[
+                        dict(saved["named"][0], attribution_unchecked=["test"]), *saved["named"][1:]])),
+                    ("changed note", checkpoint, dict(saved, annotated=[dict(first, instruct="Slowly."), *rest]))):
+                with self.subTest(case):
+                    if path:
+                        path.write_text(json.dumps(changed), encoding="utf-8")
+                    try:
+                        with self.assertRaises(KeyboardInterrupt):
+                            self.run_finished_book(replace=True, available=False, manual=path is None)
+                    finally:
+                        if path:
+                            path.write_bytes(original[path])
+
     def test_failed_new_output_never_records_a_bracket_choice(self):
         self.output.unlink()
         self.meta.unlink()

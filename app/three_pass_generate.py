@@ -931,7 +931,8 @@ def recheck_turn_slips(client, model_name, params, segmented, named, source_text
           "fit the page better and were used", flush=True)
     if missing:
         print(f"  No answer came for {missing} passages, so they keep their speakers. They are asked again only "
-              "if this run stops before the script is finished.", flush=True)
+              "if this run stops before the script is finished. Generate and Retry cannot reopen a finished script. "
+              "Start over repeats all three steps.", flush=True)
     return get_result("incomplete" if missing else "complete", checked,
                       passages=len(keys), lines=lines, repaired=repaired, answers_used=taken,
                       refused=sum(answers.get(key, ()) is None for key in keys), unanswered=missing, changed=changed)
@@ -959,6 +960,12 @@ def _get_worker_checkpoint_fingerprint(source_text, model_name, chunk_size, para
     return native
 
 
+def has_failed_segment_chunk(state):
+    counts = state.get("segment_chunk_counts")
+    return ((isinstance(counts, list) and 0 in counts)
+            or "fail" in state.get("resolutions", [])[:state["chunks_done"]])
+
+
 @record_judge_run()
 def run_three_pass(client, model_name, source_text, params, chunk_size,
                    on_exhaustion="fail", output_path=None,
@@ -974,7 +981,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                     run_id=None, run_spec_receipt=None, source_normalizations=None,
                     attribution_attempt_sink=None, on_completed_checkpoint=None,
                     relocate_source_cuts=None, on_run_start=None, count_unspaced_scripts=True,
-                    turn_slip_recheck=False):
+                    turn_slip_recheck=False, runtime_available=None):
     """Full flow. Returns the assembled [{speaker,text,instruct}] list, or raises
     RuntimeError if pass 1 exhausts a chunk. first_person_narrator optionally
     seeds that exact character into the pass-2 roster. When output_path is given, saves a
@@ -1144,9 +1151,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
             has_segment_failure = any(
                 failure.get("pass") == "segment" for failure in state.get("diagnostic_failures", []))
             if not has_segment_failure:
-                counts = state.get("segment_chunk_counts")
-                if ((isinstance(counts, list) and any(count == 0 for count in counts))
-                        or "fail" in state.get("resolutions", [])[:state["chunks_done"]]):
+                if has_failed_segment_chunk(state):
                     raise RuntimeError(
                         "Invalid three-pass checkpoint: saved chunk counts or resolutions record a failed "
                         "segment chunk without diagnostic_failures; saved progress was preserved.")
@@ -1364,7 +1369,12 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
     # What the second look asked and changed so far (#4627, lilia_turn_slip.build_saved_record).
     turn_slip = state.get("turn_slip") if state else None
     if state and (pasted := get_pasted_entries(resumed_manifest, state["fingerprint"])):
-        turn_slip = get_record_with_hand_rows(turn_slip, pasted)
+        # Older checkpoints list manual answers only in the manifest. Keep them across an interruption
+        # before the first new answer, even if a later manifest no longer lists the recovered units.
+        pasted = {i for i in pasted if 0 <= i < len(named) and named[i] is not None}
+        if pasted and (recovered := get_record_with_hand_rows(turn_slip, pasted)) != turn_slip:
+            turn_slip = recovered
+            save(state["stage"], failed=state.get("failed"))
     # Every line of a finished script has its speaker. Only Start over may change it.
     is_finished = bool(state and state["stage"] == "done" and named and all(named))
     narration_resets = None            # set once the dialogue map has run (#1534)
@@ -1388,6 +1398,8 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                         model_binding=get_run_model_binding(client, model_name, resumed_binding),
                         telemetry={
                             "model_name": model_name,
+                            "context_length": params.context_length,
+                            "runtime_available": runtime_available,
                             "first_person_narrator": narrator or None,
                             "thinking_mode": thinking_mode or "default",
                             "pass2_keep_scope": keep_scope,
@@ -2323,6 +2335,52 @@ def get_prepared_source(path, strip_front_matter=True, report=lambda message: No
     return book, unicode_report
 
 
+def is_finished_batch_current(output_path, book, model_name, chunk_size, params, options, binding):
+    """Can this batch keep the completed book without replacing it or removing its sound design?"""
+    from project_scope_files import MAX_SCRIPT_BYTES, capture_scope_file
+
+    manifest = _refuse_checkpoint_replay_over_edited_publication(output_path)
+    if not manifest or manifest.get("status") != "complete":
+        return False
+    # An offline server cannot report the context it had when the book finished. Use the saved value
+    # only to reproduce the fingerprint. No request can use it as a budget.
+    telemetry = manifest.get("telemetry")
+    # Some working APIs never expose a native runtime. The same negative probe as on their
+    # successful run is no evidence of an outage. Keep normal replacement and crash recovery.
+    if isinstance(telemetry, dict) and telemetry.get("runtime_available") is False:
+        return False
+    context = telemetry.get("context_length") if isinstance(telemetry, dict) else None
+    if params.context_length is None and type(context) is int and context > 0:
+        params = copy_run_params(params, context_length=context)
+    if params.cast_aliases:
+        params = copy_run_params(params, cast_alias_groups=(options["cast"] or {}).get("alias_groups"))
+    plan = get_context_cut_plan(options["relocate_source_cuts"], chunk_size, params)
+    fingerprint = _get_worker_checkpoint_fingerprint(
+        book, model_name, chunk_size, params, options, scope=options["keep_scope"], plan=plan,
+        count_unspaced_scripts=options["count_unspaced_scripts"], binding=binding)
+    if get_run_fingerprint_identity(manifest.get("fingerprint")) != get_run_fingerprint_identity(fingerprint):
+        return False
+    records = get_segment_chunk_records(
+        book, chunk_size, params, relocate_source_cuts=plan,
+        count_unspaced_scripts=options["count_unspaced_scripts"], context_windows=options["context_windows"])
+    checkpoint = _load_three_pass_checkpoint(output_path, fingerprint, len(records), receipt=None)
+    if (not checkpoint or checkpoint["stage"] != "done" or checkpoint.get("failed") or checkpoint.get("diagnostic_failures")
+            or has_failed_segment_chunk(checkpoint)
+            or len(checkpoint["annotated"]) != len(checkpoint["segmented"])
+            or any(not row or row.get("instruct_unchecked") for row in checkpoint["annotated"])
+            or any(row.get("attribution_unchecked") for row in checkpoint["named"])):
+        return False
+    if not plan:
+        _verify_unmarked_checkpoint_layout(
+            book, chunk_size, params, records, checkpoint,
+            count_unspaced_scripts=options["count_unspaced_scripts"], context_windows=options["context_windows"])
+    script = Path(output_path)
+    current, _ = capture_scope_file(script.parent, script.name, limit=MAX_SCRIPT_BYTES)
+    staged = json.dumps(checkpoint["annotated"], ensure_ascii=False, indent=2, allow_nan=False).encode("utf-8")
+    return current["exists"] and not get_three_pass_publication_blocker(
+        manifest, staged_script_sha256=current["sha256"], staged_script_bytes=staged, require_receipt_free=True)
+
+
 def publish_batch_replacement(data_dir, output_path, script_bytes, manifest_bytes, *,
                               params, strip_front_matter, source_normalizations, before_replace):
     """Publish a saved book and its paired backups under the library journal.
@@ -3010,11 +3068,21 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
         record_run_info('batch_script' if args.batch_source_snapshot else 'script', resume,
                         config=config, llm=llm, settings=settings, setup_fields=GENERATION_SETUP_FIELDS)
 
+    if (args.batch_backup_output and chunks_path is None and saved_checkpoint and saved_checkpoint["stage"] == "done"
+            and lm_status.get("available") is False and llm.get("transport") != "manual"
+            and is_finished_batch_current(output_path, book, model_name, chunk_size, params, run_options,
+                                          get_run_model_binding(client, model_name))):
+        from script_selection_binding import require_unchanged_source
+        require_unchanged_source(args.input_file, input_source_sha256, owning_root=owning_root)
+        record_generation_run_info("resumed", relocate)
+        print("Kept the finished script and its companion files unchanged. The model server could not be verified.")
+        return
     try:
         entries = run_three_pass(client, model_name, book, params, chunk_size,
                                  output_path=output_path,
                                  planned_calls=planned_calls,
                                  run_id=run_id,
+                                 **({"runtime_available": lm_status.get("available")} if args.batch_source_snapshot else {}),
                                  source_normalizations=preprocessing["source_normalizations"],
                                  **({'defer_final_publication': True}
                                     if defer_publication else {}),
