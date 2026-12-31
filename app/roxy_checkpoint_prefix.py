@@ -1697,20 +1697,17 @@ def _iter_older_name_choices(rows, chunks, chunks_done, counts, *, marks=None, r
               Counter((str(row.get("source_label") or ""), row["text"]) for row in own))  # a damaged label can be a list
              for own in ([rows[start:end] for start, end in itertools.pairwise(ends)] if counts else [rows])]
     found = {}
-    # A build from before #3191 can have a name in a split of its own, so its two readings are compared as well.
-    joins = ((), range(len(chunks))) if any(_can_read_anew(chunk, marks) for chunk in chunks[:chunks_done]) else ((),)
-    plans = zip(*(iter_saved_quote_analyses(chunks, older_chunks, older_names=names, read_analyses=read_analyses, marks=marks, **options)
-                  for older_chunks in joins for names in ((), range(len(chunks)))), strict=True)
-    for index, readings in enumerate(itertools.islice(plans, chunks_done)):
+    plans = zip(*(iter_saved_quote_analyses(chunks, (), older_names=names, read_analyses=read_analyses, marks=marks, **options)
+                  for names in ((), range(len(chunks)))), strict=True)
+    for index, (now, before) in enumerate(itertools.islice(plans, chunks_done)):
         words, labels = saved[index if counts else 0]
-        known_names = get_names(readings[0])
-        for current, before in zip(readings[::2], readings[1::2], strict=True):
-            for older_names, same_split in zip(get_names(before), get_names(current), strict=True):
-                if names := older_names - same_split:
-                    # One split of today holds all the labels of its own rows. A name without a label stands in their words.
-                    is_lost = all((labels & older_names) - known for known in known_names) or any(
-                        not labels[name, text] and read(name + text) not in words for name, text in names)
-                    found[index] = found.get(index, False) or is_lost
+        now_names = get_names(now)
+        for older_names, same_split in zip(get_names(before), now_names, strict=True):
+            if names := older_names - same_split:
+                # One split of today holds all the labels of its own rows. A name without a label stands in their words.
+                is_lost = all((labels & older_names) - known for known in now_names) or any(
+                    not labels[name, text] and read(name + text) not in words for name, text in names)
+                found[index] = found.get(index, False) or is_lost
     lost = {index: True for index, is_lost in found.items() if is_lost}
     if lost:
         yield lost
@@ -2030,8 +2027,7 @@ def _is_speech_refused(rows, chunk, analysis, controls, counted):
 
     before_settled = analysis.get(UNSETTLED_READING_KEY)
     # A run without a model saves this split where a speech lost its closer, and the pairs above belong to the other split.
-    if _get_control_value(controls, "segmentation", "auto") == "quotes" and any(
-            rows == reading.get(UNCLOSED_REGIONS_KEY) for reading in (analysis, before_settled or {})):
+    if _get_control_value(controls, "segmentation", "auto") == "quotes" and rows == analysis.get(UNCLOSED_REGIONS_KEY):
         return False
     if before_settled:
         if get_segment_chunk_quality(chunk, rows, analysis, controls)["passed"]:

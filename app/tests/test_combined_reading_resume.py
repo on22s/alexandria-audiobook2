@@ -111,6 +111,19 @@ class CombinedReadingResumeTests(unittest.TestCase):
             at = data.draw(st.sampled_from(places))
             self.check(False, mode, names, builds, (at, data.draw(st.integers(0, len(PARTS[names[at]][1][builds[at]]) - 1))))
 
+    def test_a_false_name_that_only_the_earlier_marks_show_resumes(self):
+        """Since #3073 the credit inside the damaged speech keeps its marks, and then the name behind it is part of a row."""
+        credit = "— Excerpt from “War and Peace”."
+        chunk = f"“I said ‘go\n\n{credit}\n\nFinally:\n“Go on,” said Rin.\n\n{credit}"
+        saved = ("+I said ‘go", "+— Excerpt from War and Peace", "-.", "Finally+Go on,", "-said Rin.\n\n— Excerpt from",
+                 "+War and Peace", "-.")
+        for mode in MODES:
+            label = "quote_forced" if mode == "quotes" else "clean"
+            for rows, expected in ((saved, True), ((*saved[:4], "+said Rin.\n\n— Excerpt from", *saved[5:]), False),
+                                   ((*saved[:3], "Rin+Go on,", *saved[4:]), False)):
+                with self.subTest(mode=mode, rows=rows):
+                    self.assertEqual(dict.fromkeys(WAYS, expected), _get_answers(mode, [chunk], [rows], [label]))
+
     def test_a_lexical_label_that_the_marks_did_not_earn_is_refused_beside_an_older_name(self):
         """The marks settled this split before #3073, so the label `quote_presegmented` vouches for that split only."""
         chunk, tail = "— Is 서울 “big”?\n\nInez thought, ‘Never again!’", "?\n\nInez thought, ‘Never again!’"
