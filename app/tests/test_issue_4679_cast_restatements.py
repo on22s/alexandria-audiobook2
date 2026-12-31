@@ -340,6 +340,98 @@ class NewNameTests(unittest.TestCase):
         self.assertFalse(is_one_row(cast, "MISS ANNE HART", "MARY ANNE HART"), cast)
         self.assertTrue(is_one_row(cast, "MILES", "MILES VANE"), cast)
 
+    @given(order=st.permutations(range(4)))
+    @example(order=list(range(4)))
+    @example(order=list(reversed(range(4))))
+    def test_a_restatement_preserves_a_title_claimed_by_an_earlier_person(self, order):
+        first = read("MARY ANNE HART [MARY, THE GUARD, THE TALL WOMAN]; ANNE [THE COOK, MISS ANNE HART]; "
+                     "MISS HART [THE TALL WOMAN, MARY ANNE HART, MARY]; THE TALL WOMAN [MARY ANNE, THE GUARD]; "
+                     "MS. HART [ANNE, ANNE HART]")
+        later = read("ANNE HART [THE OLD WOMAN, ANNE, MISS ANNE HART]; MARY ANNE [THE GUARD]; "
+                     "THE GUARD [MARY ANNE, MARY, MARY ANNE HART]; THE TALL WOMAN [MARY ANNE, MARY]")
+        people = (("Mary Anne Hart", "Mary", "Miss Hart", "Mary Anne", "the guard", "the tall woman"),
+                  ("Anne Hart", "Anne", "Ms. Hart", "Miss Anne Hart", "the cook", "the old woman"))
+        text = write_text(", ".join(itertools.chain(*people, ("Miles", "Miles Vane"))))
+        cast, _, _, report = build_parts([first, [*(later[i] for i in order), MILES]], text, people=people)
+        self.assertEqual([("completed", 1)] * 2, [(part["status"], part["attempts"]) for part in report])
+        self.assertTrue(is_one_row(cast, "MISS ANNE HART", "ANNE"), cast)
+        self.assertTrue(is_one_row(cast, "THE OLD WOMAN", "ANNE"), cast)
+        self.assertFalse(is_one_row(cast, "MISS ANNE HART", "MARY ANNE HART"), cast)
+        self.assertTrue(is_one_row(cast, "MILES", "MILES VANE"), cast)
+
+    @given(order=st.permutations(range(3)))
+    @example(order=list(range(3)))
+    @example(order=list(reversed(range(3))))
+    def test_a_restatement_preserves_an_earlier_disputed_japanese_title(self, order):
+        first = read("太郎 [山田太郎さん]; 山田さん []; 太郎くん [山田太郎, 山田太郎さん]; "
+                     "花子さん [山田花子, 山田さん]; 太郎 []; 山田花子 [花子]")
+        later = read("太郎くん [山田太郎]; 山田太郎さん [山田太郎]; 花子 [花子さん, 山田さん]")
+        people = (("山田花子", "花子", "花子さん", "山田さん"), ("山田太郎", "太郎", "太郎くん", "山田太郎さん"))
+        text = write_text(", ".join(itertools.chain(*people, ("次郎", "山本次郎"))), SENTENCES["次郎"])
+        cast, _, _, report = build_parts([first, [*(later[i] for i in order), JIRO]], text, people=people)
+        self.assertEqual([("completed", 1)] * 2, [(part["status"], part["attempts"]) for part in report])
+        self.assertIn(frozenset({"山田太郎さん"}), get_groups(cast))
+        self.assertTrue(is_one_row(cast, "太郎くん", "山田太郎"), cast)
+        self.assertFalse(is_one_row(cast, "山田太郎さん", "山田花子"), cast)
+        self.assertTrue(is_one_row(cast, "次郎", "山本次郎"), cast)
+        # Skip an earlier-disputed title without blocking another person's restatement in the same reply.
+        prior = get_known("太郎くん [山田太郎]; 山田花子 [守衛]")
+        mixed = [{"name": n, "aliases": a} for n, a in read("太郎くん [山田太郎]; 山田太郎さん [山田太郎]; 花子 [山田花子]; 山田花子 [守衛]")]
+        self.assertEqual(
+            "太郎くん [山田太郎]; 山田太郎さん [山田太郎]; 山田花子 [守衛, 花子]",
+            write(paul_cast_identity._get_rows_with_known_names(
+                mixed, prior, write_labels("太郎くん [山田太郎]; 山田太郎さん [山田太郎]; 山田花子 [守衛, 花子]", other=JIRO),
+                contested={get_key("山田太郎さん")})),
+        )
+
+    @given(order=st.permutations(range(4)))
+    @example(order=list(range(4)))
+    @example(order=list(reversed(range(4))))
+    def test_an_earlier_disputed_title_does_not_block_another_restatement(self, order):
+        """花子 [山田花子] joins her, although 山田太郎さん in the same reply is in dispute since the first part."""
+        first = read("太郎 [山田太郎さん]; 太郎くん [山田太郎, 山田太郎さん]; 山田花子 [守衛]")
+        later = read("太郎くん [山田太郎]; 山田太郎さん [山田太郎]; 花子 [山田花子]; 山田花子 [守衛]")
+        people = (("山田花子", "花子", "守衛"), ("山田太郎", "太郎", "太郎くん", "山田太郎さん"))
+        text = write_text(", ".join(itertools.chain(*people, ("次郎", "山本次郎"))), SENTENCES["次郎"])
+        cast, _, _, report = build_parts([first, [*(later[i] for i in order), JIRO]], text, people=people)
+        self.assertEqual([("completed", 1)] * 2, [(part["status"], part["attempts"]) for part in report])
+        self.assertIn(frozenset({"山田花子", "花子", "守衛"}), get_groups(cast))
+        self.assertIn(frozenset({"山田太郎さん"}), get_groups(cast))
+
+    def test_a_disputed_title_keeps_its_row_when_the_same_person_gets_a_new_name(self):
+        for prior, reply, title, expected, other in (
+                ("CLARA HART [THE GUARD]", "CLARA [CLARA HART]; MISS CLARA HART [CLARA HART]; CLARA HART [THE GUARD]", "MISS CLARA HART",
+                 "CLARA HART [THE GUARD, CLARA]; MISS CLARA HART [CLARA HART]", MILES),
+                ("太郎くん [山田太郎]", "太郎 [山田太郎]; 山田太郎さん [山田太郎]; 太郎くん [山田太郎]", "山田太郎さん",
+                 "山田太郎 [太郎, 太郎くん]; 山田太郎さん [山田太郎]", JIRO)):
+            with self.subTest(title=title):
+                rows = [{"name": name, "aliases": aliases} for name, aliases in read(reply)]
+                self.assertEqual(expected, write(paul_cast_identity._get_rows_with_known_names(
+                    rows, get_known(prior), write_labels(prior, reply, other=other), contested={get_key(title)})))
+
+    def test_a_group_with_her_short_name_does_not_dispute_it(self):
+        """THE CROWD [CLARA] only says that somebody in the crowd has the name. The next part can still say that CLARA is CLARA HART."""
+        first = read("CLARA HART [THE GUARD]; THE CROWD [CLARA]")
+        for later in ("CLARA [CLARA HART]; THE GUARD [CLARA]", "CLARA HART [THE GUARD]; CLARA [CLARA HART]"):
+            for reply in itertools.permutations(read(later)):
+                with self.subTest(reply=reply):
+                    cast, _, _, report = build_parts([first, [*reply, MILES]], TEXT, people=[{FULL, "CLARA", GUARD}])
+                    self.assertEqual([("completed", 1)] * 2, [(part["status"], part["attempts"]) for part in report])
+                    self.assertEqual({frozenset({FULL, "CLARA", GUARD}), frozenset({CROWD}), frozenset({"MILES", "MILES VANE"})}, get_groups(cast))
+
+    def test_a_title_from_an_earlier_part_survives_a_row_with_another_full_name(self):
+        """ANNE HART has the title MISS ANNE HART already. A later row of hers with MARY ANNE HART must not lose it."""
+        people = (("Anne Hart", "Miss Anne Hart", "the cook"), ("Mary Anne Hart", "Mary", "the guard"))
+        text = write_text(", ".join(itertools.chain(*people, ("Miles", "Miles Vane"))))
+        for first, later in (("ANNE HART [MISS ANNE HART]; MARY ANNE HART [THE GUARD]", "ANNE HART [MISS ANNE HART, MARY ANNE HART]"),
+                             ("ANNE HART [MISS ANNE HART, THE COOK]", "ANNE HART [MISS ANNE HART, MARY ANNE HART, THE GUARD]; MARY ANNE HART [MARY]")):
+            for reply in itertools.permutations(read(later)):
+                with self.subTest(first=first, reply=reply):
+                    cast, _, _, report = build_parts([read(first), [*reply, MILES]], text, people=people)
+                    self.assertEqual([("completed", 1)] * 2, [(part["status"], part["attempts"]) for part in report])
+                    self.assertTrue(is_one_row(cast, "MISS ANNE HART", "ANNE HART"), cast)
+                    self.assertFalse(is_one_row(cast, "MARY ANNE HART", "ANNE HART"), cast)
+
     def test_an_accent_does_not_move_a_title_between_established_people(self):
         first = read("JOSE MORENO [EL HOMBRE VIEJO]; SEÑOR DE LEÓN [JOSÉ DE LEÓN]")
         later = read("JOSE [DON JOSE, JOSE MORENO]; JOSE [DON JOSE, JOSE MORENO, EL HOMBRE VIEJO]; "

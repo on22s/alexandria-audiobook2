@@ -95,7 +95,7 @@ def _preview_cast_window(rows, source_text, prior_set, prior_persons, contested,
     return _resolve_cast_window(previous, attested, contested, retry_disputes=retry_disputes)
 
 
-def _get_rows_and_preview(rows, source_text, prior_set, prior_persons, contested, *, retry_disputes=(), book_text=None):
+def _get_rows_and_preview(rows, source_text, prior_set, prior_persons, contested, *, retry_disputes=(), book_text=None, prior_disputed=()):
     """(rows, preview) of a reply. If it doesn't fit, but only describes a known person again, her rows become one row (#4630).
 
     CLARA HART [THE GUARD] and THE GUARD [THE TALL MAN] claim the guard twice. If she is all three, nobody is in dispute.
@@ -113,8 +113,9 @@ def _get_rows_and_preview(rows, source_text, prior_set, prior_persons, contested
         joined = _get_rows_per_known_person(rows, prior, text, contested)
         if joined != rows and (preview := get_preview(joined))[3] is None:
             return joined, preview
-    proposed = _get_rows_with_known_names(rows, prior, text, is_refused=is_refused)
-    if proposed != rows and _is_restatement(rows, proposed, prior, text, source_text, contested, is_refused=is_refused):
+    disputed = frozenset(contested) | frozenset(prior_disputed)
+    proposed = _get_rows_with_known_names(rows, prior, text, is_refused=is_refused, contested=disputed)
+    if proposed != rows and _is_restatement(rows, proposed, prior, text, source_text, disputed, is_refused=is_refused):
         preview = get_preview(proposed)
         if preview[3] is None:
             return proposed, preview
@@ -218,7 +219,8 @@ def request_cast_list(client, model, text, max_tokens, max_attempts=MAX_ATTEMPTS
 
 def _request_cast_window(client, model, text, max_tokens, max_attempts=MAX_ATTEMPTS, *, prompt=None,
                          require_stop=False, limits=None, window=1, windows=1, is_question=False,
-                         on_discard=lambda reason: None, prior_keys=(), prior_persons=None, contested=(), book_text=None):
+                         on_discard=lambda reason: None, prior_keys=(), prior_persons=None, contested=(),
+                         book_text=None, prior_disputed=()):
     """Return cast, response, attempts and disputed keys from earlier replies to this prompt.
 
     A reply that stops at max_tokens is a runaway (Anne of Green Gables, 2026-09-29: 40 names
@@ -319,7 +321,8 @@ def _request_cast_window(client, model, text, max_tokens, max_attempts=MAX_ATTEM
                         raise ValueError(refusal_reason)
                 else:
                     parsed, (_, _, _, refusal_reason, disputed) = _get_rows_and_preview(
-                        parsed, text, prior_set, prior_persons, contested, retry_disputes=retry_disputes, book_text=book_text)
+                        parsed, text, prior_set, prior_persons, contested, retry_disputes=retry_disputes,
+                        book_text=book_text, prior_disputed=prior_disputed)
                     if refusal_reason is not None:
                         if refusal_reason == _GROUP_TOO_MANY_ALIASES_REASON and book_text is not None:
                             group_replies.append(parsed)
@@ -824,11 +827,12 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
                 prior_persons[row_key] = person
                 for alias_key in alias_keys:
                     prior_persons[alias_key] = person
+        prior_disputed = {key for _, row in rows if row[0] is not None for key in row if key not in prior_keys}
         try:
             contribution, response, attempts, retry_disputes = _request_cast_window(
                 client, model, part, max_tokens, prompt=prompt, require_stop=True, limits=limits,
                 window=index, windows=count, on_discard=discarded.append, prior_keys=prior_keys,
-                prior_persons=prior_persons, contested=contested, book_text=text)
+                prior_persons=prior_persons, contested=contested, book_text=text, prior_disputed=prior_disputed)
         except (ValueError, RuntimeError, *_get_provider_errors()) as exc:
             # Only a prior content refusal makes a terminal failure reportable.
             # Return through the same locked, source-checked partial write.

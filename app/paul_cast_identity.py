@@ -617,7 +617,7 @@ def _is_only_family_name_of(name, full):
     return _is_part_of(name, full) and not _is_first_name_of(name, full)
 
 
-def _get_rows_with_known_names(rows, prior, text, *, is_refused=False):
+def _get_rows_with_known_names(rows, prior, text, *, is_refused=False, contested=()):
     """``rows`` with the known name of a person in place of a new short or titled name, if a row says whose name it is (#4679).
 
     The merge takes the label that leads a row for a person of its own. But CLARA [CLARA HART] says the same as CLARA HART [CLARA].
@@ -651,7 +651,7 @@ def _get_rows_with_known_names(rows, prior, text, *, is_refused=False):
 
     def is_hers(key, hers, full):
         """True for a known label of hers, and for a new name that is short for ``full`` and nobody else's."""
-        return key in hers or key not in home and _is_name_of(labels[key], labels[full], [labels[other] for other in hers]) and (
+        return key in hers or key not in home and key not in contested and _is_name_of(labels[key], labels[full], [labels[other] for other in hers]) and (
             _is_short_form_of(labels[key], labels[full])) and not is_shared(key, hers)
 
     def get_full_names(short):
@@ -699,7 +699,7 @@ def _get_rows_with_known_names(rows, prior, text, *, is_refused=False):
     replied = [*dict.fromkeys(filter(None, itertools.chain.from_iterable(keys)))]
     # Resolve leads before aliases. Neither this choice nor a tie between host rows should depend on reply order.
     leads = {own[0] for own in keys}
-    waiting = [key for key in replied if _get_label_kind(labels[key], text) in ("name", None)]
+    waiting = [key for key in replied if key not in contested and _get_label_kind(labels[key], text) in ("name", None)]
     waiting.sort(key=lambda key: (key not in leads, key))
     known, new, count = {}, {}, None
     while count != len(waiting):        # CLARA [MISS CLARA] says whose name CLARA is only after MISS CLARA [CLARA HART] does.
@@ -895,9 +895,9 @@ def _get_reply_rows(reply, cast, people, near_names, text, restated=(), *, earli
             # ORTEGA [PABLO ORTEGA] after or next to ORTEGA [LUCÍA ORTEGA]: the family name leads the row, but Pablo is not Lucía.
             same = [known.get(first), *(other for number, other in enumerate(reply) if number != row_number and row_keys[number][0] == first)]
             family = _get_bare_name(own[first])
-            # A title used by another row can still mark a separate claim, even when its bare name matches this lead.
+            # A title from another row or an earlier part can still show whose row this is, even when its bare name matches this lead.
             here = [own[key] for key in leads if key != first and not (
-                mentions[key] == 1 and _is_full_name(own[first]) and _get_bare_name(own[key]) == family)]
+                mentions[key] == 1 and known.get(key) is None and _is_full_name(own[first]) and _get_bare_name(own[key]) == family)]
             there = [label for item in filter(None, same) for label in (item["name"], *item["aliases"])
                      if _get_label_kind(label, text) == "name" and get_speaker_identity_key(label) != first]
             # LADY HART [ANNE HART] is about another woman than MRS. HART only if that one has a full name too.
