@@ -15333,6 +15333,18 @@
     , "tests.test_issue_4630_4594_4622_4626_cast_core.TwoOfAFamilyTests.test_the_title_sets_have_only_titles_that_the_app_knows"
     , "tests.test_issue_4630_4594_4622_4626_cast_core.TwoOfAFamilyTests.test_which_labels_are_two_people_of_one_family"
   ]
+  , "test_issue_4648_sigil_marker_places": [
+    "tests.test_issue_4648_sigil_marker_places.SigilMarkerPlaceTests.test_a_damaged_tag_after_another_fault_names_the_package"
+    , "tests.test_issue_4648_sigil_marker_places.SigilMarkerPlaceTests.test_a_damaged_tag_alone_is_still_repaired"
+    , "tests.test_issue_4648_sigil_marker_places.SigilMarkerPlaceTests.test_a_marker_in_the_document_type_is_not_a_tag"
+    , "tests.test_issue_4648_sigil_marker_places.SigilMarkerPlaceTests.test_a_quoted_marker_after_another_fault_does_not_stop_the_book"
+    , "tests.test_issue_4648_sigil_marker_places.SigilMarkerPlaceTests.test_a_quoted_marker_in_an_encoding_that_expat_cannot_read"
+    , "tests.test_issue_4648_sigil_marker_places.SigilMarkerPlaceTests.test_an_open_comment_or_value_ends_the_scan"
+    , "tests.test_issue_4648_sigil_marker_places.SigilMarkerPlaceTests.test_half_of_the_marker_is_not_damage"
+    , "tests.test_issue_4648_sigil_marker_places.SigilMarkerPlaceTests.test_only_a_damaged_tag_counts"
+    , "tests.test_issue_4648_sigil_marker_places.SigilMarkerPlaceTests.test_the_scan_reads_the_declared_encoding"
+    , "tests.test_issue_4648_sigil_marker_places.SigilUploadTests.test_import_repairs_the_tag_and_still_refuses_other_faults"
+  ]
   , "test_issue_4649_4651_epub_upload_links": [
     "tests.test_issue_4649_4651_epub_upload_links.ControlCharacterWarningTests.test_a_character_in_an_added_title_names_the_contents_file"
     , "tests.test_issue_4649_4651_epub_upload_links.ControlCharacterWarningTests.test_each_place_names_its_own_file"
@@ -15354,6 +15366,39 @@
     , "tests.test_issue_4649_4651_epub_upload_links.RepeatedPackageNamespaceTests.test_only_the_root_tag_changes"
     , "tests.test_issue_4649_4651_epub_upload_links.RepeatedPackageNamespaceTests.test_repair_keeps_exactly_one_copy_or_changes_nothing"
     , "tests.test_issue_4649_4651_epub_upload_links.RepeatedPackageNamespaceTests.test_upload_accepts_a_repeated_namespace"
+  ]
+  , "test_issue_4674_central_european_text": [
+    "tests.test_issue_4674_central_european_text.CentralEuropeanSourceFileTests.test_a_book_in_progress_keeps_the_text_it_started_with"
+    , "tests.test_issue_4674_central_european_text.CentralEuropeanSourceFileTests.test_a_repaired_romanian_book_in_progress_keeps_its_text"
+    , "tests.test_issue_4674_central_european_text.CentralEuropeanSourceFileTests.test_script_generation_and_the_preparer_read_the_same_letters"
+    , "tests.test_issue_4674_central_european_text.CentralEuropeanSourceFileTests.test_the_preparer_refuses_a_book_that_lost_a_character"
+    , "tests.test_issue_4674_central_european_text.CentralEuropeanTextTests.test_a_book_with_quoted_foreign_words_is_still_central_european"
+    , "tests.test_issue_4674_central_european_text.CentralEuropeanTextTests.test_a_byte_that_windows_1250_does_not_have_stays_visible"
+    , "tests.test_issue_4674_central_european_text.CentralEuropeanTextTests.test_a_damaged_utf8_book_is_not_central_european"
+    , "tests.test_issue_4674_central_european_text.CentralEuropeanTextTests.test_a_few_letters_of_an_alphabet_are_not_enough"
+    , "tests.test_issue_4674_central_european_text.CentralEuropeanTextTests.test_a_western_book_with_a_few_foreign_names_is_still_windows_1252"
+    , "tests.test_issue_4674_central_european_text.CentralEuropeanTextTests.test_catalan_is_not_slovak"
+    , "tests.test_issue_4674_central_european_text.CentralEuropeanTextTests.test_each_language_keeps_its_letters"
+    , "tests.test_issue_4674_central_european_text.CentralEuropeanTextTests.test_foreign_names_in_an_english_book_do_not_decide"
+    , "tests.test_issue_4674_central_european_text.CentralEuropeanTextTests.test_marks_beside_words_are_not_letters"
+    , "tests.test_issue_4674_central_european_text.CentralEuropeanTextTests.test_no_detector_library_is_needed"
+    , "tests.test_issue_4674_central_european_text.CentralEuropeanTextTests.test_other_encodings_are_never_read_as_central_european"
+    , "tests.test_issue_4674_central_european_text.CentralEuropeanTextTests.test_paragraphs_keep_all_text"
+    , "tests.test_issue_4674_central_european_text.CentralEuropeanTextTests.test_shared_accents_alone_stay_windows_1252"
+    , "tests.test_issue_4674_central_european_text.CentralEuropeanTextTests.test_short_text_without_enough_evidence_keeps_the_old_reading"
+    , "tests.test_issue_4674_central_european_text.CentralEuropeanTextTests.test_western_books_are_still_read_as_windows_1252"
+  ]
+  , "test_issue_4681_epub_upload_warnings": [
+    "tests.test_issue_4681_epub_upload_warnings.AddedTitleFileTests.test_a_page_that_starts_with_a_removed_control_still_lines_up"
+    , "tests.test_issue_4681_epub_upload_warnings.AddedTitleFileTests.test_a_title_and_its_page_can_both_have_a_character"
+    , "tests.test_issue_4681_epub_upload_warnings.AddedTitleFileTests.test_every_line_belongs_to_the_part_that_wrote_it"
+    , "tests.test_issue_4681_epub_upload_warnings.AddedTitleFileTests.test_titles_inside_a_page_keep_their_own_file"
+    , "tests.test_issue_4681_epub_upload_warnings.RepairedMojibakeWarningTests.test_a_repair_that_removes_every_control_gives_no_warning"
+    , "tests.test_issue_4681_epub_upload_warnings.RepairedMojibakeWarningTests.test_the_count_and_the_places_describe_the_repaired_text"
+    , "tests.test_issue_4681_epub_upload_warnings.RepairedMojibakeWarningTests.test_the_upload_never_reports_zero_characters"
+    , "tests.test_issue_4681_epub_upload_warnings.RootPackageTagTests.test_a_finished_export_must_be_well_formed"
+    , "tests.test_issue_4681_epub_upload_warnings.RootPackageTagTests.test_a_nested_package_tag_is_not_repaired"
+    , "tests.test_issue_4681_epub_upload_warnings.RootPackageTagTests.test_only_a_fault_in_the_root_tag_changes_the_bytes"
   ]
   , "test_issue_628_whitespace_entries": [
     "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_an_empty_unit_standing_for_real_text_is_kept_for_the_gate"
