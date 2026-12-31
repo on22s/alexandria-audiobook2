@@ -1643,19 +1643,103 @@ def process_chunk(client, model_name, chunk, chunk_num, total_chunks, params,
     return entries
 
 
-def split_failed_chunk(chunk, minimum_chars=400):
-    """Split near the midpoint at a natural boundary, or return [] if unsafe."""
-    if len(chunk) < minimum_chars * 2:
+_SPLIT_PARAGRAPH_RE = re.compile(r"\n\s*\n")
+_SPLIT_SENTENCE_RE = re.compile(
+    r"(?<![.!?])[.!?]+[\"'”’»›)\]}」』）】》〉〕］]*\s+"
+    r"|(?<![。！？])[。！？][。！？!?]*[」』）】》〉〕］”’\"'»›)\]]*\s*"
+    r"|(?<![!?])[!?]+[」』）】》〉〕］]+\s*"
+)
+_SPLIT_TURN_OR_LINE_RE = re.compile(r"[」』]\s*(?=[「『])|\n+")
+_CJK_SPLIT_CHAR_RE = re.compile(
+    r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]"
+)
+_SPLIT_OPEN_TO_CLOSE = {
+    "「": "」",
+    "『": "』",
+    "（": "）",
+    "【": "】",
+    "《": "》",
+    "〈": "〉",
+    "〔": "〕",
+    "［": "］",
+    "“": "”",
+    "(": ")",
+}
+_SPLIT_CLOSERS = frozenset(_SPLIT_OPEN_TO_CLOSE.values())
+
+
+def _is_cjk_dense(chunk):
+    """Return True when CJK letters or ideographs are at least half of non-space chars."""
+    non_space = sum(not char.isspace() for char in chunk)
+    if not non_space:
+        return False
+    return len(_CJK_SPLIT_CHAR_RE.findall(chunk)) * 2 >= non_space
+
+
+def _split_offsets_outside_quotes(chunk, offsets):
+    """Return candidate offsets that lie outside open paired quotes or brackets."""
+    outside = []
+    stack = []
+    pos = 0
+    for target in offsets:
+        while pos < target:
+            char = chunk[pos]
+            closer = _SPLIT_OPEN_TO_CLOSE.get(char)
+            if closer is not None:
+                stack.append(closer)
+            elif char in _SPLIT_CLOSERS and stack:
+                if stack[-1] == char:
+                    stack.pop()
+                elif char in stack:
+                    del stack[len(stack) - 1 - stack[::-1].index(char):]
+            pos += 1
+        if not stack:
+            outside.append(target)
+    return outside
+
+
+def split_failed_chunk(chunk, minimum_chars=None):
+    """Split near the midpoint at a natural boundary, or return [] if unsafe.
+
+    Defaults to 400 chars per half (800-char chunk floor) for spaced scripts
+    and 200 chars per half (400-char chunk floor, roughly 400 tokens) for
+    CJK-dense text. Callers under tight token budgets can pass an explicit
+    ``minimum_chars``.
+    """
+    is_cjk = _is_cjk_dense(chunk)
+    if minimum_chars is None:
+        minimum_chars = 200 if is_cjk else 400
+    if minimum_chars < 1 or len(chunk) < minimum_chars * 2:
         return []
-    candidates = [match.end() for match in re.finditer(r"\n\s*\n", chunk)]
-    if not candidates:
-        candidates = [match.end() for match in re.finditer(r"(?<=[.!?])\s+", chunk)]
-    valid = [offset for offset in candidates
-             if offset >= minimum_chars and len(chunk) - offset >= minimum_chars]
-    if not valid:
-        return []
-    offset = min(valid, key=lambda value: abs(value - len(chunk) / 2))
-    return [chunk[:offset].strip(), chunk[offset:].strip()]
+    midpoint = len(chunk) / 2
+    paragraph_offsets = [match.end() for match in _SPLIT_PARAGRAPH_RE.finditer(chunk)]
+    if paragraph_offsets:
+        valid = [
+            offset for offset in paragraph_offsets
+            if len(chunk[:offset].strip()) >= minimum_chars
+            and len(chunk[offset:].strip()) >= minimum_chars
+        ]
+        if valid:
+            offset = min(valid, key=lambda value: abs(value - midpoint))
+            return [chunk[:offset].strip(), chunk[offset:].strip()]
+        if not is_cjk:
+            return []
+    for pattern in (_SPLIT_SENTENCE_RE, _SPLIT_TURN_OR_LINE_RE):
+        valid = []
+        for match in pattern.finditer(chunk):
+            offset = match.end()
+            left = chunk[:offset].strip()
+            right = chunk[offset:].strip()
+            if len(left) >= minimum_chars and len(right) >= minimum_chars:
+                valid.append(offset)
+        if not valid:
+            continue
+        outside = _split_offsets_outside_quotes(chunk, valid)
+        if outside:
+            valid = outside
+        offset = min(valid, key=lambda value: abs(value - midpoint))
+        return [chunk[:offset].strip(), chunk[offset:].strip()]
+    return []
 
 
 def process_chunk_adaptively(client, model_name, chunk, chunk_num, total_chunks,
@@ -1682,8 +1766,8 @@ def process_chunk_adaptively(client, model_name, chunk, chunk_num, total_chunks,
     identical retries -- not content-driven (the source text is unremarkable),
     so a smaller target has a real independent chance the original size didn't
     get. `split_failed_chunk`'s own minimum_chars floor (refuses to split
-    below 800 chars) already bounds the recursion depth, so no new depth
-    limit is needed here.
+    below 800 chars for spaced text or 400 chars for CJK-dense text by default)
+    already bounds the recursion depth, so no new depth limit is needed here.
     """
     # Captures the best full-chunk trigram-only near-miss (see
     # is_trigram_only_near_miss). Only accepted below if BOTH the full-chunk
@@ -1691,16 +1775,25 @@ def process_chunk_adaptively(client, model_name, chunk, chunk_num, total_chunks,
     # recovers by any means (Rule 9): a chunk that passes at 0.90 - full retry
     # or split - always takes a success return before the fallback is reached.
     near_miss = []
+    budget_exhausted = False
+
+    def observe_full(attempt):
+        nonlocal budget_exhausted
+        if (attempt.get("error_category") == "context_budget"
+                or attempt.get("finish_reason") == "length"):
+            budget_exhausted = True
+        if attempt_observer:
+            record_attempt_context(attempt_observer, attempt, "full")
+
     entries = process_chunk(client, model_name, chunk, chunk_num, total_chunks,
                             params, previous_entries=previous_entries,
                             allow_early_split=True, near_miss_sink=near_miss,
-                            attempt_observer=(
-                                (lambda attempt: record_attempt_context(
-                                    attempt_observer, attempt, "full"))
-                                if attempt_observer else None))
+                            attempt_observer=observe_full)
     if entries:
         return entries, False
-    parts = split_failed_chunk(chunk)
+    parts = (split_failed_chunk(chunk, minimum_chars=200)
+             if budget_exhausted and len(chunk) < 800
+             else split_failed_chunk(chunk))
     if not parts:
         _report_near_miss(near_miss, near_miss_out)
         return _accept_near_miss(near_miss, chunk_num, total_chunks), False

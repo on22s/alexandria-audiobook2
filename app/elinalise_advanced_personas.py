@@ -524,7 +524,7 @@ def _discover_batch_characters(client, model_name, prompt, batch, batch_number,
                 middle = len(batch) // 2
                 parts = [(batch_start, batch[:middle]), (batch_start + middle, batch[middle:])]
             elif batch:
-                texts = split_failed_chunk(_entry_text(batch[0]))
+                texts = split_failed_chunk(_entry_text(batch[0]), minimum_chars=200)
                 parts = [(batch_start, [{**batch[0], "text": text}]) for text in (texts or [])]
             else:
                 parts = []

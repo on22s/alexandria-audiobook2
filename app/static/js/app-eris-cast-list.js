@@ -39,6 +39,10 @@
         let castListEditorSnapshot = null;
         let castListMutationPending = false;
         let castListRefreshAfterMutation = false;
+        let castListEditorSha256 = null;
+        let castListConflictSha256 = null;
+        let castListOpenRequested = false;
+        let castListRequestBook = null;
 
         function applyCastListMutationState(pending, message = '') {
             castListMutationPending = pending;
@@ -64,6 +68,9 @@
             castListLoaded = false;
             castListEditorSnapshot = null;
             castListRefreshAfterMutation = false;
+            castListEditorSha256 = null;
+            castListConflictSha256 = null;
+            castListOpenRequested = false;
             document.getElementById('cast-list-panel').innerHTML = '';
         }
 
@@ -90,6 +97,10 @@
                 showToast(t('script.cast_list.pending-switch', 'Wait for the cast-list request to finish before switching books.'), 'warning');
                 return false;
             }
+            return ensureCastListDraftDiscardable();
+        }
+
+        async function ensureCastListDraftDiscardable() {
             if (!hasUnsavedCastListEdits()) { return true; }
             const snapshot = getCastListEditorSnapshot();
             const book = currentBookFilename;
@@ -182,7 +193,7 @@
                     ? t('script.cast_list.status-edited', "Generate will use this book's cast list ({count} people, edited).", {count: result.count})
                     : t('script.cast_list.status', "Generate will use this book's cast list ({count} people).", {count: result.count});
                 status.innerHTML = `<span class="text-success"><i class="fas fa-check me-1"></i>${escapeHtml(message)}</span>
-                    <div class="alert alert-info py-1 px-2 small mt-1 mb-0" id="cast-list-older-version"${result.built_by_older_version ? ' data-older-builder="true"' : ' hidden'}>${escapeHtml(t('script.cast_list.older-version', 'An older version of the app built this cast list. Newer versions fix mistakes, such as two characters in one row. You can keep this list or rebuild it.'))}
+                    <div class="alert alert-info py-1 px-2 small mt-1 mb-0" id="cast-list-older-version"${result.built_by_older_version ? ' data-older-builder="true"' : ' hidden'}>${escapeHtml(t('script.cast_list.older-version', 'An older version of the app built this cast list. Newer versions fix mistakes, such as two characters in one row, misspelled names, or mis-decoded names. You can keep this list or rebuild it.'))}
                         <button class="btn btn-sm btn-primary ms-1" type="button" onclick="rebuildCastList()"><i class="fas fa-redo me-1"></i>${escapeHtml(t('script.cast_list.rebuild', 'Rebuild cast list'))}</button></div>${warnings}`;
             } else {
                 status.textContent = t('script.cast_list.status-none', 'No cast list for this book. Generation finds speakers on its own; people the book never names come out as UNKNOWN.');
@@ -220,32 +231,47 @@
                 </div>`;
         }
 
+        // The page passes null once its settings load. The user can click Edit before that: keep the click, and repeat it
+        // if the book changed.
         async function loadCastList(show) {
-            document.getElementById('cast-list-status').removeAttribute('data-i18n');
+            if (show === null && castListRequestBook === currentBookFilename) { return; }
+            await readCastList(show ?? castListOpenRequested);
+        }
+
+        async function readCastList(show, { force = false } = {}) {
+            const status = document.getElementById('cast-list-status');
+            status.removeAttribute('data-i18n');
             const panel = document.getElementById('cast-list-panel');
             const editorSnapshot = getCastListEditorSnapshot();
-            const hasDraft = show && castListEditorSnapshot !== null && panel.style.display !== 'none'
+            const hasDraft = !force && show && castListEditorSnapshot !== null && panel.style.display !== 'none'
                 && editorSnapshot !== castListEditorSnapshot;
             if (show && (castListMutationPending || (hasDraft && castListLoaded))) {
                 showToast(t('safety.script.cast_list.edits-kept', 'Your cast-list edits are still here. Save them before refreshing the editor.'), 'warning');
                 return;
             }
+            if (show) {
+                castListOpenRequested = true;
+            }
             // After a failed read, Load can confirm the saved cast without replacing the draft.
             const refreshEditor = show && !hasDraft;
             const book = currentBookFilename;
             const request = ++castListRequest;
+            castListRequestBook = book;
             castListLoaded = false;
             let result;
             try {
                 result = await API.get('/api/cast_list');
             } catch (e) {
                 if (request !== castListRequest || book !== currentBookFilename) { return; }
+                if (show) {
+                    castListOpenRequested = false;
+                }
                 if (!book && !window._selectedUploadIdentity && editorSnapshot === '[]'
                         && e.status === 400 && e.messageKey === 'error.generation.no_input') {
-                    setUiMessage(document.getElementById('cast-list-status'), 'script.cast_list.empty', 'No book selected. Choose a source above to begin.');
+                    setUiMessage(status, 'script.cast_list.empty', 'No book selected. Choose a source above to begin.');
                     return;
                 }
-                document.getElementById('cast-list-status').textContent = getActionErrorMessage(
+                status.textContent = getActionErrorMessage(
                     t('script.cast_list.refresh-unconfirmed', 'Cast-list refresh was not confirmed'), e,
                     t('script.cast_list.refresh-recovery', 'Existing editor rows were kept. Retry loading this book’s cast list before relying on it for generation.'));
                 if (show) { showActionError(t('script.cast_list.refresh-unconfirmed', 'Cast-list refresh was not confirmed'), e, t('script.cast_list.refresh-recovery-toast', 'Existing editor rows were kept. Retry loading the current book’s cast list.')); }
@@ -257,8 +283,14 @@
             // The last check was about the list from before. A new language must not draw its notice again.
             if (typeof scriptIngestFacts !== 'undefined' && scriptIngestFacts) { scriptIngestFacts.cast.from_older_reading = false; }
             if (typeof refreshScriptIngestFacts === 'function' && currentTabName === 'script') { void refreshScriptIngestFacts(); }
-            if (!refreshEditor) { return; }
+            if (!refreshEditor) {
+                if (show) {
+                    castListOpenRequested = false;
+                }
+                return;
+            }
             if (castListMutationPending || editorSnapshot !== getCastListEditorSnapshot()) {
+                castListOpenRequested = false;
                 showToast(t('safety.script.cast_list.edits_changed', 'Your cast-list edits changed while loading. They have been kept.'), 'warning');
                 return;
             }
@@ -275,9 +307,21 @@
                         <button class="btn btn-sm btn-success" type="button" onclick="saveCastList()"><i class="fas fa-save me-1"></i>${t('script.cast_list.save', 'Save cast list')}</button>
                         <button class="btn btn-sm btn-outline-danger" type="button" onclick="deleteCastList()"><i class="fas fa-trash me-1"></i>${t('script.cast_list.delete', 'Delete')}</button>
                     </div>
+                    <div id="cast-list-conflict" class="alert alert-warning py-2 px-2 small mt-2 mb-0" style="display:none;" role="alert">
+                        <div>${escapeHtml(t('script.cast_list.conflict-body', 'The saved cast list changed since you loaded this editor. Reload the latest saved list, or overwrite it with your edits.'))}</div>
+                        <div class="d-flex gap-2 mt-1">
+                            <button id="btn-cast-list-conflict-reload" class="btn btn-sm btn-primary" type="button" onclick="reloadConflictingCastList()">${escapeHtml(t('script.cast_list.conflict-reload', 'Reload latest cast list'))}</button>
+                            <button id="btn-cast-list-conflict-overwrite" class="btn btn-sm btn-outline-danger" type="button" onclick="overwriteConflictingCastList()">${escapeHtml(t('script.cast_list.conflict-overwrite', 'Overwrite saved cast list'))}</button>
+                        </div>
+                    </div>
                     <div id="cast-list-editor-status" class="small mt-1" role="status"></div>
                 </fieldset>`;
             castListEditorSnapshot = getCastListEditorSnapshot();
+            castListEditorSha256 = (result && typeof result.cast_sha256 === 'string')
+                ? result.cast_sha256
+                : (result && result.cast === null ? '' : null);
+            castListConflictSha256 = null;
+            castListOpenRequested = false;
         }
 
         window.addCastListRow = () => {
@@ -288,6 +332,39 @@
         };
 
         async function saveCastList() {
+            return _saveCastList({ overwrite: false });
+        }
+
+        function renderCastListConflictBanner(visible) {
+            const banner = document.getElementById('cast-list-conflict');
+            if (banner) { banner.style.display = visible ? 'block' : 'none'; }
+        }
+
+        window.reloadConflictingCastList = async () => {
+            if (castListMutationPending || !await ensureCastListDraftDiscardable()) { return; }
+            await readCastList(true, { force: true });
+        };
+
+        window.overwriteConflictingCastList = async () => {
+            if (castListMutationPending) { return; }
+            const book = currentBookFilename;
+            const snapshot = getCastListEditorSnapshot();
+            if (!await showConfirm(
+                formatUiSafetyText('safety.script.cast_list.overwrite', 'Overwrite the newer saved cast list with your editor rows? Changes saved since you opened this editor, such as an approved character roster or edits in another tab, will be replaced.'),
+                {
+                    title: t('safety.script.cast_list.overwrite.title', 'Overwrite saved cast list?'),
+                    actionLabel: t('safety.script.cast_list.overwrite.action', 'Overwrite cast list'),
+                    danger: true,
+                }
+            )) { return; }
+            if (book !== currentBookFilename || snapshot !== getCastListEditorSnapshot()) {
+                showToast(t('safety.script.cast_list.overwrite.book_changed', 'The book or cast edits changed. Review them before overwriting the cast list.'), 'warning');
+                return;
+            }
+            await _saveCastList({ overwrite: true });
+        };
+
+        async function _saveCastList({ overwrite = false } = {}) {
             if (castListMutationPending) { return; }
             if (!castListLoaded) {
                 showToast(t('script.cast_list.reload-first', 'Reload the cast list before saving.'), 'error');
@@ -308,13 +385,22 @@
                 showToast(t('script.cast_list.empty-save', 'The cast list is empty; use Delete to remove it.'), 'error');
                 return;
             }
+            const payload = { cast };
+            // Without a digest from the server, an overwrite keeps the editor's own check.
+            const expectedSha256 = (overwrite ? castListConflictSha256 : null) ?? castListEditorSha256;
+            if (expectedSha256 !== null) { payload.expected_cast_sha256 = expectedSha256; }
             const book = currentBookFilename;
             const savedSnapshot = getCastListEditorSnapshot();
             try {
                 applyCastListMutationState(true, t('script.cast_list.saving', 'Saving cast list…'));
-                const res = await API.post('/api/cast_list', { cast });
+                const res = await API.post('/api/cast_list', payload);
                 if (book !== currentBookFilename) { return; }
                 castListEditorSnapshot = savedSnapshot;
+                if (res && typeof res.cast_sha256 === 'string') {
+                    castListEditorSha256 = res.cast_sha256;
+                }
+                castListConflictSha256 = null;
+                renderCastListConflictBanner(false);
                 renderCastListStatus({ cast, count: res.count, edited: true,
                     identity_collisions: res.identity_collisions, built_by_older_version: res.built_by_older_version });
                 if (typeof refreshScriptIngestFacts === 'function') {
@@ -323,7 +409,15 @@
                 }
                 showToast(t('script.cast_list.saved', 'Saved {count} people. Generate will use them.', {count: res.count}), 'success');
             } catch (e) {
-                showActionError(t('script.cast_list.save-unconfirmed', 'Cast-list save was not confirmed'), e, t('script.cast_list.save-recovery', 'Keep your edited rows and check the saved cast list before saving again.'));
+                if (book === currentBookFilename && e && e.status === 409 && /^error\.cast_list\.save_conflict$/.test(e.messageKey)) {
+                    castListConflictSha256 = (e.data && typeof e.data.cast_sha256 === 'string')
+                        ? e.data.cast_sha256
+                        : (e.data && e.data.cast_sha256 === null ? '' : null);
+                    renderCastListConflictBanner(true);
+                    showToast(t('script.cast_list.conflict-toast', 'The saved cast list changed. Choose Reload or Overwrite in the cast editor.'), 'warning');
+                } else {
+                    showActionError(t('script.cast_list.save-unconfirmed', 'Cast-list save was not confirmed'), e, t('script.cast_list.save-recovery', 'Keep your edited rows and check the saved cast list before saving again.'));
+                }
             } finally {
                 applyCastListMutationState(false);
             }
@@ -342,6 +436,9 @@
                 applyCastListMutationState(true, t('script.cast_list.deleting', 'Deleting cast list…'));
                 await API.del('/api/cast_list');
                 document.getElementById('cast-list-panel').style.display = 'none';
+                castListEditorSnapshot = null;
+                castListEditorSha256 = null;
+                castListConflictSha256 = null;
                 castListRefreshAfterMutation = false;
                 await loadCastList(false);
                 showToast(t('script.cast_list.deleted', 'Cast list deleted.'), 'success');
