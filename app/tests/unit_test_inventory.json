@@ -6469,6 +6469,7 @@
     , "tests.test_damaged_cast_and_books.DamagedMemberTests.test_the_user_can_remove_the_damaged_member"
     , "tests.test_damaged_cast_and_books.DamagedMemberTests.test_two_members_for_one_speaker_are_named_when_one_is_damaged"
     , "tests.test_damaged_cast_and_books.MatchChoiceTests.test_choices_keep_unmatched_voices_and_respect_book_scope"
+    , "tests.test_damaged_cast_and_books.MatchChoiceTests.test_guard_from_another_book_hides_only_the_exact_shared_key_in_single_match"
     , "tests.test_damaged_cast_and_books.MatchChoiceTests.test_manual_choices_follow_the_cast_even_without_a_proposal"
   ]
   , "test_damaged_voice_cards": [

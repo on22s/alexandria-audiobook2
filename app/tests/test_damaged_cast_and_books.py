@@ -56,11 +56,15 @@ class MatchChoiceTests(LibraryCase):
         self.save_book("one", {}, ["XYLOPHONE"])
         shared = {"narrator": {"name": "Series narrator", "config": BASS}}
         own = {"name": "Book narrator", "config": TENOR}
+        legacy_shared = {"guard": {"name": "Shared guard", "config": BASS}, **shared}
+        shared_narrator = {"key": "narrator", "name": "Series narrator", "source": "shared"}
         for members, library, expected in (
             ({"narrator": own}, shared, [{"key": "narrator", "name": "Book narrator", "source": "cast"}]),
             ({"Narrator": own}, shared, [{"key": "Narrator", "name": "Book narrator", "source": "cast"}]),
             ({}, shared, [{"key": "narrator", "name": "Series narrator", "source": "shared"}]),
             ({"narrator": 5}, shared, []),
+            ({"guard": {"name": "Guard", "config": TENOR}}, legacy_shared, [shared_narrator]),
+            ({}, legacy_shared, [{"key": "guard", "name": "Shared guard", "source": "shared"}, shared_narrator]),
             ({}, {}, []),
         ):
             self.write_pools(members, library)
@@ -82,6 +86,21 @@ class MatchChoiceTests(LibraryCase):
         bulk = self.get_answer("POST", "/api/voice_library/match_bulk", name="series", script_names=["one"])
         self.assertCountEqual(common, single["choices"])
         self.assertCountEqual([*common, {"key": "guard::other", "name": "Guard", "source": "cast"}], bulk["choices"])
+
+    def test_guard_from_another_book_hides_only_the_exact_shared_key_in_single_match(self):
+        self.write_book({}, ["SENTINEL"])
+        self.save_book("one", {}, ["SENTINEL"])
+        guard = {"name": "Guard", "config": TENOR, "generic": True, "book_id": "other"}
+        shared = {"guard::other": {"name": "Sentinel", "config": BASS}}
+        choice = {"key": "guard::other", "name": "Sentinel", "source": "shared"}
+        for key, expected in (("guard::other", []), ("Guard::other", [choice])):
+            with self.subTest(key=key):
+                self.write_pools({key: guard}, shared)
+                single = self.get_answer("POST", "/api/voice_library/match", name="series")
+                self.assertEqual(expected, single["choices"])
+                self.assertEqual({"SENTINEL": ("guard::other", "shared") if expected else None}, self.get_matches(single))
+                bulk = self.get_answer("POST", "/api/voice_library/match_bulk", name="series", script_names=["one"])
+                self.assertEqual([{"key": key, "name": "Guard", "source": "cast"}], bulk["choices"])
 
 
 class DamagedMemberTests(LibraryCase):

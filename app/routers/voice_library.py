@@ -265,13 +265,14 @@ def _cast_match_pool(lib: dict, cast_name: str, book_id: Optional[str] = None,
                 "known_as": add_known_label(entry["known_as"], entry["name"]),
                 "labels": get_member_labels(entry, aliases)}
     pool = {k: candidate(k, m, "shared") for k, m in get_library_pool(lib)[0].items()}
-    members, damaged = get_library_pool(lib, cast_name)
-    members = {k: m for k, m in members.items()
+    stored_members, damaged = get_library_pool(lib, cast_name)
+    members = {k: m for k, m in stored_members.items()
                if (include_all_generic or not m.get("generic") or m.get("book_id") == book_id)
                and (m.get("book_id") or not is_generic_speaker(m.get("name", k)))}  # legacy ambiguous generic entry
     # A damaged member still counts here: the user chooses, the shared voice does not take its place.
     own = {get_cast_member_identity(k) for k in (*members, *damaged)}
-    pool = {k: shared for k, shared in pool.items() if get_cast_member_identity(k) not in own}
+    # Apply resolves exact keys against all saved cast members, even those excluded from matching.
+    pool = {k: shared for k, shared in pool.items() if k not in stored_members and get_cast_member_identity(k) not in own}
     pool.update({k: candidate(k, m, "cast") for k, m in members.items()})
     return pool
 
