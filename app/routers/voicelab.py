@@ -51,7 +51,7 @@ from core import (
     process_state,
 )
 from device_utils import get_cuda_device_index, normalize_device
-from review_startup import get_exception_evidence, get_path_free_text, get_safe_error
+from review_startup import get_exception_evidence, get_path_free_text
 from training_preflight import get_training_vram_error, get_training_disk_error
 from json_metadata import safe_load_json
 from utils import atomic_json_write, file_lock
@@ -69,6 +69,7 @@ from routers.lora import list_adapters_needing_recovery
 from config_settings import load_app_config
 from lmstudio_settings import get_active_llm_config, is_active_llm_remote
 import diagnostics as diagnostics_module
+from diagnostics import get_safe_error, get_shareable_text
 
 
 logger = logging.getLogger("AlexandriaUI")
@@ -138,7 +139,7 @@ def _run_profiler_preflight(command: list[str], env: dict) -> dict:
             else "unknown preflight failure"
         )
         raw_detail = "; ".join(str(item) for item in (report.get("errors") or [])) or result.stderr.strip() or exit_hint
-        detail = get_path_free_text(raw_detail)
+        detail = get_shareable_text(raw_detail)
         raise HTTPException(status_code=400, detail=f"Voice profiler is not ready: {detail}")
     return report
 
@@ -211,7 +212,8 @@ def _probe_llama_cpp(rocm_python: str) -> tuple[bool, str | None]:
         return True, None
     if result.returncode < 0:
         return False, f"crashed with signal {-result.returncode}"
-    stderr_lines = [line.strip() for line in (result.stderr or "").splitlines() if line.strip()]
+    stderr = diagnostics_module.get_redacted_credentials(result.stderr or "")
+    stderr_lines = [line.strip() for line in stderr.splitlines() if line.strip()]
     detail = get_path_free_text(stderr_lines[-1]) if stderr_lines else f"exited with code {result.returncode}"
     return False, detail
 
@@ -1139,7 +1141,7 @@ async def voicelab_start(request: VoiceLabRequest, background_tasks: BackgroundT
                 zips_dir, cfg["rocm_python"], effective_profiler_model, [stage],
                 cfg.get("epub_dirs") or [])
             if error:
-                reason = get_path_free_text(error.detail)
+                reason = get_shareable_text(error.detail)
                 state["logs"].append(f"[{stage}] aborted: {reason}")
                 state["tasks"][i]["status"] = "failed"
                 stage_records[i] = {**stage_records[i], "status": "failed",

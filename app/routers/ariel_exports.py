@@ -6,7 +6,7 @@ from json_depth import SCRIPT_MAX_JSON_DEPTH, check_json_depth, loads_bounded
 from audio_generation_owner import AudioGenerationCancelled
 from merge_integrity import is_source_integrity_admitted
 from pathlib import Path
-from file_access import get_task_failure_text
+from diagnostics import get_redacted_credentials, get_shareable_text, get_task_failure_text
 from review_startup import get_path_free_text
 from book_state_transaction import (
     allow_damaged_export_records,
@@ -118,7 +118,7 @@ def _start_merge_audio(background_tasks, request):
                     _set_audio_task_state(status="cancelled",
                                               logs_append="Merge cancelled")
                 else:
-                    reason = get_path_free_text(msg)
+                    reason = get_shareable_text(msg)
                     _set_audio_task_state(status="failed", error=reason,
                                               logs_append=f"Merge failed: {reason}")
             except Exception as e:
@@ -162,7 +162,7 @@ async def export_audacity_endpoint(background_tasks: BackgroundTasks):
             if success:
                 process_state["audacity_export"]["logs"].append(f"Export complete: {get_path_free_text(msg)}")
             else:
-                process_state["audacity_export"]["logs"].append(f"Export failed: {get_path_free_text(msg)}")
+                process_state["audacity_export"]["logs"].append(f"Export failed: {get_shareable_text(msg)}")
         except Exception as e:
             record_export_quality_error(quality_attempt, e)
             process_state["audacity_export"]["result"] = get_export_task_error(e)
@@ -383,7 +383,7 @@ async def merge_m4b_endpoint(request: M4bExportRequest, background_tasks: Backgr
             if success:
                 process_state["m4b_export"]["logs"].append(f"Export complete: {get_path_free_text(msg)}")
             else:
-                process_state["m4b_export"]["logs"].append(f"Export failed: {get_path_free_text(msg)}")
+                process_state["m4b_export"]["logs"].append(f"Export failed: {get_shareable_text(msg)}")
         except Exception as e:
             record_export_quality_error(quality_attempt, e)
             process_state["m4b_export"]["result"] = get_export_task_error(e)
@@ -482,7 +482,7 @@ async def export_chapters(request: ChapterExportRequest, background_tasks: Backg
                 **quality_attempt.kwargs)
             quality_attempt.finish(success, msg)
             publish(result=get_export_task_result(success, msg))
-            log(f"Export complete: {msg}" if success else f"Export failed: {msg}")
+            log(f"Export complete: {msg}" if success else f"Export failed: {get_redacted_credentials(msg)}")
         except Exception as e:
             record_export_quality_error(quality_attempt, e)
             publish(result=get_export_task_error(e))

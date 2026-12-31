@@ -474,7 +474,7 @@ class SourceProofTests(unittest.TestCase):
         self.check_tag(chunk, names, None, set(), text=text)
         self.check_tag("“Look " + chunk, names, None, set(), text=text)
         entries = [{"type": "SPOKEN", "text": part} for part in ("Look", text)]
-        self.assertEqual({1: "MARA"}, get_attribution_tag_evidence(entries, "“Look " + chunk, names))
+        self.assertEqual({0: "MARA", 1: "MARA"}, get_attribution_tag_evidence(entries, "“Look " + chunk, names))
         self.check_tag("“Thunder the stone,” Mara said.", names, None, set(), text=text)
         self.check_tag("“Look " + chunk + " " + text, names, None, set(), text=text)
 

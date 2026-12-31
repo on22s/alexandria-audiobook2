@@ -5,7 +5,7 @@ import time
 import uuid
 from collections import deque
 import core
-from file_access import get_task_failure_text
+from diagnostics import get_task_failure_text
 from review_startup import get_exception_evidence
 from book_state_transaction import ensure_book_state
 from chunk_status_journal import ChunkStatusJournal
