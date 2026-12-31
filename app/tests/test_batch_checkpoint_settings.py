@@ -71,6 +71,79 @@ class BatchCheckpointSettingsTests(unittest.TestCase):
                     self.assertIsNone(worker._load_three_pass_checkpoint(output, other))
             self.assertNotIn("example.invalid", json.dumps(fingerprint))
 
+    def test_fingerprint_serializes_once_and_skips_ineligible_legacy_checks(self):
+        from unittest.mock import patch
+
+        params = LLMGenParams(provider_extra_body=None)
+        with patch.object(json, "dumps", wraps=json.dumps) as encode:
+            current = worker.three_pass_fingerprint(
+                "First.", "fixture", 3000, params, endpoint=" HTTP://EXAMPLE.INVALID:1234/Model ")
+            self.assertEqual(1, encode.call_count)
+            self.assertEqual(dict(current), current)
+            other = dict(current, settings_sha256="0" * 64)
+            self.assertNotEqual(dict(other, source_sha256="1" * 64), current)
+            self.assertNotEqual(dict(other, unexpected=True), current)
+            self.assertNotEqual(dict(other, settings_sha256=[]), current)
+            other_run = copy.deepcopy(current)
+            other_run["settings_sha256"] = "0" * 64
+            self.assertNotEqual(current, other_run)
+            current["settings_sha256"] = "2" * 64
+            self.assertNotEqual(current, other)
+            self.assertEqual(1, encode.call_count)
+
+    def test_legacy_hashes_are_computed_only_on_first_eligible_comparison(self):
+        from unittest.mock import patch
+        import sylphiette_three_pass_checkpoint as checkpoint
+
+        def resolve(url, body=None):
+            return worker.three_pass_fingerprint(
+                "First.", "fixture", 3000, LLMGenParams(provider_extra_body=body), endpoint=url)
+
+        # Reproduce the previous writer's settings without relying on today's cache.
+        raw = " HTTP://EXAMPLE.INVALID:1234/Model "
+        with patch.object(checkpoint, "get_endpoint_identity", lambda url: url), \
+                patch.object(checkpoint, "get_provider_body_identity", lambda body: body):
+            saved = [dict(resolve(url, body)) for url, body in ((_URL, {}), (_URL, ""), (raw, None), (raw, {}))]
+            changed = dict(resolve(raw, {"seed": 0}))
+        for first in saved:
+            current = resolve(_URL)
+            self.assertNotEqual(first["settings_sha256"], current["settings_sha256"])
+            with patch.object(checkpoint, "_get_settings_digest", wraps=checkpoint._get_settings_digest) as digest:
+                self.assertEqual(first, current)
+                calls = digest.call_count
+                self.assertGreater(calls, 0)
+                self.assertIsInstance(current._legacy, frozenset)
+                for previous in saved:
+                    self.assertEqual(current, previous)
+                self.assertNotEqual(changed, current)
+                self.assertNotEqual(current, dict(first, settings_sha256="0" * 64))
+                self.assertEqual(calls, digest.call_count)
+
+    def test_delayed_legacy_match_uses_the_original_nested_settings(self):
+        from unittest.mock import patch
+        import sylphiette_three_pass_checkpoint as checkpoint
+
+        windows = [100, 200]
+        prompts = {"system": "Original"}
+        body = {"options": {"seed": 3}}
+
+        def resolve(url):
+            return worker.three_pass_fingerprint(
+                "First.", "fixture", 3000, LLMGenParams(provider_extra_body=body),
+                endpoint=url, context_windows=windows, attribute_prompt_texts=prompts)
+
+        raw = "  Http://Example.INVALID:1234/Model  "
+        with patch.object(checkpoint, "get_endpoint_identity", lambda url: url):
+            saved = dict(resolve(raw))
+        current = resolve(raw)
+        windows.append(300)
+        prompts["system"] = "Edited"
+        body["options"]["seed"] = 4
+        with patch.object(checkpoint, "get_endpoint_identity", lambda url: url):
+            changed = dict(resolve(raw))
+        self.assertEqual(saved, current)
+        self.assertNotEqual(changed, current)
+
     def test_a_legacy_match_still_binds_the_source_scope_and_request(self):
         from unittest.mock import patch
         from generation_checkpoint_deltas import GenerationCheckpointDeltas

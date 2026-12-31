@@ -16,6 +16,7 @@ from generation_checkpoint_deltas import load_generation_delta_checkpoint
 from run_spec_receipt import CHECKPOINT_DIGEST
 import os
 import re
+from copy import deepcopy
 from pathlib import Path
 from llm_provider import get_run_fingerprint_identity
 from bracket_roles import MODEL_SYSTEM_KEY, is_model_system_allowed
@@ -286,30 +287,44 @@ class _RunFingerprint(dict):
     hashes to disk or trust alternatives from a checkpoint.
     """
 
-    __slots__ = ("_digest", "_legacy")
+    __slots__ = ("_digest", "_settings", "_endpoint", "_legacy")
 
     def __init__(self, fields, settings, endpoint):
-        digest = _get_settings_digest(settings)
-        super().__init__(fields, settings_sha256=digest)
-        self._digest = digest
+        # Prompt presets, request options and context windows can belong to the
+        # caller. Both the current and delayed hashes must see the same values.
+        self._settings = dict(settings)
+        for key, value in settings.items():
+            if isinstance(value, (dict, list, tuple)):
+                self._settings[key] = deepcopy(value)
+        self._endpoint = endpoint
+        self._legacy = None
+        self._digest = _get_settings_digest(self._settings)
+        super().__init__(fields, settings_sha256=self._digest)
+
+    def _get_legacy_digests(self):
+        settings = self._settings
         bodies = ({}, "") if "provider_extra_body" in settings and settings["provider_extra_body"] is None else ()
-        self._legacy = set()
-        for url in dict.fromkeys(_get_legacy_endpoints(endpoint, settings["endpoint"])):
+        for url in dict.fromkeys(_get_legacy_endpoints(self._endpoint, settings["endpoint"])):
             old = dict(settings, endpoint=url)
             if url != settings["endpoint"]:
-                self._legacy.add(_get_settings_digest(old))
+                yield _get_settings_digest(old)
             for body in bodies:
-                self._legacy.add(_get_settings_digest(dict(old, provider_extra_body=body)))
+                yield _get_settings_digest(dict(old, provider_extra_body=body))
 
     def __eq__(self, other):
         if not isinstance(other, dict):
             return NotImplemented
         if super().__eq__(other):
             return True
+        if type(other) is not dict or self.get("settings_sha256") != self._digest:
+            return False
         saved = other.get("settings_sha256")
-        return (type(other) is dict and self.get("settings_sha256") == self._digest
-                and isinstance(saved, str) and saved in self._legacy
-                and super().__eq__(dict(other, settings_sha256=self._digest)))
+        if not isinstance(saved, str) or not super().__eq__(dict(other, settings_sha256=self._digest)):
+            return False
+        if self._legacy is None:
+            # Concurrent readers may compute the same set. Publish only a complete result.
+            self._legacy = frozenset(self._get_legacy_digests())
+        return saved in self._legacy
 
     def __ne__(self, other):
         return not (self == other)
