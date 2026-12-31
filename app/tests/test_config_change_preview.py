@@ -150,6 +150,47 @@ class ConfigChangePreviewTests(unittest.TestCase):
         self.assertEqual(sparse, {key: remote[key] for key in sparse})
         self.assertFalse(remote.get('base_url'))
 
+    @given(dormant=st.sampled_from(('local', 'remote')), turn_off=st.booleans(),
+           suffix=st.sampled_from(('/v1', '', '/retired/')))
+    @example(dormant='local', turn_off=False, suffix='/v1')
+    @example(dormant='remote', turn_off=True, suffix='')
+    def test_omitted_dormant_profile_keeps_retired_url_until_edit_or_activation(self, dormant, turn_off, suffix):
+        # Each example needs a fresh worker count for the preview diff.
+        self.path.unlink(missing_ok=True)
+        original = self._save_with_both_profiles()
+        section = 'llm_' + dormant
+        original['llm_mode'] = 'remote' if dormant == 'local' else 'local'
+        original['llm'] = original['llm_' + original['llm_mode']]
+        original['llm_failover'] = turn_off
+        original[section]['base_url'] = 'https://retired-provider.invalid' + suffix
+        self.path.write_text(json.dumps(original))
+        before = self.path.read_bytes()
+        body = {'llm': self.profile, 'tts': {'parallel_workers': 4}}
+        if turn_off:
+            self.assertEqual(400, self.preview(body).status_code)
+            self.assertEqual(400, self.client.post('/api/config', json=body).status_code)
+            self.assertEqual(before, self.path.read_bytes())
+            body['llm_failover'] = False
+        preview = self.preview(body)
+        self.assertEqual(200, preview.status_code, preview.text)
+        expected = ['tts.parallel_workers'] + (['llm_failover'] if turn_off else [])
+        self.assertEqual(expected, [row['path'] for row in preview.json()['changes']])
+        self.assertEqual(before, self.path.read_bytes())
+        result = self.client.post('/api/config', json=body)
+        self.assertEqual(200, result.status_code, result.text)
+        saved = json.loads(self.path.read_text())
+        self.assertEqual(original[section], saved[section])
+        self.assertEqual(original['llm'], saved['llm'])
+        self.assertFalse(saved['llm_failover'])
+        self.assertEqual(4, saved['tts']['parallel_workers'])
+        self.assertEqual([], self.preview(body).json()['changes'])
+        before = self.path.read_bytes()
+        for edit in ({'llm_mode': dormant}, {'llm_failover': True}, {section: saved[section]}):
+            proposed = {**body, **edit}
+            self.assertEqual(400, self.preview(proposed).status_code, edit)
+            self.assertEqual(400, self.client.post('/api/config', json=proposed).status_code, edit)
+            self.assertEqual(before, self.path.read_bytes())
+
     def test_actual_preview_matches_normalized_save_and_changes_no_file_or_engine(self):
         self.path.write_text(json.dumps(self.payload)); before = self.path.read_bytes()
         changed = copy.deepcopy(self.payload)

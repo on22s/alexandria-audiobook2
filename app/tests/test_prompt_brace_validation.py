@@ -390,6 +390,50 @@ class PromptBraceValidationTests(unittest.TestCase):
         self.assertEqual(422, result.status_code, result.text)
         self.assertEqual(before, self.path.read_bytes())
 
+    def test_preview_and_save_refuse_single_braces_in_a_parsed_custom_preset(self):
+        preset = {"name": "private-fixture-name", "variant": "default", "system_prompt": "S",
+                  "user_prompt": "{roster} {batch}"}
+        initial = _config_payload({"attribution_preset": preset["name"]}, [preset])
+        body = {key: value for key, value in initial.items() if key != "prompts"}
+        for builtin in (False, "false", "off"):
+            for extra in ({}, {"prompts": {}}, {"prompts": None}):
+                with self.subTest(builtin=builtin, extra=extra):
+                    self.path.write_text(json.dumps(initial), encoding="utf-8")
+                    before = self.path.read_bytes()
+                    bad = {**preset, "builtin": builtin, "user_prompt": '{roster} {batch} Return {"n": 1}'}
+                    proposal = {**body, **extra, "prompt_presets": [bad]}
+                    preview = self.client.post("/api/config/preview", json=proposal)
+                    self.assertEqual(before, self.path.read_bytes())
+                    result = self.client.post("/api/config", json=proposal)
+                    self.assertEqual((400, 422), (preview.status_code, result.status_code))
+                    self.assertNotIn(preset["name"], preview.text)
+                    self.assertEqual("error.prompts.unescaped_braces", result.json()["message_key"])
+                    self.assertEqual(preset["name"], result.json()["message_values"]["preset"])
+                    self.assertEqual(before, self.path.read_bytes())
+
+    def test_preview_hides_prompt_errors_that_save_localizes(self):
+        name = "private-persona-name"
+        for prompts, status, key in (
+            ({"persona_preset": name, "persona_user_prompt": "Describe {speaker} with {bad}."},
+             422, "error.prompts.unescaped_braces"),
+            ({"persona_prompt_presets": [{"name": name, "user_prompt": "Describe {speaker}."}]},
+             400, "error.prompts.missing_evidence"),
+        ):
+            with self.subTest(key=key):
+                before = self.path.read_bytes()
+                body = _config_payload(prompts)
+                preview = self.client.post("/api/config/preview", json=body)
+                self.assertEqual(400, preview.status_code, preview.text)
+                self.assertIn("Settings preview did not pass Save validation", preview.json()["detail"])
+                self.assertNotIn(name, preview.text)
+                self.assertNotIn("Describe", preview.text)
+                self.assertEqual(before, self.path.read_bytes())
+                result = self.client.post("/api/config", json=body)
+                self.assertEqual(status, result.status_code, result.text)
+                self.assertEqual(key, result.json()["message_key"])
+                self.assertEqual(name, result.json()["message_values"]["preset"])
+                self.assertEqual(before, self.path.read_bytes())
+
     def test_canonical_step2_preset_with_json_braces_is_refused(self):
         problem = validate_preset_texts(
             "default", {"user": 'Return {"speaker": "Alice"}\n{roster}\n{batch}'}

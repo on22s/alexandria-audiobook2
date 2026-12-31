@@ -5994,6 +5994,7 @@
     , "tests.test_config_change_preview.ConfigChangePreviewTests.test_invalid_proposals_and_endpoint_sentinel_refusals_return_no_input_details"
     , "tests.test_config_change_preview.ConfigChangePreviewTests.test_legacy_local_and_remote_changes_have_correct_scope_and_no_inherited_cap"
     , "tests.test_config_change_preview.ConfigChangePreviewTests.test_missing_and_damaged_baselines_are_explicit_without_backup_or_creation"
+    , "tests.test_config_change_preview.ConfigChangePreviewTests.test_omitted_dormant_profile_keeps_retired_url_until_edit_or_activation"
     , "tests.test_config_change_preview.ConfigChangePreviewTests.test_omitted_local_profile_never_copies_the_remote_mirror"
     , "tests.test_config_change_preview.ConfigChangePreviewTests.test_partial_llm_edits_only_replace_the_requested_settings"
     , "tests.test_config_change_preview.ConfigChangePreviewTests.test_partial_preview_and_save_keep_profiles_and_redact_their_secrets"
@@ -21336,6 +21337,8 @@
     , "tests.test_prompt_brace_validation.PromptBraceValidationTests.test_invalid_preset_shape_without_prompts_still_returns_validation_error"
     , "tests.test_prompt_brace_validation.PromptBraceValidationTests.test_json_example_is_refused_by_save_endpoint_naming_step_and_preset"
     , "tests.test_prompt_brace_validation.PromptBraceValidationTests.test_one_decision_function_drives_start_routes_and_modes"
+    , "tests.test_prompt_brace_validation.PromptBraceValidationTests.test_preview_and_save_refuse_single_braces_in_a_parsed_custom_preset"
+    , "tests.test_prompt_brace_validation.PromptBraceValidationTests.test_preview_hides_prompt_errors_that_save_localizes"
     , "tests.test_prompt_brace_validation.PromptBraceValidationTests.test_single_pass_edit_on_default_passage_and_step2_missing_placeholders_and_passage_to_template"
     , "tests.test_prompt_brace_validation.PromptBraceValidationTests.test_text_that_is_saved_already_never_blocks_a_save_or_delete"
   ]
