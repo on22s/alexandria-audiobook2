@@ -240,12 +240,12 @@ class BatchReplacementTests(unittest.TestCase):
             worker.main(client_factory=client_factory)
         return log.getvalue()
 
-    def finish_old_book(self, *, declared_context=32768, available=True, batch=True, send_digest=True):
+    def finish_old_book(self, *, declared_context=32768, available=True, batch=True, send_digest=True, client=None):
         self.output.unlink()
         self.meta.unlink()
         self.source.write_text("“It was late,” said Olaf, “and it was dark by then.”", encoding="utf-8")
         self.run_finished_book(replace=False, available=available, declared_context=declared_context,
-                               batch=batch, send_digest=send_digest)
+                               batch=batch, send_digest=send_digest, client=client)
         self.assertEqual("NITA", json.loads(self.output.read_bytes())[0]["speaker"])
         self.meta.write_bytes(META)
         Path(get_saved_sound_design_path(str(self.output))).write_bytes(b"{}")
@@ -359,6 +359,116 @@ class BatchReplacementTests(unittest.TestCase):
         log = self.run_finished_book(replace=True, available=False, client=object())
         self.assertIn("Backed up existing script", log)
         self.assertEqual(META, next(self.library.glob("my.book.meta.json.bak-*")).read_bytes())
+
+    def test_legacy_model_list_headers_still_count_when_the_body_times_out(self):
+        from llm_provider import OpenAI
+
+        self.finish_old_book()
+        self.remove_batch_telemetry()
+        original = self.output.read_bytes()
+        calls = []
+        private_detail = "Synthetic private provider detail"
+
+        class SlowBody(httpx2.SyncByteStream):
+            def __iter__(self):
+                yield b"{"
+                raise httpx2.ReadTimeout(private_detail)
+
+        def respond(request):
+            calls.append((request.method, request.url.path, request.extensions["timeout"]["read"]))
+            return httpx2.Response(200, stream=SlowBody())
+
+        with OpenAI(api_key="fixture", base_url="http://localhost:1234/v1",
+                    http_client=httpx2.Client(transport=httpx2.MockTransport(respond))) as client:
+            log = self.run_finished_book(replace=True, available=False, client=client)
+        self.assertEqual([("GET", "/v1/models", 3)], calls)
+        self.assertIn("Backed up existing script", log)
+        self.assertEqual(original, next(self.library.glob("my.book.json.bak-*")).read_bytes())
+        self.assertNotIn(private_detail, log)
+
+    def test_legacy_failover_outage_checks_every_provider_without_switching(self):
+        from llm_provider import FailoverClient, OpenAI
+
+        calls = []
+        secondary_available = True
+
+        def respond(request):
+            calls.append((request.url.host, request.method, request.url.path,
+                          request.extensions["timeout"]["read"]))
+            if request.url.host == "primary.localhost":
+                raise httpx2.ConnectError("Synthetic connection failure", request=request)
+            if not secondary_available:
+                raise httpx2.ReadTimeout("Synthetic timeout", request=request)
+            return httpx2.Response(200, text="The model server answered")
+
+        with OpenAI(api_key="fixture", base_url="http://primary.localhost/v1",
+                    http_client=httpx2.Client(transport=httpx2.MockTransport(respond))) as primary, \
+                OpenAI(api_key="fixture", base_url="http://secondary.localhost/v1",
+                       http_client=httpx2.Client(transport=httpx2.MockTransport(respond))) as secondary:
+            client = FailoverClient(primary, "fixture", secondary, "other-fixture")
+            self.finish_old_book(client=client)
+            self.remove_batch_telemetry()
+            expected = [("primary.localhost", "GET", "/v1/models", 3),
+                        ("secondary.localhost", "GET", "/v1/models", 3)]
+            original = self.output.read_bytes()
+            online = self.run_finished_book(replace=True, available=False, client=client)
+            self.assertIn("Backed up existing script", online)
+            self.assertEqual(original, next(self.library.glob("my.book.json.bak-*")).read_bytes())
+            self.assertEqual(expected, calls)
+            self.assertFalse(client.switched)
+
+            self.remove_batch_telemetry()
+            before = {path: path.read_bytes() for path in (self.output, self.meta, self.manifest)}
+            calls.clear()
+            secondary_available = False
+            offline = self.run_finished_book(replace=True, available=False, client=client)
+            self.assertIn("Kept the finished script", offline)
+            self.assertEqual(before, {path: path.read_bytes() for path in before})
+            self.assertEqual(1, len(list(self.library.glob("my.book.json.bak-*"))))
+            self.assertEqual(expected, calls)
+            self.assertFalse(client.switched)
+
+    def test_native_runtime_history_does_not_hide_a_reachable_secondary(self):
+        from llm_provider import OpenAI
+
+        settings = config()
+        settings.update(llm_failover=True, llm_remote={
+            "base_url": "http://secondary.localhost/v1", "model_name": "second"})
+        calls = []
+        reachable = set()
+
+        def respond(request):
+            calls.append((request.url.host, request.method, request.url.path, request.extensions["timeout"]["read"]))
+            if request.url.host not in reachable:
+                raise httpx2.ConnectError("Synthetic connection failure", request=request)
+            return httpx2.Response(200, text="Ready")
+
+        with contextlib.ExitStack() as stack:
+            def make_client(profile, _timeout):
+                return stack.enter_context(OpenAI(api_key="fixture", base_url=profile["base_url"],
+                                                  http_client=httpx2.Client(transport=httpx2.MockTransport(respond))))
+
+            stack.enter_context(patch(f"{__name__}.config", return_value=settings))
+            with patch("llm_provider.make_llm_client", side_effect=make_client):
+                client = worker.make_run_client(settings, settings["llm_local"], 30)
+            self.finish_old_book(client=client)
+            manifest = self.manifest.read_bytes()
+            self.assertIs(json.loads(manifest)["telemetry"]["runtime_available"], True)
+            original = self.output.read_bytes()
+            expected = [("localhost", "GET", "/v1/models", 3), ("secondary.localhost", "GET", "/v1/models", 3)]
+            offline = self.run_finished_book(replace=True, available=False, client=client)
+            self.assertIn("Kept the finished script", offline)
+            self.assertEqual(manifest, self.manifest.read_bytes())
+            self.assertEqual([], list(self.library.glob("my.book.json.bak-*")))
+            self.assertFalse(client.switched)
+            self.assertEqual(expected, calls)
+            calls.clear()
+            reachable.add("secondary.localhost")
+            log = self.run_finished_book(replace=True, available=False, client=client)
+            self.assertIn("Backed up existing script", log)
+            self.assertEqual(original, next(self.library.glob("my.book.json.bak-*")).read_bytes())
+            self.assertEqual(expected, calls)
+            self.assertFalse(client.switched)
 
     def test_batch_inputs_are_absent_on_a_single_book(self):
         self.finish_old_book(batch=False)

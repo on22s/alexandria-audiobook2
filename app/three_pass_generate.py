@@ -31,9 +31,11 @@ from core import llm_timeout_seconds
 from cast_list_settings import has_cast_build_choice
 from source_encoding import read_source_text, get_normalized_source_newlines
 from llm_provider import (
+    FailoverClient,
     make_run_client,
     get_effective_authorization,
     apply_script_split_policy,
+    is_transport_failure,
     get_run_model_binding,
     get_run_fingerprint_identity,
 )
@@ -1187,7 +1189,6 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
         on_run_start('fresh' if state is None else 'recovered' if (
             state.get('diagnostic_failures') or state.get('diagnostic_segment_resume')) else 'resumed', plan)
     if instruct_context_chars and not state and not collect_all_failures:
-        from llm_provider import FailoverClient
         # A later pass may switch to a more permissive serving profile. Do not
         # refuse that run using only the primary endpoint's current budget.
         if not isinstance(client, FailoverClient):
@@ -2336,6 +2337,20 @@ def get_prepared_source(path, strip_front_matter=True, report=lambda message: No
     return book, unicode_report
 
 
+def is_batch_provider_offline(client):
+    """Check one provider with a bounded read-only request."""
+    from openai import APIConnectionError, APIStatusError
+    with apply_script_split_policy():
+        _, problem = try_turn_slip_step(
+            lambda: client.with_options(timeout=3, max_retries=0).models.with_raw_response.list())
+        # The SDK can wrap a body-read error after HTTP headers have arrived.
+        if isinstance(problem, APIConnectionError) and is_transport_failure(problem):
+            return True
+    if problem is not None and not isinstance(problem, APIStatusError):
+        print(f"Could not check the model list ({type(problem).__name__}). Continuing with replacement.")
+    return False
+
+
 def is_finished_batch_current(output_path, book, model_name, chunk_size, params, options, client, batch_inputs):
     """Can this batch keep the completed book without replacing it or removing its sound design?"""
     from project_scope_files import MAX_SCRIPT_BYTES, capture_scope_file
@@ -2390,16 +2405,11 @@ def is_finished_batch_current(output_path, book, model_name, chunk_size, params,
     if not current["exists"] or get_three_pass_publication_blocker(
             manifest, staged_script_sha256=current["sha256"], staged_script_bytes=staged, require_receipt_free=True):
         return False
-    if telemetry.get("runtime_available") is True:
-        return True
-    # A legacy run has no native-runtime history. An HTTP answer, including a
-    # missing model-list route, leaves replacement to the ordinary worker.
-    from openai import APIConnectionError, APIStatusError
-    _, problem = try_turn_slip_step(
-        lambda: client.with_options(timeout=3, max_retries=0).models.with_raw_response.list())
-    if problem is not None and not isinstance(problem, (APIConnectionError, APIStatusError)):
-        print(f"Could not check the model list ({type(problem).__name__}). Continuing with replacement.")
-    return isinstance(problem, APIConnectionError)
+    # The runtime check in main covers only the primary, even on a run with saved
+    # runtime history. An HTTP answer from either provider keeps replacement available.
+    if isinstance(client, FailoverClient):
+        return all(is_batch_provider_offline(provider) for provider in client.get_profile_clients())
+    return telemetry.get("runtime_available") is True or is_batch_provider_offline(client)
 
 
 def publish_batch_replacement(data_dir, output_path, script_bytes, manifest_bytes, *,
