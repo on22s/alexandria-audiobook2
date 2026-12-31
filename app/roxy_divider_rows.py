@@ -809,7 +809,7 @@ def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, un
         for line, gaps in cuts.items():
             start, end = line_starts[line], get_line_end(line)
             original = get_typed_pauses(start, end)
-            if not original.keys() & marks:
+            if not original:
                 continue
             retained = Counter()
             for left, right in sorted(gaps):
@@ -820,18 +820,6 @@ def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, un
                 retained.update(get_typed_pauses(start, end))
             lost.update(original - retained)
         return lost
-
-    def keeps_moved_pause_after_split(left, right):
-        """Tell whether the surrounding text still pauses when its divider becomes a line of its own."""
-        line = get_line_number(left)
-        start, end = line_starts[line], get_line_end(line)
-        on_line = get_typed_pauses(start, end)
-        moved_on_line = on_line.keys() & retained_marks
-        if not moved_on_line:
-            return True
-        retained = get_typed_pauses(start, left).keys() | get_typed_pauses(right, end).keys()
-        return all(heard[place] > max(on_line[place], get_pauses_lost_to_rewrites()[place])
-                   for place in moved_on_line - retained)
 
     def adds_pause(pos, left, divider):
         """Tell whether the line breaks in `divider` add a pause (`〇 〇 〇 [◆]` on one line makes none)."""
@@ -878,10 +866,11 @@ def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, un
     # A moved pause can stand for one missing printed pause. An extra sign beside a printed pause stands for none.
     # The words are the same here, so a place has one number in the book and the reply.
     marks = sorted(pos for pos in moved_positions or () if (pos > 0 or starts_after_text) and pos not in printed_pauses)
-    retained_marks = set()
     pausing = set()
     if marks:
-        lacking = {pos for pos in printed_pauses if (pos > 0 or starts_after_text) and pos not in heard}
+        # Line edits can silence a printed pause on an edited frame just as they can silence a moved one.
+        lost_pauses = get_pauses_lost_to_rewrites()
+        lacking = {pos for pos in printed_pauses if (pos > 0 or starts_after_text) and heard[pos] <= lost_pauses[pos]}
         # `〇 〇 〇 ◆` on one line makes a pause too, but `heard` does not count it.
         lacking -= {pos for pos, (replacements, *_) in repairs.items()
                     if any(is_typed_pause(pos, left) for _, left, *_ in replacements)}
@@ -891,8 +880,7 @@ def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, un
                        and any(adds_pause(pos, left, text) and not is_scene_break_ornament(text)
                                for _, left, _, text in replacements))
         # A move can account for a printed pause only if it survives the line edits.
-        available = [pos for pos in marks if heard[pos] > get_pauses_lost_to_rewrites()[pos]]
-        retained_marks.update(available)
+        available = [pos for pos in marks if heard[pos] > lost_pauses[pos]]
         for pos in sorted(lacking.difference(lines))[:len(available)]:
             remove_nearest_position(available, pos)
         # Consume each remaining move once. At equal distance, leave the earlier line eligible for restoration.
@@ -945,10 +933,7 @@ def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, un
             if marks and pos not in pausing and adds_pause(pos, left, divider):
                 line = divider.replace("\n\n", " ")
                 if not get_pauses(line):
-                    # This can break a frame that supplied a moved pause on the same reply line.
-                    # In that case, keep the printed pause between the signs.
-                    if keeps_moved_pause_after_split(left, right):
-                        divider = line
+                    divider = line
                 # `〇 〇 〇 ◆` pauses on one line too. Only the words of the book are worth that second pause.
                 elif tokens(reply[left:right]) == tokens(line):
                     continue

@@ -14165,6 +14165,7 @@
     , "tests.test_issue_3271_divider_rewrites.DividerRestoreTests.test_a_restored_divider_leaves_opening_punctuation_with_the_next_sentence"
     , "tests.test_issue_3271_divider_rewrites.DividerRestoreTests.test_a_restored_divider_stands_between_the_signs_that_the_book_puts_around_it"
     , "tests.test_issue_3271_divider_rewrites.DividerRestoreTests.test_a_retyped_ideographic_zero_divider_still_occupies_its_gap"
+    , "tests.test_issue_3271_divider_rewrites.DividerRestoreTests.test_a_rewrite_that_silences_a_printed_frame_pause_keeps_the_remaining_break"
     , "tests.test_issue_3271_divider_rewrites.DividerRestoreTests.test_a_rewritten_or_dropped_divider_is_saved_as_the_book_has_it"
     , "tests.test_issue_3271_divider_rewrites.DividerRestoreTests.test_a_row_edge_still_obeys_the_order_of_the_book"
     , "tests.test_issue_3271_divider_rewrites.DividerRestoreTests.test_a_run_beside_a_moved_blank_gets_only_the_signs_that_the_book_has"

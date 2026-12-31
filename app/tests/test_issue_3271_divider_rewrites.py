@@ -1729,6 +1729,31 @@ class DividerRestoreTests(unittest.TestCase):
                          _narrate(f"{first}\n\n{printed}\n\n{second}\n\n{printed}\n\n{third} [◆] [◆]"),
                          pauses=[(5, 1000), (9, 1000)])
 
+    def test_a_rewrite_that_silences_a_printed_frame_pause_keeps_the_remaining_break(self):
+        first, second, third, last = _LINES
+        run = "[◆]", "〇 〇 〇"
+        inline = " ".join(run)
+        printed = "\n\n".join(run)
+        # Splitting line 2 silences the printed frame pause after word 5 while the moved pause after word 15 survives.
+        source = "\n\n".join((first, *run, second, *run, third))
+        for reply, expected in (
+                (_narrate(f"{first} {inline}", f"[◆] {second} {inline} {third} ◆"),
+                 _narrate(f"{first} {inline}", f"[◆] {second}\n\n{printed}\n\n{third} ◆")),
+                (_narrate(f"{first} {inline}\n[◆] {second} {inline} {third} ◆"),
+                 _narrate(f"{first} {inline}\n[◆] {second}\n\n{printed}\n\n{third} ◆")),
+        ):
+            self.assertEqual([(5, 1000), (15, 1000)], _get_pauses(reply))
+            self.check_modes(source, reply, expected, pauses=[(9, 1000), (15, 1000)])
+        # The same loss happens when the edited line has only printed pauses and the moved pause sits on another line.
+        source_three = "\n\n".join((first, *run, second, *run, third, "***", last))
+        reply_three = _narrate(f"{first} {inline}", f"[◆] {second} {inline} {third} [◆]", f"{last} ***")
+        self.assertEqual([(5, 1000), (15, 1000), (18, 1000)], _get_pauses(reply_three))
+        self.check_modes(source_three, reply_three,
+                         _narrate(f"{first} {inline}",
+                                  f"[◆] {second}\n\n{printed}\n\n{third}\n\n***",
+                                  f"{last} ***"),
+                         pauses=[(9, 1000), (15, 1000), (18, 1000)])
+
     def test_dividers_on_one_line_get_the_pause_of_the_book_where_no_pause_moved(self):
         first, second, last, _ = _LINES
         self.check_modes("\n\n".join((first, "〇 〇 〇", "[◆]", second, last)),

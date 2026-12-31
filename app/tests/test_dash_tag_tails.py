@@ -742,8 +742,11 @@ class DashTagTailTests(unittest.TestCase):
             first = f"—{pad}« Va ! » Paul a répondu."
             nested = f"—{pad}Quand j’ai dit « Non », Paul a répondu."
             continued = f"—{pad}« Va ! », Paul a répondu. « Salut ! »"
+            # The compound tag stops at its own period, so the outer closing mark stays with the speech.
+            closed = f"—{pad}« Oui »!’ a répondu Marc. demande à Luc, vite."
             for line, expected in ((first, ["« Va ! »", "Paul a répondu."]),
                                    (continued, ["« Va ! »,", "Paul a répondu.", "« Salut ! »"]),
+                                   (closed, ["« Oui »!’", "a répondu Marc. demande à Luc, vite."]),
                                    (nested, [nested[1:].strip()])):
                 parts, _ = ds.split_dash_line(line, 1, len(line))
                 self.assertEqual(expected, [line[a:b] for _, a, b in parts])
