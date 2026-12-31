@@ -1,6 +1,7 @@
 """Real cast-file reads and lock waits must leave other HTTP requests responsive."""
 import asyncio
 from contextlib import contextmanager
+import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -84,12 +85,14 @@ class CastListAsyncRoutesTests(unittest.IsolatedAsyncioTestCase):
         with patch_family(THREE_PASS_FAMILY, 'get_cast_from_data', wraps=get_cast_from_data) as validate:
             saved = (await self.client.post('/api/cast_list', json={'cast': accent})).json()
         self.assertEqual([call(previous), call(accent, saved=False, kept=frozenset())], validate.call_args_list)
-        self.assertEqual({'status': 'saved', 'count': 2, 'identity_collisions': collision}, saved)
+        self.assertEqual({'status': 'saved', 'count': 2, 'identity_collisions': collision,
+                          'cast_sha256': hashlib.sha256(self.cast_path.read_bytes()).hexdigest()}, saved)
         # Case/punctuation variants main itself collapsed are not fold rows, and
-        # their payload is exactly the pre-#2468 shape a consumer already reads.
+        # their payload is the pre-#2468 shape plus cast_sha256 (#4790).
         benign = [{'name': 'MR. SMITH', 'aliases': []}, {'name': 'MR SMITH', 'aliases': []}]
         save_cast_list(str(self.cast_path), benign)
-        self.assertEqual({'cast': benign, 'count': 2, 'written': None, 'edited': False},
+        self.assertEqual({'cast': benign, 'count': 2, 'written': None, 'edited': False,
+                          'cast_sha256': hashlib.sha256(self.cast_path.read_bytes()).hexdigest()},
                          (await self.client.get('/api/cast_list')).json())
         # An older file without provenance still loads and reports the pair.
         atomic_json_write({'cast': accent}, self.cast_path)
@@ -126,12 +129,14 @@ class CastListAsyncRoutesTests(unittest.IsolatedAsyncioTestCase):
                 provenance = document.get('provenance') or {}
                 self.assertEqual(
                     {'cast': CAST, 'count': 1, 'written': provenance.get('edited') or provenance.get('written'),
-                     'edited': 'edited' in provenance, **({'built_by_older_version': True} if is_older else {})},
+                     'edited': 'edited' in provenance, 'cast_sha256': hashlib.sha256(before).hexdigest(),
+                     **({'built_by_older_version': True} if is_older else {})},
                     (await self.client.get('/api/cast_list')).json())
                 self.assertEqual(before, self.cast_path.read_bytes())
                 note = {'built_by_older_version': True} if is_older_after_edit else {}
                 saved = (await self.client.post('/api/cast_list', json={'cast': CAST})).json()
-                self.assertEqual({'status': 'saved', 'count': 1, **note}, saved)
+                self.assertEqual({'status': 'saved', 'count': 1,
+                                  'cast_sha256': hashlib.sha256(self.cast_path.read_bytes()).hexdigest(), **note}, saved)
                 after = json.loads(self.cast_path.read_bytes())['provenance']
                 kept = {key: value for key, value in provenance.items() if key != 'edited'}
                 self.assertEqual(kept, {key: after.get(key) for key in kept})
@@ -247,7 +252,8 @@ class CastListAsyncRoutesTests(unittest.IsolatedAsyncioTestCase):
 
         with patch_family(SCRIPT_ROUTER_FAMILY, 'safe_load_json', side_effect=read):
             result = await self.require_responsive_request('GET', entered, release, threads)
-        self.assertEqual({'cast': CAST, 'count': 1, 'written': None, 'edited': False}, result)
+        self.assertEqual({'cast': CAST, 'count': 1, 'written': None, 'edited': False,
+                          'cast_sha256': hashlib.sha256(self.cast_path.read_bytes()).hexdigest()}, result)
 
     async def require_responsive_lock_wait(self, method, while_held=None):
         acquired, entered, release = threading.Event(), threading.Event(), threading.Event()
@@ -300,7 +306,8 @@ class CastListAsyncRoutesTests(unittest.IsolatedAsyncioTestCase):
             atomic_json_write({'cast': CAST, 'provenance': {'model': 'written-by-build'}}, str(self.cast_path))
 
         result = await self.require_responsive_lock_wait('POST', while_held=build_writes)
-        self.assertEqual({'status': 'saved', 'count': 1}, result)
+        self.assertEqual({'status': 'saved', 'count': 1,
+                          'cast_sha256': hashlib.sha256(self.cast_path.read_bytes()).hexdigest()}, result)
         document = json.loads(self.cast_path.read_text(encoding='utf-8'))
         self.assertEqual(CAST, document['cast'])
         self.assertTrue(document['provenance']['edited'])

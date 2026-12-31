@@ -276,7 +276,7 @@
         if (kind === 'apply' && (!s.preview?.review.can_approve || !el('consent').checked || s.preview.undo_available || !s.undo || s.undo.available)) { return; }
         if (kind !== 'apply' && !s.undo?.revision) { return; }
         if (kind === 'undo' && (!s.meta || !s.undo.can_undo)) { return; }
-        const o = owner(), f = fingerprint(), undo = s.undo;
+        const o = owner(), book = currentBookFilename, f = fingerprint(), undo = s.undo;
         if (kind === 'undo' && s.dirty && (!await window.ensureCharacterRosterEditsDiscardable() || !current(o) || f !== fingerprint() || s.undo !== undo)) { return; }
         if (kind === 'discard_undo' && (!await showConfirm(formatUiSafetyText('safety.roster.discard-undo', 'Discard the saved exact character undo? Current characters and cast will stay.'), {danger: true}) || !current(o) || f !== fingerprint() || s.undo !== undo)) { return; }
         const keepDraft = kind === 'discard_undo' && s.dirty ? {source: s.meta.source_sha256, saved: copy(s.meta.roster), draft: copy(draft())} : null;
@@ -290,7 +290,7 @@
         } catch (error) { if (current(o, false)) { s.uncertain = true; status(formatUiSafetyText('safety.roster.write_unconfirmed', 'The write could not be confirmed: {detail}. Reload to inspect saved state before another action.', {detail: error.message})); } }
         finally { writes--; if (s.pending === token) { s.pending = null; } sync(); }
         if (current(o) && !s.uncertain) { await load({keepDraft}); }
-        if (castChanged) { reloadSavedCast(); }
+        if (castChanged && book === currentBookFilename) { reloadSavedCast(); }
     }
     function safe(action) { try { const result = action(); if (result?.catch) { result.catch(error => status(error.message)); } } catch (error) { status(error.message); } }
     el('load').onclick = () => load(); el('add').onclick = () => safe(addCharacter); el('merge').onclick = () => safe(merge); el('split').onclick = () => safe(split);

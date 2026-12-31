@@ -1478,7 +1478,73 @@ def _get_connected_names(document, speakers):
     def get_voice_key(name):
         return get_card_key(get_key(name))
 
-    return get_voice_key, {speaker: connected.get(key, ()) for speaker, key in speaker_keys.items()}
+    listed_voice_keys = {get_card_key(key) for key in listed}
+    row_labels = {}
+    for row in rows:
+        labels = tuple(row.values())
+        for row_key in row:
+            row_labels[row_key] = labels
+    speaker_labels = {speaker: row_labels.get(key, ()) for speaker, key in speaker_keys.items()}
+    return get_voice_key, {speaker: connected.get(key, ()) for speaker, key in speaker_keys.items()}, listed_voice_keys, speaker_labels
+
+
+_REPAIR_SOURCE_ENCODINGS = (
+    "cp1250", "iso8859_2", "cp1251", "koi8_r",
+    "utf-8", "cp932", "euc_jp", "gb18030", "big5",
+)
+_REPAIR_MISREAD_ENCODINGS = ("cp1252", "latin-1")
+
+
+def _normalize_repair_label(label):
+    """Normalize whitespace, silent characters, case, and NFC without stripping diacritics."""
+    return normalize("NFC", remove_silent_word_characters(get_normalized_speaker_label(label)).upper())
+
+
+def _is_misread_under_codecs(old_label, target_label, source_encoding, misread_encoding):
+    """True when ``old_label`` is ``target_label`` encoded in ``source_encoding`` and mis-decoded as ``misread_encoding``."""
+    pos = 0
+    total = len(old_label)
+    last_index = len(target_label) - 1
+    for index, char in enumerate(target_label):
+        if char.isascii():
+            if pos >= total or old_label[pos] != char:
+                return False
+            pos += 1
+            continue
+        candidates = []
+        for variant in (char.lower(), char.upper()):
+            try:
+                decoded = variant.encode(source_encoding).decode(misread_encoding)
+            except (UnicodeEncodeError, UnicodeDecodeError):
+                continue
+            garbled = normalize("NFC", remove_silent_word_characters(decoded).upper()).replace("\u00a0", " ")
+            if index == last_index:
+                garbled = garbled.rstrip(" ")
+            if garbled and garbled not in candidates:
+                candidates.append(garbled)
+        if not candidates:
+            return False
+        matched = next((cand for cand in sorted(candidates, key=len, reverse=True)
+                        if old_label.startswith(cand, pos)), None)
+        if matched is None:
+            return False
+        pos += len(matched)
+    return pos == total
+
+
+def _is_encoding_repaired_match(old_label, target_label):
+    """True when ``old_label`` matches ``target_label`` across a legacy single-byte mis-decode (#4789)."""
+    old_norm = _normalize_repair_label(old_label)
+    target_norm = _normalize_repair_label(target_label)
+    if not old_norm or not target_norm or old_norm == target_norm:
+        return False
+    if old_norm.isascii() or target_norm.isascii():
+        return False
+    for source_encoding in _REPAIR_SOURCE_ENCODINGS:
+        for misread_encoding in _REPAIR_MISREAD_ENCODINGS:
+            if _is_misread_under_codecs(old_norm, target_norm, source_encoding, misread_encoding):
+                return True
+    return False
 
 
 def _has_voice(name, card):
@@ -1491,7 +1557,7 @@ def get_earlier_voices(document, voices, speakers):
 
     An offer needs a character without a voice, and an old name that has a voice and no lines. If one of the
     characters has the old voice already, there is no offer: the voice belongs to one of them."""
-    get_voice_key, connected = _get_connected_names(document, speakers)
+    get_voice_key, connected, listed_voice_keys, speaker_labels = _get_connected_names(document, speakers)
     cards = {speaker: get_voice_card_entry(voices, speaker, same_person_only=True) for speaker in speakers}
     in_use = {get_voice_key(name) for speaker in speakers for name in (
         speaker, get_speaking_name(speaker, voices)) if name}
@@ -1501,6 +1567,9 @@ def get_earlier_voices(document, voices, speakers):
         if key in in_use or _is_damaged_voice(name, card) or not _has_voice(name, card) or get_voice_alias(card):
             continue
         related = [speaker for speaker in speakers if key in connected[speaker]]
+        if not related and key not in listed_voice_keys:
+            related = [speaker for speaker in speakers
+                       if any(_is_encoding_repaired_match(name, label) for label in speaker_labels[speaker])]
         waiting = [speaker for speaker in related if not _has_voice(*cards[speaker])
                    and not _is_damaged_voice(speaker, cards[speaker][1])]
         if waiting and not any(isinstance(cards[speaker][1], dict) and is_same_voice(cards[speaker][1], card)
