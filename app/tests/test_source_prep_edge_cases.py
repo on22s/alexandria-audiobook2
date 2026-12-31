@@ -152,6 +152,55 @@ class PublisherPageTests(unittest.TestCase):
                 with self.subTest(ending=ending, option=option):
                     self.check([], "\n\n".join([BODY, *ending]), RIGHTS, option)
 
+    def test_notice_survives_soft_break_and_closing_title_variants(self):
+        invitation = ["Sign up for our newsletter!", "https://example.org/join"]
+        advert = ["Harbor Newsletter", *invitation]
+        for option in (True, False):
+            for ending in (
+                    ["Mara read the notice —\nHarbor Newsletter", *invitation],
+                    ["Mara read the notice:", "Harbor Newsletter\n" + invitation[0], invitation[1]],
+                    ["Mara read the notice -", *advert],
+                    ["Afterword 10 Years Later", "The old bell is still there.", *invitation],
+                    ["Afterword Échos de la baie", "The old bell is still there.", *invitation],
+                    ["Afterword Where Next?", "The old bell is still there.", *invitation]):
+                with self.subTest(ending=ending, option=option):
+                    for rights in ([], RIGHTS):
+                        self.check([], "\n\n".join([BODY, *ending]), rights, option)
+            self.check([], f"{BODY}\n\nMara stopped.\n——", [*advert, *RIGHTS], option)
+            self.check([], f"{BODY}\n\nAfterword 10 Years Later\n\nThe bell rang.", [*advert, *RIGHTS], option)
+
+    def test_closing_headings_and_separate_publisher_pages(self):
+        invite = ["Join our mailing list!", "example.org/list"]
+        for heading in ("Afterword  Where Next?!", "Author’s Note É. Moss: Why Now?",
+                        "Epilogue 未来！", "Afterword (10 Years Later)", "[Author's Note: A new day]",
+                        "Afterword—ten years later", "Epilogue - One Last Trip!", "Afterword!"):
+            for option in (True, False):
+                with self.subTest(heading=heading, option=option):
+                    closing = f"{BODY}\n\n{heading}\n\nThe boat came home."
+                    self.check([], "\n\n".join([closing, *invite]), RIGHTS, option)
+                    self.check([], closing, ["Élan Newsletter", *invite, *RIGHTS], option)
+                    self.check([], closing + "\n——", invite, option)
+        for prose in ("Afterwords are hard to write.", "Epilogue was the name on the door."):
+            self.check([], f"{BODY}\n\n{prose}", invite)
+        for printed in ("She read:\nBay and Harbor Newsletter", "She read —\nHarbor Newsletter!",
+                        "She read:\n\nBay and Harbor Newsletter", "Afterword\nHarbor Newsletter",
+                        "Epilogue\nHarbor Newsletter", "Author’s Note\n\nCopyright 2025 was the clue she needed."):
+            with self.subTest(printed=printed):
+                self.check([], "\n\n".join([BODY, printed, *invite]), RIGHTS)
+
+    @given(mark=st.sampled_from((":", " -", "–", "—")), title=st.sampled_from((
+        "Harbor Newsletter", "Élan Newsletter", "The\nHarbor\nNewsletter", "2025 Newsletter")),
+        joined=st.booleans(), option=st.booleans())
+    @example(mark=" -", title="The\nHarbor\nNewsletter", joined=True, option=False)
+    @example(mark=":", title="Élan Newsletter", joined=False, option=True)
+    def test_wrapping_a_notice_does_not_change_who_introduced_it(self, mark, title, joined, option):
+        intro = "She turned the page\nand read the notice" + mark
+        invite = "Sign up for our newsletter!\n\nhttps://example.org/join"
+        notice = title + "\n\n" + invite
+        kept = f"{BODY}\n\n{intro}" + ("\n" if joined else "\n\n") + notice
+        self.check([], kept, RIGHTS, option)
+        self.check([], BODY, [title, *invite.split("\n\n")], option)
+
     def test_contact_bridges_keep_prose_at_both_ends(self):
         page = [RIGHTS[0], *CONTACTS[:2], "Title: The Lantern"]
         for option in (True, False):
@@ -173,6 +222,54 @@ class PublisherPageTests(unittest.TestCase):
                 with self.subTest(contacts=len(lines), option=option):
                     self.check([clean], BODY, [clean], option)
                     self.check([], "\n\n".join([mixed, BODY, mixed]), [], option)
+
+    def test_joined_contact_page_keeps_complete_catalog_and_copyright_fields(self):
+        links = [f"https://example.org/reference/reading-room/{n}" for n in range(12)]
+        for option in (True, False):
+            for count in (3, 12):
+                for start, middle, end in (
+                        (RIGHTS[0], "Cover art by Mira Moss", "LCCN 2025123456"),
+                        (RIGHTS[0], "LCCN: 2025123456 (ebook)", RIGHTS[-1]),
+                        ("Copyright © 2025 Gull Press, LLC", RIGHTS[1], RIGHTS[-1]),
+                        ("Copyright © 2024–2025 Gull Press", RIGHTS[1], RIGHTS[-1])):
+                    with self.subTest(option=option, count=count, start=start, middle=middle, end=end):
+                        page = "\n".join([start, middle, *links[:count], end])
+                        self.check([page], BODY, [page], option)
+                mixed = "\n".join([RIGHTS[0], "LCCN 2025123456 was written above the door.", *links[:count], RIGHTS[-1]])
+                self.check([], f"{mixed}\n\n{BODY}\n\n{mixed}", [], option)
+
+    def test_catalog_numbers_and_owner_lists_on_joined_pages(self):
+        for field in ("Library of Congress Control Number: 2024-123 (print).", "LCCN n 79012345",
+                      "ISBN-10: 0-123-45678-X (paperback)", "ISBN 978 1 234 56789 0 (print)",
+                      "ISSN 1234-567X", "ISSN: 12345678 (online)",
+                      "Copyright (c) 2021, 2023–2025 by É. Moss, J.R. Lake & P. Hill",
+                      "Copyright © 2019, 2021, 2024 Gull Press, Inc.",
+                      "English translation © 2024 - 2025 by A. Moss and B. Lake",
+                      "© M. Moss & Co., Ltd. 2022–2024",
+                      "Copyright © 2024 Gull Books, an imprint of Gull Press, LLC"):
+            for option in (True, False):
+                with self.subTest(field=field, option=option):
+                    page = "\n".join([field, *CONTACTS, RIGHTS[1]])
+                    self.check([page], BODY, [page], option)
+                    mixed = "\n".join([RIGHTS[0], field + " was the clue she needed.", *CONTACTS, RIGHTS[1]])
+                    self.check([], f"{mixed}\n\n{BODY}\n\n{mixed}", [], option)
+        for imprint in ("Published by Élan Press, Inc.", "An imprint of Gull Press, LLC"):
+            page = "\n".join([RIGHTS[0], imprint, *CONTACTS, RIGHTS[-1]])
+            self.check([page], BODY, [page])
+
+    def test_catalog_and_copyright_prefixes_do_not_establish_a_rights_page(self):
+        for line in ("Copyright 2025 was the clue she needed.", "Copyright © 2021–2025, she read.",
+                     "Copyright 2025 was written on the door.\nShe stepped inside.",
+                     "LCCN 2025123456 was printed on the key.", "ISBN 9780000000000 meant nothing to her.",
+                     "ISSN 1234-567X was all she remembered.", "Library of Congress Control Number was the heading."):
+            with self.subTest(line=line):
+                self.check([], f"{line}\n\n{BODY}\n\n{line}", [])
+        for field in ("ISBN 123456789", "ISBN 9781234567890123", "ISBN-13: 0-123-45678-X",
+                      "ISSN 1234-56789", "LCCN 2025-1234567", "Published by Mara after the voyage.",
+                      "Copyright 2025 by", "Copyright 2024 - 2025 Gull Press, she read."):
+            with self.subTest(field=field):
+                page = "\n".join([RIGHTS[0], field, *CONTACTS, RIGHTS[-1]])
+                self.check([], f"{page}\n\n{BODY}\n\n{page}", [])
 
     def test_contact_lines_do_not_bridge_ordinary_prose(self):
         for count in (5, 7, 12):
@@ -309,4 +406,4 @@ class PublisherPageTests(unittest.TestCase):
 
     def test_uses_the_bounded_profile(self):
         configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
-        self.assertEqual([hypothesis_profile.ACTIVE_SETTINGS], list(configured.values()))
+        self.assertEqual([hypothesis_profile.ACTIVE_SETTINGS] * 2, list(configured.values()))

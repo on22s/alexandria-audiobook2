@@ -464,18 +464,25 @@ _LEGAL_NOTICE = (
 # Match metadata-shaped lines, not publisher keywords mentioned in prose.
 # Nothing but a rights page is made of these lines, so one of them also shows that
 # the page goes on after an ordinary sentence (#4658).
+_CATALOG_SEPARATOR = r"(?:[ \t]{0,8}:[ \t]{0,8}|[ \t]{1,8})"
+_CATALOG_NUMBER = (
+    rf"(?:(?:LCCN|Library of Congress Control Number){_CATALOG_SEPARATOR}(?:[a-z]{{1,3}}[ \t]{{0,8}})?"
+    r"(?:[0-9]{8}|[0-9]{10}|(?:[0-9]{2}|[0-9]{4})-[0-9]{1,6})|"
+    rf"ISBN(?:-10)?{_CATALOG_SEPARATOR}(?:[0-9][ -]?){{9}}[0-9X]|"
+    rf"ISBN(?:-13)?{_CATALOG_SEPARATOR}(?:[0-9][ -]?){{12}}[0-9]|"
+    rf"ISSN{_CATALOG_SEPARATOR}[0-9]{{4}}-?[0-9]{{3}}[0-9X])"
+    r"(?:[ \t]{0,8}\((?:print|online|e-?book|paperback|hardcover)\))?")
 _RIGHTS_LINES = (
     r"©|\(c\)\s*\d{4}|copyright(?:\s*$|\s+(?:©|\d{4}))|"
     rf"{_ALL_RIGHTS_RESERVED}(?:[. ]*$|{_LEGAL_NOTICE})|"
     r"first published in[ \t]+\d{4}[. ]*$|"
     r"english translation (?:rights|©|copyright)|"
-    r"ISBN(?:-1[03])?\s*:?[ \t]+[0-9][0-9 -]{8,}"
-    r"(?:\s*\((?:ebook|e-book|paperback|hardcover)\))?[. ]*$|"
+    rf"{_CATALOG_NUMBER}[. ]*$|"
     r"(?:yenpress\.com|j-novel\.club)\s*$|"
     r"(?:yen (?:on|press)|j-novel club|kadokawa|hayakawa|seven seas|vertical, inc)"
     r"(?:\s+(?:LLC|Corporation|Publishing|Entertainment))?[., ]*$|"
     r"library of congress(?: cataloging-in-publication(?: data)?)?[. ]*$|cataloging-in-publication|"
-    r"(?:LCCN|LCGFT|CYAC|LCC\s+P)\b")
+    r"LCCN[. ]*$|(?:LCGFT|CYAC|LCC\s+P)\b")
 _RIGHTS_LINE = re.compile(rf"^\s*(?:{_RIGHTS_LINES})", re.IGNORECASE)
 _RIGHTS_NOTICE = re.compile(rf"\s*{_ALL_RIGHTS_RESERVED}{_LEGAL_NOTICE}", re.IGNORECASE)
 # The one phrase that a notice quotes. Any other quote mark is speech.
@@ -552,7 +559,14 @@ def _is_colophon_paragraph(paragraph):
     lines = [line.strip() for line in text.splitlines()]
     if len(lines) > 1 and any(_CONTACT_LINE.fullmatch(line) for line in lines):
         return _is_joined_contact_page(lines)
-    return len(text) <= _MAX_COLOPHON_PARAGRAPH_CHARS and bool(_PUBLISHER_SIGNATURES.search(text))
+    if len(text) > _MAX_COLOPHON_PARAGRAPH_CHARS:
+        return False
+    if text.lower().startswith("copyright"):
+        if not _is_complete_rights_line(lines[0]):
+            return False
+        if len(lines) == 1:
+            return True
+    return bool(_PUBLISHER_SIGNATURES.search(text))
 
 
 def _has_joined_heading(lines, following):
@@ -844,10 +858,9 @@ _NEWSLETTER_FOOTER = re.compile(
 _NEWSLETTER_INTRO = re.compile(
     rf"{_NEWS_PITCH}:?|thank you for buying this e-?book\b[\w ,’'&-]{{0,80}}[.!]?|"
     r"our (?:small )?press hopes [\w ,’'&-]{1,100}[.!]?", re.IGNORECASE)
-_NEWSLETTER_TITLE = re.compile(r"(?:[A-Z][\w'’-]{0,23} ){0,4}(?:Newsletter|NEWSLETTER|Letter|LETTER)")
+_NEWSLETTER_TITLE = re.compile(r"(?:[^\W_][\w'’-]{0,23} ){0,4}(?:Newsletter|NEWSLETTER|Letter|LETTER)")
 _NEWSLETTER_AUTHOR_SECTION = re.compile(
-    r"(?:afterword|epilogue|author(?:['’]s|s['’]?)? notes?)"
-    r"(?:\.| {0,8}[:\u2013\u2014-].{0,160}| (?-i:[A-Z])[^.!?\n]{0,159})?", re.IGNORECASE)
+    r"(?:afterword|epilogue|author(?:['’]s|s['’]?)?\s+notes?)\b", re.IGNORECASE)
 # Some EPUBs keep only link labels. The heading, invitation and last link
 # must name the same publisher before we can drop the intervening text.
 _NEWSLETTER_LINKS = re.compile(
@@ -859,6 +872,32 @@ _NEWSLETTER_LINKS = re.compile(
     r"(?P=press)(?: [\w'-]{1,24})?", re.IGNORECASE)
 
 
+def _is_newsletter_title(lines):
+    title = " ".join(" ".join(lines).split())
+    return (bool(_NEWSLETTER_TITLE.fullmatch(title)) and not _is_newsletter_author_section(title)
+            and not any(word[0].islower() for word in title.split()))
+
+
+def _introduces_newsletter(paragraphs):
+    # Look through one short notice title, whether its lines use soft or paragraph breaks.
+    lines = (line for paragraph in reversed(paragraphs) for line in reversed(paragraph.rstrip().splitlines()))
+    title = ""
+    for raw in lines:
+        line = raw.rstrip()
+        if line.endswith(":"):
+            return True
+        if line.endswith(("—", "–", " -")) and any(char.isalnum() for char in line):
+            # A hyphen can also separate a sign-up button from its invitation.
+            return not _NEWSLETTER_INVITATION.fullmatch(" ".join(line.split()))
+        if not line or len(line) > _MAX_CONTENTS_LINE_CHARS:
+            break
+        title = " ".join([*line.split(), title]).rstrip()
+        # A retained notice can use sentence case. Cutting a title requires stronger evidence.
+        if not _NEWSLETTER_TITLE.fullmatch(title.rstrip(".!?")):
+            break
+    return False
+
+
 def _get_newsletter_length(paragraphs, limit):
     """Count trailing advert paragraphs after checking the preceding text."""
     start = len(paragraphs) - limit
@@ -866,11 +905,8 @@ def _get_newsletter_length(paragraphs, limit):
     if not run:
         return 0
     before = paragraphs[:-run]
-    if before:
-        preceding_line = before[-1].rstrip().rsplit("\n", 1)[-1]
-        if preceding_line.endswith(":") or (
-                preceding_line.endswith(("—", "–")) and any(char.isalnum() for char in preceding_line)):
-            return 0
+    if _introduces_newsletter(before):
+        return 0
     if not has_page_cue and _continues_closing_text(before):
         return 0
     return run
@@ -901,7 +937,7 @@ def _get_newsletter_suffix(paragraphs):
                     return 0, False
             elif _NEWSLETTER_INTRO.fullmatch(line):
                 has_intro = True
-            elif index == 0 and (has_intro or line.lower().endswith("newsletter")) and _NEWSLETTER_TITLE.fullmatch(line):
+            elif (has_intro or line.lower().endswith("newsletter")) and _is_newsletter_title(lines[:index + 1]):
                 return step, True
             else:
                 return run, has_kept_intro
@@ -911,6 +947,16 @@ def _get_newsletter_suffix(paragraphs):
     return run, has_kept_intro
 
 
+def _is_newsletter_author_section(text):
+    match = _NEWSLETTER_AUTHOR_SECTION.match(text)
+    if not match:
+        return False
+    # As for chapter titles, allow capitals, digits, punctuation and letters without case.
+    # A lowercase continuation without a separator looks like a sentence.
+    title = text[match.end():].lstrip()
+    return not title or not title[0].islower()
+
+
 def _continues_closing_text(paragraphs):
     # An unlabelled invitation in an author's closing section can belong to the book.
     for paragraph in reversed(paragraphs):
@@ -918,15 +964,17 @@ def _continues_closing_text(paragraphs):
             line = line.strip()
             if not line or len(line) > _MAX_CONTENTS_LINE_CHARS:
                 continue
-            if _NEWSLETTER_AUTHOR_SECTION.fullmatch(get_heading_core(line)):
+            if _is_newsletter_author_section(get_heading_core(line)):
                 return True
-            if _RIGHTS_LINE.match(line) or is_keyword_chapter_heading(line):
+            if not line.strip("-–—* ") or _is_complete_rights_line(line) or is_keyword_chapter_heading(line):
                 return False
     return False
 
 
 _PUBLICATION_LINE = re.compile(
-    r"(?:published|printed|distributed) (?:in|by|as) (?:the )?(?-i:[A-Z])[\w &’'-]{0,79}\.?", re.IGNORECASE)
+    r"(?:published|printed|distributed) (?:in|as) (?:the )?(?-i:[A-Z])[\w &’'-]{0,79}\.?", re.IGNORECASE)
+_PUBLISHER_CREDIT = re.compile(
+    r"(?:(?:published|printed|distributed) by|an imprint of) (?:the )?(.{1,240})", re.IGNORECASE)
 _IMPRINT_NAME = re.compile(r"[A-Z][\w’&-]{0,30}(?: [A-Z][\w’&-]{0,30}){0,2}")
 _CREDIT_NAME = r"(?-i:[A-Z])[\w’'-]{0,30}\.?(?:(?: &)? (?-i:[A-Z])[\w’'-]{0,30}\.?){0,5}"
 _COLOPHON_CREDIT = re.compile(
@@ -944,32 +992,54 @@ def _is_credit_gap(gap):
     """Allow a separate imprint name only alongside a publication line."""
     has_name = has_publication = False
     for paragraph in gap:
-        if _PUBLICATION_LINE.fullmatch(paragraph):
+        if credit := _PUBLISHER_CREDIT.fullmatch(paragraph):
+            if not _is_copyright_owner(credit[1]):
+                return False
+            has_publication = True
+        elif _PUBLICATION_LINE.fullmatch(paragraph):
             has_publication = True
         elif _COLOPHON_CREDIT.fullmatch(paragraph):
             continue
-        elif not has_name and _IMPRINT_NAME.fullmatch(paragraph) and not _NEWSLETTER_AUTHOR_SECTION.fullmatch(paragraph):
+        elif not has_name and _IMPRINT_NAME.fullmatch(paragraph) and not _is_newsletter_author_section(paragraph):
             has_name = True
         else:
             return False
     return not has_name or has_publication
 
 
+_COPYRIGHT_YEAR = r"[0-9]{4}(?: ?[-–—] ?[0-9]{4})?"
+_COPYRIGHT_YEARS = rf"{_COPYRIGHT_YEAR}(?:, ?{_COPYRIGHT_YEAR}){{0,15}}"
 _JOINED_COPYRIGHT = re.compile(
-    rf"(?:english translation )?(?:copyright(?: ©)?|©|\(c\))\s*"
-    rf"(?:\d{{4}}(?: (?:by )?{_CREDIT_NAME})?|{_CREDIT_NAME} \d{{4}})\.?", re.IGNORECASE)
+    r"(?:english translation )?(?:copyright(?: ?(?:©|\(c\)))?|©|\(c\)) ?"
+    rf"(?:{_COPYRIGHT_YEARS}(?: (?:by )?(?P<owner>.{{1,240}}))?|"
+    rf"(?P<first>.{{1,240}}) {_COPYRIGHT_YEARS})\.?", re.IGNORECASE)
+_OWNER_WORD = re.compile(r"[^\W\d_][\w’'-]{0,30}\.?|(?:[^\W\d_]\.){2,6}")
 
 
-def _is_joined_rights_line(line):
-    return (not _CONTACT_LINE.fullmatch(line)
-            and bool(_RIGHTS_LINE.fullmatch(line) or _JOINED_COPYRIGHT.fullmatch(line)))
+def _is_copyright_owner(owner):
+    # Check each name independently. A sentence after a year or comma is not an owner.
+    names = re.split(r", (?:an imprint of |(?:and|&) )?| (?:and|&) ", owner)
+    return all(_OWNER_WORD.fullmatch(word) and not word[0].islower()
+               for name in names for word in name.split(" "))
+
+
+def _is_complete_rights_line(line):
+    if _CONTACT_LINE.fullmatch(line):
+        return False
+    if _RIGHTS_LINE.fullmatch(line):
+        return True
+    match = _JOINED_COPYRIGHT.fullmatch(" ".join(line.split()))
+    if not match:
+        return False
+    owner = match["owner"] or match["first"]
+    return not owner or _is_copyright_owner(owner)
 
 
 def _is_joined_contact_page(lines):
     """Recognize a whole rights page whose soft breaks keep it in one paragraph."""
-    if not _is_joined_rights_line(lines[0]) or not _is_joined_rights_line(lines[-1]):
+    if not _is_complete_rights_line(lines[0]) or not _is_complete_rights_line(lines[-1]):
         return False
-    gap = [line for line in lines[1:-1] if not _CONTACT_LINE.fullmatch(line) and not _is_joined_rights_line(line)]
+    gap = [line for line in lines[1:-1] if not _CONTACT_LINE.fullmatch(line) and not _is_complete_rights_line(line)]
     return _is_credit_gap(gap)
 
 
