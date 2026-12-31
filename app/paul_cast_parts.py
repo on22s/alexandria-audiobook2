@@ -54,6 +54,7 @@ from paul_cast_identity import (
     _get_cast_with_joined_rows,
     _get_claims,
     _get_finished_cast,
+    _get_group_claims,
     _get_group_owners,
     _get_name_answer,
     _get_name_passages,
@@ -63,6 +64,7 @@ from paul_cast_identity import (
     _get_restated_labels,
     _get_reply_rows,
     _get_rows_per_known_person,
+    _get_rows_with_known_names,
     _get_rows_without_group_names,
     build_name_question,
 )
@@ -97,15 +99,23 @@ def _get_rows_and_preview(rows, source_text, prior_set, prior_persons, contested
     """(rows, preview) of a reply. If it doesn't fit, but only describes a known person again, her rows become one row (#4630).
 
     CLARA HART [THE GUARD] and THE GUARD [THE TALL MAN] claim the guard twice. If she is all three, nobody is in dispute.
+    If a row says that CLARA is a new name of hers, CLARA HART takes its place (#4679). If no change makes the reply fit, it stays
+    as the model wrote it.
     """
-    options = {"retry_disputes": retry_disputes, "book_text": book_text}
-    preview = _preview_cast_window(rows, source_text, prior_set, prior_persons, contested, **options)
-    if preview[3] is not None:
-        joined = _get_rows_per_known_person(rows, prior_persons or {}, book_text or source_text, contested)
-        other = _preview_cast_window(joined, source_text, prior_set, prior_persons, contested, **options)
-        if other[3] is None:
-            return joined, other
-    return rows, preview
+    prior, text = prior_persons or {}, book_text or source_text
+
+    def get_preview(its):
+        return _preview_cast_window(its, source_text, prior_set, prior_persons, contested, retry_disputes=retry_disputes, book_text=book_text)
+
+    given = get_preview(rows)
+    is_refused = given[3] is not None
+    others = [_get_rows_with_known_names(rows, prior, text, is_refused=is_refused)]
+    if is_refused:
+        others.append(_get_rows_per_known_person(rows, prior, text, contested))
+    for its in others:
+        if its != rows and (preview := get_preview(its))[3] is None:
+            return its, preview
+    return rows, given
 
 
 def log_malformed_cast_reply(content, window_label, attempt, max_attempts, reason):
@@ -723,7 +733,7 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
     accepted = []               # the reply rows with labels that the book has
     people, near_names = [], {}     # ``cast`` plus the descriptions and titles, as _get_people gives it
     rows, labels, answers, repeated_leads, restated_leads = [], {}, [], {}, {}      # what _get_people reads
-    group_refusals, groups = [], {}         # ``groups`` is _get_group_owners of the replies so far
+    group_refusals, group_claims = [], set()        # ``group_claims`` has _get_group_claims of the reply to each part so far
     contested = frozenset()
     asked = 0                   # questions sent so far
     # Plan all ranges before sending. Store offsets, not a second copy of the whole book.
@@ -807,9 +817,8 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
             report(f"Cast window {index}/{count}: refused {len(unattested_names)} unattested cast name(s).")
         if refused_names_out is not None:
             refused_names_out.extend(unattested_names)
-        for key, owners in _get_group_owners(replies[-1:]).items():
-            groups.setdefault(key, set()).update(owners)
-        contribution, group_names = _get_rows_without_group_names(contribution, replies, groups)
+        group_claims |= _get_group_claims(replies[-1])
+        contribution, group_names = _get_rows_without_group_names(contribution, replies, _get_group_owners(group_claims))
         dropped.extend(group_names)
         accepted += contribution
         for row in contribution:
