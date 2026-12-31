@@ -27,9 +27,10 @@ import time
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, unquote, urlencode, urljoin, urlsplit, urlunsplit
 
 import requests
+from diagnostics import REDACTED, get_redacted_credentials
 
 import xml_namespace_limits
 from xml_namespace_limits import check_xml_names
@@ -64,7 +65,7 @@ class CrossOriginReviewRequired(OpdsError):
         # Exact validated pending destination URL (host+port+path), or
         # None for legacy callers that only knew the origin.
         self.destination_url = destination_url
-        msg = f"cross-origin destination requires explicit review: {destination_origin}"
+        msg = f"cross-origin destination requires explicit review: {get_redacted_credentials(destination_origin)}"
         if destination_url:
             msg += f" ({safe_url(destination_url)})"
         super().__init__(msg)
@@ -280,19 +281,59 @@ def _validate_url(url):
     if not parts.hostname:
         raise OpdsError("URL is missing a host")
     for key, _value in parse_qsl(parts.query, keep_blank_values=True):
-        if any(s in key.lower() for s in _SECRET_QUERY_KEYS):
+        if _is_secret_query_key(key):
             raise OpdsError(f"secret-like query parameter is not allowed: {key}")
     return urlunsplit((parts.scheme, parts.netloc, parts.path or "/", parts.query, ""))
 
 
-def safe_url(url):
-    """URL for diagnostics: query values of secret-like keys redacted, no userinfo."""
+def _is_secret_query_key(key, *, for_display=False):
+    name = key.lower()
+    # Signed downloads still need the original query for exact approval and replay.
+    if for_display and (name == "sig" or "signature" in name):
+        return True
+    return any(part in name for part in _SECRET_QUERY_KEYS)
+
+
+def _get_safe_decoded_path(path, *, filename=False):
+    """Inspect each layer for display only. Hide text still changing after five passes."""
+    for _ in range(5):
+        if get_redacted_credentials(path) != path:
+            return None
+        if filename and ("/" in path or "\\" in path):
+            return None
+        decoded = unquote(path)
+        if decoded == path:
+            return path
+        path = decoded
+    return None
+
+
+def _get_display_path(path):
+    # Decode only for recognition. Keep encoded delimiters and controls as data.
+    if _get_safe_decoded_path(path) is not None:
+        return path
+    # A value can span slashes. Keep only a separately checked EPUB name
+    # after a literal slash, never a tail split off at an encoded slash.
+    name = path.rsplit("/", 1)[-1]
+    filename = _get_safe_decoded_path(name, filename=True)
+    if filename is not None and filename.lower().endswith(".epub"):
+        return f"/{REDACTED}/{name}"
+    return f"/{REDACTED}"
+
+
+def safe_url(url, *, keep_port=False):
+    """Format a display URL with credential values and userinfo masked."""
     try:
         parts = urlsplit(url)
-        host = _format_host(parts.hostname or "")
-        safe_q = urlencode([(k, "<redacted>" if any(s in k.lower() for s in _SECRET_QUERY_KEYS) else v)
-                            for k, v in parse_qsl(parts.query, keep_blank_values=True)])
-        return urlunsplit((parts.scheme, host, parts.path, safe_q, ""))
+        host = get_redacted_credentials(_format_host(parts.hostname or ""))
+        if keep_port and parts.port:
+            host += f":{parts.port}"
+        safe_query = urlencode([
+            (get_redacted_credentials(key),
+             "<redacted>" if _is_secret_query_key(key, for_display=True) else get_redacted_credentials(value))
+            for key, value in parse_qsl(parts.query, keep_blank_values=True)
+        ])
+        return urlunsplit((parts.scheme, host, _get_display_path(parts.path), safe_query, ""))
     except Exception:
         return "<unparseable-url>"
 
