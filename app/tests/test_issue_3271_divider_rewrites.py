@@ -1628,6 +1628,22 @@ class DividerRestoreTests(unittest.TestCase):
         ):
             self.check_modes("\n\n".join(source), _narrate(*typed), _narrate(*saved), pauses=pauses)
 
+    def test_each_moved_pause_accounts_for_a_distinct_printed_pause(self):
+        first, second, third, last = _LINES
+        numeral, ornament = "〇 〇 〇", "[◆]"
+        joined = f"{numeral} {ornament}"
+        split = f"{numeral}\n\n{ornament}"
+        source = "\n\n".join((first, numeral, ornament, second, numeral, ornament, third, numeral, ornament, last))
+        for lead, tail, moved, expected in (
+                ("The wind", "blew through the gate.", 11, (joined, joined, split, 15)),
+                ("The wind blew through the", "gate.", 14, (joined, split, joined, 9)),
+        ):
+            first_run, second_run, third_run, restored = expected
+            self.check_modes(source, _narrate("Rain", "***", "fell on the pier.", joined, second, joined, lead, "***",
+                                             tail, joined, last),
+                             _narrate("Rain", "***", "fell on the pier.", first_run, second, second_run, lead, "***",
+                                      tail, third_run, last), pauses=sorted([(1, 500), (moved, 500), (restored, 1000)]))
+
     def test_a_line_that_gets_no_pause_leaves_it_to_the_next_line(self):
         first, second, third, last = _LINES
         run, line, lines = ("〇 〇 〇", "[◆]"), "〇 〇 〇 [◆]", "〇 〇 〇\n\n[◆]"
@@ -1667,11 +1683,19 @@ class DividerRestoreTests(unittest.TestCase):
                 self.assertFalse(self.run_step1(
                     "\n\n".join((first, *run, "[◆]", second, third)),
                     _narrate(first, line, "〇 〇 〇", *moved, third), LLMGenParams(segmentation=mode)))
-        # The voice reads `*** ... [◆]` as a frame. The line breaks around the numeral end it, so the last sign is silent.
+
+    def test_a_split_that_ends_a_pause_frame_restores_the_printed_pause(self):
+        first, second, third, _ = _LINES
         framed = _narrate(f"*** {first} [◆] 〇 〇 〇 {second} [◆]")
-        saved = pq.get_divider_reconciled_rows("\n\n".join((first, "[◆]", "〇 〇 〇", second)), framed)
-        self.assertEqual(_narrate(f"*** {first}\n\n[◆] 〇 〇 〇\n\n{second} [◆]"), saved)
-        self.assertEqual(([(9, 1000)], []), (_get_pauses(framed), _get_pauses(saved)))
+        self.assertEqual([(9, 1000)], _get_pauses(framed))
+        self.check_modes("\n\n".join((first, "[◆]", "〇 〇 〇", second)), framed,
+                         _narrate(f"*** {first}\n\n[◆]\n\n〇 〇 〇\n\n{second} [◆]"), pauses=[(5, 1000)])
+        # Both closing signs on the same line fall silent. A sign on another line still supplies the moved pause.
+        source = "\n\n".join((first, "[◆]", "〇 〇 〇", second, third))
+        self.check_modes(source, _narrate(f"*** {first} [◆] 〇 〇 〇 {second} [◆] [◆]", third),
+                         _narrate(f"*** {first}\n\n[◆]\n\n〇 〇 〇\n\n{second} [◆] [◆]", third), pauses=[(5, 1000)])
+        self.check_modes(source, _narrate(f"*** {first} [◆] 〇 〇 〇 {second} [◆]", "***", third),
+                         _narrate(f"*** {first}\n\n[◆] 〇 〇 〇\n\n{second} [◆]", "***", third), pauses=[(9, 500)])
 
     def test_dividers_on_one_line_get_the_pause_of_the_book_where_no_pause_moved(self):
         first, second, last, _ = _LINES
@@ -1682,6 +1706,14 @@ class DividerRestoreTests(unittest.TestCase):
         self.check_modes("\n\n".join((first, "***", second, "〇 〇 〇", "[◆]", last)),
                          _narrate(first, "***", "◆", f"{second} 〇 〇 〇 [◆]", last),
                          _narrate(first, "***", "◆", f"{second}\n\n〇 〇 〇\n\n[◆]", last), pauses=[(5, 500), (9, 1000)])
+
+    def test_one_printed_line_keeps_its_own_pause_when_another_pause_moves(self):
+        first, second, third, last = _LINES
+        numeral = "〇 〇 〇"
+        ornament = f"{numeral} ◆"
+        source = "\n\n".join((first, ornament, second, "***", third, last))
+        self.check_modes(source, _narrate(first, numeral, second, third, "***", last),
+                         _narrate(first, ornament, second, third, "***", last), pauses=[(5, 1000), (15, 500)])
 
     def test_a_line_of_dividers_gets_the_words_of_the_book_beside_a_moved_pause(self):
         first, second, last, _ = _LINES

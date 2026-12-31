@@ -782,11 +782,26 @@ def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, un
         """-> the place of each pause in the line of the reply at `start`."""
         end = reply.find("\n", start)
         first = bisect.bisect_left(typed, start, key=operator.itemgetter(1))
-        return {first + words for words in get_pauses(reply[start:end if end >= 0 else None])}
+        return Counter(first + words for words in get_pauses(reply[start:end if end >= 0 else None]))
 
     def is_typed_pause(pos, left):
         """Tell whether the reply makes a pause at this sign (`[◆]` inside a sentence makes none)."""
         return pos in get_typed_pauses(reply.rfind("\n", 0, left) + 1)
+
+    def keeps_moved_pause_after_split(pos, left, right):
+        """Tell whether the surrounding text still pauses when its divider becomes a line of its own."""
+        start = reply.rfind("\n", 0, left) + 1
+        on_line = get_typed_pauses(start)
+        moved_on_line = on_line.keys() & marks
+        if not moved_on_line:
+            return True
+        end = reply.find("\n", right)
+        before = reply[start:left]
+        first_word = pos - len(_get_divider_words(before))
+        retained = {first_word + place for place in get_pauses(before)}
+        retained.update(pos + place for place in get_pauses(reply[right:end if end >= 0 else None]))
+        # Another line can supply the same pause. Two signs in this frame can both fall silent.
+        return all(heard[place] > on_line[place] for place in moved_on_line - retained)
 
     def adds_pause(pos, left, divider):
         """Tell whether the line breaks in `divider` add a pause (`〇 〇 〇 [◆]` on one line makes none)."""
@@ -824,9 +839,14 @@ def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, un
             audible_move = True
         moved_tokens.update(get_gap_tokens(reply, typed, pos))
 
-    # A pause that moved to a place without a printed one stands for one that the reply lacks. So not every line like
-    # `〇 〇 〇 [◆]` can get its pause back, and those nearest to a moved pause stay on one line. An extra sign beside a
-    # printed pause stands for none. (The words are the same here, so a place has one number in the book and the reply.)
+    def remove_nearest_position(positions, target):
+        at = bisect.bisect_left(positions, target)
+        if at == len(positions) or (at > 0 and target - positions[at - 1] < positions[at] - target):
+            at -= 1
+        positions.pop(at)
+
+    # A moved pause can stand for one missing printed pause. An extra sign beside a printed pause stands for none.
+    # The words are the same here, so a place has one number in the book and the reply.
     marks = sorted(pos for pos in moved_positions or () if (pos > 0 or starts_after_text) and pos not in printed_pauses)
     pausing = set()
     if marks:
@@ -835,15 +855,17 @@ def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, un
         lacking -= {pos for pos, (replacements, *_) in repairs.items()
                     if any(is_typed_pause(pos, left) for _, left, *_ in replacements)}
 
-        def get_distance(pos):
-            at = bisect.bisect_left(marks, pos)
-            return min(abs(pos - mark) for mark in marks[max(at - 1, 0):at + 1])
-
         # An incomplete run and a run of ornaments alone get no pause back below.
-        lines = [pos for pos, (replacements, drops, *_) in repairs.items() if pos in lacking and not drops
-                 and any(adds_pause(pos, left, text) and not is_scene_break_ornament(text)
-                         for _, left, _, text in replacements)]
-        pausing.update(sorted(lines, key=get_distance, reverse=True)[:max(len(lacking) - len(marks), 0)])
+        lines = sorted(pos for pos, (replacements, drops, *_) in repairs.items() if pos in lacking and not drops
+                       and any(adds_pause(pos, left, text) and not is_scene_break_ornament(text)
+                               for _, left, _, text in replacements))
+        available = marks.copy()
+        for pos in sorted(lacking.difference(lines))[:len(available)]:
+            remove_nearest_position(available, pos)
+        # Consume each remaining move once. At equal distance, leave the earlier line eligible for restoration.
+        for pos in available[:len(lines)]:
+            remove_nearest_position(lines, pos)
+        pausing.update(lines)
 
     # Ideographic zeros can be spoken, so a relocated numeral divider may
     # occupy no pause. Limit repairs to zeros that the reply actually lacks.
@@ -890,7 +912,10 @@ def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, un
             if marks and pos not in pausing and adds_pause(pos, left, divider):
                 line = divider.replace("\n\n", " ")
                 if not get_pauses(line):
-                    divider = line
+                    # This can break a frame that supplied a moved pause on the same reply line.
+                    # In that case, keep the printed pause between the signs.
+                    if keeps_moved_pause_after_split(pos, left, right):
+                        divider = line
                 # `〇 〇 〇 ◆` pauses on one line too. Only the words of the book are worth that second pause.
                 elif tokens(reply[left:right]) == tokens(line):
                     continue

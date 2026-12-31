@@ -172,9 +172,11 @@ class DividerPropertyTests(unittest.TestCase):
 
     @given(first=_SENTENCE, second=_SENTENCE, last=_SENTENCE, moved=st.sampled_from(("***", "■", "…")),
            run=st.lists(st.sampled_from(("〇 〇 〇", "[◆]", "[***]", "[⁂]")), min_size=2, max_size=4),
-           layout=st.sampled_from(("{} {}|{}", "{} {} {}", "{}|{} {}")))
+           layout=st.sampled_from(("{} {}|{}", "{} {} {}", "{}|{} {}", "*** {} {} {} [◆]")))
     @example(first="Rain fell.", second="Snow covered the pier.", last="The wind blew.", moved="***",
              run=["〇 〇 〇", "[◆]"], layout="{} {}|{}")
+    @example(first="Rain fell.", second="Snow covered the pier.", last="The wind blew.", moved="***",
+             run=["〇 〇 〇", "[◆]"], layout="*** {} {} {} [◆]")
     def test_dividers_on_one_line_never_get_a_second_line_beside_a_moved_pause(
             self, first, second, last, moved, run, layout):
         line = " ".join(run)
