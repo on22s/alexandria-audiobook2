@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import random
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,9 +13,11 @@ from unittest.mock import Mock, patch
 
 import httpx2
 import openai
+from hypothesis import example, given, strategies as st
 
 import cast_list
 import paul_cast_parts
+from tests import hypothesis_profile
 from tests.refactor_patch_helpers import patch_family
 from generate_script import LLMGenParams
 from three_pass_generate import build_attribute_request, get_attribute_sizing_request, get_cast_from_data, three_pass_fingerprint
@@ -697,6 +700,93 @@ class IncrementalCastTests(unittest.TestCase):
                 self.assertEqual(discarded, terminal['discarded_finish_reasons'])
                 self.assertEqual('length' if reason == 'length' else None, terminal['finish_reason'])
                 self.assertIn(f'2 (invalid JSON), 3 ({reason})', output.getvalue())
+
+    def build_with_last_reply(self, reason, *flags, before=(), chars='40'):
+        """The exit code, the task log, the private log, the kept cast and the partial file of a build."""
+        with tempfile.TemporaryDirectory() as directory:
+            source, out, output = Path(directory) / 'book.txt', Path(directory) / 'cast.json', io.StringIO()
+            source.write_text('Alice, The Pilot.\n\nBob, The Cook.\n\n', encoding='utf8')
+            out.write_bytes(b'previous complete cast')
+            private, partial = Path(directory) / 'responses.log', Path(str(out) + '.partial.json')
+            client = Client([*before, (json.dumps(ALICE), reason)])
+            with patch_family((badigadi_artifacts, badigadi_llm, generate_script), 'get_response_log_path', return_value=str(private)), \
+                    patch('review_startup.get_failure_log_path', return_value=Path(directory) / 'diagnostic'):
+                code = self.run_main(source, out, client, *(flags or ['--incremental']), '--source-chars', chars, output=output)
+            self.assertEqual(len(before) + 1, len(client.requests))
+            return (code, output.getvalue(), private.read_text(encoding='utf8') if private.exists() else '',
+                    out.read_bytes() == b'previous complete cast', partial.read_text(encoding='utf8') if partial.exists() else '')
+
+    def assert_names_the_way_out(self, text):
+        labels = json.loads((Path(cast_list.__file__).parent / 'static/i18n/ui.en.json').read_text(encoding='utf8'))
+        for key in ('setup.cast.incremental.label', 'setup.expert.label', 'setup.strategy.heading-title', 'setup.save-bar.save'):
+            self.assertIn(labels[key], text)      # The text has to name the controls as Setup shows them.
+        steps = [text.find(step) for step in (
+            'Wait until no batch is running', 'Clear "', 'That book would start over and lose its saved progress',
+            'check it for missing characters', 'turn the option on again before you resume other books')]
+        self.assertEqual(sorted(steps), steps, text)
+        self.assertNotIn(-1, steps, text)
+
+    def test_a_reply_without_stop_says_why_and_how_to_go_on(self):
+        """Some servers send no finish reason. A build in parts needs "stop", and a whole-book build does not (#4636)."""
+        expected = None
+        for reason in (None, '', 'STOP', 'eos', 'PRIVATE-REASON\nError: forged line', 7, ['PRIVATE-REASON'], {'PRIVATE-REASON': 1}):
+            with self.subTest(reason=reason):
+                code, text, private, kept, partial = self.build_with_last_reply(reason)
+                self.assertEqual((1, True, ''), (code, kept, partial))
+                self.assertIn('Error: cast build refused: Cast window 1/1 did not complete: the provider did not report "stop"', text)
+                self.assertTrue(text.endswith('. Nothing was saved.\n'), text)
+                self.assert_names_the_way_out(text)
+                expected = expected or text
+                self.assertEqual(expected, text)        # So nothing of the reason is in it.
+                self.assertIn(json.dumps(reason), private)
+        code, text, _, kept, _ = self.build_with_last_reply(None, '--no-incremental')
+        self.assertEqual((0, False), (code, kept), text)
+
+    def test_a_reason_that_openai_documents_is_named_without_the_whole_book_advice(self):
+        for reason in ('content_filter', 'tool_calls', 'function_call'):      # A whole-book build would keep such a reply.
+            with self.subTest(reason=reason):
+                code, text, _, kept, partial = self.build_with_last_reply(reason)
+                self.assertEqual((1, True, ''), (code, kept, partial))
+                self.assertIn(f'Cast window 1/1 did not complete: the provider ended the reply with "{reason}", not with "stop"', text)
+                self.assertIn('Try again or use another model. Nothing was saved.', text)
+                self.assertNotIn('Setup', text)
+
+    def test_a_reply_at_the_token_limit_keeps_its_own_message(self):
+        code, text, _, kept, _ = self.build_with_last_reply('length', before=[(json.dumps(ALICE), 'length')] * 2)
+        self.assertEqual((1, True), (code, kept))
+        self.assertIn('Cast window 1/1: cast list truncated at max_tokens=8000 on the final attempt of 3', text)
+        self.assertNotIn('Setup', text)        # A whole-book build has the same limit.
+
+    def test_a_partial_cast_also_says_why_the_last_reply_was_refused(self):
+        for reason, words in ((None, 'the provider did not report "stop"'), ('PRIVATE-REASON', 'the provider did not report "stop"'),
+                              ('content_filter', 'the provider ended the reply with "content_filter"')):
+            with self.subTest(reason=reason):
+                code, text, _, kept, partial = self.build_with_last_reply(reason, before=[('oops', 'stop')] * 3, chars='20')
+                self.assertEqual((1, True), (code, kept))
+                self.assertIn(f'WARNING: Cast window 2/2 did not complete: {words}', text)
+                self.assertIn('. The cast is partial.\n', text)
+                self.assertIn('Refused windows: 1 (invalid JSON), 2 (incomplete reply).', text)
+                self.assertNotIn('Nothing was saved', text)
+                self.assertNotIn('PRIVATE', text + partial)
+
+    @given(st.one_of(st.none(), st.text(), st.integers(), st.lists(st.text(), max_size=2)))
+    @example(None)
+    @example('stopped: "PRIVATE-REASON"')
+    def test_no_text_of_an_unknown_reason_reaches_the_message(self, reason):
+        known = {'stop', 'length', 'content_filter', 'tool_calls', 'function_call'}
+        if isinstance(reason, str) and reason in known:
+            return
+        messages = []
+        for finish_reason in (None, reason):
+            with patch.object(paul_cast_parts, 'log_malformed_cast_reply'), self.assertRaises(ValueError) as refused:
+                cast_list.request_incremental_cast(Client([('[]', finish_reason)]), 'fixture', 'Alice.', 20, 100)
+            messages.append(str(refused.exception))
+        self.assertEqual(messages[0], messages[1])
+        self.assertIn('did not report "stop"', messages[0])
+
+    def test_uses_shared_hypothesis_profile(self):
+        self.assertEqual([hypothesis_profile.ACTIVE_SETTINGS],
+                         list(hypothesis_profile.given_test_settings(sys.modules[__name__]).values()))
 
     def test_null_or_empty_provider_choices_refuse_like_a_missing_reply(self):
         """#3363: null, empty, numeric and object `choices` take the missing-reply path through the real SDK."""

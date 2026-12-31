@@ -144,6 +144,23 @@ class _CastReplyMissing(RuntimeError):
     """The provider returned no choices or no message."""
 
 
+def _get_unfinished_reply_text(finish_reason):
+    """Say why a reply without ``stop`` is refused. Never quote a reason that the provider made up (#4636)."""
+    from generate_script import get_display_finish_reason
+    shown = get_display_finish_reason(finish_reason)
+    if shown not in (None, "unrecognized"):
+        # A whole-book build would save such a reply without a warning, so it is no way out here.
+        return f'the provider ended the reply with "{shown}", not with "stop". Try again or use another model'
+    return ('the provider did not report "stop", so part of the reply can be missing. Try again. If this happens each '
+            'time, you can send the whole book in one request, which does not need "stop". The book must fit in one '
+            'request to your model. Wait until no batch is running. In Setup, turn on Expert settings and open Script '
+            'strategy. Clear "Incremental cast and Step 2 aliases" and select Save Configuration. This option is for all '
+            'books. While it is off, do not resume a book that started with it on. That book would start over and lose '
+            'its saved progress. '
+            'Build the cast again and check it for missing characters, because this build can save a cut reply without a '
+            'warning. Then turn the option on again before you resume other books')
+
+
 def _get_provider_errors():
     import httpx2
     import openai
@@ -233,7 +250,7 @@ def _request_cast_window(client, model, text, max_tokens, max_attempts=MAX_ATTEM
             raise _CastReplyMissing("cast list call returned no choices or no message")
         if require_stop and finish_reason != "stop":
             log_malformed_cast_reply(finish_reason, window_label, attempt, max_attempts, "unexpected finish reason")
-            raise _CastReplyInterrupted(f"{window_label} did not complete")
+            raise _CastReplyInterrupted(f"{window_label} did not complete: {_get_unfinished_reply_text(finish_reason)}")
         content = getattr(message, "content", None)
         if content is None:
             reason = "missing content"
@@ -779,6 +796,8 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
                 report(f"WARNING: {exc}. Skipping this window. The cast is partial.")
                 if exc.group_replies:
                     group_refusals.append((index, start, end, exc.group_replies))
+            elif isinstance(exc, _CastReplyInterrupted):
+                report(f"WARNING: {exc}. The cast is partial.")
             windows.append({"start": start, "end": end, "status": "refused", "window": index,
                             "reason": reason, "attempts": attempts,
                             "discarded_finish_reasons": discarded,

@@ -2,7 +2,7 @@
 
 import copy
 from fastapi import HTTPException
-from config_settings import AppConfig, GenerationConfig, LLMConfig, load_app_config
+from config_settings import AppConfig, GenerationConfig, LLMConfig, PromptConfig, load_app_config
 from llm_provider import is_api_key_reference
 from lmstudio_settings import get_active_llm_config, get_saved_llm_profile
 from core import CONFIG_PATH, _validate_local_llm_base_url
@@ -293,10 +293,15 @@ def keep_unsent_fields(config: AppConfig, existing: dict) -> AppConfig:
     here as a pydantic default and was written over the saved value on every
     save. `model_fields_set` says which keys the client actually sent, so
     the merge is decided by the request, not by whether a value happens to
-    equal its default."""
+    equal its default. A section that the client left out is one with no
+    field sent (#4636). An explicit null still resets it."""
     merged = config
+    # An LLM profile is not here: it has required fields, so one that is left out is still removed.
+    left_out = {"generation": GenerationConfig, "prompts": PromptConfig}
     for section in ("tts", "generation", "prompts", "llm_local", "llm_remote"):
         sent = getattr(config, section)
+        if section in left_out and section not in config.model_fields_set:
+            sent = left_out[section]()
         saved = (get_config_local_profile(existing or {}) if section == "llm_local"
                  else (existing or {}).get(section))
         if sent is None or not isinstance(saved, dict):
