@@ -293,6 +293,22 @@ class DropCapitalTests(unittest.TestCase):
                     '<p>Flint, flint. Away, they cried.</p>', media_type=media_type)
         self.assertEqual(['A way to the sea!', 'Away to the sea!'], _text(raw).split('\n\n')[:2])
 
+    @given(media_type=st.sampled_from(('application/xhtml+xml', 'text/html')),
+           opening=st.sampled_from((('A', 'part of the frame fell.'), ('I', 'do care.'), ('O', 'wing of dusk!'))),
+           mark=st.sampled_from(('\u0332', '\u0333', '\u0305')), space_inside=st.booleans())
+    @example(media_type='application/xhtml+xml', opening=('A', 'part of the frame fell.'),
+             mark='\u0332', space_inside=True)
+    def test_a_combining_line_does_not_override_the_gap(self, media_type, opening, mark, space_inside):
+        letter, suffix = opening
+        initial = letter + mark
+        cap = f'<span class="initial">{initial} </span>' if space_inside else f'<span class="initial">{initial}</span> '
+        raw = _book(f'<p>{cap}{suffix}</p>'
+                    f'<p><span class="initial">{initial}</span>{suffix}</p>'
+                    f'<p>{initial}{suffix}</p>'
+                    '<p><span class="initial">F</span> lint broke.</p>'
+                    '<p>Flint, flint.</p>', media_type=media_type)
+        self.assertEqual([initial + ' ' + suffix, initial + suffix], _text(raw).split('\n\n')[:2])
+
     def test_combining_accents_vote_as_whole_words_and_keep_their_original_bytes(self):
         style = '<p><span class="initial">F</span> lint broke.</p><p>Flint, flint.</p>'
         for media_type in ('application/xhtml+xml', 'text/html'):

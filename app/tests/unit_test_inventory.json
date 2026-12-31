@@ -9331,6 +9331,7 @@
   ]
   , "test_epub_inline_images_and_initials": [
     "tests.test_epub_inline_images_and_initials.DropCapitalTests.test_a_cased_accented_initial_and_suffix_can_join"
+    , "tests.test_epub_inline_images_and_initials.DropCapitalTests.test_a_combining_line_does_not_override_the_gap"
     , "tests.test_epub_inline_images_and_initials.DropCapitalTests.test_a_different_unspaced_opening_does_not_override_the_gap"
     , "tests.test_epub_inline_images_and_initials.DropCapitalTests.test_a_gap_can_start_inside_the_initial_span"
     , "tests.test_epub_inline_images_and_initials.DropCapitalTests.test_a_gap_never_removes_an_unsafe_control_character"

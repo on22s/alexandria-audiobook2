@@ -1447,8 +1447,9 @@ def _get_initial_joins(pages):
             suffix = _get_spelling(rest)
             whole = _get_spelling(letter + rest)
             # The same opening can be valid with or without a space.
-            # Preserve a possible one-letter word before a longer suffix.
-            if letter in 'AIO' and len(suffix) > 1:
+            # A mark such as an underline can leave the NFC starter as A, I or O.
+            # Preserve that possible one-letter word before a longer suffix.
+            if letter[0] in 'AIO' and len(suffix) > 1:
                 continue
             candidates.append((index, start, match.start(1), style, letter, whole, suffix))
             wanted.update((whole, suffix))
