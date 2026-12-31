@@ -464,6 +464,41 @@ class RemovedPagesTests(unittest.TestCase):
             [('one', False), ('cut', True), ('one', False), ('one', False), ('two', False)],
             epub_readaloud._get_source_lines('one\ncut\none\none\ntwo', 'one\none\none\ntwo'))
 
+    def test_surplus_repeated_lines_bound_the_search(self):
+        repeats = 256
+        text = 'one\ncut\n' * (2 * repeats) + 'two'
+        kept = 'one\n' * repeats + 'two'
+        takewhile = epub_readaloud.takewhile
+        fits = 0
+
+        def count_fit(predicate, pairs):
+            nonlocal fits
+            fits += 1
+            return takewhile(predicate, pairs)
+
+        with patch.object(epub_readaloud, 'takewhile', count_fit):
+            rows = epub_readaloud._get_source_lines(text, kept)
+
+        self.assertEqual(kept.splitlines(), [line for line, cut in rows if not cut])
+        self.assertLessEqual(fits, 50 * (repeats + 1))
+
+    def test_a_long_contents_list_does_not_take_the_first_heading(self):
+        # The heading of chapter 1 is more than 50 lines below its entry in the list.
+        listed = LISTED_CONTENTS + ''.join(f'<p>Letter {number}</p>' for number in range(60))
+        raw = _book([listed])
+        text = extract_epub_text('book.epub', archive_bytes=raw)
+        story = _get_lines(_book())
+        with patch.object(epub_readaloud, '_get_source_texts', return_value=(text, '\n\n'.join(story))):
+            highlights = self.assert_exports(raw, story, [('front0.xhtml', WHOLE)])
+        self.assertEqual('The Lantern', highlights['ch1.xhtml'][0])
+
+    def test_the_limit_counts_only_the_places_after_the_kept_lines(self):
+        story = ['one'] * 60 + ['six']
+        rows = epub_readaloud._get_source_lines(
+            '\n'.join([*story, 'cut', 'one', 'two', 'one', 'ten']), '\n'.join([*story, 'one', 'ten']))
+        self.assertEqual([(line, False) for line in story], rows[:61])
+        self.assertEqual([('cut', True), ('one', True), ('two', True), ('one', False), ('ten', False)], rows[61:])
+
     def test_a_line_that_comes_back_keeps_its_own_page(self):
         # The title stands on two pages, and each page has a cut below it.
         title = '<h1>The Ninth Boat</h1>'

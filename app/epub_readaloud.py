@@ -744,7 +744,9 @@ def _build_by_either_ruby_rule(**options):
         raise
 
 
-# A contents list and the story can share a few lines in a row, but not this many.
+# Compare at most this many lines at a place, and at most this many places for a line.
+# A contents list and the story share fewer lines in a row. The list itself can be
+# longer, so the places are counted: a limit on their distance would end inside it.
 _MAX_FIT_LINES = 50
 
 
@@ -849,7 +851,7 @@ def _get_source_lines(text, kept, cut_ranges=()):
         window = kept_lines[row:row + _MAX_FIT_LINES]
         positions = places[window[0]]
         first = bisect_left(positions, len(cut_flags))
-        last = bisect_right(positions, latest[row], lo=first)
+        last = min(bisect_right(positions, latest[row], lo=first), first + _MAX_FIT_LINES)
         start, best_fit = positions[first], 0
         for index in range(first, last):
             position = positions[index]
