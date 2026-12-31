@@ -15356,6 +15356,7 @@
     , "tests.test_issue_4693_4695_4696_source_labels.PrintedCueTests.test_a_long_script_of_doubtful_cues_is_read_in_linear_time"
     , "tests.test_issue_4693_4695_4696_source_labels.PrintedCueTests.test_a_printed_name_still_names_the_speaker"
     , "tests.test_issue_4693_4695_4696_source_labels.PrintedCueTests.test_a_quotation_followed_by_prose_cannot_turn_a_title_into_a_name"
+    , "tests.test_issue_4693_4695_4696_source_labels.PrintedCueTests.test_adjacent_stage_direction_turns_support_each_other_without_corroborating_titles"
     , "tests.test_issue_4693_4695_4696_source_labels.PrintedCueTests.test_an_adjacent_turn_supports_a_stage_direction_or_reporting_clause"
     , "tests.test_issue_4693_4695_4696_source_labels.PrintedCueTests.test_an_indented_script_keeps_its_names"
     , "tests.test_issue_4693_4695_4696_source_labels.PrintedCueTests.test_corner_brackets_keep_every_printed_name"

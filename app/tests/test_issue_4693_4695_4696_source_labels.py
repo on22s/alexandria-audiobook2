@@ -237,6 +237,22 @@ class PrintedCueTests(unittest.TestCase):
                 self.assertEqual(["Mara", "Tomas"], _get_labels(f"{other}\n\n{turn}"))
                 self.assertEqual([], _get_labels(f"Side Story: “The Lantern Room”\n\n{turn}"))
 
+    def test_adjacent_stage_direction_turns_support_each_other_without_corroborating_titles(self):
+        first = "Tomas: “Coming right up” (smiles)"
+        second = "Mara: “Thank you” [bows]"
+        title = "Side Story: “The Lantern Room”"
+        prose = "Rin: “The name is strange,” wrote the editor."
+        self.assertEqual(["Tomas", "Mara"], _get_labels(f"{first}\n\n{second}"))
+        self.assertEqual(["Tomas", "Mara"], _get_labels(f'{first.replace("“", chr(34)).replace("”", chr(34))}\n\n'
+                                                        f'{second.replace("“", chr(34)).replace("”", chr(34))}'))
+        self.assertEqual(["Tomas", "Mara"], _get_labels(f"Tomas:\n“Nobody leaves this room.”\n\n{second}"))
+        self.assertEqual(["Tomas", "Mara"], _get_labels(f"{title}\n\n{first}\n\n{second}"))
+        self.assertEqual([], _get_labels(f"{first}\n\n{prose}"))
+        self.assertEqual([], _get_labels("Potem: “Hello there,” said Bob.\n\nZaraz: “Good morning,” said Alice."))
+        for tail in ("(sic), wrote the editor", "wrote the editor (sic)"):
+            with self.subTest(tail=tail):  # More than a stage direction stands behind this quotation.
+                self.assertEqual([], _get_labels(f"{first}\n\nRin: “The name is strange” {tail}"))
+
     def test_a_long_script_of_doubtful_cues_is_read_in_linear_time(self):
         # Counts the searched characters, so a slow machine cannot fail it.
         import lara_single_quote_marks as marks

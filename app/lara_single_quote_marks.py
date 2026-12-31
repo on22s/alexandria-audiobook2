@@ -210,7 +210,7 @@ _PRINTED_CUE = lazy_compile(
     r"^[^\S\r\n]*([^\s:：\"“”「」『』][^\r\n:：\"“”「」『』]{0,59}[:：])\s{0,8}([\"“「『])([^\"“”「」『』\r\n]{1,80})", re.MULTILINE)
 
 
-def _has_neighbouring_cue(text, opener, close, *, reach=_CUE_TURN_REACH):
+def _has_neighbouring_cue(text, opener, close, *, reach=_CUE_TURN_REACH, allow_stage_direction=False):
     """Is the line of another turn printed near the quotation, as in a script?
 
     Only the text of the chunk counts, so a resume that reads the chunk alone gets the same answer. A list of
@@ -240,7 +240,8 @@ def _has_neighbouring_cue(text, opener, close, *, reach=_CUE_TURN_REACH):
             if not stop or stop[0] != closer:
                 return False
             cue_close = stop.start()
-        return _ends_spoken_cue_line(text, cue_close, text[cue_opener + 1:cue_close])
+        return (_ends_spoken_cue_line(text, cue_close, text[cue_opener + 1:cue_close])
+                or allow_stage_direction and _is_stage_direction_tail(text, cue_close))
 
     return any(
         not _is_title_case_phrase(cue[3])
@@ -248,6 +249,11 @@ def _has_neighbouring_cue(text, opener, close, *, reach=_CUE_TURN_REACH):
         and _is_cue_name(found[0]) and not _is_lead_in_word(found[0]) and not _is_quoth_clause(found[0])
         and not _is_no_single_name(found[0]) and ends_speech(cue)
         for cue in _PRINTED_CUE.finditer(text, max(0, start - _CUE_LINE_REACH), end))
+
+
+def _is_stage_direction_tail(text, close):
+    tail = _SINGLE_LINE_BREAK.split(text[close + 1:close + 1 + _CUE_LINE_REACH], maxsplit=1)[0].strip()
+    return bool(_STAGE_DIRECTION.fullmatch(tail))
 
 
 def _ends_spoken_cue_line(text, close, speech):
@@ -271,14 +277,14 @@ def _is_spoken_cue_line(text, opener, close, name, speech, *, own_line):
     doubtful = _is_title_case_phrase(speech) or _is_lead_in_word(name)
     script = own_line and name != name.upper() and not re.fullmatch(_AUTO_REPORT_DET, name.split()[0].casefold())
     if not _ends_spoken_cue_line(text, close, speech):
-        # A tag or stage direction can follow a turn in a script. It cannot establish
-        # the script format for another speaker or make a title into a name.
+        # A tag or stage direction can follow a turn in a script. Stage directions can
+        # support another non-doubtful turn, but neither can make a title into a name.
         tail = _SINGLE_LINE_BREAK.split(text[close + 1:close + 1 + _CUE_LINE_REACH], maxsplit=1)[0].strip()
         return (not doubtful and bool(_STAGE_DIRECTION.fullmatch(tail) or _is_quote_reporting_tag(tail, inside_speech=True))
-                and _has_neighbouring_cue(text, opener, close))
+                and _has_neighbouring_cue(text, opener, close, allow_stage_direction=True))
     if doubtful:
         return _has_neighbouring_cue(text, opener, close)
-    return not script or _has_neighbouring_cue(text, opener, close, reach=_SCRIPT_TURN_REACH)
+    return not script or _has_neighbouring_cue(text, opener, close, reach=_SCRIPT_TURN_REACH, allow_stage_direction=True)
 
 
 def _is_source_label(text, opener, close, name, raw, speech, previous_tail, next_head, *, before_label_doubts=False):
