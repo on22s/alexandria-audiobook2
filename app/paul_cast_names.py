@@ -296,14 +296,23 @@ def _get_alias_claimants(prior_owners, owner_aliases, contested=(), *, allowed_o
     claimants = {key: {owner} for key, owner in prior_owners.items()}
     for owner, owner_key, aliases, *raw_owners in owner_aliases:
         raw_owner = next(iter(raw_owners), owner)
+        normalized = []
         for raw_alias in aliases:
             alias = remove_silent_word_characters(raw_alias.strip().upper())
             key = get_speaker_identity_key(alias)
             if not key or key == owner_key or key in contested:
                 continue
+            normalized.append((alias, key))
+        row_alias_keys = {key for _, key in normalized}
+        for alias, key in normalized:
             if allowed_only and not (
                     _is_build_alias_allowed(alias, owner)
                     and _is_build_alias_allowed(alias, raw_owner)):
+                continue
+            prior_owner = prior_owners.get(key)
+            if (prior_owner and prior_owner != owner
+                    and prior_owners.get(owner_key) != prior_owner
+                    and get_speaker_identity_key(prior_owner) in row_alias_keys):
                 continue
             claimants.setdefault(key, set()).add(owner)
     return claimants
