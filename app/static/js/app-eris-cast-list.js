@@ -42,6 +42,7 @@
         let castListEditorSha256 = null;
         let castListConflictSha256 = null;
         let castListOpenRequested = false;
+        let castListRequestBook = null;
 
         function applyCastListMutationState(pending, message = '') {
             castListMutationPending = pending;
@@ -96,6 +97,10 @@
                 showToast(t('script.cast_list.pending-switch', 'Wait for the cast-list request to finish before switching books.'), 'warning');
                 return false;
             }
+            return ensureCastListDraftDiscardable();
+        }
+
+        async function ensureCastListDraftDiscardable() {
             if (!hasUnsavedCastListEdits()) { return true; }
             const snapshot = getCastListEditorSnapshot();
             const book = currentBookFilename;
@@ -226,8 +231,16 @@
                 </div>`;
         }
 
-        async function loadCastList(show, { force = false } = {}) {
-            document.getElementById('cast-list-status').removeAttribute('data-i18n');
+        // The page passes null once its settings load. The user can click Edit before that: keep the click, and repeat it
+        // if the book changed.
+        async function loadCastList(show) {
+            if (show === null && castListRequestBook === currentBookFilename) { return; }
+            await readCastList(show ?? castListOpenRequested);
+        }
+
+        async function readCastList(show, { force = false } = {}) {
+            const status = document.getElementById('cast-list-status');
+            status.removeAttribute('data-i18n');
             const panel = document.getElementById('cast-list-panel');
             const editorSnapshot = getCastListEditorSnapshot();
             const hasDraft = !force && show && castListEditorSnapshot !== null && panel.style.display !== 'none'
@@ -236,28 +249,29 @@
                 showToast(t('safety.script.cast_list.edits-kept', 'Your cast-list edits are still here. Save them before refreshing the editor.'), 'warning');
                 return;
             }
-            if (show && typeof castListOpenRequested !== 'undefined') {
+            if (show) {
                 castListOpenRequested = true;
             }
             // After a failed read, Load can confirm the saved cast without replacing the draft.
             const refreshEditor = show && !hasDraft;
             const book = currentBookFilename;
             const request = ++castListRequest;
+            castListRequestBook = book;
             castListLoaded = false;
             let result;
             try {
                 result = await API.get('/api/cast_list');
             } catch (e) {
                 if (request !== castListRequest || book !== currentBookFilename) { return; }
-                if (show && typeof castListOpenRequested !== 'undefined') {
+                if (show) {
                     castListOpenRequested = false;
                 }
                 if (!book && !window._selectedUploadIdentity && editorSnapshot === '[]'
                         && e.status === 400 && e.messageKey === 'error.generation.no_input') {
-                    setUiMessage(document.getElementById('cast-list-status'), 'script.cast_list.empty', 'No book selected. Choose a source above to begin.');
+                    setUiMessage(status, 'script.cast_list.empty', 'No book selected. Choose a source above to begin.');
                     return;
                 }
-                document.getElementById('cast-list-status').textContent = getActionErrorMessage(
+                status.textContent = getActionErrorMessage(
                     t('script.cast_list.refresh-unconfirmed', 'Cast-list refresh was not confirmed'), e,
                     t('script.cast_list.refresh-recovery', 'Existing editor rows were kept. Retry loading this book’s cast list before relying on it for generation.'));
                 if (show) { showActionError(t('script.cast_list.refresh-unconfirmed', 'Cast-list refresh was not confirmed'), e, t('script.cast_list.refresh-recovery-toast', 'Existing editor rows were kept. Retry loading the current book’s cast list.')); }
@@ -270,15 +284,13 @@
             if (typeof scriptIngestFacts !== 'undefined' && scriptIngestFacts) { scriptIngestFacts.cast.from_older_reading = false; }
             if (typeof refreshScriptIngestFacts === 'function' && currentTabName === 'script') { void refreshScriptIngestFacts(); }
             if (!refreshEditor) {
-                if (show && typeof castListOpenRequested !== 'undefined') {
+                if (show) {
                     castListOpenRequested = false;
                 }
                 return;
             }
-            if (castListMutationPending || (!force && editorSnapshot !== getCastListEditorSnapshot())) {
-                if (typeof castListOpenRequested !== 'undefined') {
-                    castListOpenRequested = false;
-                }
+            if (castListMutationPending || editorSnapshot !== getCastListEditorSnapshot()) {
+                castListOpenRequested = false;
                 showToast(t('safety.script.cast_list.edits_changed', 'Your cast-list edits changed while loading. They have been kept.'), 'warning');
                 return;
             }
@@ -295,21 +307,21 @@
                         <button class="btn btn-sm btn-success" type="button" onclick="saveCastList()"><i class="fas fa-save me-1"></i>${t('script.cast_list.save', 'Save cast list')}</button>
                         <button class="btn btn-sm btn-outline-danger" type="button" onclick="deleteCastList()"><i class="fas fa-trash me-1"></i>${t('script.cast_list.delete', 'Delete')}</button>
                     </div>
-                    <div id="cast-list-conflict" class="alert alert-warning py-2 px-2 small mt-2 mb-0" style="display:none;" role="alert"></div>
+                    <div id="cast-list-conflict" class="alert alert-warning py-2 px-2 small mt-2 mb-0" style="display:none;" role="alert">
+                        <div>${escapeHtml(t('script.cast_list.conflict-body', 'The saved cast list changed since you loaded this editor. Reload the latest saved list, or overwrite it with your edits.'))}</div>
+                        <div class="d-flex gap-2 mt-1">
+                            <button id="btn-cast-list-conflict-reload" class="btn btn-sm btn-primary" type="button" onclick="reloadConflictingCastList()">${escapeHtml(t('script.cast_list.conflict-reload', 'Reload latest cast list'))}</button>
+                            <button id="btn-cast-list-conflict-overwrite" class="btn btn-sm btn-outline-danger" type="button" onclick="overwriteConflictingCastList()">${escapeHtml(t('script.cast_list.conflict-overwrite', 'Overwrite saved cast list'))}</button>
+                        </div>
+                    </div>
                     <div id="cast-list-editor-status" class="small mt-1" role="status"></div>
                 </fieldset>`;
             castListEditorSnapshot = getCastListEditorSnapshot();
-            if (typeof castListEditorSha256 !== 'undefined') {
-                castListEditorSha256 = (result && typeof result.cast_sha256 === 'string')
-                    ? result.cast_sha256
-                    : (result && result.cast === null ? '' : null);
-            }
-            if (typeof castListConflictSha256 !== 'undefined') {
-                castListConflictSha256 = null;
-            }
-            if (typeof castListOpenRequested !== 'undefined') {
-                castListOpenRequested = false;
-            }
+            castListEditorSha256 = (result && typeof result.cast_sha256 === 'string')
+                ? result.cast_sha256
+                : (result && result.cast === null ? '' : null);
+            castListConflictSha256 = null;
+            castListOpenRequested = false;
         }
 
         window.addCastListRow = () => {
@@ -325,24 +337,12 @@
 
         function renderCastListConflictBanner(visible) {
             const banner = document.getElementById('cast-list-conflict');
-            if (!banner) { return; }
-            if (!visible) {
-                banner.style.display = 'none';
-                banner.innerHTML = '';
-                return;
-            }
-            banner.style.display = 'block';
-            banner.innerHTML = `<div>${escapeHtml(t('script.cast_list.conflict-body', 'The saved cast list changed since you loaded this editor. Reload the latest saved list, or overwrite it with your edits.'))}</div>
-                <div class="d-flex gap-2 mt-1">
-                    <button id="btn-cast-list-conflict-reload" class="btn btn-sm btn-primary" type="button" onclick="reloadConflictingCastList()">${escapeHtml(t('script.cast_list.conflict-reload', 'Reload latest cast list'))}</button>
-                    <button id="btn-cast-list-conflict-overwrite" class="btn btn-sm btn-outline-danger" type="button" onclick="overwriteConflictingCastList()">${escapeHtml(t('script.cast_list.conflict-overwrite', 'Overwrite saved cast list'))}</button>
-                </div>`;
+            if (banner) { banner.style.display = visible ? 'block' : 'none'; }
         }
 
         window.reloadConflictingCastList = async () => {
-            if (castListMutationPending) { return; }
-            castListConflictSha256 = null;
-            await loadCastList(true, { force: true });
+            if (castListMutationPending || !await ensureCastListDraftDiscardable()) { return; }
+            await readCastList(true, { force: true });
         };
 
         window.overwriteConflictingCastList = async () => {
@@ -386,13 +386,9 @@
                 return;
             }
             const payload = { cast };
-            if (overwrite) {
-                if (castListConflictSha256 !== null) {
-                    payload.expected_cast_sha256 = castListConflictSha256;
-                }
-            } else if (castListEditorSha256 !== null) {
-                payload.expected_cast_sha256 = castListEditorSha256;
-            }
+            // Without a digest from the server, an overwrite keeps the editor's own check.
+            const expectedSha256 = (overwrite ? castListConflictSha256 : null) ?? castListEditorSha256;
+            if (expectedSha256 !== null) { payload.expected_cast_sha256 = expectedSha256; }
             const book = currentBookFilename;
             const savedSnapshot = getCastListEditorSnapshot();
             try {
@@ -413,7 +409,7 @@
                 }
                 showToast(t('script.cast_list.saved', 'Saved {count} people. Generate will use them.', {count: res.count}), 'success');
             } catch (e) {
-                if (book === currentBookFilename && e && e.status === 409 && e.messageKey === 'error.cast_list.save_conflict') {
+                if (book === currentBookFilename && e && e.status === 409 && /^error\.cast_list\.save_conflict$/.test(e.messageKey)) {
                     castListConflictSha256 = (e.data && typeof e.data.cast_sha256 === 'string')
                         ? e.data.cast_sha256
                         : (e.data && e.data.cast_sha256 === null ? '' : null);

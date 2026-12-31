@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -30,9 +31,7 @@ JS_DIR = build_frontend_js_dir()
 CORE_JS = JS_DIR / "app-core.js"
 
 
-class CastListOptimisticConcurrencyTests(unittest.TestCase):
-    """#4790 item 1: GET /api/cast_list returns cast_sha256 and POST /api/cast_list validates expected_cast_sha256."""
-
+class CastListClientCase(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
@@ -48,6 +47,10 @@ class CastListOptimisticConcurrencyTests(unittest.TestCase):
         client_ctx = api_client(ruijerd_script_review.router)
         self.client = client_ctx.__enter__()
         self.addCleanup(client_ctx.__exit__, None, None, None)
+
+
+class CastListOptimisticConcurrencyTests(CastListClientCase):
+    """#4790 item 1: GET /api/cast_list returns cast_sha256 and POST /api/cast_list validates expected_cast_sha256."""
 
     def test_get_returns_exact_cast_sha256_and_post_validates_expected_digest(self):
         before_bytes = self.cast_path.read_bytes()
@@ -120,6 +123,29 @@ class CastListOptimisticConcurrencyTests(unittest.TestCase):
                 self.assertEqual(422, resp.status_code, resp.text)
 
 
+class DamagedCastSaveTests(CastListClientCase):
+    """A cast file that nothing else changed must not look like a conflict, even if the app cannot read its names."""
+
+    def test_editor_can_replace_a_damaged_cast_file_without_a_false_conflict(self):
+        for label, raw in (("cut off", b'{"cast": [{"name"'), ("not UTF-8", b'{"cast": [{"name": "\xff"}]}'),
+                           ("empty", b""), ("bare list", b'[{"name": "ALICE", "aliases": []}]')):
+            with self.subTest(label=label):
+                self.cast_path.write_bytes(raw)
+                got = self.client.get("/api/cast_list").json()
+                self.assertEqual({"cast": None, "cast_sha256": hashlib.sha256(raw).hexdigest()}, got)
+                saved = self.client.post("/api/cast_list", json={
+                    "cast": [{"name": "ALICE", "aliases": []}], "expected_cast_sha256": got["cast_sha256"]})
+                self.assertEqual(200, saved.status_code, saved.text)
+
+    def test_save_reports_an_unreadable_cast_file_and_keeps_it(self):
+        before = self.cast_path.read_bytes()
+        with patch.object(Path, "read_bytes", side_effect=PermissionError(13, "synthetic denial")):
+            refused = self.client.post("/api/cast_list", json={"cast": [{"name": "BOB", "aliases": []}]})
+        self.assertEqual(409, refused.status_code, refused.text)
+        self.assertNotIn(str(self.root), refused.text)
+        self.assertEqual(before, self.cast_path.read_bytes())
+
+
 class OlderCastNoticeLocaleTests(unittest.TestCase):
     """#4789 item 1: all 4 locales explain both merged rows and misspelled/mis-decoded names."""
 
@@ -173,6 +199,7 @@ class EncodingRepairedEarlierVoicesTests(ApplyCase):
             ("cp1251 Russian я lower", "ЯКОВ", "яков".encode("cp1251").decode("cp1252").upper()),
             ("utf-8 as cp1252 ë", "ZOË", "Zoë".encode("utf-8").decode("cp1252").upper()),
             ("utf-8 as cp1252 é", "JOSÉ", "José".encode("utf-8").decode("cp1252").upper()),
+            ("utf-8 as cp1252 final à", "ÉLIÀ", "Élià".encode("utf-8").decode("cp1252").upper()),
             ("gb18030 as cp1252", "张三", "张三".encode("gb18030").decode("cp1252").upper()),
         )
         for label, clean, misread in cases:
@@ -216,6 +243,15 @@ class EncodingRepairedEarlierVoicesTests(ApplyCase):
         # If the old spelling still speaks, do not offer it.
         self.assertEqual([], voice_library.get_earlier_voices(doc, {misread: OLD}, ["STANISŁAW", misread]))
 
+    def test_a_wide_cast_reads_each_label_once_for_all_old_voices(self):
+        names = [f"СТАНИСЛАВ {chr(0x410 + i // 32)}{chr(0x410 + i % 32)}" for i in range(60)]
+        old = {f"£UKASZ {i}": OLD for i in range(20)}
+        with patch.object(voice_library, "_get_misread_forms", wraps=voice_library._get_misread_forms) as read:
+            offers = voice_library.get_earlier_voices(
+                {"cast": [row(name) for name in names], "provenance": {"written": 1}}, old, names)
+        self.assertEqual([], offers)
+        self.assertEqual(len(names), read.call_count)
+
 
 class OlderCastStartupWarningTests(unittest.TestCase):
     """#4790 item 2: single-book worker startup logs older-cast warnings and survives run_process log reset."""
@@ -248,6 +284,8 @@ class OlderCastStartupWarningTests(unittest.TestCase):
             self.assertIsNotNone(warn_ru)
             self.assertIn("built from an older source decoding", warn_ru)
             self.assertNotIn("older app version", warn_ru)
+            # Bytes that changed after the run captured the source say nothing about this run.
+            self.assertIsNone(tp._get_older_cast_warning(str(cast_path), str(ru_src), expected_source_sha256="0" * 64))
             self.assertNotIn(str(root), warn_ru)
 
             # Both older builder and older reading (Polish cp1250).
@@ -353,8 +391,8 @@ process.on('beforeExit', () => assert(finished, 'conflict assertions must finish
   };
   await c.saveCastList();
   assert.strictEqual(el('cast-list-conflict').style.display, 'block');
-  assert(el('cast-list-conflict').innerHTML.includes('reloadConflictingCastList()'));
-  assert(el('cast-list-conflict').innerHTML.includes('overwriteConflictingCastList()'));
+  assert(el('cast-list-panel').innerHTML.includes('reloadConflictingCastList()'));
+  assert(el('cast-list-panel').innerHTML.includes('overwriteConflictingCastList()'));
 
   // Cancel overwrite leaves server untouched and banner visible.
   confirmAnswer = false;
@@ -391,6 +429,85 @@ process.on('beforeExit', () => assert(finished, 'conflict assertions must finish
   };
   await c.saveCastList();
   assert.strictEqual(posts.length, 4);
+  finished = true;
+})().catch(e => { console.error(e); process.exitCode = 1; });
+""")
+
+    def test_overwrite_after_a_failed_reload_still_refuses_a_newer_save(self):
+        self.run_node(r"""
+const assert = require('assert'), fs = require('fs'), vm = require('vm'), path = require('path');
+const dir = path.dirname(process.argv[1]);
+const read = name => fs.readFileSync(path.join(dir, name), 'utf8');
+const source = fs.readFileSync(process.argv[1], 'utf8');
+const from = source.indexOf('let castListLoaded ='), to = source.indexOf('let characterAliasesLoaded', from);
+assert(from >= 0 && to > from);
+const SHA1 = '1'.repeat(64), SHA2 = '2'.repeat(64), SHA3 = '3'.repeat(64);
+const elements = {};
+const el = id => elements[id] || (elements[id] = {
+  style: {display: 'none'}, dataset: {}, innerHTML: '', textContent: '', value: '', disabled: false,
+  setAttribute(){}, getAttribute(){return null;}, removeAttribute(){}
+});
+let rows = [['ALICE', '']], server = SHA1, offline = false, confirmAnswer = true, onGet = () => {};
+let replyData = () => ({cast_sha256: server});
+const posts = [], confirms = [];
+const c = {
+  currentBookFilename: 'A.txt', currentTabName: 'script', escapeHtml: String, showToast(){}, showActionError(){},
+  getActionErrorMessage: title => title,
+  showConfirm: async text => { confirms.push(text); return confirmAnswer; },
+  document: {
+    getElementById: el, querySelector: s => el(s.slice(1)),
+    querySelectorAll: () => rows.map(v => ({querySelector: s => ({value: v[s === '.cast-list-name' ? 0 : 1]})})),
+  },
+  API: {
+    get: async () => { onGet(); if (offline) { throw new Error('offline'); } return {cast: [{name: server === SHA1 ? 'ALICE' : 'SAVED', aliases: []}], count: 1, cast_sha256: server}; },
+    post: async (url, body) => {
+      posts.push(body.expected_cast_sha256);
+      if (body.expected_cast_sha256 !== server) {
+        throw Object.assign(new Error('conflict'), {status: 409, messageKey: 'error.cast_list.save_conflict', data: replyData()});
+      }
+      return {status: 'saved', count: 1, cast_sha256: server};
+    },
+  },
+};
+c.window = c;
+vm.createContext(c);
+vm.runInContext(read('app-i18n.js'), c);
+vm.runInContext(source.slice(from, to), c);
+
+let finished = false;
+process.on('beforeExit', () => assert(finished, 'overwrite assertions must finish'));
+(async () => {
+  await c.loadCastList(true);
+  rows = [['MINE', '']];
+  server = SHA2;
+  await c.saveCastList();
+
+  // Reload replaces the draft, so it asks first. No keeps the rows and sends nothing.
+  confirmAnswer = false;
+  const before = el('cast-list-panel').innerHTML;
+  await c.reloadConflictingCastList();
+  assert.strictEqual(confirms.length, 1);
+  assert.strictEqual(el('cast-list-panel').innerHTML, before);
+
+  // The reload fails, somebody else saves, and Edit cast list confirms the saved list but keeps the draft.
+  confirmAnswer = true; offline = true;
+  await c.reloadConflictingCastList();
+  offline = false; server = SHA3;
+  await c.loadCastList(true);
+  await c.overwriteConflictingCastList();
+  assert.deepStrictEqual(posts, [SHA1, SHA2], 'overwrite must send a digest, or the newer save is lost');
+
+  // A conflict reply without a digest must not turn Overwrite into a save without a check.
+  replyData = () => undefined;
+  await c.saveCastList();
+  await c.overwriteConflictingCastList();
+  assert.deepStrictEqual(posts.slice(2), [SHA1, SHA1]);
+
+  // A row typed while the reload runs stays.
+  onGet = () => { rows = [['MINE', 'TYPED']]; };
+  const panel = el('cast-list-panel').innerHTML;
+  await c.reloadConflictingCastList();
+  assert.strictEqual(el('cast-list-panel').innerHTML, panel);
   finished = true;
 })().catch(e => { console.error(e); process.exitCode = 1; });
 """)

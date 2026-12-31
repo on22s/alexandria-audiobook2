@@ -699,7 +699,8 @@ def get_current_cast_list():
     _, path = get_current_cast_list_target()
     raw, document = _read_cast_file_snapshot(path)
     if not isinstance(document, dict) or not isinstance(document.get("cast"), list):
-        return {"cast": None}
+        # A damaged file still needs its digest, or the next save looks like a conflict with another tab.
+        return {"cast": None} if raw is None else {"cast": None, "cast_sha256": hashlib.sha256(raw).hexdigest()}
     provenance = document.get("provenance") or {}
     result = {"cast": document["cast"], "count": len(document["cast"]),
               "written": provenance.get("edited") or provenance.get("written"),
@@ -784,7 +785,8 @@ async def save_cast_list_endpoint(update: CastListUpdate):
     accent-fold conflicts, and built_by_older_version when an older version
     built the edited list.
     """
-    return await asyncio.to_thread(save_current_cast_list, update)
+    with translate_book_storage_errors():
+        return await asyncio.to_thread(save_current_cast_list, update)
 
 
 def delete_current_cast_list():
