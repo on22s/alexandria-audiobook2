@@ -6,6 +6,7 @@ bounded, deterministic CI execution; run with ``HYPOTHESIS_PROFILE=thorough``
 for deeper local exploration.
 """
 import contextlib
+import copy
 import io
 import json
 from pathlib import Path
@@ -16,7 +17,7 @@ from unittest.mock import patch
 from hypothesis import example, given, strategies as st
 
 from generate_script import LLMGenParams
-from lilia_turn_slip import build_recheck_plan
+from lilia_turn_slip import build_recheck_plan, get_rows_with_speakers
 import three_pass_generate as tp
 from tests import hypothesis_profile
 from tests import test_lilia_turn_slip as pages       # its classes by name would be collected here a second time
@@ -299,8 +300,48 @@ def _draw_paragraph(draw):
     return page + ".”\n", spoken
 
 
+_SPOKEN_WORDS = st.text(alphabet="aéİz 012…'!", max_size=18)
+
+
 class TurnSlipBoundaryProperties(unittest.TestCase):
     """The free repair of split paragraphs (#4633) on pages whose real speakers are known."""
+
+    @given(words=st.lists(st.tuples(_SPOKEN_WORDS, _SPOKEN_WORDS), min_size=1, max_size=4),
+           reverse=st.booleans(), settled=st.sets(st.sampled_from([0, 2])))
+    @example(words=[("Come", "stay")], reverse=False, settled=set())
+    @example(words=[("Wait", "wait")], reverse=True, settled={0})
+    def test_only_an_unambiguous_join_changes_a_split_paragraph(self, words, reverse, settled):
+        """A shared surname cannot choose between two speakers, even with different titles."""
+        pair = ["MR JON BERG", "MRS IVA BERG"]
+        if reverse:
+            pair.reverse()
+        for tag, who in (("said Jon,", "MR JON BERG"), ("Iva said,", "MRS IVA BERG"),
+                         ("said Berg,", None), ("said Dale,", None), ("said Jon.", None),
+                         ("said Iva,\n\n", None), ("the bell rang,", None)):
+            source, entries, speakers, expected, protected = [], [], [], {}, set()
+            for n, (left, right) in enumerate(words):
+                offset = len(entries)
+                left, right = f"Wait {n} {left},", f"then {right} go."
+                source.append(f"“{left}” {tag} “{right}”")
+                entries.extend([{"type": "SPOKEN", "text": left}, {"type": "NARRATOR", "text": tag.strip()},
+                                {"type": "SPOKEN", "text": right}])
+                speakers.extend([pair[0], "NARRATOR", pair[1]])
+                protected.update(offset + index for index in settled)
+                if who:
+                    change = offset + (2 if who == pair[0] else 0)
+                    if change not in protected:
+                        expected[change] = who
+            page = "\n\n".join(source)
+            named = [dict(row, speaker=who) for row, who in zip(entries, speakers, strict=True)]
+            before = copy.deepcopy((entries, speakers, named))
+            plan = build_recheck_plan(entries, speakers, page, protected, asks=False)
+            after = plan["found"]["speakers"]
+            rows, changed = get_rows_with_speakers(named, after)
+            self.assertEqual(before, (entries, speakers, named))
+            self.assertEqual(expected, plan["repairs"], tag)
+            self.assertEqual({i: named[i] for i in expected}, changed)
+            self.assertEqual([dict(row, speaker=expected.get(i, row["speaker"])) for i, row in enumerate(named)], rows)
+            self.assertEqual({}, build_recheck_plan(entries, after, page, protected, asks=False)["repairs"])
 
     @staticmethod
     def get_repairs(page, spoken, settled=()):

@@ -520,7 +520,10 @@
                     if (!scriptRunToken) {
                         notifyJobDone(taskName, '', 'finished', status);
                     }
-                    if (['script', 'review', 'cast_list'].includes(taskName) && currentTabName === 'script') { window.refreshScriptIngestFacts?.(); }
+                    if (['script', 'review', 'cast_list'].includes(taskName)) {
+                        window.dropScriptIngestCheck?.();
+                        if (currentTabName === 'script') { window.refreshScriptIngestFacts?.(); }
+                    }
                     if (onDone) { onDone(status); }
                     if (taskName === 'audio' && getTaskCompletionOutcome(status) === 'finished' && status.logs.some(l => l.includes("complete"))) {
                         loadFinalAudio();

@@ -710,6 +710,20 @@ async def get_cast_list():
         return await asyncio.to_thread(get_current_cast_list)
 
 
+def get_saved_cast_rows(document):
+    """The names in a saved cast, or [] when we cannot read and write the whole snapshot."""
+    from three_pass_generate import get_cast_from_data
+    try:
+        groups = get_cast_from_data(document)["alias_groups"]
+        # JSON can contain an escaped lone surrogate. Copying it would prevent the editor from repairing the cast.
+        for group in groups:
+            for label in group:
+                label.encode("utf-8")
+        return [{"name": name, "aliases": aliases} for name, *aliases in groups]
+    except (TypeError, ValueError):
+        return []
+
+
 def save_current_cast_list(update: CastListUpdate):
     from three_pass_generate import get_cast_alias_pairs
     _, path = get_current_cast_list_target()
@@ -721,6 +735,10 @@ def save_current_cast_list(update: CastListUpdate):
             previous = safe_load_json(path, max_depth=SCRIPT_MAX_JSON_DEPTH, default={}, raise_on_recursion=True)
             provenance = dict((previous.get("provenance") or {}) if isinstance(previous, dict) else {})
             provenance["edited"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+            # The Voices tab compares with the rows of the build to find each name that the user gave to somebody (#4690).
+            # For a cast that an older version of the app edited, the rows of that edit are the oldest that exist.
+            if provenance.get("dropped_aliases") and "built_cast" not in provenance and (rows := get_saved_cast_rows(previous)):
+                provenance["built_cast"] = rows
             collisions = save_cast_list(path, update.cast, provenance, lock=False, kept=get_cast_alias_pairs(previous))
     except (ValueError, RecursionError) as exc:
         raise HTTPException(status_code=400, detail=f"Cast list refused: {exc}") from exc

@@ -362,7 +362,10 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
     (`_get_system_hidden_marks`). They quote nothing, so a quote that only
     they precede still starts its SYSTEM row (#3130 round 15).
     """
+    from roxy_quote_regions import _crosses_joined_speech, _get_joined_speech_breaks
+
     words = _SYSTEM_WORDS if model_system else _AUTO_WORDS
+    breaks = _get_joined_speech_breaks(source) if model_system else ()
 
     def current_is_system():
         return is_model_system_row(entries[current[2]], model_system)
@@ -415,6 +418,8 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
             if current is None:
                 return False
             if current_is_system():
+                if current[2] == previous_row and _crosses_joined_speech(breaks, previous_end, match.start()):
+                    return False
                 if _fold_segment_text(current[0]) != _fold_segment_text(match.group()):
                     return False
             elif current[0] != match.group() or role is not None and role != current[1]:

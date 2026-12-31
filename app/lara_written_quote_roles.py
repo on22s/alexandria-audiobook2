@@ -249,6 +249,8 @@ def classify_lexical_quote_regions(source_text, quote_analysis, *, title_context
 
     `earlier_reading` gives the reading from before #4305, which saved rows can have.
     """
+    from roxy_quote_vocabulary import _SINGLE_QUOTE_OPEN_CLOSE
+
     singles = quote_analysis.get("lexical_dash_singles")
     if singles:
         if (quote_analysis.get("lexical_title_context") is title_context
@@ -264,16 +266,46 @@ def classify_lexical_quote_regions(source_text, quote_analysis, *, title_context
     waiting = {}  # the words of a quote -> its places not yet passed, the first one last
     for match in reversed(quoted):
         waiting.setdefault(normalize_text(match.group(1)), []).append(match)
+    # A tagged single and a later title can have identical words (#4525).
+    # Only disambiguate words shared by the two families. In particular,
+    # keep the saved order of quotes embedded in dash turns (#4466) and
+    # every role of a reading that checks a saved cut or a saved row.
+    source_regions = quote_analysis.get("regions", [])
+    is_saved = "before_paragraph_join" in quote_analysis.get("chunk_quote_context", ())
+    shared = waiting.keys() & {
+        normalize_text(source_text[start + 1:end])
+        for start, end, _ in (() if is_saved else quote_analysis.get("outer_quote_pairs", ()))
+        if source_text[start] in _SINGLE_QUOTE_OPEN_CLOSE}
+    positions = {}
+    if shared:
+        from roxy_quote_region_match import _iter_entry_places
+        # Place narration too, so a mention cannot take the title's place.
+        positions = {number: place for number, _, place in _iter_entry_places(source_text, source_regions) if place}
+    if "" in shared:
+        # The word placer has no place for a quoted ellipsis. Match literal
+        # rows in order, including narration and its punctuation.
+        cursor = 0
+        for number, region in enumerate(source_regions, 1):
+            body = region.get("text") or ""
+            start = source_text.find(body, cursor) if body else -1
+            if start >= 0:
+                cursor = start + len(body)
+                positions.setdefault(number, (start, cursor))
+            elif number in positions:
+                # The row of a speech leaves out the marks inside it, so go on behind the speech.
+                first, last = positions[number]
+                cursor = next((end for start, end, _ in quote_analysis["outer_quote_pairs"] if start < first < end), last)
     quote_cursor = 0
-    for region in quote_analysis.get("regions", []):
+    for number, region in enumerate(source_regions, 1):
         updated = dict(region)
         # Its dash tag already fixes this occurrence. A later title can have the same words.
         if region.get("type") == "SPOKEN" and not updated.pop("dash_single", False):
             target = normalize_text(region.get("text") or "")
             places = waiting.get(target, [])
-            while places and places[-1].start() < quote_cursor:
+            position = positions.get(number) if target in shared else None
+            while places and (places[-1].start() < quote_cursor or position and places[-1].end() <= position[0]):
                 places.pop()
-            if places:
+            if places and (not position or places[-1].start() < position[0] and position[1] < places[-1].end()):
                 match = places.pop()
                 prefix = source_text[max(0, match.start() - 100):match.start()]
                 suffix = source_text[match.end():match.end() + 100]

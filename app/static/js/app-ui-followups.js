@@ -58,6 +58,12 @@ let scriptIngestPending = null;
 let scriptIngestFeedback = 'unknown';
 let scriptIngestDetail = '';
 
+// A check that started before the server's files changed says nothing about the new ones.
+function dropScriptIngestCheck() {
+    scriptIngestRequest++;
+    scriptIngestPending = null;
+}
+
 function resetScriptIngestFacts() {
     scriptIngestRequest++;
     scriptIngestFacts = null;
@@ -87,6 +93,7 @@ function renderScriptIngestFacts(facts) {
         ? t('script.ingest.cast-saved', 'Saved roster: {count} characters; review before Voices', {count: facts.cast.count})
         : facts.cast.status === 'unavailable' ? t('script.ingest.cast-unavailable', 'Saved roster could not be verified')
             : t('script.ingest.cast-missing', 'Not built');
+    if (typeof renderOldCastNotice === 'function') { renderOldCastNotice(facts.cast.from_older_reading); }
     document.getElementById('script-ingest-script-state').textContent = facts.script.status === 'verified'
         ? t('script.ingest.script-verified', 'Script matches the prepared source')
         : facts.script.status === 'not_built' ? t('script.ingest.script-missing', 'Script not built')

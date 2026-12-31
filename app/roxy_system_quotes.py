@@ -57,6 +57,7 @@ from roxy_quote_vocabulary import (
 from roxy_quote_marks import _is_single_quote_opener, _iter_single_quote_paragraph_ends
 from roxy_auto_quote_roles import classify_lexical_quote_regions
 from roxy_single_quote_spans import (
+    EarlierText,
     LEGACY_AUTO_QUOTE_ROLES,
     _AUTO_HINT_SPEECH_VERB,
     _follows_sentence_end,
@@ -91,6 +92,8 @@ from roxy_quote_regions import (
     BEFORE_DAMAGED_MARKS,
     BEFORE_LATER_MARKS,
     _analyze_quote_remainder,
+    _crosses_joined_speech,
+    _get_joined_speech_breaks,
     _get_line_layout,
     _get_text_without_marks,
     _is_enclosing_cut_speech,
@@ -101,11 +104,13 @@ from roxy_quote_regions import (
 
 def _get_carried_paragraph_reading(text, analysis, *, model_system=False):
     """Read a possible new speech at local depth for the reply gate only."""
+    # The rest of a chunk has the same speeches as the chunk (#3191).
+    options = dict(auto_quote_roles=False, joins_paragraphs="before_paragraph_join" not in analysis.get("chunk_quote_context", ()))
     if analysis.get("carried_speech_restart"):
         mark, keep = analysis["carried_speech_restart"]
         # A run on an older Auto policy, and a saved row, keep the reading that they had.
         local = (_analyze_quote_remainder(text, mark, analysis, bool(analysis.get("later_quote_reading")))
-                 if analysis.get("reads_post_carry") else analyze_outer_quote_regions(text[mark:], auto_quote_roles=False))
+                 if analysis.get("reads_post_carry") else analyze_outer_quote_regions(text[mark:], **options))
         local_pairs = [(mark + a, mark + b, tuple(mark + c for c in conts))
                        for a, b, conts in local.get("outer_quote_pairs", ())]
         local_closers = [mark + c for c in local.get("outer_quote_closers", ())]
@@ -140,13 +145,13 @@ def _get_carried_paragraph_reading(text, analysis, *, model_system=False):
     opener = analysis.get("initial_outer_opener")
     if (opener, text[:1]) in _PAIRED and len(text) > 1:
         if text[1].isspace() or text[1] in ",;:，、":
-            local = analyze_outer_quote_regions(text[1:], auto_quote_roles=False)
+            local = analyze_outer_quote_regions(text[1:], **options)
             regions = local["regions"] or [{"type": "NARRATOR", "text": text[1:].strip()}]
             return {**analysis, "regions": regions, "unverified_carried_ranges": [(0, 1), *ranges[1:]]}
         if opener == "«" and mark == 1 and len(text) > 2:
             # A paragraph-initial » can mark continued speech. The next »
             # still separates the reporting clause from the doubtful words.
-            local = analyze_outer_quote_regions(opener + text[1:], auto_quote_roles=False)
+            local = analyze_outer_quote_regions(opener + text[1:], **options)
             return {**analysis, "regions": local["regions"]}
     if mark >= len(text) or text[mark] not in _SELF_PAIRED:
         return analysis
@@ -172,7 +177,7 @@ def _get_carried_paragraph_reading(text, analysis, *, model_system=False):
             return analysis
         if ((_follows_sentence_end(text, 0, mark) and not terms_end)
                 or _is_straight_utterance(text, close, end)):
-            local = analyze_outer_quote_regions(text, auto_quote_roles=False)
+            local = analyze_outer_quote_regions(text, **options)
             return {**analysis, "regions": local["regions"]}
         stop = next_mark(terms_end or close + 1, skip_inches=bool(terms_end))
     else:
@@ -190,11 +195,11 @@ def _get_carried_paragraph_reading(text, analysis, *, model_system=False):
                 stop = next_mark(terms_end, skip_inches=True)
                 # The walk can have closed at the inch mark. Read the
                 # remaining clause inside the speech until its real closer.
-                local = analyze_outer_quote_regions(text[terms_end:], initial_depth=1, auto_quote_roles=False)
+                local = analyze_outer_quote_regions(text[terms_end:], initial_depth=1, **options)
                 analysis = {**analysis, "regions": local["regions"]}
     if not terms_end and stop < end and _is_straight_opener_shaped(text, stop) and text[stop] in QUOTE_MARKS:
         # A second pair starts a new speech only without a separate outer closer.
-        local = analyze_outer_quote_regions(text, auto_quote_roles=False)
+        local = analyze_outer_quote_regions(text, **options)
         analysis = {**analysis, "regions": local["regions"]}
     return {**analysis, "unverified_carried_ranges": [(0, stop), *ranges[1:]]}
 
@@ -227,7 +232,8 @@ def _read_single_marks(text, is_cut, next_head):
         if end >= len(text) and not reopened and not _is_paragraph_continuation_opener(text, start):
             # Behind narration, the only quotation, cut by the chunk edge, can be a passage that the narrator quotes.
             doubts.append(Doubt(start, end, (), True, False, True, ()))
-    for start, stop, role in _get_open_speech_roles(text, open_ranges, spans, next_head):
+    # The saved rows of a book are read in its copy, so the copy cannot change (#3245).
+    for start, stop, role in _get_open_speech_roles(EarlierText(text), open_ranges, spans, next_head):
         copy[start] = "“"
         if role.ends and not role.runs_on:
             copy[role.ends[-1]] = "”"
@@ -327,7 +333,7 @@ class AdmittedSpeechStart(str):
 def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=True, bracket_roles=None,
                               initial_depth=0, initial_outer_opener=None, allow_open_end=False,
                               unverified_parent=False, previous_tail="", after_pause=False, earlier_reading=False,
-                              style=None, marks=None):
+                              style=None, marks=None, before_paragraph_join=False):
     """Carry quote evidence across admitted cuts and adaptive splits.
 
     `style` is the quotation style of the book (`get_book_style`), or "" for a book without one and for a run that was saved
@@ -339,6 +345,7 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
     one that opens later in the chunk where the pause ends (#3368, #3803).
 
     `earlier_reading` can also name one of the two older readings of `analyze_outer_quote_regions`.
+    `before_paragraph_join` gives the reading from before #3191, #3245 and #4525. Only a check of saved rows asks for it.
     """
     asked_reading, earlier_reading = earlier_reading, earlier_reading is True
     if auto_quote_roles is True and marks is None and not (earlier_reading or initial_depth or previous_tail):
@@ -415,6 +422,8 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
                        closes_later=closes_later, earlier_reading=asked_reading, is_copy=bool(marks and marks[index]),
                        straight_close_ahead=(outer_opener in _SELF_PAIRED and outer_opener in chunk
                                              and _has_straight_closer_ahead(chunks, index + 1, outer_opener)))
+        if before_paragraph_join:
+            context["before_paragraph_join"] = True
         analysis = None
         if unverified_parent and not unverified and auto_quote_roles is True and not earlier_reading:
             # The model decides each part of a split chunk, but single-quoted speech still needs the check of every
@@ -476,6 +485,18 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
         offset += len(chunk) + 1
 
 
+def iter_saved_quote_analyses(chunks, older_chunks, **options):
+    """-> as `iter_chunk_quote_analyses`, with the reading from before #3191, #3245 and #4525 for the indexes in `older_chunks`.
+
+    The build that saved those chunks read the whole book that way, and a later build reads all of it anew. So each
+    reading carries its own state from chunk to chunk.
+    """
+    readings = [iter_chunk_quote_analyses(chunks, before_paragraph_join=older, **options) for older in (False, True)]
+    if len(older_chunks) in (0, len(chunks)):
+        return readings[bool(older_chunks)]
+    return (pair[index in older_chunks] for index, pair in enumerate(zip(*readings, strict=True)))
+
+
 # The split of a run without a model where a speech lost its closer, or None. Only a reading of #3244 or later has this key.
 UNCLOSED_REGIONS_KEY = "unclosed_quote_regions"
 # The reading of a chunk of a quotes or lexical run from right before #3194, #4413, #4597 and #4603, where it can differ.
@@ -492,9 +513,12 @@ def get_unasked_analysis(analysis):
 
 
 def _is_read_differently(analysis):
-    """Can a saved row have another role, because a mark (#3091, #3200, #4603) or a tag beside a nested turn (#4536) reads anew?"""
+    """Can a saved row have another role, because a mark (#3091, #3200, #4603) or a tag beside a nested turn (#4536) reads anew?
+
+    A speech over a blank line (#3191) does not count here. `iter_saved_quote_analyses` has its older reading.
+    """
     return bool(analysis.get("reads_later_marks") or analysis.get("reads_damaged_marks") or analysis.get("closes_carried_speech")
-                or analysis.get("nested_single_quoted_speech") and analysis.get("tagged_single_speech"))
+                or analysis.get("nested_single_quoted_speech") and analysis.get("tagged_single_speech") and analysis.get("reads_post_carry"))
 
 
 def _get_unclosed_reading(chunks, index, analysis, carried, closer_at):
@@ -817,6 +841,9 @@ def _get_pre_carry_analysis(chunk, analysis, auto_quote_roles):
 
     Where that one settles the chunk as today and the last reading does not, that is the last one.
     """
+    if analysis.get("joined_single_quote_paragraphs"):
+        # Check this speech in the whole older reading, which has its own split and resolution.
+        return None
     older, last = analysis.get("older_quote_analysis"), analysis.get(LAST_READING_KEY)
     if last and (not older or all(older[key] == analysis[key] for key in ("initial_depth", "regions"))):
         return last
@@ -849,15 +876,16 @@ def _get_earlier_analyses(chunks, analyses, *, bracket_roles=None):
             for chunk, now, before in zip(chunks, analyses, earlier, strict=False)]
 
 
-def _iter_resume_readings(chunks, chunks_done, *, auto_quote_roles, bracket_roles, segmentation, marks=None):
+def _iter_resume_readings(chunks, chunks_done, *, auto_quote_roles, bracket_roles, segmentation, marks=None,
+                          older_chunks=frozenset()):
     """Yield the options of each reading that can have accepted the completed chunks, and only one that differs.
 
     Rows saved before #3787 and #3215 have to match the reading that accepted them. So do rows from before #2928, #3784
     and #3803, and from the two times after #3215 that `analyze_outer_quote_regions` can name.
     """
     yield {}
-    analyses = list(itertools.islice(iter_chunk_quote_analyses(
-        chunks, auto_quote_roles=auto_quote_roles, bracket_roles=bracket_roles, style="", marks=marks), chunks_done))
+    analyses = list(itertools.islice(iter_saved_quote_analyses(
+        chunks, older_chunks, auto_quote_roles=auto_quote_roles, bracket_roles=bracket_roles, style="", marks=marks), chunks_done))
     pre_carry = [_get_pre_carry_analysis(chunk, analysis, auto_quote_roles)
                  for chunk, analysis in zip(chunks, analyses, strict=False)]
     if any(pre_carry):
@@ -980,6 +1008,7 @@ def _get_model_system_mismatch(source, source_tokens, entries, analysis, outer_r
     # A mark the SYSTEM mask hid quotes nothing, so the row's whole-message
     # pair is read past it, as past a format character (#3130 round 15).
     hidden = _get_system_hidden_marks(source, gate_source)
+    breaks = _get_joined_speech_breaks(source)
     cursor = consumed = 0
     for number, row in enumerate(entries, 1):
         if not isinstance(row, dict) or not isinstance(row.get("text"), str):
@@ -1029,6 +1058,8 @@ def _get_model_system_mismatch(source, source_tokens, entries, analysis, outer_r
             if cursor == start:
                 return number
             right = pieces[cursor - 1].end()
+            if _crosses_joined_speech(breaks, left, right):
+                return number
             text = source[left:right]
             if outer and close < right:
                 if first in pair_conts:
@@ -1126,7 +1157,8 @@ def is_system_reading_consistent(text, *, mixed_siblings=True):
     """True when main's walkers read every quote mark in `text` as part of a pair (#3130).
 
     Built only from main's walkers with their default arguments, so the
-    reading a SYSTEM mask is judged by is the caller's own reading.
+    reading a SYSTEM mask is judged by is the caller's own reading. A speech
+    that #3191 joins over a blank line is read in its two parts here.
     """
     return (_is_system_double_reading_consistent(text)
             and _is_system_single_reading_consistent(text, mixed_siblings))
