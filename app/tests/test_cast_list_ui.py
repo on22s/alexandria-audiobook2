@@ -1,10 +1,13 @@
 """Script-tab cast list (#653): the page is wired, model text stays text, and a
 batch waiting on a manual reply shows the paste panel."""
+import json
 import re
 import subprocess
 import unittest
 from pathlib import Path
+from paul_cast_parts import iter_source_windows
 from tests.frontend_source import build_frontend_js_dir
+from tests.test_field_help import load_field_help
 
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
@@ -73,6 +76,37 @@ process.stdout.write(getCastListRowHtml({name: '<img src=x onerror=alert(1)>', a
         self.assertNotIn("<img", html)
         self.assertNotIn("<b>", html)
         self.assertIn("&lt;img src=x onerror=alert(1)&gt;", html)
+
+
+class CastSourceCharsHelpTests(unittest.TestCase):
+    """The size-limit tooltip says what the builder does with a paragraph over the limit (#4702)."""
+
+    KEY = "help.field.cast-list-source-chars.what"
+    # locale -> (the old claim that a paragraph is never split, the statement that one over the limit is)
+    CLAIMS = {
+        "en": (r"(?i)whole paragraphs only|cannot fit", r"paragraph over the limit is split"),
+        "es-419": (r"Conserva párrafos|no cabe", r"párrafo supera el límite, se divide"),
+        "ja": (r"段落を分断せず|収まらない場合", r"上限を超える段落は[^。]*分割します"),
+        "zh-CN": (r"段落保持完整，|无法容纳", r"超过上限的段落会[^。]*拆分"),
+    }
+
+    def assert_split_is_described(self, locale, text):
+        stale, current = self.CLAIMS[locale]
+        self.assertNotRegex(text, stale)
+        self.assertRegex(text, current)
+
+    def test_the_builder_splits_only_a_paragraph_over_the_limit(self):
+        # The fact that the tooltip states. "Short.\n\n" fits in 10 characters and stays whole.
+        windows = [text for _, _, text in iter_source_windows("Short.\n\n" + "x" * 25, 10)]
+        self.assertEqual(["Short.\n\n", "x" * 10, "x" * 10, "x" * 5], windows)
+
+    def test_the_tooltip_says_so_in_every_language(self):
+        with self.subTest(source="app-help.js"):
+            self.assert_split_is_described("en", load_field_help()["cast-list-source-chars"]["what"])
+        for locale in self.CLAIMS:
+            with self.subTest(source=f"ui.{locale}.json"):
+                catalog = json.loads((STATIC / "i18n" / f"ui.{locale}.json").read_text(encoding="utf-8"))
+                self.assert_split_is_described(locale, catalog[self.KEY])
 
 
 if __name__ == "__main__":
