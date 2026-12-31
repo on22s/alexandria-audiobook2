@@ -73,6 +73,110 @@ def get_review_run(rows):
 
 
 class WorkerLogCredentialTests(unittest.TestCase):
+    def test_split_credentials_are_masked_once_in_both_logs(self):
+        lines = ['API_KEY:', 'secret123', 'Progress: 3/8', 'Authorization:', 'Bearer short',
+                 'Cookie:', 'session=one; other=two', 'OPENAI_API_KEY=', 'two words/with slashes',
+                 'POST /v1?key=', 'other', 'book_token:', 'plain', 'password=secret=', 'Done']
+        expected = ['API_KEY:', '[REDACTED]', 'Progress: 3/8', 'Authorization:', '[REDACTED]',
+                    'Cookie:', '[REDACTED]', 'OPENAI_API_KEY=', '[REDACTED]', 'POST /v1?key=',
+                    '[REDACTED]', 'book_token:', 'plain', 'password=[REDACTED]', 'Done']
+        rows = [('stderr' if i % 2 else 'stdout', line) for i, line in enumerate(lines)]
+        written, live, returned = get_streamed_logs(rows, '[2] ')
+        self.assertEqual(['[2] ' + line for line in expected], written)
+        self.assertEqual(written, live)
+        self.assertEqual(['[2] ' + line for line in lines], returned)
+
+    def test_pending_label_survives_empty_lines_and_stays_in_one_worker(self):
+        state = {'logs': [], 'cancel': False}
+        with tempfile.TemporaryDirectory() as folder:
+            for lines in (['Header "x-api-key":', '', 'opaque', 'Authorization:'], ['Starting next book']):
+                command = get_worker_command(folder, [('stdout', line) for line in lines])
+                code, _ = core._stream_subprocess_to_logs(command, folder, state, max_logs=4)
+                self.assertEqual(0, code)
+        self.assertEqual(['Header "x-api-key":', '[REDACTED]', 'Authorization:', 'Starting next book'],
+                         state['logs'])
+
+    def test_marker_prefix_and_nested_fields_keep_the_reason_readable(self):
+        payload = {'message': 'Disk full', 'kind': 'resume_misaligned', 'api_key': 'opaque',
+                   'info': [{'sk-abcdefghijklmnop': ['access_token=first/tail', 7, None, False],
+                             'x-api-key': {'private': 'opaque'}, 'detail': 'Authorization:\nBearer short'}]}
+        line = 'warn Authorization: Basic short REVIEW_FAILURE_JSON: ' + json.dumps(payload)
+        expected = {'message': 'Disk full', 'kind': 'resume_misaligned', 'api_key': '[REDACTED]',
+                    'info': [{'[REDACTED]': ['access_token=[REDACTED]', 7, None, False],
+                              'x-api-key': '[REDACTED]', 'detail': 'Authorization:\n[REDACTED]'}]}
+        written, live, raw = get_streamed_logs([('stderr', line)], '[2] ')
+        self.assertEqual(['[2] warn Authorization: [REDACTED] REVIEW_FAILURE_JSON: ' + json.dumps(expected)], written)
+        self.assertEqual(written, live)
+        self.assertEqual(['[2] ' + line], raw)
+        self.assertEqual({'message': 'Disk full', 'kind': 'resume_misaligned'}, core._extract_review_failure(live))
+
+    @given(tail=st.text(alphabet=string.ascii_letters + string.digits, min_size=1, max_size=24),
+           depth=st.integers(min_value=0, max_value=8))
+    @example(tail='SyntheticTail', depth=2)
+    def test_marker_masks_names_and_values_at_any_depth(self, tail, depth):
+        key = 'sk-abcdefghijklmnop' + tail
+        data = {key: 'client_secret=first/' + tail, 'count': 2}
+        expected = {'[REDACTED]': 'client_secret=[REDACTED]', 'count': 2}
+        for _ in range(depth):
+            data, expected = {'items': [data]}, {'items': [expected]}
+        line = 'warn ' + key + ' REVIEW_FAILURE_JSON: ' + json.dumps(data)
+        self.assertEqual('warn [REDACTED] REVIEW_FAILURE_JSON: ' + json.dumps(expected),
+                         core._get_credential_free_log_line(line))
+
+    def test_marker_scrubs_prefix_even_when_payload_is_clean_and_drops_shadowed_values(self):
+        marker = 'REVIEW_FAILURE_JSON: '
+        clean = '{"message":"disk full","detail":[1,true]}'
+        self.assertEqual('warn [REDACTED] ' + marker + clean,
+                         core._get_credential_free_log_line('warn sk-abcdefghijklmnop ' + marker + clean))
+        repeated = marker + '{"message":"disk full","extra":{"k":"api_key=opaque","k":"last"}}'
+        masked = core._get_credential_free_log_line(repeated)
+        self.assertNotIn('opaque', masked)
+        self.assertEqual(json.loads(repeated[len(marker):]), json.loads(masked[len(marker):]))
+
+    def test_batch_status_masks_the_kind_read_from_raw_lines(self):
+        line = 'REVIEW_FAILURE_JSON: {"message": "disk full", "kind": "api_key=first/tail"}'
+        self.assertEqual({'message': 'disk full', 'kind': 'api_key=[REDACTED]'},
+                         core._extract_review_failure([line]))
+
+    def test_pending_label_handles_consecutive_labels_and_keeps_structured_markers(self):
+        marker = 'REVIEW_FAILURE_JSON: ' + json.dumps({'message': 'Disk full', 'kind': 'resume_misaligned'})
+        pause = f'{core.AUTO_PAUSE_MARKER} API retries exhausted'
+        lines = ['API_KEY:', 'Authorization:', 'Bearer short', 'Progress: 1/2',
+                 'OPENAI_API_KEY=', marker, 'Progress: 2/2', 'Cookie:', pause]
+        expected = ['API_KEY:', '[REDACTED]', '[REDACTED]', 'Progress: 1/2',
+                    'OPENAI_API_KEY=', marker, 'Progress: 2/2', 'Cookie:', pause]
+        written, live, _raw = get_streamed_logs([('stderr', line) for line in lines], '[1] ')
+        self.assertEqual(['[1] ' + line for line in expected], written)
+        self.assertEqual(written, live)
+        self.assertEqual({'message': 'Disk full', 'kind': 'resume_misaligned'}, core._extract_review_failure(live))
+
+    def test_already_redacted_guard_rejects_suffix_bypasses_and_blank_headers(self):
+        import diagnostics
+        for raw, expected in (
+            ('OSError (client_secret=[REDACTED]): book.json', 'OSError (client_secret=[REDACTED]): book.json'),
+            ('OSError (GET chat?key=[REDACTED]): book.json', 'OSError (GET chat?key=[REDACTED]): book.json'),
+            ('api_key=[REDACTED]tail', 'api_key=[REDACTED]'),
+            ('api_key=[REDACTED]&secret_part', 'api_key=[REDACTED]'),
+            ('api_key=[REDACTED].secret_part', 'api_key=[REDACTED]'),
+            ('/v1/chat?key=[REDACTED]tail&model=gemma', '/v1/chat?key=[REDACTED]&model=gemma'),
+            ('Authorization:   ', 'Authorization:   '),
+            ('Authorization:\n   \nBearer short\nProgress: 1/2', 'Authorization:\n   \n[REDACTED]\nProgress: 1/2'),
+        ):
+            with self.subTest(raw=raw):
+                self.assertEqual(expected, diagnostics.get_redacted_credentials(raw))
+        self.assertFalse(diagnostics.is_pending_credential_label(None))
+        self.assertFalse(diagnostics.is_pending_credential_label('Progress 3/8'))
+        self.assertFalse(diagnostics.is_pending_credential_label('book_token:'))
+        self.assertTrue(diagnostics.is_pending_credential_label('\x1b[31mAPI_KEY\x1b[0m:'))
+        self.assertTrue(diagnostics.is_pending_credential_label('GET /v1?key='))
+        raw_payload = {'sk-abcdefghijklmnop': ['access_token=first/tail', 3], 'api_key': {'nested': 'secret'}}
+        snapshot = json.dumps(raw_payload)
+        self.assertEqual(
+            {'[REDACTED]': ['access_token=[REDACTED]', 3], 'api_key': '[REDACTED]'},
+            diagnostics.get_redacted_credentials_data(raw_payload),
+        )
+        self.assertEqual(snapshot, json.dumps(raw_payload))
+
     def test_every_credential_shape_on_both_streams(self):
         for stream in ('stdout', 'stderr'):
             for prefix in ('', '[2] '):

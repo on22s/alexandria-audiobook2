@@ -78,20 +78,30 @@ _QUOTED_CREDENTIAL_VALUE = (
     rf"\\\"(?:\\\\.|\\(?!\")|[^\\])*?(?:\\\"|$|(?={_NEXT_LABEL}\\\"{_OPENS}))"
     rf"|\"(?:(?!{_NEXT_LABEL}\"{_OPENS})(?:\\.|[^\"\\]))*(?:\"|$|(?={_NEXT_LABEL}\"{_OPENS}))"
     rf"|'(?:(?!{_NEXT_LABEL}'{_OPENS})(?:\\.|[^'\\]))*(?:'|$|(?={_NEXT_LABEL}'{_OPENS}))")
+# Preserve closing punctuation/delimiters after an already-masked token so
+# re-scrubbing wrapped errors like `OSError (client_secret=[REDACTED]): x`
+# stays idempotent without letting `[REDACTED]tail` bypass masking (#4709).
+_ALREADY_REDACTED_INLINE = rf"{re.escape(REDACTED)}(?=[)\]}}.,;:!?\"']*(?:[\s,;]|$))"
+_ALREADY_REDACTED_QUERY = rf"{re.escape(REDACTED)}(?=[)\]}}.,;:!?]*(?:[\s,;&#\"'<>\\]|$))"
 # key=secret / key: secret in free text (e.g. inside a log line)
 _INLINE_CREDENTIAL = re.compile(
     rf"(?i)({_CREDENTIAL_NAME}{_ASSIGNMENT})"
-    rf"({_QUOTED_CREDENTIAL_VALUE}|(?:(?!{_NEXT_QUOTED_LABEL}|{_NEXT_LINE_LABEL})[^\s,;])+)")
+    rf"({_ALREADY_REDACTED_INLINE}|{_QUOTED_CREDENTIAL_VALUE}|(?:(?!{_NEXT_QUOTED_LABEL}|{_NEXT_LINE_LABEL})[^\s,;])+)")
 # `key` is a credential only as a URL parameter. The rest of the URL stays, and
 # so does the quote that ends a quoted URL. A URL can contain an apostrophe.
+_QUERY_KEY_PREFIX = r"(?:[?&](?:amp;)?|\\u0026)key="
 _QUERY_KEY = re.compile(
-    rf"(?i)((?:[?&](?:amp;)?|\\u0026)key=)(?:(?!{_NEXT_LINE_LABEL})(?:[^\s&#\"'<>\\]|'{_OPENS}))+")
+    rf"(?i)({_QUERY_KEY_PREFIX})(?:{_ALREADY_REDACTED_QUERY}|(?:(?!{_NEXT_LINE_LABEL})(?:[^\s&#\"'<>\\]|'{_OPENS}))+)")
 # Unquoted headers occupy the rest of their line: cookie separators and an
 # authentication scheme must not leave the actual credential tail visible.
+_HEADER_NAME = rf"(?:{_START}|(?<=_))(?:proxy-authorization|authorization|set-cookie|cookie)"
 _HEADER_CREDENTIAL = re.compile(
-    rf"(?i)((?:{_START}|(?<=_))(?:proxy-authorization|authorization|set-cookie|cookie)"
-    rf"(?:\\?[\"'])?(?:[ \t]|{_COLOR_CODE})*[=:][ \t]*)"
-    r"(" + _QUOTED_CREDENTIAL_VALUE + r"|[^\r\n]+)")
+    rf"(?i)({_HEADER_NAME}(?:\\?[\"'])?(?:[ \t]|{_COLOR_CODE})*[=:](?:\s|{_COLOR_CODE})*)"
+    r"(" + _QUOTED_CREDENTIAL_VALUE + r"|\S[^\r\n]*)")
+# A line that ends with a credential label and no value yet, so a streamed
+# worker log can mask an opaque secret printed on the next line (#4709).
+_TRAILING_CREDENTIAL_LABEL = re.compile(
+    rf"(?i)(?:(?:{_CREDENTIAL_NAME}|{_HEADER_NAME}){_ASSIGNMENT}|{_QUERY_KEY_PREFIX}(?:\s|{_COLOR_CODE})*)\Z")
 # Bare secret tokens by their well-known *shape*, so a credential stored as a
 # plain string value under an innocent key name is still scrubbed. Deliberately
 # format-based (not "any long string"): the bundle intentionally surfaces git
@@ -216,6 +226,83 @@ def get_redacted_credentials(value):
         return match.group(1) + delimiter + REDACTED + delimiter
     result = _HEADER_CREDENTIAL.sub(replace_credential, result)
     return _INLINE_CREDENTIAL.sub(replace_credential, result)
+
+
+def is_pending_credential_label(value):
+    """Return True when a scrubbed line ends with a credential label awaiting its value (#4709)."""
+    if not isinstance(value, str) or (":" not in value and "=" not in value):
+        return False
+    return _TRAILING_CREDENTIAL_LABEL.search(value) is not None
+
+
+def get_redacted_credentials_data(value):
+    """Recursively mask credential keys and values in JSON-like data without path or size changes (#4709)."""
+    if isinstance(value, dict):
+        cleaned = {}
+        for key, item in value.items():
+            safe_key = get_redacted_credentials(key) if isinstance(key, str) else key
+            cleaned[safe_key] = REDACTED if _key_is_sensitive(key) else get_redacted_credentials_data(item)
+        return cleaned
+    if isinstance(value, list):
+        return [get_redacted_credentials_data(item) for item in value]
+    if isinstance(value, str):
+        return get_redacted_credentials(value)
+    return value
+
+
+def get_safe_traceback(error):
+    """Return `review_startup.get_path_free_traceback` with credentials masked before path shortening (#4709)."""
+    import traceback
+    from review_startup import _TRACEBACK_FILE, get_path_free_text, get_safe_file_name
+
+    chunks = []
+    syntax_source = False
+    trace = traceback.TracebackException.from_exception(error)
+    tokens = {}
+    safe_names = {}
+    pending = [trace]
+    visited = set()
+    while pending:
+        item = pending.pop()
+        if id(item) in visited:
+            continue
+        visited.add(id(item))
+        for summary in item.stack:
+            raw = summary.filename
+            token = tokens.get(raw)
+            if token is None:
+                token = f"\x00{len(tokens)}\x00"
+                tokens[raw] = token
+                safe_names[token] = get_safe_file_name(get_redacted_credentials(str(raw)))
+            summary.filename = token
+        if getattr(item, "filename", None):  # SyntaxError
+            item.filename = get_safe_file_name(get_redacted_credentials(str(item.filename)))
+        pending.extend(child for child in (item.__cause__, item.__context__) if child is not None)
+        pending.extend(getattr(item, "exceptions", None) or ())
+    for chunk in trace.format():
+        if syntax_source and chunk.startswith("    "):
+            chunks.append(get_path_free_text(get_redacted_credentials(chunk), syntax_source=True))
+            syntax_source = False
+            continue
+        frame = _TRACEBACK_FILE.match(chunk)
+        syntax_source = bool(frame and not chunk[frame.end():].strip())
+        if frame:
+            raw_name = frame.group(2)
+            safe_name = safe_names.get(raw_name) or get_safe_file_name(get_redacted_credentials(raw_name))
+            raw_tail = chunk[frame.end():]
+            scrubbed_tail = get_redacted_credentials(raw_tail)
+            # Redacting an unquoted secret inside a Python string literal can eat its
+            # closing quote; drop frame_source tokenization when text changed so paths
+            # after that point cannot be misread as division operators (#4709).
+            tail = (
+                get_path_free_text(scrubbed_tail, syntax_source=True, frame_source=True)
+                if scrubbed_tail == raw_tail
+                else get_path_free_text(scrubbed_tail)
+            )
+            chunks.append(frame.group(1) + safe_name + frame.group(3) + tail)
+        else:
+            chunks.append(get_path_free_text(get_redacted_credentials(chunk)))
+    return "".join(chunks)
 
 
 def get_shareable_text(value):

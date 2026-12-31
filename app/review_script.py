@@ -3,8 +3,8 @@ if __name__ == '__main__':
     import sys as _startup_sys
     from pathlib import Path as _StartupPath
     from utils import get_runtime_data_dir as _startup_data_dir
-    from review_startup import (ReviewStartupTrace, CURRENT as _STARTUP_CURRENT, ENV_ID, ENV_PATH,
-                                get_path_free_traceback as _startup_traceback)
+    from review_startup import ReviewStartupTrace, CURRENT as _STARTUP_CURRENT, ENV_ID, ENV_PATH
+    from diagnostics import get_safe_traceback as _startup_traceback
     _startup_path = _startup_os.environ.get(ENV_PATH) or str(_StartupPath(_startup_data_dir(str(_StartupPath(__file__).resolve().parent.parent))) / 'logs' / 'api' / 'review-startup.log')
     _startup_trace = ReviewStartupTrace(_startup_path, _startup_os.environ.get(ENV_ID))
     _STARTUP_CURRENT.set(_startup_trace)
@@ -98,8 +98,11 @@ from review_startup import (
     get_provider_mode,
     get_safe_model_name,
     get_safe_file_name,
+)
+from diagnostics import (
+    get_redacted_credentials,
     get_safe_error,
-    get_path_free_text,
+    get_shareable_text,
 )
 from bracket_roles import SYSTEM_SPEAKER, is_bracket_system_row
 
@@ -958,15 +961,22 @@ RESUME_MISALIGNED_KIND = 'resume_misaligned'
 def get_review_failure_message(error):
     """Return the first line of a fatal error as plain, user-facing text.
 
-    The marker goes to the task log, so no directory reaches it (#2869). An
-    OSError gives its type, reason and file name; any other message keeps
-    its first line with each path cut to its file name.
+    The marker goes to the task log, so no credential or directory reaches it
+    (#2869, #4709). Credentials are scrubbed before shortening paths so a slash
+    inside a secret cannot cut off its label. An OSError gives its type, reason
+    and file name; any other message keeps its first line with each path cut to
+    its file name.
     """
     if isinstance(error, OSError):
-        names = [get_safe_file_name(name) for name in (error.filename, error.filename2)
-                 if name is not None]
+        names = [
+            get_safe_file_name(
+                get_redacted_credentials(os.fsdecode(name) if isinstance(name, bytes) else str(name))
+            )
+            for name in (error.filename, error.filename2)
+            if name is not None
+        ]
         return get_safe_error(error) + (': ' + ' -> '.join(names) if names else '')
-    return get_path_free_text((str(error).strip().splitlines() or [''])[0])
+    return get_shareable_text((str(error).strip().splitlines() or [''])[0])
 
 
 def emit_review_failure(error):
