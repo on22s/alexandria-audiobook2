@@ -49,21 +49,27 @@ async function run(steps) {
                 showMembers();
             }
         },
-        async 'match ends'(works = true) {
+        async 'match ends'(works = true, manual = false) {
             const match = matches.shift();
             if (!match) { return; }
             const source = server.own ? 'cast' : server.shared ? 'shared' : null;
+            const choices = [{key: 'CastAVoice', name: 'CastA', source: 'cast'}];
+            if (source) { choices.push({key: 'hero', name: 'Hero', source}); }
             const books = match.body.script_names || [];
             if (works) {
+                const proposal = manual ? {character: 'Xylophone', line_count: 2, match: null}
+                    : {character: 'Hero', line_count: 2, match: source && {key: 'hero', name: 'Hero', source, exact: true}};
                 match.resolve({book_count: 1, book_token: 'reviewed', book_tokens: Object.fromEntries(books.map(name => [name, 'reviewed'])),
-                    proposals: [{character: 'Hero', line_count: 2, match: source && {key: 'hero', name: 'Hero', source, exact: true}}]});
+                    proposals: [proposal], choices: manual ? choices : undefined});
             } else { match.reject(Error('match failed')); }
             await match.done;
             if (view.match !== match) { return; }
             if (match.version !== version) { showMembers(); message = 'stale'; }
             else if (!works) { showMembers(); message = 'failed'; }
+            else if (manual) { view = {name: match.next, match, choice: [], choices}; }
             else { view = {name: match.next, match, choice: source ? [`Hero (${source})`] : []}; }
         },
+        'manual match ends': () => actions['match ends'](true, true),
         'match fails': () => actions['match ends'](false),
         apply() {
             if (!view.choice?.length || f.apply().disabled) { return; }
@@ -99,6 +105,10 @@ async function run(steps) {
             const keys = Array.from(html.matchAll(/<option value="([^"]+)"/g), row => row[1]);
             assert.equal(new Set(keys).size, keys.length, 'each submitted key must identify just one option');
             assert.ok(keys.includes('CastAVoice'), 'an unrelated cast member stays available');
+            if (view.choices) {
+                const offered = Array.from(html.matchAll(/<option value="([^"]+)" >([^<]+)</g), row => [row[1], row[2]]);
+                assert.deepEqual(offered, view.choices.map(m => [m.key, `${m.name} (${m.source})`]));
+            }
         }
     }
 }

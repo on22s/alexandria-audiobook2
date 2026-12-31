@@ -282,6 +282,11 @@ def _get_damaged_member_warnings(lib, cast_name):
     return [CastNote("voice.cast.note.members_damaged", members=get_member_spelling_list(names))] if names else []
 
 
+def _get_cast_match_choices(pool):
+    """Manual choices from the same library snapshot used to propose matches."""
+    return [{field: candidate[field] for field in ("key", "name", "source")} for candidate in pool.values()]
+
+
 def _build_match_proposals(counts: Dict[str, int], pool: dict) -> List[dict]:
     """Fuzzy-match each character in `counts` against `pool`, returning proposals
     sorted by line count descending. Shared by /match and /match_bulk."""
@@ -1116,7 +1121,7 @@ def _build_cast_match_response(request: CastCreateRequest):
             raise HTTPException(status_code=400, detail="No characters in the current book. Generate a script first.")
         proposals = _build_match_proposals(counts, pool)
         warnings = _get_damaged_member_warnings(lib, cast_name)
-        return {"cast": cast_name, "proposals": proposals, "warnings": warnings,
+        return {"cast": cast_name, "proposals": proposals, "choices": _get_cast_match_choices(pool), "warnings": warnings,
                 "warning_items": get_note_items(warnings), "book_token": get_book_snapshot_token(snapshot)}
 
 
@@ -1166,7 +1171,8 @@ def _build_bulk_cast_match_response(request: CastMatchBulkRequest):
     proposals = _build_match_proposals(counts, pool)
     warnings = left_out + _get_damaged_member_warnings(lib, cast_name)
 
-    return {"cast": cast_name, "proposals": proposals, "book_count": len(book_tokens), "book_tokens": book_tokens,
+    return {"cast": cast_name, "proposals": proposals, "choices": _get_cast_match_choices(pool),
+            "book_count": len(book_tokens), "book_tokens": book_tokens,
             "warnings": warnings, "warning_items": get_note_items(warnings)}
 
 

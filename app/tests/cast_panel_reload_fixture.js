@@ -500,6 +500,26 @@ test('a match selects the voice that the server found, also if another tab saved
     }
 });
 
+test('manual choices use the match snapshot when a changed voice has no proposal', async () => {
+    for (const start of [f => f.matchOpenBook(), f => f.match('Saved')]) {
+        const f = await openPage();
+        const lib = getLibrary();
+        lib.shared = [{key: 'narrator', name: 'Series narrator'}, {key: 'stale', name: 'Removed'}];
+        await reload(f, lib);
+        const request = start(f);
+        request.resolve({book_count: 1, book_tokens: {Saved: 'reviewed'}, book_token: 'reviewed',
+            proposals: [{character: 'Xylophone', line_count: 1, match: null}],
+            choices: [{key: 'Narrator', name: 'Book narrator', source: 'cast'}, {key: 'witness', name: 'Witness', source: 'shared'}]});
+        await request.done;
+        assert.deepEqual(getRows(f).Xylophone.options, ['— skip —', 'Book narrator (cast)', 'Witness (shared)']);
+        const empty = start(f);
+        empty.resolve({book_count: 1, book_tokens: {Saved: 'reviewed'}, book_token: 'reviewed',
+            proposals: [{character: 'Xylophone', line_count: 1, match: null}], choices: []});
+        await empty.done;
+        assert.deepEqual(getRows(f).Xylophone.options, ['— skip —'], 'the last voice was removed');
+    }
+});
+
 test('a library without casts still loads', async () => {
     const f = await openPage(), done = f.ui.loadCastLibrary();
     f.reads.at(-1).resolve({shared: [], casts: [], current_characters: HERO});
@@ -816,6 +836,68 @@ test('after deletion a failed reload leaves only surviving casts and their actio
                 assert.equal(f.requests.length, 2, 'the deleted cast cannot start another match');
             }
         }
+    }
+});
+
+test('cast removal survives a failed reload superseded by another failed reload', async () => {
+    const f = await openPage();
+    const done = f.ui.deleteCast();
+    await new Promise(resolve => setImmediate(resolve));
+    f.requests.at(-1).resolve({});
+    const first = await waitForRead(f, 2);
+    assert.doesNotMatch(f.elements['cast-select'].innerHTML, /CastA/, 'remove the cast before waiting for either reply');
+    assert.equal(f.elements['btn-cast-delete'].disabled, true, 'the removal is still pending');
+    const later = f.ui.loadCastLibrary();
+    (await waitForRead(f, 3)).reject(Error('later reload offline'));
+    await assert.rejects(later, /later reload offline/);
+    first.reject(Error('delete reload offline'));
+    await done;
+    assert.equal(f.ui._selectedCast, 'CastB');
+    assert.doesNotMatch(f.elements['cast-select'].innerHTML, /CastA/);
+    assert.equal(f.elements['btn-cast-apply'].disabled, false);
+    assert.match(f.snapshot()[1], /Cast deleted.*Voice reload failed/);
+    const review = f.ui.openCastApply();
+    assert.deepEqual(f.requests.at(-1).body, {name: 'CastB'});
+    await settle({...f.requests.at(-1), done: review}, 'Hero');
+    assert.match(f.snapshot()[0], /CastB \(cast\)/);
+});
+
+test('only a retry for the same cast and member clears its own error', async () => {
+    for (const [cast, key] of [['CastB', 'CastAVoice'], ['CastA', 'other']]) {
+        const {f, done, request} = await startChange(CHANGES['Remove from library']);
+        request.reject(Error('first refusal'));
+        await done;
+        const error = f.snapshot()[1];
+        const other = f.ui.deleteCastMember(cast, key);
+        await new Promise(resolve => setImmediate(resolve));
+        f.requests.at(-1).resolve({});
+        (await waitForRead(f, 2)).resolve(getLibrary());
+        await other;
+        assert.equal(f.snapshot()[1], error);
+    }
+});
+
+test('a removal retry keeps a newer error set before confirmation or during the reload', async () => {
+    const change = CHANGES['Remove from library'];
+    for (const when of ['before', 'confirmation', 'reload']) {
+        const {f, done, request} = await startChange(change);
+        request.reject(Error('first refusal'));
+        await done;
+        let confirm;
+        f.ui.showConfirm = () => new Promise(resolve => { confirm = resolve; });
+        if (when === 'before') { f.ui.setCastStatus('Later error', true); }
+        const retry = f.ui.deleteCastMember('CastA', 'CastAVoice');
+        await new Promise(resolve => setImmediate(resolve));
+        if (when === 'confirmation') { f.ui.setCastStatus('Later error', true); }
+        confirm(true);
+        await new Promise(resolve => setImmediate(resolve));
+        f.requests.at(-1).resolve({});
+        const read = await waitForRead(f, 2);
+        if (when === 'reload') { f.ui.setCastStatus('Later error', true); }
+        read.reject(Error('offline'));
+        await retry;
+        assert.match(f.snapshot()[1], /Later error.*Removed.*Voice reload failed/);
+        assert.doesNotMatch(f.snapshot()[1], /first refusal/);
     }
 });
 
