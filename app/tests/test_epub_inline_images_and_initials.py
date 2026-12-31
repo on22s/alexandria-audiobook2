@@ -4,6 +4,7 @@ import io
 import json
 from pathlib import Path
 import subprocess
+import unicodedata
 import unittest
 from unittest.mock import patch
 
@@ -130,6 +131,20 @@ class InlineImageTests(unittest.TestCase):
         self.assertEqual('Daynight.', text)
         self.assertIn('1 unreadable inline image.', notice['readaloud_warning'])
 
+    def test_a_comment_after_a_jpeg_scan_cannot_supply_the_end_marker(self):
+        raw = _book('<p>Day<img src="rule.jpg"/>night.</p>', 'Day')
+        for progressive in (False, True):
+            with self.subTest(progressive=progressive):
+                stream = io.BytesIO()
+                Image.new('RGB', (48, 10)).save(stream, format='JPEG', progressive=progressive)
+                picture = stream.getvalue()
+                comment = b'\xff\xfe\x00\x04\xff\xd9'
+                damaged = picture[:-2] + comment
+                self.assertEqual('Day—night.', _text(_put_member(raw, 'OEBPS/rule.jpg', damaged + picture[-2:])))
+                text, notice = _import(_put_member(raw, 'OEBPS/rule.jpg', damaged))
+                self.assertEqual('Daynight.', text)
+                self.assertEqual({'count': 1}, notice['readaloud_warning_values'])
+
     def test_the_image_limit_includes_the_last_byte_and_excludes_the_next(self):
         raw = _book('<p>Day<img src="rule.jpg"/>night.</p>', 'Day')
         picture = _picture(fmt='JPEG')
@@ -170,6 +185,20 @@ class UploadTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual('We reached Vrn.\n\nDay—night.', Path(result.json()['path']).read_text(encoding='utf-8'))
         self.assertIn('inline image', result.json().get('readaloud_warning', ''))
         self.assertNotIn('extraction_report', result.json())
+
+    async def test_upload_keeps_a_one_letter_word_even_when_its_suffix_occurs_once(self):
+        raw = _book('<p><span class="initial">A </span>part of the frame fell.</p>'
+                    '<p><span class="initial">F</span> lint rolled.</p>'
+                    '<p>Flint, flint. Apart from the rain, all was calm.</p>'
+                    '<p>Apart from the fog, they could see.</p>')
+        async with upload_client() as client:
+            response = await client.post('/api/upload?select_active=false&include_extraction_report=true',
+                                         files={'file': ('book.epub', raw)})
+            self.assertEqual(200, response.status_code)
+            saved = Path(response.json()['path']).read_text(encoding='utf-8')
+        expected = 'A part of the frame fell.'
+        self.assertEqual(expected, saved.split('\n\n')[0])
+        self.assertEqual(expected, get_prepared_generation_text(saved, True)[0].split('\n\n')[0])
 
     async def test_upload_and_report_count_each_use_of_an_unsupported_image(self):
         body = '<p>We reached V<img src="glyph.bmp"/>rn and V<img src="glyph.bmp"/>rn.</p>'
@@ -241,6 +270,34 @@ class DropCapitalTests(unittest.TestCase):
                 raw = _book(start + evidence + votes)
                 self.assertEqual(letter + ' ' + suffix + words, _text(raw).split('\n\n')[0])
 
+    def test_only_a_matching_unspaced_styled_opening_can_confirm_the_split(self):
+        style = '<p><span class="initial">F</span> lint broke.</p><p>Flint and flint.</p>'
+        for media_type in ('application/xhtml+xml', 'text/html'):
+            for suffix, end in (('part', ' of the frame fell.'), ('PART', ' of the frame fell.')):
+                with self.subTest(media_type=media_type, suffix=suffix):
+                    body = f'<p><span class="initial">A</span> {suffix}{end}</p>'
+                    votes = ('<p><span class="initial">A</span>part from the rain, we had good weather.</p>'
+                             '<p>Apart from the fog, we could see.</p>')
+                    raw = _book(body + style + votes, media_type=media_type)
+                    self.assertEqual('A ' + suffix + end, _text(raw).split('\n\n')[0])
+
+    def test_combining_accents_vote_as_whole_words_and_keep_their_original_bytes(self):
+        style = '<p><span class="initial">F</span> lint broke.</p><p>Flint, flint.</p>'
+        for media_type in ('application/xhtml+xml', 'text/html'):
+            for letter, suffix, whole in (('É', 'clair', 'Éclair'), ('E', 'lève', 'Elève')):
+                for source_form, evidence_form in (('NFC', 'NFD'), ('NFD', 'NFC')):
+                    with self.subTest(media_type=media_type, suffix=suffix, source_form=source_form):
+                        first = unicodedata.normalize(source_form, letter)
+                        rest = unicodedata.normalize(source_form, suffix)
+                        spelling = unicodedata.normalize(evidence_form, whole)
+                        body = f'<p><span class="initial">{first} </span>{rest} tranquille.</p>'
+                        votes = f'<p>{spelling}, {spelling.lower()}.</p>'
+                        raw = _book(body + style + votes, media_type=media_type)
+                        self.assertEqual(first + rest + ' tranquille.', _text(raw).split('\n\n')[0])
+            split = '<p><span>E</span> le\u0300ve tranquille.</p>'
+            raw = _book(split + '<p>Ele et ele.</p>', media_type=media_type)
+            self.assertEqual('E le\u0300ve tranquille.', _text(raw).split('\n\n')[0])
+
     def test_a_cased_accented_initial_and_suffix_can_join(self):
         body = ('<p><span class="initial">F</span> lint broke.</p>'
                 '<p><span class="initial">É</span> clair tiède.</p>'
@@ -298,7 +355,8 @@ class DropCapitalTests(unittest.TestCase):
                     '<div><span class="cap">A</span> <b>FTER</b> dark.</div>'
                     '<div><span class="other">A</span> FTER that.</div>'
                     '<div><span class="cap">A</span> way home.</div>'
-                    '<p>Flint flint. After after after. A way. Away away away.</p>')
+                    '<p>Flint flint. After after after. A way. Away away away.</p>'
+                    '<div><span class="cap">A</span><b>fter</b> dark, we left.</div>')
         self.assertEqual(['Flint rolls.', 'AFTER dark.', 'A FTER that.', 'A way home.'],
                          _text(raw).split('\n\n')[:4])
 

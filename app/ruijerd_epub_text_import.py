@@ -11,6 +11,7 @@ import logging
 import re
 import stat
 import struct
+import unicodedata
 import xml.parsers.expat as expat
 import zipfile
 import zlib
@@ -121,6 +122,29 @@ def _get_anchor_id(tag, attrs):
             or (attributes.get('name') if tag == 'a' else None))
 
 
+def _has_jpeg_end_marker(data, offset):
+    """Look for EOI between scan data and marker segments."""
+    while (marker_start := data.find(b'\xff', offset)) >= 0:
+        offset = marker_start + 1
+        while offset < len(data) and data[offset] == 0xff:
+            offset += 1
+        if offset == len(data):
+            return False
+        marker = data[offset]
+        offset += 1
+        if marker == 0xd9:
+            return True
+        if marker in (0, 1) or 0xd0 <= marker <= 0xd7:
+            continue  # Stuffed byte, TEM, or restart marker.
+        if marker == 0xd8 or offset + 2 > len(data):
+            return False
+        length = int.from_bytes(data[offset:offset + 2], 'big')
+        if length < 2 or offset + length > len(data):
+            return False
+        offset += length
+    return False
+
+
 def _is_wide_image(archive, member):
     """Read only small raster files. Never decode pixels or follow external links."""
     try:
@@ -133,7 +157,7 @@ def _is_wide_image(archive, member):
         with Image.open(source, formats=('PNG', 'JPEG', 'GIF')) as picture:
             width, height = picture.size
             # JPEG verification accepts a header even when the scan was cut off.
-            if picture.format == 'JPEG' and data.find(b'\xff\xd9', source.tell()) < 0:
+            if picture.format == 'JPEG' and not _has_jpeg_end_marker(data, source.tell()):
                 return False
             picture.verify()
             # Include 19-by-4 rules (4.8 to one decimal place).
@@ -643,6 +667,7 @@ class _HTMLTextExtractor(HtmlFlowParser):
                     letter = data.lstrip().rstrip(_INITIAL_SPACES)
                     if letter[:1] in ('“', '‘', '"', "'"):
                         letter = letter[1:]
+                    letter = unicodedata.normalize('NFC', letter)
                     if self._line_has_text or len(letter) != 1 or not (letter.isalpha() and letter.isupper()):
                         self._initial_tag = None
                 self._line_has_text = True
@@ -1378,45 +1403,72 @@ class _ChapterText:
 
 
 _INITIAL_SPACES = ' \t\r\n\u00a0\u202f\u2009'
-_LETTER = r"[^\W\d_]"
-_WORD_BODY = rf"{_LETTER}(?:{_LETTER}|['’])*"
-_INITIAL_REST = re.compile(rf"[{re.escape(_INITIAL_SPACES)}]+({_WORD_BODY})(?!\w)")
-_WORD = re.compile(rf"\b{_WORD_BODY}(?!\w)")
+_LETTER = r"\p{L}\p{M}*+"
+_WORD_BODY = rf"{_LETTER}(?:{_LETTER}|['’])*+"
+
+
+def _get_spelling(word):
+    return unicodedata.normalize('NFC', word.rstrip("'’").lower().replace('’', "'"))
 
 
 def _get_initial_joins(pages):
     """Count only candidate words in visible prose, before adding TOC labels."""
+    if not any(page.stats['initials'] for page in pages.values()):
+        return {}
+
+    import regex
+
+    initial_rest = regex.compile(rf"([{re.escape(_INITIAL_SPACES)}]*)({_WORD_BODY})(?!\w)")
+    next_word = regex.compile(rf"[ \t\u00a0\u202f\u2009]+({_WORD_BODY})(?!\w)")
     candidates = []
     wanted = set()
+    printed = set()
     for index, page in pages.items():
         for start, style in page.stats['initials']:
             # The gap can start before the initial's closing tag.
             while start > 0 and page.text[start - 1] in _INITIAL_SPACES:
                 start -= 1
-            if not start or not page.text[start - 1].isupper():
+            if not start:
                 continue
-            match = _INITIAL_REST.match(page.text, start)
+            letter_start = start - 1
+            while letter_start and unicodedata.category(page.text[letter_start]).startswith('M'):
+                letter_start -= 1
+            letter = unicodedata.normalize('NFC', page.text[letter_start:start])
+            if len(letter) != 1 or not letter.isupper():
+                continue
+            match = initial_rest.match(page.text, start)
             if not match:
                 continue
-            rest = match[1].rstrip("'’")
+            rest = match[2].rstrip("'’")
             if rest[0].isupper() and not rest.isupper():
                 continue  # an initial followed by a name
-            letter = page.text[start - 1]
-            suffix = rest.lower().replace('’', "'")
+            suffix = _get_spelling(rest)
             whole = letter.lower() + suffix
-            candidates.append((index, start, match.start(1), style, whole, suffix))
+            needs_sample = whole[0] in 'aio' and len(suffix) > 1
+            following = next_word.match(page.text, match.end()) if needs_sample and style else None
+            sample = (style, whole, _get_spelling(following[1])) if following else None
+            if not match[1]:
+                if sample is not None:
+                    printed.add(sample)
+                continue
+            candidates.append((index, start, match.start(2), style, whole, suffix, sample))
             wanted.update((whole, suffix))
     if not candidates:
         return {}
-    counts = Counter(word for page in pages.values() for match in _WORD.finditer(page.text)
-                     if (word := match[0].rstrip("'’").lower().replace('’', "'")) in wanted)
+    word_pattern = regex.compile(rf"\b{_WORD_BODY}(?!\w)")
+    counts = Counter(word for page in pages.values() for match in word_pattern.finditer(page.text)
+                     if (word := _get_spelling(match[0])) in wanted)
     # For a possible one-letter word, require the same style on a different
     # initial that the book also spells out as part of a word.
-    styles = {style for _, _, _, style, whole, suffix in candidates
+    styles = {style for _, _, _, style, whole, suffix, _ in candidates
               if style and whole[0].isascii() and whole[0] not in 'aio' and counts[whole] > counts[suffix]}
-    split_counts = Counter(suffix for *_, suffix in candidates)
+    split_counts = Counter(suffix for *_, suffix, _ in candidates)
     joins = {}
-    for index, start, end, style, whole, suffix in candidates:
+    for index, start, end, style, whole, suffix, sample in candidates:
+        # Frequency and a matching drop-cap class cannot decide where a real
+        # one-letter word ends. Require the same styled phrase printed joined.
+        if whole[0] in 'aio' and len(suffix) > 1 and sample not in printed:
+            continue
         if whole[0] in 'aio' or not whole[0].isascii():
             # Styling applies to standalone initials too. A recurring whole
             # word cannot override an independently attested word ("A way").
