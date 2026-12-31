@@ -1547,14 +1547,25 @@ def _has_quote_controls(controls):
 def _get_unasked_analyses(chunks, analyses, controls):
     """-> per chunk of a quotes or lexical run, its reading from before #3244, or None where that one still stands.
 
-    The rows of a book that stopped half way were accepted with it.
+    The rows of a book that stopped half way were accepted with it. Where only the rules since `BEFORE_SETTLED_MARKS`
+    ask, it is the reading from right before them, which has the lexical roles of #4525.
     """
     segmentation = _get_control_value(controls, "segmentation", "auto")
     asks = segmentation == "lexical" and _has_quote_controls(controls)
-    return [_get_unjoined_analysis(chunk, get_unasked_analysis(analysis)) if (
-                segmentation == "quotes" and analysis.get(UNCLOSED_REGIONS_KEY)
-                or asks and get_lexical_question(chunk, analysis)) else None
+    return [asks and _get_analysis_before_question(chunk, analysis) or (
+                _get_unjoined_analysis(chunk, get_unasked_analysis(analysis)) if (
+                    segmentation == "quotes" and analysis.get(UNCLOSED_REGIONS_KEY)
+                    or asks and get_lexical_question(chunk, analysis)) else None)
             for chunk, analysis in zip(chunks, analyses, strict=False)]
+
+
+def _get_analysis_before_question(chunk, analysis):
+    """-> the lexical reading from right before `BEFORE_SETTLED_MARKS`, where only the rules since then ask the model, or None."""
+    if not get_lexical_question(chunk, analysis):
+        return None
+    before = _get_analysis_before(BEFORE_SETTLED_MARKS, chunk, analysis, False)
+    asked = get_lexical_question(chunk, {**before, UNCLOSED_REGIONS_KEY: analysis.get(UNCLOSED_REGIONS_KEY)})
+    return None if asked else before
 
 
 def _get_unjoined_analysis(chunk, analysis):
@@ -2900,7 +2911,9 @@ def _iter_older_saves(rows, chunks, chunks_done, quote_resolutions, resolutions,
     analyses, before = (list(itertools.islice(iter_chunk_quote_analyses(
         chunks, before_paragraph_join=older, style="", marks=marks, **reader), chunks_done)) for older in (False, True))
     # What changed right after `before`. The check of a chunk knows the later step from there to `analyses` itself.
-    first = [now.get(UNSETTLED_READING_KEY, now) for now in analyses]
+    asks = controls["segmentation"] == "lexical" and _has_quote_controls(controls)
+    first = [now.get(UNSETTLED_READING_KEY) or asks and _get_analysis_before_question(chunk, now) or now
+             for chunk, now in zip(chunks, analyses, strict=False)]
     saved = resolutions[:chunks_done] if isinstance(resolutions, list) else []
     counts = segment_chunk_counts or _get_compact_chunk_counts(rows, chunks[:chunks_done], _is_exact_mark) or ()
     own = [rows[end - count:end] for end, count in zip(itertools.accumulate(counts), counts, strict=True)]

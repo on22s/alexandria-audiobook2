@@ -22820,6 +22820,7 @@
     , "tests.test_quote_reading_versions.QuoteReadingVersionTests.test_each_build_can_go_on_with_the_save_of_an_earlier_one"
     , "tests.test_quote_reading_versions.QuoteReadingVersionTests.test_no_build_mixed_the_roles_of_two_readings"
     , "tests.test_quote_reading_versions.QuoteReadingVersionTests.test_only_the_chunks_that_changed_with_the_join_are_read_as_before_it"
+    , "tests.test_quote_reading_versions.QuoteReadingVersionTests.test_rows_from_before_a_new_lexical_question_keep_the_title_roles_of_their_build"
     , "tests.test_quote_reading_versions.QuoteReadingVersionTests.test_rows_that_lost_a_word_beside_the_saves_of_two_builds"
     , "tests.test_quote_reading_versions.QuoteReadingVersionTests.test_the_latest_build_can_go_on_where_only_its_own_rules_change_the_next_chunk"
     , "tests.test_quote_reading_versions.QuoteReadingVersionTests.test_the_readings_have_one_order"

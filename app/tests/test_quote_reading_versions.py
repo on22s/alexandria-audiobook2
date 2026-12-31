@@ -165,6 +165,24 @@ class QuoteReadingVersionTests(unittest.TestCase):
         self.check_save(False, "quotes", chunks, [_flip(OLD_SPLIT, 1), second_rows], labels, WAYS[:2])
         self.check_save(False, "quotes", chunks, [OLD_SPLIT, _flip(second_rows, 4)], labels, WAYS[:2])
 
+    def test_rows_from_before_a_new_lexical_question_keep_the_title_roles_of_their_build(self):
+        """Since #4275 Lexical asks about the thought. #4525 had changed which `“Home”` is speech before that."""
+        chunk = "‘Home,’ Ann said. “Home” is a novel.\nIt was named “Home”.\nJo thought, ‘Not yet!’"
+        first = ("+Home,", "-Ann said.", "-Home", "-is a novel.\nIt was named", "+Home", "-.\nJo thought, ‘Not yet!’")
+        second = _flip(_flip(first, 2), 4)
+        for rows in (first, second):
+            self.check_save(True, "lexical", [chunk], [rows], [MARKS], WAYS[:2])
+            self.check_save(True, "lexical", [JOINED, chunk], [OLD_SPLIT, rows], [MARKS] * 2, WAYS[:2])
+            for index in range(len(rows)):
+                self.check_save(False, "lexical", [chunk], [_flip(rows, index)], [MARKS], WAYS[:2])
+        self.check_save(True, "lexical", [chunk, JOINED], [second, NEW_REPLY], [MARKS, REPLY], WAYS[:2])
+        # The first build saved the chunk with the dash line, and the second build went on.
+        dash = ("-—He left.", "+Go!", "-—said Paul.\n\n‘He said", *OLD_SPLIT[1:])
+        chunks = [f"—He left. ‘Go!’—said Paul.\n\n{JOINED}", chunk]
+        self.check_save(True, "lexical", chunks, [dash, second], [MARKS] * 2, WAYS[:2])
+        for index in range(len(second)):
+            self.check_save(False, "lexical", chunks, [dash, _flip(second, index)], [MARKS] * 2, WAYS[:2])
+
     def test_rows_that_lost_a_word_beside_the_saves_of_two_builds(self):
         """Without row counts the lost word hides the cuts, so the walk finds where the later build went on."""
         for mode in ("auto", "lexical"):
