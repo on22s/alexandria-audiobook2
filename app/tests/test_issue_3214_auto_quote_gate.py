@@ -1203,11 +1203,10 @@ class AutoQuoteGateTests(unittest.TestCase):
                     f"Tom looked over. “…!”{gap}{text}{gap}“…?”{gap}“…” he said.",
                     [*lead, {"type": "SYSTEM", "text": "…!"}, *narrated(text), pause, {"type": "SYSTEM", "text": "…"}, *tag],
                     True)
-            # A quotation of other marks is a turn too. The exact check has its own copy of the word walk.
+            # A quotation of other marks is a turn too.
             for text in ("?!", "—"):
                 self.assert_pause_reply(f"Tom looked over. “Wait…”{gap}“{text}” he said.",
-                                        [*lead, spoken("Wait…"), {"type": "SYSTEM", "text": text}, *tag], True,
-                                        exact=bool(gap))
+                                        [*lead, spoken("Wait…"), {"type": "SYSTEM", "text": text}, *tag], True)
         # The pause that a worded row holds, or the narrator's own, is not this row's.
         self.assert_pause_reply("Tom looked over. “…?” “Go on.” “Level up!”“…?” he said.",
                                 [*lead, spoken("…? Go on."), message, pause, *tag], True)
@@ -1221,8 +1220,7 @@ class AutoQuoteGateTests(unittest.TestCase):
             chunks = ["Tom said, “Wait", f"for now.”\n\n“…!”{gap}“…?” he said."]
             for pauses, accepted in (([shout, ask], True), ([shout, spoken("…?")], True), ([ask, shout], False),
                                      ([ask], False)):
-                self.assert_split_recovery(chunks, [opening, [spoken("for now."), *pauses, *tag]], 1, accepted, True,
-                                           exact=accepted and bool(gap), counted=accepted)
+                self.assert_split_recovery(chunks, [opening, [spoken("for now."), *pauses, *tag]], 1, accepted, True)
         # Narration cannot hold a pause. Without the space, every path refused it already.
         chunks[1] = "for now.”\n\n“…!”“…?” he said."
         for pauses in ([shout, *narrated("…?")], [*narrated("…!"), ask]):
@@ -1306,7 +1304,7 @@ class AutoQuoteGateTests(unittest.TestCase):
                 ("Tom looked over. “…”“…” “Go on.” he said.", [system("“…”“…”"), words]),
                 ("Tom looked over. “...” “Halt……” “!…” he said.", [system("“...”"), system("“Halt……”"), system("“!…”")])):
             self.assert_pause_reply(chunk, [*lead, *rows, *tag], True)
-        # A pause of two `。` or `・` is an ellipsis in the source only.
+        # A pause of two `。` or `・` is an ellipsis too.
         level = system("“Level up.”")
         for dots in ("。。", "・・"):
             chunk = f"Tom looked over. “{dots}” “…?” “Level up.”"
@@ -1326,6 +1324,218 @@ class AutoQuoteGateTests(unittest.TestCase):
         analysis = next(pq.iter_chunk_quote_analyses(["“Ready!” “…—”"]))
         report = worker.validate_segment_for_params("“Ready!” “…—”", [system("“…—”")], self.params, analysis)
         self.assertNotIn("quote_region_misclassified", [finding["code"] for finding in report["findings"]])
+
+    def test_exact_ellipsis_does_not_displace_the_next_required_pause(self):
+        # A three-sign turn is outside the required pause list. When the row
+        # preserves it exactly, its ellipsis cannot spend the next turn.
+        chunk = "“…??!” “…!” “……?” “Go on.”"
+        notice = {"type": "SYSTEM", "text": "“……?”"}
+        rows = [spoken("…??!"), spoken("…!"), notice, spoken("Go on.")]
+        self.assert_pause_reply(chunk, rows, True)
+        self.assert_pause_reply(chunk, [rows[0], *rows[2:]], False)
+
+        # An ordinary marked pause still cannot conceal a dropped turn.
+        bad = [spoken("…?"), {"type": "SYSTEM", "text": "“……?”"}, spoken("Go on.")]
+        self.assert_pause_reply("“…?” “…!” “……?” “Go on.”", bad, False)
+
+    def test_short_pause_cannot_spend_an_earlier_literal_ellipsis(self):
+        previous = spoken("…??!")
+        notice = {"type": "SYSTEM", "text": "“…—”"}
+        for dots in ("。。", "・・"):
+            chunk = f"“…??!” “…—” “{dots}” he said."
+            tag = narrated("he said.")
+            self.assert_pause_reply(chunk, [previous, notice, spoken(dots), *tag], True)
+            self.assert_pause_reply(chunk, [previous, notice, *tag], False)
+
+    def test_two_dot_pause_cannot_hide_a_swap_of_the_turns_before_it(self):
+        # #3359. `…??!` is outside the required pauses, so its ellipsis has to leave the order check of the others.
+        first, second, ask, tag = spoken("—…"), spoken("………"), spoken("…??!"), narrated("he said.")
+        for dots in ("。。", "・・", "..."):
+            chunk = f"“—…”\n\n“………”\n\n“…??!”\n\n“{dots}” he said."
+            for last in (spoken(dots), {"type": "SYSTEM", "text": dots}, {"type": "SYSTEM", "text": f"“{dots}”"}):
+                for system in (True, False) if last["type"] == "SPOKEN" else (True,):
+                    self.assert_pause_reply(chunk, [first, second, ask, last, *tag], True, system=system)
+                    self.assert_pause_reply(chunk, [second, first, ask, last, *tag], False, system=system)
+        # A second reading prints the dots as an ellipsis. They do not join the full stop before them.
+        for pause in ("・・", "…", "……"):
+            self.assert_pause_reply("“Wait?” Then he nodded. 。。 “・・” he said.",
+                                    [spoken("Wait?"), *narrated("Then he nodded.", "。。"), spoken(pause), *tag], True,
+                                    exact=pause == "・・", system=False, counted=pause == "・・")
+        # That reading takes these lost and swapped turns. The one with the printed dots refuses them.
+        for turns, replies in ((("…??!", "。。"), (("。。",),)), (("。。?", "。。", "Wait…"), (("。。?", "Wait…"),)),
+                               (("・・", "。。", "Wait……"), (("。。", "・・", "Wait……"),))):
+            chunk = " ".join(f"“{turn}”" for turn in turns) + " he said."
+            for system in (True, False):
+                self.assert_pause_reply(chunk, [*map(spoken, turns), *tag], True, system=system)
+                for reply in replies:
+                    self.assert_pause_reply(chunk, [*map(spoken, reply), *tag], False, system=system)
+        lead = narrated("Tom looked over.")
+        self.assert_pause_reply("Tom looked over. 。。 “?。。” “。。?” he said.", [*lead, *narrated("。。"), spoken("?。。 。。?"), *tag], True)
+        self.assert_pause_reply("Tom looked over. “。。?” “……” he said.", [*lead, spoken("……"), spoken("……"), *tag], False)
+        self.assert_pause_reply(
+            "“…?” “。。?” “⋯” “Wait…” he said.",
+            [{"type": "SYSTEM", "text": "…?"}, spoken("。。?"), {"type": "SYSTEM", "text": "“⋯”"},
+             {"type": "SYSTEM", "text": "“Wait…”"}, *tag], True)
+        # The ellipsis of a worded turn beside these turns is not one of theirs.
+        for turns in (("Wait…", "…!!!", "…?", "。。"), ("…!!!", "…?", "。。", "…So?")):
+            chunk = " ".join(["Tom looked over.", *(f"“{turn}”" for turn in turns), "he said."])
+            for system in (True, False):
+                self.assert_pause_reply(chunk, [*lead, *map(spoken, turns), *tag], True, system=system)
+        # The narrator's own dots can change beside such a turn.
+        for system in (True, False):
+            for source, line in (("…", "……"), ("—…", "……"), ("…", "......")):
+                self.assert_pause_reply(
+                    f"Tom looked over. “…!!!” “…?” “。。” {source} he said.",
+                    [*lead, *map(spoken, ("…!!!", "…?", "。。")), *narrated(line), *tag], True,
+                    exact=False, system=system, counted=system)
+        self.assert_pause_reply(
+            "“...”\n\n“?。。”\n\n。。\n\n—\n\nhe said.",
+            [{"type": "SYSTEM", "text": "..."}, {"type": "SYSTEM", "text": "“?。。”"}, *narrated("…", "—"), *tag], True, exact=False,
+            before=("Ann waited.", narrated("Ann waited.")))
+
+    def test_ellipsis_outside_the_required_pauses_keeps_its_own_mark(self):
+        # The line without quote marks is not a pause of a speaker, whichever type the reply gives it.
+        lead, words = narrated("Tom looked over."), spoken("Go on.")
+        ask, notice = spoken("…?"), {"type": "SYSTEM", "text": "“…!”"}
+        for line in (*narrated("……"), {"type": "SYSTEM", "text": "……"}):
+            chunk = "Tom looked over.\n\n……\n\n“…?” “…!” “Go on.”"
+            self.assert_pause_reply(chunk, [*lead, line, ask, notice, words], True)
+            self.assert_pause_reply(chunk, [*lead, line, notice, words], False)
+            self.assert_pause_reply(chunk, [*lead, line, ask, words], False)
+        # The first pause of a later chunk is not in the list either.
+        before = ("The door shut. “Hello,” she said.",
+                  [*narrated("The door shut."), spoken("Hello,"), *narrated("she said.")])
+        for tail, last in ((" he said.", narrated("he said.")), (" “Go on.”", [words])):
+            chunk = "“...” “…!” “……?”" + tail
+            for rows, accepted in (([notice, spoken("……?")], True), ([spoken("…!"), spoken("……?")], True), ([notice], False),
+                                   ([spoken("…!"), {"type": "SYSTEM", "text": "“……?”"}], True)):
+                self.assert_pause_reply(chunk, [spoken("..."), *rows, *last], accepted, before=before)
+        # A turn with three signs has a place in the order too, and it cannot stand in for a lost pause before it.
+        for turns, swapped in ((("!!!…", "…?!!", "?…"), ("!!!…", "?…", "…?!!")),
+                               (("?…", "…—", "…??!", "!…"), ("…??!", "…—", "?…", "!…")),
+                               (("…!", "!!!…", "…—"), ("!!!…", "…!", "…—")),
+                               (("…??!", "...", "…So?"), ("...", "…??!", "…So?")),
+                               (("Wait…", "...", "…?!", "!!!…"), ("Wait…", "!!!…", "…?!", "...")),
+                               (("!!!…", "?。。"), ("?。。", "!!!…"))):
+            chunk = " ".join(["Tom looked over.", *(f"“{turn}”" for turn in turns), "he said."])
+            for system in (True, False):
+                self.assert_pause_reply(chunk, [*lead, *map(spoken, turns), *narrated("he said.")], True, system=system)
+                self.assert_pause_reply(chunk, [*lead, *map(spoken, swapped), *narrated("he said.")], False, system=system)
+        for turns, lost in ((("!!!…", "…", "?…", "…??!", "Halt……"), 2), (("!!!…", "……", "…", "…—", "Halt……"), 3)):
+            chunk = " ".join(["Tom looked over.", *(f"“{turn}”" if turn != "…" else turn for turn in turns)])
+            rows = [spoken(turn) if turn != "…" else narrated(turn)[0] for turn in turns]
+            self.assert_pause_reply(chunk, [*lead, *rows], True)
+            self.assert_pause_reply(chunk, [*lead, *rows[:lost], *rows[lost + 1:]], False)
+        # The same turns behind a pause that a chunk edge cuts, and in single quotes.
+        cut, tag = ("‘…", [spoken("…")]), narrated("he said.")
+        ask, first, second = spoken("…??!"), spoken("…!"), spoken("……?")
+        for rows, accepted in (([ask, first, second], True), ([ask, second, first], False), ([ask, second], False)):
+            self.assert_pause_reply("?’ “…??!” “…!” “……?” “Go on.”", [spoken("?"), *rows, words], accepted, before=cut)
+        cut, last = ("Tom said, “. .", [*narrated("Tom said,"), spoken(". .")]), spoken("?…")
+        for system in (True, False):
+            for rows, accepted in (([ask, last], True), ([last, ask], False)):
+                self.assert_pause_reply(".” ‘…??!’ ‘?…’ he said.", [spoken("."), *rows, *tag], accepted, exact=False,
+                                        system=system, before=cut)
+        # The dots of worded speech or of narration alone need no second reading, so a reply can still shorten them.
+        self.assert_pause_reply("Tom looked over. “Wait・・” “…?!” … 。。 he said.",
+                                [*lead, *map(spoken, ("Wait。", "…?!")), *narrated("…", "。。", "he said.")], True, exact=False)
+
+    def test_mark_of_a_turn_outside_the_pause_list_cannot_stand_in_for_a_lost_turn(self):
+        # #3359. Turns with three signs are not in the pause list, and the first pause of a later chunk can be missing too.
+        lead, words, tag = narrated("Tom looked over."), spoken("Go on."), narrated("he said.")
+        for turns, reply in (("…!!! …! ……?", "…!!! ……?"), ("…??! … ……?", "…??! ……?"), ("・・! …!??", "…!??"),
+                             ("。。??! …", "… 。。??!"), ("?。。 …—", "…—"),
+                             # One turn is printed twice.
+                             ("…??! …!", "…??! …??!"), ("…??? …! ……", "…??? …! …!"), ("…??? …! ……", "…??? …… ……"),
+                             ("…??! …! …???", "…??! …! …??!"), ("…? …!!! …!", "…? …? …!"),
+                             ("…! …??!", "…!"), ("…! …!!!", "…! …?"), ("…??! …— …??!", "…??! …—")):
+            for gap in (" ", "\n\n"):
+                chunk = gap.join(["Tom looked over.", *(f"“{turn}”" for turn in turns.split()), "“Go on.”"])
+                for system in (True, False):
+                    for marks, accepted in ((turns, True), (reply, False)):
+                        self.assert_pause_reply(chunk, [*lead, *map(spoken, marks.split()), words], accepted, system=system)
+                    # In one row, too.
+                    self.assert_pause_reply(chunk, [*lead, spoken(reply), words], False, system=system)
+        chunk = "Tom looked over. “…??!” “?…” “…!” he said."  # `?… ?…` in one row can be `…?` and `…`.
+        self.assert_pause_reply(chunk, [*lead, *map(spoken, ("?…", "?…", "…!")), *tag], False)
+        for marks, accepted in (("…… 。。?", True), ("……", False)):
+            self.assert_pause_reply("“……” “。。?” “Go on.”", [*map(spoken, marks.split()), words], accepted,
+                                    before=("Ann waited.", narrated("Ann waited.")))
+        # Dots without quote marks are narration, so they cannot be the first of two turns.
+        chunk = "Tom looked over. … “…?” “…!” he said."
+        for line, accepted in ((*narrated("…"), True), (spoken("…"), False)):
+            self.assert_pause_reply(chunk, [*lead, line, spoken("…?"), spoken("…!"), *tag], accepted)
+        # A row for the narrator's dots that is speech does not make up for a turn that is narration.
+        chunk = "Tom looked over. … “…!??” “…?” “……” he said."
+        self.assert_pause_reply(chunk, [*lead, spoken("…"), *narrated("…!??"), *map(spoken, ("…?", "……")), *tag], False)
+        # A pause in the narrator's row is lost, also when speech has marks for each turn.
+        self.assert_pause_reply("Tom looked over.“。。”‘…??!’he said.",
+                                [*lead, spoken("‘…??!’"), *narrated("。。", "he said.")], False)
+        # A narrator cannot have the pause behind a SYSTEM pause that keeps its marks.
+        chunk, notice = "“…??!” “…!” “…!” “Go on.”", {"type": "SYSTEM", "text": "“…!”"}
+        self.assert_pause_reply(chunk, [spoken("…??!"), notice, spoken("…!"), words], True)
+        analysis = next(iter(pq.iter_chunk_quote_analyses([chunk])))
+        report = worker.validate_segment_for_params(
+            chunk, [spoken("…??!"), notice, *narrated("…!"), words], self.params, analysis)
+        self.assertFalse(report["passed"])
+
+    def test_changed_mark_beside_a_turn_outside_the_pause_list_still_passes(self):
+        # A live reply can drop a sign or shorten an ellipsis beside every turn, also when the marks have spaces or dashes.
+        for source, reply in (("“…?” “… ?”", "… | … ?"), ("“…—” “…??!—”", "… | …??!—"), ("“…?…” “…”", "…?… | …?"),
+                              ("“… …” “……”", "…… | …"), ("“….” “……”", ".... | ..."), ("… “…?” “… …”", "…? | … …"),
+                              ("… “…!” “… …” “…?”", "…! | … … | …?"), ("“……” “・・!” “…—?”", "…… | ・・! | …?"),
+                              ("“・・” “・・!” 。。 “……?!?”", "・・ | ・・! | ……?!?"), ("“…” “…??!”", "… | …?!!"),
+                              ("“……” “…?!”", "…… | …!!"), ("“…?!” “…”", "…… | …"), ("“Wait?” “…” “…?”", "Wait?… | …"),
+                              ("… “…!!!” “…?”", "…!!! | …?"), ("“Wait…” “…!!!” “…?”", "Wait | …!!! | …?"),
+                              ("“…!” … “…So?”", "…! | …So?")):
+            for system in (True, False):
+                self.assert_pause_reply(
+                    f"Tom looked over. {source} he said.",
+                    [*narrated("Tom looked over."), *map(spoken, reply.split(" | ")), *narrated("he said.")], True,
+                    system=system, exact=False, counted=system)
+        # The marks of a SYSTEM row can hide a quote mark of its neighbours. Then the narrator's dots look quoted.
+        chunk, notice = "Tom said,\n\n“…?”\n\n“?…”\n\n…\n\n“…So?”", {"type": "SYSTEM", "text": "“…?”"}
+        self.assert_pause_reply(chunk, [*narrated("Tom said,"), notice, spoken("?…"), *narrated("…"), spoken("…So?")], True)
+        self.assert_pause_reply("“?。。”\n\n“…!”\n\n“Go on.”",
+                                [spoken("?。。"), {"type": "SYSTEM", "text": "“…!”"}, spoken("Go on.")], True)
+        # A row can join two turns without a space between them. It has every mark in the source order.
+        before = ("Ann waited.", narrated("Ann waited."))
+        for source, reply, first in (("“。。。” “…???”", "。。。…???", None), ("“……” “…???”", "………???", None),
+                                     ("“。。??!” “……” “…!”", "。。??! | ………!", before), ("“…??!” “?…” “…”", "…??! | ?……", None),
+                                     ("“……” “…???” “…”", "………???…", None), ("“?…” 。。 “…!”", "?…。。…!", None)):
+            for system in (True, False):
+                rows = [*narrated("Tom looked over."), *map(spoken, reply.split(" | ")), *narrated("he said.")]
+                self.assert_pause_reply(f"Tom looked over. {source} he said.", rows, True, system=system, exact=False,
+                                        counted=system, before=first)
+        self.assert_pause_reply("Tom looked over. “…—” “……” “…??!” he said.",
+                                [*narrated("Tom looked over."), *map(spoken, ("………—", "…??!")), *narrated("he said.")], False)
+        self.assert_pause_reply("Tom looked over. “…?” “。。” “。。?” he said.",
+                                [*narrated("Tom looked over."), notice, spoken("。。。。?"), *narrated("he said.")], True, exact=False,
+                                before=before)
+        self.assert_pause_reply("“…??!” “⋯” “…??!” “Go on.”",
+                                [{"type": "SYSTEM", "text": "“…??!”"}, spoken("⋯…??!"), spoken("Go on.")], True, exact=False)
+        # A dash opens speech too, but the narrator's dots behind the pause are not a quoted turn.
+        self.assert_pause_reply("— “。。” … he said.", [*narrated("—"), spoken("。。"), *narrated("…", "he said.")], True)
+        # A quotation in the words of a turn belongs to them.
+        self.assert_pause_reply("“・・” “…?” “‘…??!’ Go” “…?” “Go on.”",
+                                [*map(spoken, ("・・", "…?‘…??!’ Go", "…?")), {"type": "SYSTEM", "text": "Go on."}], True)
+        # Marks in single quotes can be the narrator's, and then a changed mark beside them is no lost turn.
+        for system in (True, False):
+            self.assert_pause_reply(
+                "Tom looked over.“—…”。。‘…??!’he said.",
+                [*narrated("Tom looked over."), spoken("—…"), *narrated("…", "‘…??!’", "he said.")], True, exact=False,
+                system=system, counted=system)
+        # A row whose text is a number is no reason to stop the second reading of the dots.
+        self.assert_pause_reply("“。。” 5", [spoken("。。"), {"type": "NARRATOR", "text": 5}], True, exact=False, counted=False)
+        self.assert_pause_reply("“。。” 5", [spoken("。。"), 5], False)
+
+    def test_pause_that_takes_the_length_of_a_later_one_is_refused(self):
+        # Each reply mark is as long as the next source pause, so only the longest length is lost.
+        lead, words = narrated("Tom looked over."), spoken("Go on.")
+        chunk = "Tom looked over. “…………” “……” “…” “Go on.”"
+        for system in (True, False):
+            for pauses, accepted in (("………… …… …", True), ("…… … …", False)):
+                self.assert_pause_reply(chunk, [*lead, *map(spoken, pauses.split()), words], accepted, system=system)
 
     def assert_neighbor_roles(self, lead, words, tail, role, *, retained=False, hall=""):
         first, last = ("“...", "?”") if retained else ("‘…", "?’")
@@ -1974,10 +2184,16 @@ class AutoQuoteGateTests(unittest.TestCase):
         # A mark between two pauses is not the stop of the words before them.
         self.assert_pause_reply("Tom looked over. “Go” “…”! “…?” he said.",
                                 [*lead, *map(spoken, ("Go", "…", "! …?")), *narrated("he said.")], True)
-        # This row goes on behind the pause, so its last mark is not the stop of `Go on`. Live refuses the joined turns.
+        # `⋯` and `‥` are whole ellipses, not the first dots of one that a chunk edge cut.
+        for glyph in ("⋯", "‥"):
+            self.assert_pause_reply(f"Tom looked over. “Wait…” “{glyph}” “...” he said.",
+                                    [*lead, *map(spoken, ("Wait...", glyph, "…")), *narrated("he said.")], True)
+        # This row goes on behind the pause, so its last mark is not the stop of the words before it.
+        self.assert_pause_reply("Tom looked over. “Level up—” “…” “Ready” — he left.",
+                                [*lead, {"type": "SYSTEM", "text": "“Level up—” “…” “Ready”"}, *narrated("— he left.")], True)
+        # No path takes the joined turns of a speaker.
         self.assert_pause_reply("Tom looked over. “Go on—” “…” “Now” — “…” he said.",
-                                [*lead, spoken("Go on— … Now"), *narrated("—"), spoken("…"), *narrated("he said.")],
-                                False, exact=True, counted=True)
+                                [*lead, spoken("Go on— … Now"), *narrated("—"), spoken("…"), *narrated("he said.")], False)
 
     def test_system_row_keeps_a_stray_closer_in_counted_recovery(self):
         # #3248. The live gate refused the row, so no worker could save it.
