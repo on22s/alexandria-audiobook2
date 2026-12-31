@@ -739,13 +739,23 @@ def get_safe_error(error, *, scrub_text=str):
     return f'{type(error).__name__} ({reason})' if reason else type(error).__name__
 
 
-def get_path_free_traceback(error):
+def get_path_free_traceback(error, *, scrub_text=None):
     """A traceback for the task log: file names without their directories.
 
     Each frame keeps its file name, line number, function and source line.
     The exception lines go through `get_path_free_text`, so an OSError's
-    path keeps only its file name (#2869).
+    path keeps only its file name (#2869). Pass `scrub_text` to mask
+    credentials before paths are shortened (#4709).
     """
+    def safe_file_name(path):
+        if scrub_text is None:
+            return get_safe_file_name(path)
+        text = os.fsdecode(path) if isinstance(path, bytes) else str(path)
+        return get_safe_file_name(scrub_text(text))
+
+    def scrub(text):
+        return text if scrub_text is None else scrub_text(text)
+
     chunks = []
     syntax_source = False
     # Replace each distinct frame path with a unique single-line token before
@@ -763,28 +773,37 @@ def get_path_free_traceback(error):
             if token is None:
                 token = f'\x00{len(tokens)}\x00'
                 tokens[raw] = token
-                safe_names[token] = get_safe_file_name(raw)
+                safe_names[token] = safe_file_name(raw)
             summary.filename = token
         if getattr(item, 'filename', None):  # SyntaxError
-            item.filename = get_safe_file_name(item.filename)
+            item.filename = safe_file_name(item.filename)
         pending.extend(child for child in (item.__cause__, item.__context__) if child is not None)
         pending.extend(getattr(item, 'exceptions', None) or ())
     for chunk in trace.format():
         # SyntaxError emits its source separately, after a frame with no
         # function name. A division operator is not a path separator.
         if syntax_source and chunk.startswith('    '):
-            chunks.append(get_path_free_text(chunk, syntax_source=True))
+            chunks.append(get_path_free_text(scrub(chunk), syntax_source=True))
             syntax_source = False
             continue
         frame = _TRACEBACK_FILE.match(chunk)
         syntax_source = bool(frame and not chunk[frame.end():].strip())
         if frame:
             raw_name = frame.group(2)
-            safe_name = safe_names.get(raw_name) or get_safe_file_name(raw_name)
-            chunks.append(frame.group(1) + safe_name + frame.group(3)
-                          + get_path_free_text(chunk[frame.end():], syntax_source=True, frame_source=True))
+            safe_name = safe_names.get(raw_name) or safe_file_name(raw_name)
+            raw_tail = chunk[frame.end():]
+            scrubbed_tail = scrub(raw_tail)
+            # Redacting an unquoted secret inside a Python string literal can eat its
+            # closing quote; drop frame_source tokenization when text changed so paths
+            # after that point cannot be misread as division operators (#4709).
+            tail = (
+                get_path_free_text(scrubbed_tail, syntax_source=True, frame_source=True)
+                if scrubbed_tail == raw_tail
+                else get_path_free_text(scrubbed_tail)
+            )
+            chunks.append(frame.group(1) + safe_name + frame.group(3) + tail)
         else:
-            chunks.append(get_path_free_text(chunk))
+            chunks.append(get_path_free_text(scrub(chunk)))
     return ''.join(chunks)
 
 
