@@ -11,18 +11,23 @@ cast lists as they are. If such settings started a script run before the default
 changed, that run resumes with the option off, unless you changed something else
 about it. This covers the Script tab, batches, and the command line.
 
-If you save this option for the first time while a batch is starting, the batch stops
-and keeps the saved progress of its books. Before you start the batch again, set the
-option to match the setting the book started with: off if it started off, on if it
-started on. The book then resumes. With the other setting, the batch starts the book
-over and replaces its saved progress. If you had never saved the option, a book that
-started before the default changed started with it off, unless you turned it on for
-that run. A later book started with it on, unless you turned it off for that run.
+If you save this option for the first time while a batch is starting or before a book
+in the batch starts, the batch stops and keeps the saved progress of its books. The
+settings check runs when the batch starts and again before each book. Before you start
+the batch again, set the option to match the setting the book started with: off if it
+started off, on if it started on. The book then resumes. With the other setting, the
+batch starts the book over and replaces its saved progress. If you had never saved the
+option, a book that started before the default changed started with it off, unless you
+turned it on for that run. A later book started with it on, unless you turned it off
+for that run.
 
 The batch also stops and keeps the saved progress if you save another setting that
-its books use, such as the model or the temperature, while it is starting. To resume
-the books, restore the settings they started with before you start the batch again.
-A new model or temperature can start a book over.
+its books use, such as the model or the temperature, while the batch is starting or
+before a book starts. To resume the books, restore the settings they started with
+before you start the batch again. A Setup save cannot remove a field that it already
+added to `config.json`; if a book started without a saved field whose worker default
+differs from Setup, set the matching value explicitly or edit `config.json`. A new
+model or temperature can start a book over.
 
 A batch can also stop a book because its saved checkpoint does not match the
 current settings. To resume that book, put back the setting that you changed. To start
@@ -76,10 +81,12 @@ prepared-source hash continues to describe the earlier build. Source hashes and 
 policies are not automatically rewritten to certify old outputs against changed text.
 
 A reply may contribute an empty list. Exact established names or aliases add to
-that same canonical identity. New names remain separate; there is no fuzzy identity
-merge. If two characters claim one alias, the builder drops that alias and the build
-continues. The task log has a line for each row that loses the alias, and the
-provenance lists it under `dropped_aliases`.
+that same canonical identity. A new name returned in its own row stays separate;
+there is no fuzzy identity merge. However, a new name joins a known character's row
+if the model reply lists it as an alias on that row, subject to the description and
+family-name checks below. If two characters claim one alias, the builder drops that
+alias and the build continues. The task log has a line for each row that loses the
+alias, and the provenance lists it under `dropped_aliases`.
 Protected narration, UNKNOWN and group aliases are refused and reported. The builder
 discards a malformed reply, or a reply cut off at its token limit, and asks again. A
 window has three attempts. If the last reply is malformed, the build reads the other
@@ -208,7 +215,10 @@ Use --no-incremental or --no-cast-aliases to turn it off for one run.
 POST /api/cast_list/build accepts strip_front_matter plus optional incremental,
 source_chars and max_tokens overrides. Omitted controls use the saved configuration.
 POST /api/generate_script/batch/start accepts the same controls in cast_list_settings;
-the batch snapshots them for all books, including its Step 2 alias switch.
+the batch snapshots them for all books, including its Step 2 alias switch. That
+snapshot does not isolate a running batch from later Setup saves: changing a cast
+control or saving cast_list_incremental for the first time while the batch runs still
+fails the per-book settings check and stops the batch.
 The persistent generation keys are cast_list_incremental, cast_list_source_chars,
 and cast_list_max_tokens. A POST /api/config that leaves out the generation or
 prompts section keeps its saved values. An explicit null resets the section.
