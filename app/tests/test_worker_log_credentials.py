@@ -141,10 +141,13 @@ class WorkerLogCredentialTests(unittest.TestCase):
     def test_pending_label_handles_consecutive_labels_and_keeps_structured_markers(self):
         marker = 'REVIEW_FAILURE_JSON: ' + json.dumps({'message': 'Disk full', 'kind': 'resume_misaligned'})
         pause = f'{core.AUTO_PAUSE_MARKER} API retries exhausted'
+        pause_label = f'{core.AUTO_PAUSE_MARKER} waiting for API_KEY:'
         lines = ['API_KEY:', 'Authorization:', 'Bearer short', 'Progress: 1/2',
-                 'OPENAI_API_KEY=', marker, 'Progress: 2/2', 'Cookie:', pause]
+                 'OPENAI_API_KEY=', marker, 'Progress: 2/2', 'Cookie:', pause,
+                 pause_label, 'Progress: 3/4']
         expected = ['API_KEY:', '[REDACTED]', '[REDACTED]', 'Progress: 1/2',
-                    'OPENAI_API_KEY=', marker, 'Progress: 2/2', 'Cookie:', pause]
+                    'OPENAI_API_KEY=', marker, 'Progress: 2/2', 'Cookie:', pause,
+                    pause_label, 'Progress: 3/4']
         written, live, _raw = get_streamed_logs([('stderr', line) for line in lines], '[1] ')
         self.assertEqual(['[1] ' + line for line in expected], written)
         self.assertEqual(written, live)
@@ -176,6 +179,46 @@ class WorkerLogCredentialTests(unittest.TestCase):
             diagnostics.get_redacted_credentials_data(raw_payload),
         )
         self.assertEqual(snapshot, json.dumps(raw_payload))
+
+    def test_a_blank_header_or_a_masked_url_key_leaves_no_later_secret_readable(self):
+        import diagnostics
+        for raw, expected in (
+            ('Cookie:\nX-Api-Key:\nopaque', 'Cookie:\n[REDACTED]\n[REDACTED]'),
+            ('Cookie:\nexpired, api_key:\nopaque', 'Cookie:\n[REDACTED]\n[REDACTED]'),
+            ('Authorization:\x1b[0m\nX-Api-Key:\nopaque', 'Authorization:\x1b[0m\n[REDACTED]\n[REDACTED]'),
+            ('Proxy-Authorization:\x1b[0m\nAuthorization:\r\nopaque\nDone',
+             'Proxy-Authorization:\x1b[0m\nAuthorization:\r\n[REDACTED]\nDone'),
+            ('Cookie:\nCookie:\nopaque', 'Cookie:\nCookie:\n[REDACTED]'),
+            ('Proxy-Authorization:\x1b[0m\n\x1b[1m\x1b[31mAuthorization:\nopaque',
+             'Proxy-Authorization:\x1b[0m\n\x1b[1m\x1b[31mAuthorization:\n[REDACTED]'),
+            ('Authorization=\x1b[0m\x1b[K\n, retrying', 'Authorization=\x1b[0m\x1b[K\n[REDACTED]'),
+            ('Cookie:\n\x1b[0m', 'Cookie:\n\x1b[0m'),
+            ('Set-Cookie:\npassword="two\nlines opaque"', 'Set-Cookie:\n[REDACTED]'),
+            ('Cookie:\x1b[0m "a=1"; session=opaque', 'Cookie:[REDACTED]'),
+            ('Authorization:\x1b[0m\nBearer opaque\nDone', 'Authorization:\x1b[0m\n[REDACTED]\nDone'),
+            ('Authorization:\nBearer a,b opaque\nDone', 'Authorization:\n[REDACTED]\nDone'),
+            ('GET /v1?key=sk-abcdefghijklmnop,opaque', 'GET /v1?key=[REDACTED]'),
+            ('GET /v1?key=AKIAABCDEFGHIJKLMNOP;opaque', 'GET /v1?key=[REDACTED]'),
+            ("GET /v1?key=[REDACTED]'opaque", 'GET /v1?key=[REDACTED]'),
+            ('GET /v1?key=[REDACTED], retrying', 'GET /v1?key=[REDACTED], retrying'),
+            ("open 'GET /v1?key=[REDACTED]', then stop", "open 'GET /v1?key=[REDACTED]', then stop"),
+        ):
+            with self.subTest(raw=raw):
+                masked = diagnostics.get_redacted_credentials(raw)
+                self.assertEqual(expected, masked)
+                self.assertEqual(expected, diagnostics.get_redacted_credentials(masked))
+
+    def test_a_colored_label_still_masks_the_next_line(self):
+        for label in ('\x1b[31mAPI_KEY:\x1b[0m', 'API_KEY=\x1b[0m\x1b[K', '\x1b[1mAuthorization:\x1b[0m'):
+            with self.subTest(label=label):
+                written, live, _raw = get_streamed_logs(
+                    [('stderr', line) for line in (label, 'opaque', 'Progress: 1/2')])
+                self.assertEqual(['[REDACTED]', 'Progress: 1/2'], written[1:])
+                self.assertEqual(written, live)
+        written, live, _raw = get_streamed_logs(
+            [('stderr', line) for line in ('API_KEY:', '\x1b[31mAPI_KEY:\x1b[0m', 'opaque', 'Progress: 1/2')])
+        self.assertEqual(['API_KEY:', '[REDACTED]', '[REDACTED]', 'Progress: 1/2'], written)
+        self.assertEqual(written, live)
 
     def test_every_credential_shape_on_both_streams(self):
         for stream in ('stdout', 'stderr'):

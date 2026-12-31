@@ -25130,6 +25130,7 @@
     , "tests.test_review_failure_message.ReviewFailureMarkerTests.test_marker_round_trips_non_ascii_text_and_redacts_secrets"
     , "tests.test_review_failure_message.ReviewFailureMarkerTests.test_only_the_resume_refusal_carries_a_kind"
     , "tests.test_review_failure_message.ReviewFailureMarkerTests.test_safe_traceback_masks_credentials_before_shortening_paths"
+    , "tests.test_review_failure_message.ReviewFailureMarkerTests.test_safe_traceback_masks_frame_filenames_chained_frames_and_bytes_filenames"
     , "tests.test_review_failure_message.ReviewFailureMarkerTests.test_worker_masks_credentials_before_shortening_paths"
     , "tests.test_review_failure_message.ReviewFailureStatusTests.test_exdev_write_refusal_reaches_status_through_the_marker"
     , "tests.test_review_failure_message.ReviewFailureStatusTests.test_resume_refusal_reaches_status_through_the_real_route"
@@ -34984,7 +34985,9 @@
     , "tests.test_workbench_status_js.WorkbenchStatusJsTests.test_remote_optimize_toggle_tracks_actual_status_after_endpoint_switch"
   ]
   , "test_worker_log_credentials": [
-    "tests.test_worker_log_credentials.WorkerLogCredentialTests.test_a_key_is_masked_and_every_other_line_is_unchanged"
+    "tests.test_worker_log_credentials.WorkerLogCredentialTests.test_a_blank_header_or_a_masked_url_key_leaves_no_later_secret_readable"
+    , "tests.test_worker_log_credentials.WorkerLogCredentialTests.test_a_colored_label_still_masks_the_next_line"
+    , "tests.test_worker_log_credentials.WorkerLogCredentialTests.test_a_key_is_masked_and_every_other_line_is_unchanged"
     , "tests.test_worker_log_credentials.WorkerLogCredentialTests.test_a_malformed_review_reason_is_still_masked"
     , "tests.test_worker_log_credentials.WorkerLogCredentialTests.test_a_redrawn_progress_bar_keeps_its_steps"
     , "tests.test_worker_log_credentials.WorkerLogCredentialTests.test_already_redacted_guard_rejects_suffix_bypasses_and_blank_headers"

@@ -2152,10 +2152,10 @@ def _stream_subprocess_to_logs(command: List[str], cwd: str, state: dict, log_pr
                     )
                     if pending_secret and not is_structured_line:
                         masked = REDACTED
-                        pending_secret = is_pending_credential_label(get_redacted_credentials(log_line))
+                        pending_secret = is_pending_credential_label(log_line)
                     else:
                         masked = _get_credential_free_log_line(log_line)
-                        pending_secret = not is_structured_line and is_pending_credential_label(masked)
+                        pending_secret = not is_structured_line and is_pending_credential_label(log_line)
                     entry = f"{log_prefix}{masked}" if log_prefix else masked
                     log_entries.append(entry)
                     # The child froze itself (generate_script.pause_for_operator) after

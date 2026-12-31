@@ -45,6 +45,7 @@ _URL_USERINFO = re.compile(r"[^/\s@?#]+@")
 # A color code, also when its ESC is written out or a log viewer removed it.
 _COLOR_CODE = (
     r"(?:\x1b|\\(?:x1[bB]|u001[bB]|033|e)|\^\[)\[[0-9;:?]*[A-Za-z]|\[[0-9;:]+m")
+_COLOR = re.compile(_COLOR_CODE)
 # Where a credential can start. An escape sequence ends in a letter or digit, so
 # `\b` alone misses a key right after a written-out "\n" or a color code (#4709).
 _START = (
@@ -53,11 +54,15 @@ _START = (
 # Credential names can follow a prefix, as in OPENAI_API_KEY or client_secret.
 # `token` needs a credential word or a variable name in capitals before it: the
 # app's own book_token and a model's eos_token are not secrets.
+# `authorization` is owned by `_HEADER_NAME` so `_INLINE_CREDENTIAL` cannot eat
+# a label on the following line ahead of `_HEADER_NEXT_LINE_CREDENTIAL` (#4709).
 _CREDENTIAL_NAME = (
-    rf"(?:{_START}(?:token|authorization|bearer)|(?-i:(?<=[A-Z0-9]_)TOKEN)"
+    rf"(?:{_START}(?:token|bearer)|(?-i:(?<=[A-Z0-9]_)TOKEN)"
     rf"|(?:{_START}|(?<=_)|(?-i:(?=[A-Z])))"
     r"(?:(?:access|api|auth|bearer|hf|refresh|session)[_-]?token"
     r"|(?:access|api|private|secret)[_-]?key|passw(?:or)?d|passphrase|secret))")
+_HEADER_WORD = r"(?:proxy-authorization|authorization|set-cookie|cookie)"
+_HEADER_NAME = rf"(?:{_START}|(?<=_)){_HEADER_WORD}"
 _LABEL_END = rf"(?:\\?[\"'])?(?:\s|{_COLOR_CODE})*"
 _ASSIGNMENT = rf"{_LABEL_END}[=:](?:\s|{_COLOR_CODE})*"
 # A quote opens a value unless the text after it shows that it ended one.
@@ -65,7 +70,7 @@ _OPENS = r"(?![,;:.)\]}]*(?:[\s\"\\]|$))"
 # A value ends where the next label starts. Without this, a quote that is never
 # closed runs to the next label's quote and leaves the next secret in the text.
 # The label needs an opening quote, because a value can itself end in "secret=".
-_LABEL_NAME = rf"(?:{_CREDENTIAL_NAME}|{_START}(?:set-)?cookie)"
+_LABEL_NAME = rf"(?:{_CREDENTIAL_NAME}|{_HEADER_NAME})"
 _NEXT_LABEL = rf"(?i:{_LABEL_NAME}{_ASSIGNMENT})"
 _NEXT_QUOTED_LABEL = rf"{_NEXT_LABEL}\\?[\"']{_OPENS}"
 # So does a label on the next line, when the line break or color is written out.
@@ -82,7 +87,9 @@ _QUOTED_CREDENTIAL_VALUE = (
 # re-scrubbing wrapped errors like `OSError (client_secret=[REDACTED]): x`
 # stays idempotent without letting `[REDACTED]tail` bypass masking (#4709).
 _ALREADY_REDACTED_INLINE = rf"{re.escape(REDACTED)}(?=[)\]}}.,;:!?\"']*(?:[\s,;]|$))"
-_ALREADY_REDACTED_QUERY = rf"{re.escape(REDACTED)}(?=[)\]}}.,;:!?]*(?:[\s,;&#\"'<>\\]|$))"
+# A comma, semicolon or apostrophe can be part of a URL value, so on its own it
+# does not end one here.
+_ALREADY_REDACTED_QUERY = rf"{re.escape(REDACTED)}(?=[)\]}}.,;:!?]*(?:[\s&#\"<>\\]|'(?!{_OPENS})|$))"
 # key=secret / key: secret in free text (e.g. inside a log line)
 _INLINE_CREDENTIAL = re.compile(
     rf"(?i)({_CREDENTIAL_NAME}{_ASSIGNMENT})"
@@ -94,10 +101,20 @@ _QUERY_KEY = re.compile(
     rf"(?i)({_QUERY_KEY_PREFIX})(?:{_ALREADY_REDACTED_QUERY}|(?:(?!{_NEXT_LINE_LABEL})(?:[^\s&#\"'<>\\]|'{_OPENS}))+)")
 # Unquoted headers occupy the rest of their line: cookie separators and an
 # authentication scheme must not leave the actual credential tail visible.
-_HEADER_NAME = rf"(?:{_START}|(?<=_))(?:proxy-authorization|authorization|set-cookie|cookie)"
 _HEADER_CREDENTIAL = re.compile(
-    rf"(?i)({_HEADER_NAME}(?:\\?[\"'])?(?:[ \t]|{_COLOR_CODE})*[=:](?:\s|{_COLOR_CODE})*)"
-    r"(" + _QUOTED_CREDENTIAL_VALUE + r"|\S[^\r\n]*)")
+    rf"(?i)({_HEADER_NAME}(?:\\?[\"'])?(?:[ \t]|{_COLOR_CODE})*[=:][ \t]*)"
+    rf"({_QUOTED_CREDENTIAL_VALUE}|(?![ \t]|(?:[ \t]|{_COLOR_CODE})+(?:[\r\n]|\Z))[^\r\n]+)")
+# The value can also start on a later line. Mask that line only after the inline
+# rule, or a label at its end is hidden and its own value stays readable (#4709).
+# Skip a trailing-only header line so chained blank headers never consume the
+# next header label and leave its secret readable.
+_BLANK_HEADER_LINE = (
+    rf"(?:\\?[\"'])?{_HEADER_WORD}(?:\\?[\"'])?(?:[ \t]|{_COLOR_CODE})*[=:]"
+    rf"(?:[ \t]|{_COLOR_CODE})*(?:[\r\n]|\Z)")
+_HEADER_NEXT_LINE_CREDENTIAL = re.compile(
+    rf"(?i)({_HEADER_NAME}(?:\\?[\"'])?(?:[ \t]|{_COLOR_CODE})*[=:]"
+    rf"(?:[ \t]|{_COLOR_CODE})*[\r\n](?:\s|{_COLOR_CODE})*)"
+    rf"({_QUOTED_CREDENTIAL_VALUE}|(?!{_COLOR_CODE}|{_BLANK_HEADER_LINE})\S[^\r\n]*)")
 # A line that ends with a credential label and no value yet, so a streamed
 # worker log can mask an opaque secret printed on the next line (#4709).
 _TRAILING_CREDENTIAL_LABEL = re.compile(
@@ -225,14 +242,19 @@ def get_redacted_credentials(value):
                      value[0] if value[0] in "\"'" else "")
         return match.group(1) + delimiter + REDACTED + delimiter
     result = _HEADER_CREDENTIAL.sub(replace_credential, result)
-    return _INLINE_CREDENTIAL.sub(replace_credential, result)
+    result = _INLINE_CREDENTIAL.sub(replace_credential, result)
+    return _HEADER_NEXT_LINE_CREDENTIAL.sub(replace_credential, result)
 
 
 def is_pending_credential_label(value):
-    """Return True when a scrubbed line ends with a credential label awaiting its value (#4709)."""
+    """Return True when a line ends with a credential label awaiting its value (#4709).
+
+    Drop color codes first. The one that ends a colored label is not a value.
+    """
     if not isinstance(value, str) or (":" not in value and "=" not in value):
         return False
-    return _TRAILING_CREDENTIAL_LABEL.search(value) is not None
+    line = get_redacted_credentials(_COLOR.sub(" ", value))
+    return _TRAILING_CREDENTIAL_LABEL.search(line) is not None
 
 
 def get_redacted_credentials_data(value):
@@ -252,57 +274,8 @@ def get_redacted_credentials_data(value):
 
 def get_safe_traceback(error):
     """Return `review_startup.get_path_free_traceback` with credentials masked before path shortening (#4709)."""
-    import traceback
-    from review_startup import _TRACEBACK_FILE, get_path_free_text, get_safe_file_name
-
-    chunks = []
-    syntax_source = False
-    trace = traceback.TracebackException.from_exception(error)
-    tokens = {}
-    safe_names = {}
-    pending = [trace]
-    visited = set()
-    while pending:
-        item = pending.pop()
-        if id(item) in visited:
-            continue
-        visited.add(id(item))
-        for summary in item.stack:
-            raw = summary.filename
-            token = tokens.get(raw)
-            if token is None:
-                token = f"\x00{len(tokens)}\x00"
-                tokens[raw] = token
-                safe_names[token] = get_safe_file_name(get_redacted_credentials(str(raw)))
-            summary.filename = token
-        if getattr(item, "filename", None):  # SyntaxError
-            item.filename = get_safe_file_name(get_redacted_credentials(str(item.filename)))
-        pending.extend(child for child in (item.__cause__, item.__context__) if child is not None)
-        pending.extend(getattr(item, "exceptions", None) or ())
-    for chunk in trace.format():
-        if syntax_source and chunk.startswith("    "):
-            chunks.append(get_path_free_text(get_redacted_credentials(chunk), syntax_source=True))
-            syntax_source = False
-            continue
-        frame = _TRACEBACK_FILE.match(chunk)
-        syntax_source = bool(frame and not chunk[frame.end():].strip())
-        if frame:
-            raw_name = frame.group(2)
-            safe_name = safe_names.get(raw_name) or get_safe_file_name(get_redacted_credentials(raw_name))
-            raw_tail = chunk[frame.end():]
-            scrubbed_tail = get_redacted_credentials(raw_tail)
-            # Redacting an unquoted secret inside a Python string literal can eat its
-            # closing quote; drop frame_source tokenization when text changed so paths
-            # after that point cannot be misread as division operators (#4709).
-            tail = (
-                get_path_free_text(scrubbed_tail, syntax_source=True, frame_source=True)
-                if scrubbed_tail == raw_tail
-                else get_path_free_text(scrubbed_tail)
-            )
-            chunks.append(frame.group(1) + safe_name + frame.group(3) + tail)
-        else:
-            chunks.append(get_path_free_text(get_redacted_credentials(chunk)))
-    return "".join(chunks)
+    from review_startup import get_path_free_traceback
+    return get_path_free_traceback(error, scrub_text=get_redacted_credentials)
 
 
 def get_shareable_text(value):
