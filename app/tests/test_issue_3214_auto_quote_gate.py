@@ -1338,6 +1338,50 @@ class AutoQuoteGateTests(unittest.TestCase):
         bad = [spoken("…?"), {"type": "SYSTEM", "text": "“……?”"}, spoken("Go on.")]
         self.assert_pause_reply("“…?” “…!” “……?” “Go on.”", bad, False)
 
+    def test_cut_pause_cannot_claim_the_narrators_optional_dots(self):
+        before = ('"…', [spoken("…")])
+        for gap in ("", " ", "\n\n"):
+            chunk = f'…"{gap}…{gap}“…”'
+            for system in (False, True):
+                self.assert_pause_reply(chunk, [spoken("…"), spoken("…")], True,
+                                        exact=False, before=before, system=system)
+                self.assert_pause_reply(chunk, [spoken("…"), *narrated("…"), spoken("…")], True,
+                                        before=before, system=system)
+                self.assert_pause_reply(chunk, [spoken("…")], False, before=before, system=system)
+
+    def test_resume_keeps_the_quote_beside_a_masked_system_row(self):
+        for gap, pause in itertools.product(("", " ", "\n\n"), ("…!", "…—")):
+            chunk = gap.join(("“…??!”", "“…?”", f"“{pause}”", "“Go on.”"))
+            rows = [spoken("…??!"), {"type": "SYSTEM", "text": "“…?”"}, spoken(pause), spoken("Go on.")]
+            self.assert_split_recovery([chunk], [rows], 0, True, True)
+            rows[2] = {"type": "NARRATOR", "text": pause}
+            self.assert_split_recovery([chunk], [rows], 0, False, True)
+            if gap:
+                unquoted = chunk.replace(f"“{pause}”", pause)
+                self.assert_split_recovery([unquoted], [rows], 0, True, True)
+
+    def test_joined_pause_keeps_its_literal_inner_spacing(self):
+        tag = narrated("he said.")
+        for gap in (" ", "\n\n"):
+            for system in (False, True):
+                self.assert_pause_reply(f"“… …”{gap}“…” he said.", [spoken("… ……"), *tag], True,
+                                        exact=False, counted=system, system=system)
+                self.assert_pause_reply(f"“……”{gap}“…” he said.", [spoken("… ……"), *tag], False, system=system)
+                for changed, accepted in (("…??! …!", True), ("…?! …!", True), ("…! …!", False)):
+                    self.assert_pause_reply(f"“…??!”{gap}“…!” he said.", [spoken(changed), *tag], accepted,
+                                            exact=changed == "…??! …!", counted=changed == "…??! …!" or accepted and system,
+                                            system=system)
+                chunk = f"Tom waited. “…??!”{gap}“…!”{gap}“…?” “Go on.”"
+                lead, tail = narrated("Tom waited."), [spoken("…?"), spoken("Go on.")]
+                self.assert_pause_reply(chunk, [*lead, spoken("…??! …!"), *tail], True, system=system)
+                self.assert_pause_reply(chunk, [*lead, spoken("…! …!"), *tail], False, system=system)
+
+    def test_two_dot_turn_can_change_ellipsis_glyph_without_borrowing_length(self):
+        tag = narrated("he said.")
+        for system in (False, True):
+            self.assert_pause_reply("“・・” “…？” he said.", [spoken("⋯"), spoken("……？"), *tag], True,
+                                    exact=False, counted=system, system=system)
+
     def test_short_pause_cannot_spend_an_earlier_literal_ellipsis(self):
         previous = spoken("…??!")
         notice = {"type": "SYSTEM", "text": "“…—”"}
