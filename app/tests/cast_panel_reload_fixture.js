@@ -294,6 +294,190 @@ test('a pending cast match cannot preselect the shared narrator after the cast n
     }
 });
 
+const STALE = '<i class="fas fa-times text-danger me-1"></i>The cast or book changed. Reopen Apply cast before submitting these matches.';
+const MORE = [...HERO, {name: 'Friend', line_count: 2}];
+
+async function reload(f, library = getLibrary()) {
+    const done = f.ui.loadCastLibrary();
+    f.reads.at(-1).resolve(library);
+    await done;
+}
+
+test('a new match clears the error of the match before it', async () => {
+    const drop = async (f, start) => {
+        const match = start(f), library = getLibrary();
+        library.shared.push({name: 'Narrator', key: 'narrator'});
+        await reload(f, library);
+        await settle(match, 'Hero');
+    };
+    for (const start of [f => f.matchOpenBook(), f => f.match('Saved')]) {
+        for (const [fail, error] of [[drop, /The cast or book changed/], [(f, begin) => settle(begin(f)), /failed/],
+            [f => reload(f, getLibrary({characters: MORE})), null]]) {
+            const f = await openPage();
+            if (error === null) { start(f); }  // the reload drops a match that still loads
+            await fail(f, start);
+            assert.match(f.snapshot()[1], error ?? /The cast or book changed/);
+            const match = start(f);
+            assert.equal(f.snapshot()[1], '', 'the old error must not stand above the new match');
+            await settle(match, 'Hero');
+            assert.match(getView(f), /review/);
+            assert.equal(f.snapshot()[1], '');
+            // An error of the new match is still told.
+            await settle(start(f));
+            assert.match(f.snapshot()[1], /failed/);
+        }
+    }
+});
+
+test('the list of books clears an old error too, and a result stays above any new match', async () => {
+    const f = await openPage();
+    await settle(f.match('Saved'));
+    assert.match(f.snapshot()[1], /failed/);
+    f.ui.openCastApplyBulk();
+    assert.equal(f.snapshot()[1], '');
+    const notes = APPLIED + f.ui.getCastApplyWarningsHtml({warnings: ['Label not saved']});
+    for (const open of Object.values(OPEN)) {
+        f.ui.setCastStatus(notes);
+        await open(f);
+        assert.equal(f.snapshot()[1], notes, `${open}`);
+    }
+    f.ui.document.querySelectorAll = () => [];
+    f.ui.openCastApplyBulk();
+    await f.ui.openCastApplyBulkMatch();
+    assert.match(f.snapshot()[1], /Select at least one book/);
+});
+
+test('a reload that closes a match or a review says so, and any other view closes without that message', async () => {
+    const voice = getLibrary();
+    voice.shared.push({name: 'Narrator', key: 'narrator'});
+    for (const [name, open] of Object.entries(OPEN)) {
+        for (const [library, closes] of [
+            [getLibrary({characters: MORE}), true],
+            [getLibrary({characters: [{name: 'Hero', line_count: 31}]}), true],
+            [getLibrary({casts: ['CastB']}), true],
+            [voice, name.endsWith('review')],
+            [getLibrary(), false],
+        ]) {
+            const f = await openPage();
+            await open(f);
+            const before = f.snapshot(), isMatch = /match|review/.test(name);
+            await reload(f, library);
+            assert.equal(getView(f), closes ? 'members' : name.replace('bulk match', 'match'), name);
+            assert.equal(f.snapshot()[1], closes && isMatch ? STALE : before[1], name);
+            assert.deepEqual(f.toasts, []);
+        }
+    }
+});
+
+test('a match that a reload closed stays closed when its reply arrives, and the next match opens', async () => {
+    for (const start of [f => f.matchOpenBook(), f => f.match('Saved')]) {
+        for (const character of ['Hero', undefined]) {
+            const f = await openPage(), late = start(f);
+            await reload(f, getLibrary({characters: MORE}));
+            const page = f.snapshot();
+            assert.equal(page[1], STALE);
+            await settle(late, character);
+            assert.deepEqual(f.snapshot(), page);
+            await reload(f, getLibrary({characters: MORE}));
+            assert.deepEqual(f.snapshot(), page, 'a later reload keeps the message');
+            await settle(start(f), 'Friend');
+            assert.match(f.snapshot()[0], /Friend/);
+            assert.equal(f.snapshot()[1], '');
+        }
+    }
+});
+
+test('a reload that closes a review whose save runs leaves the message to the end of that save', async () => {
+    for (const [start, reply] of [[f => f.matchOpenBook(), {count: 1}], [f => f.match('Saved'), {results: [{name: 'Saved', count: 1}]}]]) {
+        const f = await openPage();
+        await settle(start(f), 'Hero');
+        const done = f.submit(), save = f.requests.at(-1);
+        await reload(f, getLibrary({characters: MORE}));
+        assert.equal(getView(f), 'members');
+        assert.equal(f.snapshot()[1], '', 'nothing asks the user to submit these matches again');
+        save.resolve(reply);
+        await done;
+        assert.equal(f.toasts.length, 1);
+        assert.match(f.toasts[0].message, /Applied/);
+        assert.equal(f.toasts[0].type, 'success');
+    }
+});
+
+test('a review whose save worked closes without that message, also if only a later reload works', async () => {
+    const f = await openPage();
+    f.ui.loadVoices = async () => { throw Error('cards unavailable'); };  // it fails before it reads the library
+    await settle(f.matchOpenBook(), 'Hero');
+    const done = f.submit();
+    f.requests.at(-1).resolve({count: 1});
+    await done;
+    const status = f.snapshot()[1];
+    assert.ok(status.startsWith(APPLIED), status);
+    assert.equal(getView(f), 'review');
+    await reload(f, getLibrary({characters: MORE}));
+    assert.equal(getView(f), 'members');
+    assert.equal(f.snapshot()[1], status);
+});
+
+test('a second match that waits for an earlier save is still told when a reload closes it', async () => {
+    for (const start of [f => f.matchOpenBook(), f => f.match('Saved')]) {
+        for (const isReady of [false, true]) {
+            const f = await openPage();
+            await settle(start(f), 'Hero');
+            f.submit();
+            const second = start(f);
+            if (isReady) { await settle(second, 'SecondHero'); }
+            await reload(f, getLibrary({characters: MORE}));
+            assert.equal(getView(f), 'members');
+            assert.equal(f.snapshot()[1], STALE);
+        }
+    }
+});
+
+// What the select of each character offers, and what a browser shows: the last option that is marked as selected.
+function getRows(f) {
+    return Object.fromEntries(f.snapshot()[0].split('<tr class=').slice(1).map(row => {
+        const options = Array.from(row.matchAll(/<option value="([^"]*)" ?(selected)?>([^<]*)</g), ([, key, selected, text]) => ({key, selected: !!selected, text}));
+        return [row.match(/data-char="([^"]+)"/)[1], {options: options.map(option => option.text), selected: options.filter(option => option.selected).map(({key, text}) => [key, text]),
+            badge: row.match(/badge [^>]*>([^<]*)</)[1]}];
+    }));
+}
+
+test('a match selects the voice that the server found, also if another tab saved or removed voices', async () => {
+    const shared = {key: 'narrator', name: 'Narrator', source: 'shared'}, own = {...shared, source: 'cast'};
+    const extra = {key: 'extra', name: 'Extra', source: 'cast'};
+    for (const [listed, found] of [
+        [[], extra],               // another tab added a voice to the cast
+        [[], shared],              // another tab added a shared voice
+        [[shared], own],           // the cast got its own voice for a shared name
+        [[shared, own], shared],   // the cast lost that voice again
+        [[shared, own], own],      // nothing changed
+    ]) {
+        for (const start of [f => f.matchOpenBook(), f => f.match('Saved')]) {
+            const f = await openPage(), library = getLibrary();
+            library.shared = listed.filter(voice => voice.source === 'shared');
+            library.casts[0].members.push(...listed.filter(voice => voice.source === 'cast'));
+            await reload(f, library);
+            const match = start(f);
+            match.resolve({book_count: 1, book_token: 'reviewed', book_tokens: {Saved: 'reviewed'}, proposals: [
+                {character: 'Hero', line_count: 9, match: {...found, exact: true}},
+                {character: 'Twin', line_count: 5, match: {...found, exact: false, score: 0.8}},
+                {character: 'Nobody', line_count: 1, match: null}]});
+            await match.done;
+            const rows = getRows(f), text = `${found.name} (${found.source})`;
+            assert.deepEqual(rows.Hero.selected, [[found.key, text]]);
+            assert.equal(rows.Hero.badge, 'exact');
+            assert.deepEqual(rows.Twin.selected, [[found.key, text]]);
+            assert.deepEqual(rows.Nobody.selected, [], 'a character without a match stays on skip');
+            // The list of this page comes first, and the voice that it lacks comes once.
+            const known = [...listed.filter(voice => voice.source === 'shared'), {name: 'CastA', source: 'cast'}, ...listed.filter(voice => voice.source === 'cast')];
+            const offered = known.some(voice => voice.name === found.name && voice.source === found.source) ? known : [...known, found];
+            for (const row of Object.values(rows)) { assert.deepEqual(row.options, ['— skip —', ...offered.map(voice => `${voice.name} (${voice.source})`)]); }
+            f.submit();
+            assert.equal(f.requests.at(-1).body.mapping.Hero, found.key, 'Apply sends the voice that the match shows');
+        }
+    }
+});
+
 test('a library without casts still loads', async () => {
     const f = await openPage(), done = f.ui.loadCastLibrary();
     f.reads.at(-1).resolve({shared: [], casts: [], current_characters: HERO});
@@ -434,8 +618,8 @@ test('a failed reload is told in a toast if the user opened another view since',
 });
 
 // The Save to cast form. The stand-in page has no table, so the test ticks the rows.
-async function submitForm() {
-    const f = await openPage();
+async function submitForm(page) {
+    const f = page ?? await openPage();
     f.ui.openCastSave();
     const form = f.elements['cast-panel'].firstElementChild;
     f.elements['btn-cast-save-submit'] = {disabled: false, get isConnected() { return form.isConnected; }};
@@ -470,4 +654,94 @@ test('a view that opens while the Save to cast form saves or reloads stays', asy
             assert.equal(f.snapshot()[0], view, `${name} during the ${during}`);
         }
     }
+});
+
+const getDone = text => `<i class="fas fa-check text-success me-1"></i>${text}`;
+const castC = {name: 'CastC', members: []};
+// Each change of a cast: how the user starts it, what the page sends, and what it says when the server has made the change.
+const CHANGES = {
+    'Save to cast': {start: submitForm, path: '/api/voice_library/save', reply: {saved: {cast: ['Hero'], shared: []}}, result: getDone('Saved 1 to cast'), failed: 'Saving voices to the cast failed',
+        after: library => { library.casts[0].members.push({name: 'Hero', key: 'hero'}); }, shows: /Hero/},
+    'Create cast': {start: async () => {
+        const f = await openPage();
+        f.ui.showPresetEditor = async () => ({name: 'CastC'});
+        return {f, done: f.ui.createCast()};
+    }, path: '/api/voice_library/casts', reply: {}, result: getDone('Created cast "CastC"'), failed: 'Cast creation failed', after: library => { library.casts.push(castC); }, shows: /None yet/},
+    'Delete cast': {start: async () => { const f = await openPage(); return {f, done: f.ui.deleteCast()}; },
+        path: '/api/voice_library/casts/CastA', reply: {}, result: getDone('Cast deleted'), failed: 'Cast deletion failed', after: library => { library.casts.shift(); }, shows: /CastB/},
+    'Remove from library': {start: async () => { const f = await openPage(); return {f, done: f.ui.deleteCastMember('CastA', 'CastAVoice')}; },
+        path: '/api/voice_library/casts/CastA/members/CastAVoice', reply: {}, result: getDone('CastAVoice: Removed'), silent: true, failed: 'Cast member removal failed',
+        after: library => { library.casts[0].members = []; }, shows: /None yet/},
+};
+
+async function startChange(change) {
+    const {f, done} = await change.start();
+    for (let step = 0; step < 50 && !f.requests.length; step++) { await Promise.resolve(); }
+    assert.deepEqual(f.requests.map(request => request.path), [change.path]);
+    return {f, done, request: f.requests[0]};
+}
+
+for (const [name, change] of Object.entries(CHANGES)) {
+    test(`${name} stays a success if only the reload after it fails, and the next reload shows the change`, async () => {
+        for (const [error, detail] of [[Error('library unavailable'), 'Details: library unavailable'], [new TypeError('Failed to fetch'), 'Could not reach Alexandria.']]) {
+            const {f, done, request} = await startChange(change);
+            request.resolve(change.reply);
+            (await waitForRead(f, 2)).reject(error);
+            await done;
+            const status = f.snapshot()[1];
+            assert.ok(status.startsWith(change.result), status);
+            const note = status.slice(change.result.length);
+            assert.match(note, /^<div class="alert alert-warning[^>]*>/);
+            assert.ok(note.includes(detail) && note.includes('Check the current book and saved voices before retrying'), note);
+            assert.doesNotMatch(status, /fa-times|(Saving|creation|deletion|removal)[^.]* failed/);
+            assert.deepEqual(f.toasts, []);
+            assert.equal(f.requests.length, 1, 'the page does not send the change again');
+            const library = getLibrary();
+            change.after(library);
+            await reload(f, library);
+            assert.match(f.snapshot()[0], change.shows);
+            assert.equal(f.snapshot()[1], status);
+        }
+    });
+
+    test(`${name} says only its result if the reload works, and still tells its own failure`, async () => {
+        const {f, done, request} = await startChange(change);
+        request.resolve(change.reply);
+        const library = getLibrary();
+        change.after(library);
+        (await waitForRead(f, 2)).resolve(library);
+        await done;
+        assert.equal(f.snapshot()[1], change.silent ? '' : change.result);
+        assert.match(f.snapshot()[0], change.shows);
+        const refused = await startChange(change);
+        refused.request.reject(Error('refused'));
+        await refused.done;
+        assert.ok(refused.f.snapshot()[1].startsWith('<i class="fas fa-times text-danger me-1"></i>' + change.failed), refused.f.snapshot()[1]);
+        assert.match(refused.f.snapshot()[1], /Details: refused/);
+        assert.equal(refused.f.reads.length, 1, 'nothing changed, so nothing reloads');
+    });
+}
+
+test('a review that the reload after Save to cast closes is told beside the result of that save', async () => {
+    for (const name of ['review', 'bulk review']) {
+        const {f, done, reply} = await submitForm();
+        await OPEN[name](f);
+        reply();
+        const library = getLibrary();
+        library.casts[0].members.push({name: 'Hero', key: 'hero'});
+        (await waitForRead(f, 2)).resolve(library);
+        await done;
+        assert.equal(getView(f), 'members');
+        assert.equal(f.snapshot()[1], `${STALE} ${getDone('Saved 1 to cast')}`);
+        await OPEN[name](f);
+        assert.equal(f.snapshot()[1], '');
+    }
+    // An older error is not part of this save.
+    const f = await openPage();
+    f.ui.setCastStatus('Select at least one character.', true);
+    const {done, reply} = await submitForm(f);
+    reply();
+    (await waitForRead(f, 2)).resolve(getLibrary());
+    await done;
+    assert.equal(f.snapshot()[1], getDone('Saved 1 to cast'));
 });

@@ -21531,7 +21531,8 @@
     , "tests.test_property_british_replies.BritishReplyPropertyTests.test_wrong_rows_are_never_saved_where_the_marks_show_the_speech"
   ]
   , "test_property_cast_apply_orders": [
-    "tests.test_property_cast_apply_orders.CastApplyOrderPropertyTests.test_a_late_reload_or_match_never_replaces_the_newest_view"
+    "tests.test_property_cast_apply_orders.CastApplyOrderPropertyTests.test_a_closed_match_is_told_and_a_match_selects_the_voice_of_the_server"
+    , "tests.test_property_cast_apply_orders.CastApplyOrderPropertyTests.test_a_late_reload_or_match_never_replaces_the_newest_view"
     , "tests.test_property_cast_apply_orders.CastApplyOrderPropertyTests.test_apply_and_its_result_are_never_hidden"
     , "tests.test_property_cast_apply_orders.CastApplyOrderPropertyTests.test_uses_shared_hypothesis_profile"
   ]

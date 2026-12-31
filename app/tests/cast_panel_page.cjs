@@ -7,6 +7,7 @@ const {extractSection} = require('./frontend_source.cjs');
 const source = fs.readFileSync(process.argv[2], 'utf8');
 const handlers = extractSection(source, '// --- Series Cast:', '// Identity anchors that take over');
 const errorText = extractSection(source, 'function showActionError(', 'function setFieldFeedback(');
+const voiceRemoval = extractSection(source, 'async function applyConfirmedVoiceRemoval(', 'window.deleteVoiceCandidate =');
 const voiceSnapshot = extractSection(source, 'function applyVoiceSnapshot(', 'function restoreVoiceDesignInputs(');
 
 function setup() {
@@ -76,6 +77,7 @@ function setup() {
             return row ? [{dataset: {char: row[1]}}] : [];
         },
         querySelector(selector) {
+            if (selector === '[data-cast-bulk-match]') { return panel.querySelector(selector); }
             if (selector === '.cast-apply-target') { return panel.innerHTML.includes('cast-apply-target') ? {} : null; }
             assert.ok(panel.innerHTML.includes(selector.match(/data-char="[^"]+"/)[0]));
             return {value: panel.innerHTML.match(/value="([^"]+)" selected/)[1]};
@@ -91,14 +93,16 @@ function setup() {
         refreshVoiceMetadata: async () => { reloads.push('cards'); },
         API: {post: (path, body) => new RequestPromise((resolve, reject) => {
             requests.push({path, body: JSON.parse(JSON.stringify(body)), resolve, reject});
-        }), get: path => new RequestPromise((resolve, reject) => { reads.push({path, resolve, reject}); })},
+        }), del: path => new RequestPromise((resolve, reject) => { requests.push({path, resolve, reject}); }), get: path => new RequestPromise((resolve, reject) => { reads.push({path, resolve, reject}); })},
     };
     ui.window = ui;
     ui._selectedCast = select.value;
     // A host Promise adds a cross-realm await step and lets the observer
     // run first even when the API reply was queued before the close.
     const RequestPromise = vm.runInContext('Promise', vm.createContext(ui));
-    vm.runInContext(errorText + handlers + voiceSnapshot, ui);
+    ui.formatUiSafetyText = ui.t;
+    ui.showConfirm = async () => true;
+    vm.runInContext(errorText + handlers + voiceSnapshot + voiceRemoval, ui);
     ui._voiceLibrary.casts = ['CastA', 'CastB'].map(name => ({name, members: [{name, key: name + 'Voice'}]}));
     ui._loadScriptList = async () => {};
     function change(name) {
@@ -133,7 +137,7 @@ async function settle(request, character) {
     if (character) {
         const books = request.body.script_names || [];
         request.resolve({book_count: 1, book_token: 'reviewed', book_tokens: Object.fromEntries(books.map(name => [name, 'reviewed'])), proposals: [{character, line_count: 2,
-            match: {key: request.body.name + 'Voice', exact: true}}]});
+            match: {key: request.body.name + 'Voice', name: request.body.name, source: 'cast', exact: true}}]});
     } else {
         request.reject(Error('match failed'));
     }
