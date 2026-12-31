@@ -31188,6 +31188,7 @@
     , "tests.test_text_check_growth.ContextGrowthTests.test_stray_closers"
     , "tests.test_text_check_growth.DottedLineTests.test_a_quote_that_starts_with_dots"
     , "tests.test_text_check_growth.DottedLineTests.test_a_row_of_dots_before_a_word"
+    , "tests.test_text_check_growth.DottedLineTests.test_coarse_cpu_clock_stays_safe"
     , "tests.test_text_check_growth.KeptResultTests.test_a_clause_ends_at_its_first_mark"
     , "tests.test_text_check_growth.KeptResultTests.test_a_straight_quote_right_after_a_blank_line"
     , "tests.test_text_check_growth.KeptResultTests.test_a_stray_closer_after_a_verb"
