@@ -226,8 +226,10 @@ class PublisherPageTests(unittest.TestCase):
                     self.check([], afterword, [title, "Sign up for our newsletter!",
                                                "https://example.org/join", *RIGHTS], option)
 
-            self.check([], "\n\n".join([afterword, "Newsletter!", "Sign up for our newsletter!",
-                                       "https://example.org/join"]), RIGHTS, option)
+            for kept_title in ("Newsletter!", "newsletter"):
+                with self.subTest(kept_title=kept_title, option=option):
+                    self.check([], "\n\n".join([afterword, kept_title, "Sign up for our newsletter!",
+                                               "https://example.org/join"]), RIGHTS, option)
 
     def test_contact_bridges_keep_prose_at_both_ends(self):
         page = [RIGHTS[0], *CONTACTS[:2], "Title: The Lantern"]
@@ -313,7 +315,8 @@ class PublisherPageTests(unittest.TestCase):
             self.check([], f"{mixed}\n\n{BODY}\n\n{mixed}", [], option)
 
     def test_company_suffix_cannot_extend_the_owner_into_a_sentence(self):
-        for owner in ("Gull Press, Inc.", "Gull Press, Ltd.", "Moss & Co.", "Moss & Co., Ltd.", "Gull Press Co. Ltd."):
+        for owner in ("Gull Press, Inc.", "Gull Press, Ltd.", "Moss & Co.", "Moss & Co., Ltd.", "Gull Press Co. Ltd.",
+                      "Mary St. John.", "MARY ST. JOHN."):
             field = "Copyright © 2024–2025 " + owner
             page = "\n".join([field, *CONTACTS, RIGHTS[1]])
             mixed = page.replace(field, field + " I WILL FIND YOU.")
@@ -329,6 +332,63 @@ class PublisherPageTests(unittest.TestCase):
         sentence = catalog + " was printed on the key."
         self.check([catalog], BODY, [catalog])
         self.check([], f"{sentence}\n\n{BODY}\n\n{sentence}", [])
+
+    def test_library_notes_do_not_leave_the_catalog_page(self):
+        for note in ("(trade paperback)", "(v. 1 : pbk.)", "(hardcover) (alk. paper)",
+                     "(trade paperback) (alk. paper)", "(paperback : alk. paper)."):
+            field = f"Identifiers: LCCN 2025123456 (print) | ISBN 978-1-234-56789-0 {note}"
+            page = [RIGHTS[0], "Names: Moss, Ada, author.", field, "Subjects: LCSH: Harbors--Fiction.",
+                    "Classification: LCC PS3613 (print)"]
+            for option in (True, False):
+                with self.subTest(note=note, option=option):
+                    self.check(page, BODY, page, option)
+                    self.check([field], BODY, [field], option)
+                    self.check([], BODY, ["\n".join([field, page[3]])], option)
+        self.check(["Identifiers:", "ISBN 978-1-234-56789-0"], BODY, ["Identifiers:", "ISBN 978-1-234-56789-0"])
+        self.check(["Identifiers:\nISBN 978-1-234-56789-0 (trade paperback)"], BODY,
+                   ["Identifiers:\nISBN 978-1-234-56789-0 (trade paperback)"])
+        wrapped_sentence = "Identifiers:\nISBN 978-1-234-56789-0 (trade paperback) was on the key."
+        self.check([], f"{wrapped_sentence}\n\n{BODY}\n\n{wrapped_sentence}", [])
+        many = "Identifiers: " + " | ".join(["ISBN 978-1-234-56789-0 (v. 1 : pbk.)"] * 9)
+        self.check([many], BODY, [many])
+        self.check([], f"{BODY}\n\n{many} was on the key.", [])
+        for ending in (" was on the key.", "\nwas on the key.", ". Mara kept the key."):
+            for note in ("(trade paperback)", "(v. 1 : pbk.)", "(hardcover) (alk. paper)",
+                         "(trade paperback) (alk. paper)"):
+                with self.subTest(note=note, ending=ending):
+                    sentence = f"Identifiers: LCCN 2025123456 | ISBN 978-1-234-56789-0 {note}{ending}"
+                    self.check([], f"{sentence}\n\n{BODY}\n\n{sentence}", [])
+
+    def test_publisher_credits_can_exceed_the_ordinary_gap(self):
+        page = ["Copyright © 2025 by Gull Press, Inc.", "All rights reserved.", "Gull Press", "1290 Harbor Street",
+                "Boston, MA 02110", "gullpress.com", "Gull On is an imprint of Gull Press, Inc.",
+                "The Gull On name and logo are trademarks of Gull Press, Inc.",
+                "The publisher is not responsible for websites (or their content) that are not owned by the publisher.",
+                "First Gull On ebook edition: July 2025", "ISBN 978-1-234-56789-0"]
+        joined = [*page[:3], ", ".join(page[3:5]), *page[5:7],
+                  "The Gull On name and logo are registered trademarks of Gull Press, LLC.", *page[8:]]
+        for option in (True, False):
+            for lines in (page, joined):
+                with self.subTest(lines=len(lines), option=option):
+                    self.check([], BODY, lines, option)
+                    self.check(lines, BODY, [], option)
+            for prose in ("She read the page twice.", "Mara is an imprint of nobody she had met",
+                          "she is an imprint of Gull Press, Inc.",
+                          "The Gull On name and logo are what she remembered"):
+                with self.subTest(prose=prose, option=option):
+                    self.check([], "\n\n".join([BODY, *page[:6], prose, *page[6:-1]]), page[-1:], option)
+        many_credits = [f"Edited by Editor {chr(64 + n)}" for n in range(1, 10)]
+        self.check([RIGHTS[0], *many_credits, RIGHTS[-1]], BODY, [RIGHTS[0], *many_credits, RIGHTS[-1]])
+        too_many_credits = [f"Edited by Editor {chr(64 + n)}" for n in range(1, 14)]
+        self.check([], "\n\n".join([BODY, RIGHTS[0], *too_many_credits]), [RIGHTS[-1]])
+
+    def test_author_signature_is_not_part_of_an_advert_title(self):
+        advert = ["Harbor Newsletter", "Thank you for buying this ebook, published by Gull Press.",
+                  "Sign up for our newsletter!", "https://example.org/join"]
+        for option in (True, False):
+            for ending in ("On a cold, rainy spring day—", "With love:"):
+                self.check([], "\n\n".join([BODY, "Afterword", ending, "Ada Moss"]), advert, option)
+            self.check([], "\n\n".join([BODY, "Mara read the notice:", *advert]), RIGHTS, option)
 
     def test_contact_lines_do_not_bridge_ordinary_prose(self):
         for count in (5, 7, 12):
@@ -420,6 +480,9 @@ class PublisherPageTests(unittest.TestCase):
                      "Sign up for our " + "weekly " * 30_000 + "newspaper"):
             source = "\n\n".join([BODY, line, *RIGHTS])
             self.assertEqual(BODY + "\n\n" + line + "\n\n", strip_publisher_matter(source)[0])
+        repeated_ids = "Identifiers: " + " | ".join(["ISBN 978-1-234-56789-0 (print)"] * 35) + " X"
+        source = "\n\n".join(["1", repeated_ids, BODY])
+        self.assertEqual(source, strip_publisher_matter(source)[0])
         self.assertLess(time.process_time() - started, 5)
 
     def test_a_whole_book_in_one_paragraph_is_never_navigation(self):

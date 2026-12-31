@@ -465,13 +465,16 @@ _LEGAL_NOTICE = (
 # Nothing but a rights page is made of these lines, so one of them also shows that
 # the page goes on after an ordinary sentence (#4658).
 _CATALOG_SEPARATOR = r"(?:[ \t]{0,8}:[ \t]{0,8}|[ \t]{1,8})"
-_CATALOG_NUMBER = (
+_CATALOG_BARE_NUMBER = (
     rf"(?:(?:LCCN|Library of Congress Control Number){_CATALOG_SEPARATOR}(?:[a-z]{{1,3}}[ \t]{{0,8}})?"
     r"(?:[0-9]{8}|[0-9]{10}|(?:[0-9]{2}|[0-9]{4})-[0-9]{1,6})|"
     rf"ISBN(?:-10)?{_CATALOG_SEPARATOR}(?:[0-9][ -]?){{9}}[0-9X]|"
     rf"ISBN(?:-13)?{_CATALOG_SEPARATOR}(?:[0-9][ -]?){{12}}[0-9]|"
-    rf"ISSN{_CATALOG_SEPARATOR}[0-9]{{4}}-?[0-9]{{3}}[0-9X])"
+    rf"ISSN{_CATALOG_SEPARATOR}[0-9]{{4}}-?[0-9]{{3}}[0-9X])")
+_CATALOG_NUMBER = (
+    rf"{_CATALOG_BARE_NUMBER}"
     r"(?:[ \t]{0,8}\((?:print|online|e-?book|paperback|hardcover|hardback)\))?")
+_NOTED_NUMBER = rf"{_CATALOG_BARE_NUMBER}(?:[ \t]{{0,8}}\([^()\n]{{1,60}}\)){{0,2}}"
 _CATALOG_FIELD = rf"(?:identifiers:[ \t]{{0,8}})?{_CATALOG_NUMBER}(?:[ \t]{{0,8}}\|[ \t]{{0,8}}{_CATALOG_NUMBER}){{0,7}}"
 _RIGHTS_LINES = (
     r"©|\(c\)\s*\d{4}|copyright(?:\s*$|\s+(?:©|\d{4}))|"
@@ -498,8 +501,9 @@ _PUBLISHER_SIGNATURES = re.compile(
     r"ebook edition|"
     r"printed in the united states|"
     r"translation by |cover art by |illustration by |"
-    # A numbered field must pass the whole-line check above, even with a label.
-    rf"identifiers\s*:(?![ \t]*{_CATALOG_NUMBER})|"
+    # Libraries add free-form notes, such as "(v. 1 : pbk.)". Reject a sentence after the numbers, not the notes.
+    rf"identifiers\s*:(?!\s*{_NOTED_NUMBER}(?:[ \t]{{0,8}}\|[ \t]{{0,8}}{_NOTED_NUMBER}){{0,40}}"
+    r"(?:\s+(?-i:[a-z]{2})|[.,;!?][ \t]+\w))|"
     r"(?:subjects|classification|description|names|title)\s*:|"
     r"(?:table of )?contents\s*$|cover page\s*$|landmarks\s*$|"
     r"color illustrations\s*$|(?:front|back)\s*matter\s*$)",
@@ -840,12 +844,14 @@ def _strip_rights_lines_before_contents(paragraph):
 _DOMAIN = r"(?:[\w-]{1,63}\.){1,10}[a-z]{2,24}"
 _WEB_ADDRESS = rf"(?:https?://)?{_DOMAIN}(?:/[^\s\"“”]{{0,240}})?\.?"
 _STREET_TYPE = r"(?:street|st|avenue|ave|road|rd|lane|ln|boulevard|blvd|drive|dr|way|place|pl)"
+_CITY_LINE = r"[a-z][a-z .’'-]{0,60},? [a-z]{2},? \d{5}(?:-\d{4})?"
 _CONTACT_LINE = re.compile(
     rf"(?:visit us (?:at|online:?) )?{_WEB_ADDRESS}|"
     rf"[\w.%+-]{{1,64}}@{_DOMAIN}|"
-    r"[a-z][a-z .’'-]{0,60},? [a-z]{2},? \d{5}(?:-\d{4})?|"
+    rf"{_CITY_LINE}|"
     rf"\d{{1,6}} (?:[\w .’'-]{{1,70}} {_STREET_TYPE}\.?|{_STREET_TYPE} of [\w ’'-]{{1,60}})"
-    r"(?:,? (?:(?:suite|ste\.?|unit|floor|#) ?[\w-]{1,10}|\d{1,3}(?:st|nd|rd|th) floor))?", re.IGNORECASE)
+    r"(?:,? (?:(?:suite|ste\.?|unit|floor|#) ?[\w-]{1,10}|\d{1,3}(?:st|nd|rd|th) floor))?"
+    rf"(?:, {_CITY_LINE})?", re.IGNORECASE)
 
 
 # Read a closing advert from the link or button back to the invitation. A
@@ -913,7 +919,7 @@ def _get_newsletter_length(paragraphs, limit):
     if not run:
         return 0
     before = paragraphs[:-run]
-    if _introduces_newsletter(before, title or ""):
+    if _introduces_newsletter(before, title):
         return 0
     if not has_page_cue and _continues_closing_text(before):
         return 0
@@ -925,7 +931,7 @@ def _get_newsletter_suffix(paragraphs):
     links = paragraphs[-5:]
     if len(links) == 5 and all(len(part) <= _MAX_COLOPHON_PARAGRAPH_CHARS for part in links):
         if _NEWSLETTER_LINKS.fullmatch("\n".join(part.strip() for part in links)):
-            return len(links), True, None
+            return len(links), True, ""
     invited = has_intro = has_kept_intro = False
     run = 0
     for step, paragraph in enumerate(reversed(paragraphs), 1):
@@ -942,17 +948,18 @@ def _get_newsletter_suffix(paragraphs):
                 if _NEWSLETTER_INVITATION.fullmatch(line) and (has_footer or not line.endswith("-")):
                     invited = True
                 elif not _NEWSLETTER_FOOTER.fullmatch(line):
-                    return 0, False, None
+                    return 0, False, ""
             elif _NEWSLETTER_INTRO.fullmatch(line):
                 has_intro = True
             elif title := _get_newsletter_title(lines[:index + 1], has_intro):
-                return step, True, title
+                # The advert's own introduction shows that the title is complete. The line above can be a signature.
+                return step, True, "" if has_intro else title
             else:
-                return run, has_kept_intro, None
+                return run, has_kept_intro, ""
         if invited:
             run = step
             has_kept_intro = has_intro
-    return run, has_kept_intro, None
+    return run, has_kept_intro, ""
 
 
 def _is_newsletter_author_section(text):
@@ -982,14 +989,16 @@ def _continues_closing_text(paragraphs):
 _PUBLICATION_LINE = re.compile(
     r"(?:published|printed|distributed) (?:in|as) (?:the )?(?-i:[A-Z])[\w &’'-]{0,79}\.?", re.IGNORECASE)
 _PUBLISHER_CREDIT = re.compile(
-    r"(?:(?:published|printed|distributed) by|an imprint of) (?:the )?(.{1,240})", re.IGNORECASE)
+    r"(?:(?:published|printed|distributed) by|(?:(?-i:[A-Z])[\w &’'-]{0,59} is )?an imprint of) (?:the )?(.{1,240})",
+    re.IGNORECASE)
 _IMPRINT_NAME = re.compile(r"[A-Z][\w’&-]{0,30}(?: [A-Z][\w’&-]{0,30}){0,2}")
 _CREDIT_NAME = r"(?-i:[A-Z])[\w’'-]{0,30}\.?(?:(?: &)? (?-i:[A-Z])[\w’'-]{0,30}\.?){0,5}"
 _COLOPHON_CREDIT = re.compile(
     rf"(?:printed on [\w -]{{0,60}}paper|"
     rf"(?:edited|designed|illustrated|translated|cover art|translation|illustration) by {_CREDIT_NAME}|"
     r"(?:the )?publisher is not responsible for [^.!?\n]{1,160}|"
-    r"(?:[\w-]{1,24} ){0,3}(?:edition|printing|version|e-?book): [\w ,-]{0,50}\d{4}|"
+    rf"the {_CREDIT_NAME} names? and logos? are (?:registered )?trademarks of {_CREDIT_NAME}(?:, (?:Inc|LLC|Ltd))?|"
+    r"(?:[\w-]{1,24} ){0,5}(?:edition|printing|version|e-?book): [\w ,-]{0,50}\d{4}|"
     r"[\w'-]{1,24} (?:map|drawings|artist|edition)|"
     r"(?:the )?(?:author|artist|illustrator|translator) "
     r"(?:drew|designed|edited|illustrated|translated|wrote|prepared) the "
@@ -1132,7 +1141,8 @@ def _colophon_run(paragraphs, limit, reverse=False, *, keep_contents=False):
         if after_sentence and (after_volume or not run):
             break                      # the story has begun
         gap.append(paragraph)
-        if len(gap) > _MAX_COLOPHON_GAP:
+        # Past the usual gap, only publisher credits can lead to the next rights line.
+        if len(gap) > 3 * _MAX_COLOPHON_GAP:
             break                      # drifted too far from the last signature
     return run
 
