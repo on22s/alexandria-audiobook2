@@ -128,9 +128,13 @@ def _is_wide_image(archive, member):
     except ValueError:
         return False
     from PIL import Image
+    source = io.BytesIO(data)
     try:
-        with Image.open(io.BytesIO(data), formats=('PNG', 'JPEG', 'GIF')) as picture:
+        with Image.open(source, formats=('PNG', 'JPEG', 'GIF')) as picture:
             width, height = picture.size
+            # JPEG verification accepts a header even when the scan was cut off.
+            if picture.format == 'JPEG' and data.find(b'\xff\xd9', source.tell()) < 0:
+                return False
             picture.verify()
             # Include 19-by-4 rules (4.8 to one decimal place).
             return width > 0 and height > 0 and width >= 4.75 * height
@@ -635,8 +639,12 @@ class _HTMLTextExtractor(HtmlFlowParser):
                 for gap in self._pending_gaps:
                     gap.confirmed = True
                 self._pending_gaps.clear()
-                if self._initial_tag and (self._line_has_text or not re.fullmatch(r"""\s*[“‘"']?[A-Z]""", data)):
-                    self._initial_tag = None
+                if self._initial_tag:
+                    letter = data.lstrip().rstrip(_INITIAL_SPACES)
+                    if letter[:1] in ('“', '‘', '"', "'"):
+                        letter = letter[1:]
+                    if self._line_has_text or len(letter) != 1 or not (letter.isalpha() and letter.isupper()):
+                        self._initial_tag = None
                 self._line_has_text = True
                 self._paragraph_start = False
             self._after_option = False
@@ -1369,8 +1377,11 @@ class _ChapterText:
     digest: str | None
 
 
-_INITIAL_REST = re.compile(r"[ \t\r\n\u00a0\u202f\u2009]+([A-Za-z][A-Za-z'’]*)(?!\w)")
-_WORD = re.compile(r"\b[A-Za-z][A-Za-z'’]*(?!\w)")
+_INITIAL_SPACES = ' \t\r\n\u00a0\u202f\u2009'
+_LETTER = r"[^\W\d_]"
+_WORD_BODY = rf"{_LETTER}(?:{_LETTER}|['’])*"
+_INITIAL_REST = re.compile(rf"[{re.escape(_INITIAL_SPACES)}]+({_WORD_BODY})(?!\w)")
+_WORD = re.compile(rf"\b{_WORD_BODY}(?!\w)")
 
 
 def _get_initial_joins(pages):
@@ -1379,6 +1390,11 @@ def _get_initial_joins(pages):
     wanted = set()
     for index, page in pages.items():
         for start, style in page.stats['initials']:
+            # The gap can start before the initial's closing tag.
+            while start > 0 and page.text[start - 1] in _INITIAL_SPACES:
+                start -= 1
+            if not start or not page.text[start - 1].isupper():
+                continue
             match = _INITIAL_REST.match(page.text, start)
             if not match:
                 continue
@@ -1397,15 +1413,15 @@ def _get_initial_joins(pages):
     # For a possible one-letter word, require the same style on a different
     # initial that the book also spells out as part of a word.
     styles = {style for _, _, _, style, whole, suffix in candidates
-              if style and whole[0] not in 'aio' and counts[whole] > counts[suffix]}
+              if style and whole[0].isascii() and whole[0] not in 'aio' and counts[whole] > counts[suffix]}
     split_counts = Counter(suffix for *_, suffix in candidates)
     joins = {}
     for index, start, end, style, whole, suffix in candidates:
-        if whole[0] in 'aio':
-            # If the suffix occurs independently ("A way"), require a
-            # fourfold lead as well as the matching drop-cap style.
+        if whole[0] in 'aio' or not whole[0].isascii():
+            # Styling applies to standalone initials too. A recurring whole
+            # word cannot override an independently attested word ("A way").
             independent = counts[suffix] > split_counts[suffix]
-            if style not in styles or (independent and counts[whole] < 4 * counts[suffix]):
+            if style not in styles or (independent and (len(suffix) > 1 or counts[whole] < 4 * counts[suffix])):
                 continue
         # Short excerpts may have no other instance of a common opener.
         # A publisher's drop-cap style also resolves a tie such as T + he.

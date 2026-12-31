@@ -114,6 +114,31 @@ class InlineImageTests(unittest.TestCase):
         self.assertEqual(['Daynight.'] * 20, text.split('\n\n'))
         self.assertIn('20 unreadable inline images', notice['readaloud_warning'])
 
+    def test_truncated_jpeg_is_not_guessed_to_be_a_dash(self):
+        raw = _book('<p>We reached V<img src="rule.jpg"/>rn.</p>', 'We reached')
+        truncated = _picture(fmt='JPEG')[:-2]
+        text, notice = _import(_put_member(raw, 'OEBPS/rule.jpg', truncated))
+        self.assertEqual('We reached Vrn.', text)
+        self.assertIn('1 unreadable inline image', notice['readaloud_warning'])
+
+    def test_a_jpeg_comment_cannot_supply_a_missing_end_marker(self):
+        raw = _book('<p>Day<img src="rule.jpg"/>night.</p>', 'Day')
+        picture = _picture(fmt='JPEG')
+        # A COM segment stores two bytes that look like an end marker.
+        damaged = picture[:2] + b'\xff\xfe\x00\x04\xff\xd9' + picture[2:-2]
+        text, notice = _import(_put_member(raw, 'OEBPS/rule.jpg', damaged))
+        self.assertEqual('Daynight.', text)
+        self.assertIn('1 unreadable inline image.', notice['readaloud_warning'])
+
+    def test_the_image_limit_includes_the_last_byte_and_excludes_the_next(self):
+        raw = _book('<p>Day<img src="rule.jpg"/>night.</p>', 'Day')
+        picture = _picture(fmt='JPEG')
+        padded = picture + bytes(256 * 1024 - len(picture))
+        self.assertEqual('Day—night.', _text(_put_member(raw, 'OEBPS/rule.jpg', padded)))
+        text, notice = _import(_put_member(raw, 'OEBPS/rule.jpg', padded + b'\0'))
+        self.assertEqual('Daynight.', text)
+        self.assertIn('1 unreadable inline image.', notice['readaloud_warning'])
+
     def test_ambiguous_member_names_do_not_pick_an_arbitrary_image(self):
         raw = _book('<p>We reached V<img src="Line.png"/>rn.</p>', 'We reached')
         raw = _put_member(_put_member(raw, 'OEBPS/line.png', _picture()), 'OEBPS/LINE.png', _picture())
@@ -145,6 +170,21 @@ class UploadTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual('We reached Vrn.\n\nDay—night.', Path(result.json()['path']).read_text(encoding='utf-8'))
         self.assertIn('inline image', result.json().get('readaloud_warning', ''))
         self.assertNotIn('extraction_report', result.json())
+
+    async def test_upload_and_report_count_each_use_of_an_unsupported_image(self):
+        body = '<p>We reached V<img src="glyph.bmp"/>rn and V<img src="glyph.bmp"/>rn.</p>'
+        raw = _put_member(_book(body, 'We reached'), 'OEBPS/glyph.bmp', _picture(fmt='BMP'))
+        async with upload_client() as client:
+            result = await client.post('/api/upload?select_active=false&include_extraction_report=true',
+                                       files={'file': ('book.epub', raw)})
+            self.assertEqual(200, result.status_code, result.text)
+            response = result.json()
+            self.assertEqual('We reached Vrn and Vrn.', Path(response['path']).read_text(encoding='utf-8'))
+        for notice in (response, response['extraction_report']):
+            self.assertEqual('script.upload.inline-text', notice['readaloud_warning_key'])
+            self.assertEqual({'count': 2}, notice['readaloud_warning_values'])
+            self.assertIn('2 unreadable inline images.', notice['readaloud_warning'])
+            self.assertNotIn('Read-along export may fail', notice['readaloud_warning'])
 
     def test_the_page_shows_the_image_and_other_warnings_once(self):
         body = '<p>We reached V<img src="missing.png"/>rn.</p>'
@@ -178,6 +218,39 @@ class DropCapitalTests(unittest.TestCase):
             self.assertEqual(expected, _text(raw))
             self.assertEqual(expected, get_prepared_generation_text(_text(raw), True)[0])
 
+    def test_a_gap_can_start_inside_the_initial_span(self):
+        for media in ('application/xhtml+xml', 'text/html'):
+            for space in (' ', '\t\r\n', '\u00a0', '<!---->\u202f'):
+                with self.subTest(media=media, space=space):
+                    raw = _book(f'<p><span>B{space}</span><span>EFORE dawn</span> we left.</p>',
+                                media_type=media)
+                    self.assertEqual('BEFORE dawn we left.', _text(raw))
+
+    def test_larger_word_count_does_not_override_a_standalone_word(self):
+        evidence = '<p><span class="initial">F</span> lint broke.</p><p>Flint and flint.</p>'
+        for letter, suffix, words in (
+                ('A', 'way', ' home is open.'),
+                ('A', 'part', ' of that fell.'),
+                ('O', 'wing', ' of dusk!'),
+                ('I', 'do', ' care.'),
+        ):
+            with self.subTest(letter=letter, suffix=suffix):
+                start = f'<p><span class="initial">{letter}</span> {suffix}{words}</p>'
+                votes = (f'<p>They said {letter} {suffix}. Meanwhile said '
+                         + (letter.lower() + suffix + ' ') * 9 + 'again.</p>')
+                raw = _book(start + evidence + votes)
+                self.assertEqual(letter + ' ' + suffix + words, _text(raw).split('\n\n')[0])
+
+    def test_a_cased_accented_initial_and_suffix_can_join(self):
+        body = ('<p><span class="initial">F</span> lint broke.</p>'
+                '<p><span class="initial">É</span> clair tiède.</p>'
+                '<p><span class="initial">E</span> lève attentive.</p>'
+                '<p><span class="initial">À</span> Paris demain.</p>'
+                '<p>Flint, flint. Éclair après éclair. Elève et elève.</p>')
+        raw = _book(body)
+        self.assertEqual(['Flint broke.', 'Éclair tiède.', 'Elève attentive.', 'À Paris demain.'],
+                         _text(raw).split('\n\n')[:4])
+
     def test_later_chapters_supply_the_evidence_and_hash_the_repaired_words(self):
         first = '<p><span><b>“L</b></span>\u00a0<em>anterns</em>!”</p><p><i>W</i> iNdow.</p>'
         later = '<p>We lit lanterns. We carried lanterns. A window. Another window.</p>'
@@ -189,6 +262,24 @@ class DropCapitalTests(unittest.TestCase):
         self.assertEqual(text, _text(raw))
         first_row = next(row for row in report['rows'] if row['kind'] == 'spine')
         self.assertEqual(hashlib.sha256(expected.encode()).hexdigest(), first_row['text_sha256'])
+
+    def test_an_accented_initial_cannot_confirm_its_own_style(self):
+        body = ('<p><span class="initial">É</span> clair.</p>'
+                '<p><span class="initial">A</span> way home.</p>'
+                '<p>Éclair, éclair. Away, away.</p>')
+        self.assertEqual(['É clair.', 'A way home.'], _text(_book(body)).split('\n\n')[:2])
+
+    def test_an_anchor_in_the_gap_tracks_the_rejoined_suffix(self):
+        def extract(before, after):
+            body = f'<p><span>B{before}</span><span id="word">{after}EFORE dawn.</span></p>'
+            raw = make_epub(body, toc_links=[('ch1.xhtml#word', 'EFORE dawn')])
+            text, report = extract_epub_text('', archive_bytes=raw, include_report=True)
+            policy = next(row for row in report['rows'] if row['kind'] == 'resource_policy')
+            return text, policy['characters_before_first_resolved_anchor']
+
+        control = extract('', '')
+        self.assertEqual('BEFORE dawn.', control[0])
+        self.assertEqual(control, extract(' ', '\u00a0 '))
 
     def test_chapter_warnings_stay_in_spine_order_after_the_word_count(self):
         first = '<html><body><p><span>F</span> lint.</p></body></html>'
