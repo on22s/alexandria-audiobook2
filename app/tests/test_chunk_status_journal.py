@@ -498,6 +498,9 @@ class SecondManagerTests(unittest.TestCase):
         with manager.path.open("ab") as handle:
             handle.write(b'{"unfinished')
 
+    def get_generation(self, manager):
+        return json.loads(manager.path.read_bytes().splitlines()[0])["journal_generation"]
+
     def start_legacy_journal(self, manager):
         """Write the header an older app version would create."""
         header = {"version": 1, "book_identity": self.book,
@@ -672,72 +675,253 @@ class SecondManagerTests(unittest.TestCase):
             return json.dumps(header).encode() + b"\n" + records
 
         restores = ("journal", "journal, snapshot touched", "both files", "both files, other text",
-                    "journal of an older app version", "journal with a damaged time")
+                    "all three files", "journal of an older app version", "journal with same generation",
+                    "journal with a damaged generation", "journal with a boolean generation",
+                    "journal with zero generation", "journal with an empty ID",
+                    "journal with a non-string ID")
+        clocks = ("advancing", "same tick", "clock set back")
         for restore, already_seen in itertools.product(restores, (False, True)):
-            with self.subTest(restore=restore, already_seen=already_seen):
-                self.start_book()
-                writer = self.manager()
-                with file_lock(str(self.path)):
-                    writer.apply_update("one", {"status": "generating"})
-                    old, retired = self.path.read_bytes(), writer.path.read_bytes()
-                    if "older app" in restore:
-                        retired = edit_header(retired, journal_id=None, created_at_ns=None)
-                    elif "damaged" in restore:
-                        retired = edit_header(retired, created_at_ns="yesterday")
-                    reader = self.manager()
-                    if already_seen:
-                        self.assertEqual(reader.get_row("one")["status"], "generating")
-                    writer.apply_update("one", {"status": "pending"})
-                    rows = writer.get_rows()
-                    if "other text" in restore:
-                        rows[0]["text"] = "edited"
-                    writer.save_compacted(rows)
-                    writer.apply_update("two", {"status": "done", "audio_path": "kept.wav"})
-                    current = writer.path.read_bytes()
-                    snapshot = self.path.read_bytes()
-                    self.assertEqual(reader.get_rows_from_bytes(snapshot, current)[1]["status"], "done")
+            for clock_mode in (clocks if restore in ("journal", "both files", "all three files") else ("advancing",)):
+                with self.subTest(restore=restore, already_seen=already_seen, clock_mode=clock_mode):
+                    self.start_book()
+                    writer = self.manager()
+                    t1 = 1_700_000_000_000_000_000
+                    t2 = t1 if clock_mode == "same tick" else t1 + 10_000_000_000
+                    t_restore = t2 - 5_000_000_000 if clock_mode == "clock set back" else t2 + 1_000_000_000
+                    with file_lock(str(self.path)):
+                        with patch.object(time, "time_ns", return_value=t1):
+                            writer.apply_update("one", {"status": "generating"})
+                        old = self.path.read_bytes()
+                        retired = writer.path.read_bytes()
+                        old_counter = writer._generation_path.read_bytes()
+                        if "older app" in restore:
+                            retired = edit_header(retired, journal_id=None, journal_generation=None)
+                        elif "same generation" in restore:
+                            pass  # Adjusted to current's generation after current is created below.
+                        elif "damaged generation" in restore:
+                            retired = edit_header(retired, journal_generation="yesterday")
+                        elif "boolean generation" in restore:
+                            retired = edit_header(retired, journal_generation=True)
+                        elif "zero generation" in restore:
+                            retired = edit_header(retired, journal_generation=0)
+                        elif "empty ID" in restore:
+                            retired = edit_header(retired, journal_id="", journal_generation=999)
+                        elif "non-string ID" in restore:
+                            retired = edit_header(retired, journal_id=123, journal_generation=999)
+                        reader = self.manager()
+                        if already_seen:
+                            with patch.object(time, "time_ns", return_value=t1):
+                                self.assertEqual(reader.get_row("one")["status"], "generating")
+                        with patch.object(time, "time_ns", return_value=t2):
+                            writer.apply_update("one", {"status": "pending"})
+                            rows = writer.get_rows()
+                            if "other text" in restore:
+                                rows[0]["text"] = "edited"
+                            writer.save_compacted(rows)
+                            writer.apply_update("two", {"status": "done", "audio_path": "kept.wav"})
+                            current = writer.path.read_bytes()
+                            snapshot = self.path.read_bytes()
+                            self.assertEqual(reader.get_rows_from_bytes(snapshot, current)[1]["status"], "done")
+                            if "same generation" in restore:
+                                current_gen = self.get_generation(writer)
+                                retired = edit_header(retired, journal_generation=current_gen)
 
-                    restored = old if "both files" in restore else snapshot
-                    if "both files" in restore:
-                        replacement = self.path.with_name("replacement")
-                        replacement.write_bytes(restored)
-                        os.replace(replacement, self.path)
-                    elif "touched" in restore:
-                        os.utime(self.path)
-                    writer.path.write_bytes(retired)
-                    self.manager().get_rows()  # The pair is valid. Only what we read before shows the loss.
-                    with self.assertRaisesRegex(ValueError, "outside this journal"):
-                        reader.get_rows_from_bytes(restored, retired)
-                    with self.assertRaisesRegex(ValueError, "outside this journal"):
+                        restored = old if ("both files" in restore or "three files" in restore) else snapshot
+                        if "both files" in restore or "three files" in restore:
+                            replacement = self.path.with_name("replacement")
+                            replacement.write_bytes(restored)
+                            os.replace(replacement, self.path)
+                        elif "touched" in restore:
+                            os.utime(self.path)
+                        if "three files" in restore:
+                            writer._generation_path.write_bytes(old_counter)
+                        writer.path.write_bytes(retired)
+                        self.manager().get_rows()  # The pair is valid. Only what we read before shows the loss.
+                        with patch.object(time, "time_ns", return_value=t_restore):
+                            with self.assertRaisesRegex(ValueError, "outside this journal"):
+                                reader.get_rows_from_bytes(restored, retired)
+                            with self.assertRaisesRegex(ValueError, "outside this journal"):
+                                reader.apply_update("one", {"error": "later"})
+                        self.assertEqual((self.path.read_bytes(), writer.path.read_bytes()), (restored, retired))
+
+                        self.path.write_bytes(snapshot)
+                        writer.path.write_bytes(current)
                         reader.apply_update("one", {"error": "later"})
-                    self.assertEqual((self.path.read_bytes(), writer.path.read_bytes()), (restored, retired))
-
-                    self.path.write_bytes(snapshot)
-                    writer.path.write_bytes(current)
-                    reader.apply_update("one", {"error": "later"})
-                    self.assertEqual(self.manager().get_row("two")["audio_path"], "kept.wav")
+                        self.assertEqual(self.manager().get_row("two")["audio_path"], "kept.wav")
 
     def test_a_restart_is_followed_when_clocks_and_file_versions_repeat(self):
-        """A coarse clock and a reused inode number can hide a new snapshot file (#4378)."""
+        """A coarse clock, clock step and reused inode number never block a lawful restart (#4378, #4386)."""
         get_version, now = journal.get_chunk_state_file_version, time.time_ns()
 
         def repeat_version(path):
             version = get_version(path)
             return version if path != self.path else (version[0], 1, version[2], 1, 1)
 
-        for name, started in {"one tick": now, "clock set back": now + 3_600_000_000_000}.items():
+        cases = {
+            "one tick": (now, now, now),
+            "clock set back, still behind": (now + 3_600_000_000_000, now, now),
+            "clock set back, then recovered": (now, now - 500_000_000, now + 1_000_000_000),
+        }
+        for name, (t_first, t_second, t_retry) in cases.items():
             with self.subTest(clock=name), patch.object(journal, "get_chunk_state_file_version", repeat_version):
                 self.start_book()
                 first, second = self.manager(), self.manager()
-                with patch.object(time, "time_ns", return_value=started):
+                with patch.object(time, "time_ns", return_value=t_first):
                     first.apply_update("one", {"status": "generating"})
-                with patch.object(time, "time_ns", return_value=now):
+                with patch.object(time, "time_ns", return_value=t_second):
                     second.apply_update("one", {"status": "pending"})
                     second.save_compacted(second.get_rows())
-                    second.apply_update("two", {"status": "error"})
+                    # A cold manager that never saw the previous journal still advances the generation.
+                    third = self.manager()
+                    third.apply_update("two", {"status": "error"})
+                with patch.object(time, "time_ns", return_value=t_retry):
                     self.assertEqual(first.get_rows(), self.manager().get_rows())
                     first.apply_update("one", {"status": "done"})
-                    self.assertEqual([row["status"] for row in second.get_rows()], ["done", "error"])
+                    self.assertEqual([row["status"] for row in third.get_rows()], ["done", "error"])
+
+    def test_a_missing_counter_is_restored_before_its_journal_is_deleted(self):
+        self.start_book()
+        first, second = self.manager(), self.manager()
+        first.apply_update("one", {"status": "generating"})
+        first_gen = self.get_generation(first)
+        # Even if the counter file is removed before compaction, compaction heals it before unlink.
+        first._generation_path.unlink()
+        second.apply_update("one", {"status": "pending"})
+        second.save_compacted(second.get_rows())
+        self.assertEqual(json.loads(first._generation_path.read_bytes())["generation"], first_gen)
+        cold = self.manager()
+        cold.apply_update("two", {"status": "done", "audio_path": "kept.wav"})
+        second_gen = self.get_generation(cold)
+        self.assertGreater(second_gen, first_gen)
+        self.assertEqual(first.get_row("two")["audio_path"], "kept.wav")
+
+        # Published-compaction cleanup in ensure_writable also heals a missing counter before unlinking.
+        self.start_book()
+        first, second = self.manager(), self.manager()
+        first.apply_update("one", {"status": "done"})
+        gen_before = self.get_generation(first)
+        self.save_interrupted(second, second.get_rows(), stop="journal_delete")
+        first._generation_path.unlink()
+        seen_before_unlink = []
+        real_unlink = Path.unlink
+
+        def check_unlink(target, *args, **kwargs):
+            if target == first.path:
+                seen_before_unlink.append(json.loads(first._generation_path.read_bytes())["generation"])
+            return real_unlink(target, *args, **kwargs)
+
+        third = self.manager()
+        with patch.object(Path, "unlink", check_unlink):
+            third.apply_update("two", {"status": "error"})
+        self.assertEqual(seen_before_unlink, [gen_before])
+        self.assertGreater(self.get_generation(third), gen_before)
+        self.assertEqual(first.get_row("two")["status"], "error")
+
+    def test_a_journal_without_a_generation_refuses_a_damaged_one(self):
+        for bad_gen in (True, False, 0, -1):
+            with self.subTest(bad_legacy_upgrade=bad_gen):
+                self.start_book()
+                legacy_mgr = self.manager()
+                self.start_legacy_journal(legacy_mgr)
+                legacy_mgr.apply_update("one", {"status": "done"})
+                header = {"version": 1, "book_identity": self.book,
+                          "snapshot_sha256": hashlib.sha256(self.path.read_bytes()).hexdigest(),
+                          "journal_id": "forged-id", "journal_generation": bad_gen}
+                legacy_mgr.path.write_bytes(json.dumps(header).encode() + b"\n")
+                with self.assertRaisesRegex(ValueError, "outside this journal"):
+                    legacy_mgr.get_rows()
+
+    def test_a_damaged_counter_never_blocks_a_save(self):
+        """The counter holds no saved progress. The journal still carries its own number."""
+        get_version = journal.get_chunk_state_file_version
+        damage = {"not JSON": b"not json", "empty": b"", "list": b"[7]", "no number": b"{}",
+                  "boolean": b'{"generation":true}', "zero": b'{"generation":0}', "text": b'{"generation":"7"}',
+                  "too deep": b"[" * 3000, "too long": b" " * 4096 + b'{"generation":7}', "unreadable": b'{"generation":77}'}
+        for name, data in damage.items():
+            with self.subTest(damage=name), self.assertLogs(journal.logger, "WARNING") as logs:
+                self.start_book()
+                first, second = self.manager(), self.manager()
+                first.apply_update("one", {"status": "generating"})
+                generation = self.get_generation(first)
+                counter = first._generation_path
+
+                def check(path, counter=counter):
+                    if path == counter and counter.read_bytes() == damage["unreadable"]:
+                        raise PermissionError("denied")
+                    return get_version(path)
+
+                with patch.object(journal, "get_chunk_state_file_version", check):
+                    counter.write_bytes(data)
+                    second.apply_update("one", {"status": "pending"})
+                    second.save_compacted(second.get_rows())
+                    self.assertEqual(json.loads(counter.read_bytes()), {"generation": generation})
+                    third = self.manager()
+                    third.apply_update("two", {"status": "done"})
+                    self.assertEqual(self.get_generation(third), generation + 1)
+                    self.assertEqual([row["status"] for row in first.get_rows()], ["pending", "done"])
+                    counter.write_bytes(data)
+                    self.start_book()  # Without a journal, the count starts again.
+                    self.manager().apply_update("one", {"status": "done"})
+                    self.assertEqual(self.get_generation(first), 1)
+                self.assertEqual(len(logs.output), 2)
+
+    def test_a_counter_that_cannot_be_saved_leaves_both_files_alone(self):
+        self.start_book()
+        manager = self.manager()
+        manager.apply_update("one", {"status": "done"})
+        manager._generation_path.unlink()
+        manager._generation_path.mkdir()
+        files = self.path.read_bytes(), manager.path.read_bytes()
+        with patch.object(journal.logger, "warning"), self.assertRaises(OSError):
+            manager.save_compacted(manager.get_rows())
+        self.assertEqual((self.path.read_bytes(), manager.path.read_bytes()), files)
+        manager._generation_path.rmdir()
+        manager.save_compacted(manager.get_rows())
+        self.assertEqual(json.loads(self.path.read_bytes())[0]["status"], "done")
+
+    def test_the_counter_is_a_hidden_file(self):
+        """It stays after each compaction, and .gitignore covers hidden files."""
+        self.assertEqual(self.manager()._generation_path, self.path.with_name(".chunks.json.status.jsonl.generation"))
+        ignored = (Path(__file__).parents[2] / ".gitignore").read_text(encoding="utf-8").splitlines()
+        self.assertIn(".*", ignored)
+        self.assertNotIn("!.chunks.json.status.jsonl.generation", ignored)
+
+    def test_get_rows_from_bytes_is_filesystem_independent(self):
+        self.start_book()
+        writer = self.manager()
+        writer.apply_update("one", {"status": "done", "audio_path": "kept.wav"})
+        snap_bytes, journal_bytes = self.path.read_bytes(), writer.path.read_bytes()
+        for kind in ("missing", "dir"):
+            with self.subTest(kind=kind):
+                offline_dir = self.path.parent / f"offline_{kind}"
+                snap_path = offline_dir / "chunks.json"
+                offline_mgr = journal.ChunkStatusJournal(snap_path, self.book)
+                if kind == "dir":
+                    offline_dir.mkdir()
+                    snap_path.mkdir()
+                    offline_mgr.path.mkdir()
+                    offline_mgr._generation_path.mkdir()
+                with patch.object(journal, "get_chunk_state_file_version",
+                                  side_effect=AssertionError("must not inspect files on disk")), \
+                        patch.object(offline_mgr, "_get_saved_generation",
+                                     side_effect=AssertionError("must not read counter on disk")):
+                    rows = offline_mgr.get_rows_from_bytes(snap_bytes, journal_bytes)
+                self.assertEqual(rows[0]["audio_path"], "kept.wav")
+
+    def test_failed_initial_check_still_pins_generation_against_older_restore(self):
+        self.start_book()
+        early = self.manager()
+        early.apply_update("one", {"status": "generating"})
+        retired = early.path.read_bytes()
+        early.path.unlink()
+        manager = self.manager()
+        versions = manager._get_versions()
+        with patch.object(manager, "_get_versions", side_effect=[versions, versions, ValueError("interrupted")]), \
+                self.assertRaisesRegex(ValueError, "interrupted"):
+            manager.ensure_writable()
+        manager.path.write_bytes(retired)
+        with self.assertRaisesRegex(ValueError, "outside this journal"):
+            manager.get_rows()
 
     def test_reused_journal_id_does_not_authorize_a_new_snapshot(self):
         self.start_book()
@@ -749,6 +933,7 @@ class SecondManagerTests(unittest.TestCase):
             rows = [dict(self.rows[0], text="changed"), self.rows[1]]
             snapshot = json.dumps(rows).encode()
             header["snapshot_sha256"] = hashlib.sha256(snapshot).hexdigest()
+            header["journal_generation"] = header["journal_generation"] + 1
             replaced = json.dumps(header).encode() + b"\n" + updates
             self.path.write_bytes(snapshot)
             manager.path.write_bytes(replaced)

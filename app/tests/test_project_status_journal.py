@@ -109,6 +109,32 @@ class ProjectStatusJournalTests(unittest.TestCase):
         audio, rate = sf.read(self.root / final[0]["audio_path"])
         self.assertEqual((len(audio), rate), (2400, 24000))
 
+    def test_render_finishes_after_second_manager_restart_during_backward_clock_step(self):
+        """#4386: a backward wall-clock step that recovers before completion must not lock out a render."""
+        t0 = 1_700_000_000_000_000_000
+        clock = [t0]
+
+        def edit():
+            clock[0] = t0 - 500_000_000
+            second = ProjectManager(str(self.root))
+            second.update_chunk(1, {"text": "edited during ntp step"})
+            with second._chunks_lock, file_lock(second.chunks_path):
+                second._get_status_journal_locked().ensure_writable()
+            second._update_chunk_fields_by_uid("1", status="error", error="second manager")
+            clock[0] = t0 + 1_500_000_000
+
+        with patch.object(time, "time_ns", side_effect=lambda: clock[0]):
+            result, errors = self.run_during_generation(edit)
+        self.assertEqual(errors, [])
+        self.assertEqual(result[0]["completed"], [0])
+        final = json.loads(Path(self.manager.chunks_path).read_text())
+        self.assertEqual(final[0]["status"], "done")
+        self.assertEqual((final[1]["text"], final[1]["status"], final[1]["error"]),
+                         ("edited during ntp step", "error", "second manager"))
+        self.assertFalse(self.journal.exists())
+        audio, rate = sf.read(self.root / final[0]["audio_path"])
+        self.assertEqual((len(audio), rate), (2400, 24000))
+
     def test_completion_preserves_valid_external_journal_edits(self):
         snapshot = Path(self.manager.chunks_path)
         original = snapshot.read_bytes()

@@ -203,6 +203,9 @@ class ChunkStatusJournal:
     def __init__(self, chunks_path, book_identity):
         self.snapshot = Path(chunks_path)
         self.path = Path(get_chunk_status_journal_path(chunks_path))
+        # The number of the last journal. It outlives every journal, so the name
+        # is hidden: git and the run information ignore it.
+        self._generation_path = self.path.with_name(f".{self.path.name}.generation")
         self.book_identity = copy.deepcopy(book_identity)
         self._versions = None
         self._checked_at_ns = 0
@@ -429,35 +432,66 @@ class ChunkStatusJournal:
         return self._audio_references[get_chunk_audio_key(self.snapshot, audio_path)] > 0
 
     @staticmethod
-    def _get_journal_start(header):
-        """Tell one journal from the next. Older app versions write no ID or time."""
-        journal_id, created = header.get("journal_id"), header.get("created_at_ns")
-        if not isinstance(created, int):
-            journal_id = created = None
-        return header.get("snapshot_sha256"), journal_id, created
+    def _is_generation(value):
+        return type(value) is int and value > 0
+
+    @classmethod
+    def _get_journal_start(cls, header):
+        """Tell one journal from the next. Older app versions write no ID or generation."""
+        journal_id, generation = header.get("journal_id"), header.get("journal_generation")
+        if not isinstance(journal_id, str) or not journal_id or not cls._is_generation(generation):
+            journal_id = generation = None
+        return header.get("snapshot_sha256"), journal_id, generation
 
     def _is_later_journal(self, start):
         """Tell the journal that replaced ours from an older one that was restored.
 
         The snapshot cannot show this. A compaction can publish the bytes it
         started from, and a restore can replace or touch that file as well.
+        Times cannot show it either, because the clock can repeat or go back.
         """
-        # We have no start if we saved our first journal but could not check it.
-        old_snapshot, old_id, old_created = self._journal_start or (None, None, None)
-        snapshot, journal_id, created = start
-        if old_id is None:
-            return journal_id is not None or snapshot != old_snapshot
-        if journal_id is None or journal_id == old_id:
-            return False
-        # After the clock is set back, a time ahead of it proves no order.
-        return created >= old_created or old_created > time.time_ns()
+        old_snapshot, old_id, old_generation = self._journal_start
+        snapshot, journal_id, generation = start
+        if old_generation is None:
+            return generation is not None or snapshot != old_snapshot
+        return generation is not None and journal_id != old_id and generation > old_generation
 
-    def _save_journal(self, data):
+    def _get_saved_generation(self):
+        """Read the last journal's number, or 0 if the file is missing or damaged.
+
+        This file holds no saved progress, so damage here must not block a
+        save. A journal also carries its own number while it exists.
+        """
+        try:
+            if get_chunk_state_file_version(self._generation_path) is None:
+                return 0
+            with self._generation_path.open("rb") as handle:
+                saved = _decode_json(handle.read(4096), "journal counter")
+            if isinstance(saved, dict) and self._is_generation(saved.get("generation")):
+                return saved["generation"]
+        except (OSError, ValueError):
+            pass
+        logger.warning("Replacing a damaged chunk journal counter: %s", self._generation_path)
+        return 0
+
+    def _save_generation(self, generation):
+        save_adapter_publication_bytes(
+            str(self._generation_path), _get_json_bytes({"generation": generation}) + b"\n")
+
+    def _ensure_generation_saved(self):
+        """Record our journal's number before that journal is deleted."""
+        generation = self._journal_start[2]
+        if generation is not None and self._get_saved_generation() < generation:
+            self._save_generation(generation)
+
+    def _save_journal(self, data, *, start=None):
         self._versions = None
         self._journal_watch = None
         save_adapter_publication_bytes(str(self.path), data)
         self._journal_hash = self._kept_hash = hashlib.sha256(data)
         self._kept_size = len(data)
+        if start is not None:
+            self._journal_start = start
         self._versions = self._get_versions()
 
     def ensure_writable(self, *, compact=False):
@@ -469,6 +503,7 @@ class ChunkStatusJournal:
             self._save_journal(self._prefix)
             self._prefix = None
         if self._compacted:
+            self._ensure_generation_saved()
             self._versions = None
             self.path.unlink()
             sync_adapter_directory(str(self.path.parent))
@@ -476,13 +511,16 @@ class ChunkStatusJournal:
             self._sequence = 0
         if not self.path.exists():
             # A compaction can publish the snapshot it started from. Then only
-            # the ID and time tell another manager this is the next journal,
-            # not an edit or an older one.
+            # the ID and generation tell another manager this is the next
+            # journal, not an edit or an older one. Save the number first, so
+            # no later journal can get it again.
+            generation = self._get_saved_generation() + 1
+            self._save_generation(generation)
             header = {"version": 1, "book_identity": self.book_identity,
                       "snapshot_sha256": self._snapshot_sha256,
-                      "journal_id": uuid.uuid4().hex, "created_at_ns": time.time_ns()}
-            self._save_journal(_get_json_bytes(header) + b"\n")
-            self._journal_start = self._get_journal_start(header)
+                      "journal_id": uuid.uuid4().hex, "journal_generation": generation}
+            self._save_journal(_get_json_bytes(header) + b"\n",
+                               start=self._get_journal_start(header))
 
     def _append(self, record, before_append=None):
         record = dict(record, sequence=self._sequence + 1)
@@ -572,6 +610,7 @@ class ChunkStatusJournal:
         payload = json.dumps(rows, ensure_ascii=False, indent=2, allow_nan=False).encode("utf-8")
         target = hashlib.sha256(payload).hexdigest()
         self.ensure_writable(compact=True)
+        self._ensure_generation_saved()
         versions = self._versions
 
         def check_before_append():
