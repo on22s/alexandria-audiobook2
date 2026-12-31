@@ -176,8 +176,9 @@ snapshot separately guards the original TXT identity.
   writes no overlay for it. A script saved before this rule was shared still
   contains its text; the build then fails closed rather than placing the
   audio against the wrong document, so re-import the book.
-- Source preparation cuts publisher pages and Project Gutenberg notices from
-  the start and the end of the narration, but the EPUB still has them (#4720).
+- Source preparation cuts publisher pages, contents pages and Project Gutenberg
+  notices from the narration, but the EPUB still has them (#4720). A cut can also
+  lie between two pages that it keeps, such as the title page and chapter 1.
   If the whole book does not fit the script, the export asks the same functions
   what they cut from this EPUB, and tries again without that text. The page stays
   in the book as it was, with no overlay. If only part of the page was cut, the

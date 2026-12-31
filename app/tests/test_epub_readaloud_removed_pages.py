@@ -258,8 +258,8 @@ class RemovedPagesTests(unittest.TestCase):
         raw = _book(['<h1>Contents</h1><p>The Lantern</p>'])
         lines = _get_lines(_book())
         self.assertEqual('The Lantern', lines[0])
-        with patch.object(epub_readaloud, '_get_removed_source_text',
-                          return_value=('Contents\n\nThe Lantern\n\n', '')):
+        text = extract_epub_text('book.epub', archive_bytes=raw)
+        with patch.object(epub_readaloud, '_get_source_texts', return_value=(text, '\n\n'.join(lines))):
             self.assert_exports(raw, lines, [('front0.xhtml', WHOLE)])
 
     def test_pages_that_nobody_narrates_can_stand_before_the_rights_page(self):
@@ -305,15 +305,85 @@ class RemovedPagesTests(unittest.TestCase):
             with self.subTest(name):
                 self.assert_exports(raw, texts, [('front0.xhtml', WHOLE), ('back0.xhtml', WHOLE)])
 
-    def test_notices_inside_the_book_still_refuse(self):
+    def test_notices_inside_the_book_are_left_out_too(self):
         # Two joined books leave more than one piece of kept text.
-        raw = _book([GUTENBERG_HEADER], [GUTENBERG_LICENCE], chapters={
-            **CHAPTERS, 'ch2.xhtml': f'<div>{GUTENBERG_LICENCE}{GUTENBERG_HEADER}</div>' + CHAPTERS['ch2.xhtml']})
+        notices = f'<div>{GUTENBERG_LICENCE}{GUTENBERG_HEADER}</div>'
+        chapters = {**CHAPTERS, 'ch2.xhtml': notices + CHAPTERS['ch2.xhtml']}
+        raw = _book([GUTENBERG_HEADER], [GUTENBERG_LICENCE], chapters=chapters, links=[('ch1.xhtml', 'The Lantern')])
         lines = _get_lines(raw)
         self.assertNotIn('Gutenberg', ' '.join(lines))
-        self.assertIn('The Harbour', lines)
-        self.assertEqual(('', ''), epub_readaloud._get_removed_source_text(raw))
-        self.assert_refuses(raw, lines, 'The Project Gutenberg eBook of The Lantern')
+        highlights = self.assert_exports(
+            raw, lines, [('front0.xhtml', WHOLE), ('ch2.xhtml', PART), ('back0.xhtml', WHOLE)])
+        self.assertNotIn('Gutenberg', str(highlights))
+        harbour = lines.index('The Harbour')
+        self.assert_refuses(raw, lines[:harbour] + lines[harbour + 1:], 'The Harbour')
+
+    def test_a_cut_between_two_kept_pages_is_left_out(self):
+        # Source preparation can keep the title page and cut the contents list below it.
+        title = '<h1>The Ninth Boat</h1><p>A story of the quay</p>'
+        raw = _book([RIGHTS, title, LISTED_CONTENTS])
+        text = extract_epub_text('book.epub', archive_bytes=raw)
+        story = ['The Ninth Boat', 'A story of the quay', *_get_lines(_book())]
+        contents = ['Contents', 'The Lantern', 'The Harbour', 'The Storm']
+        with patch.object(epub_readaloud, '_get_source_texts', return_value=(text, '\n\n'.join(story))):
+            highlights = self.assert_exports(
+                raw, story, [('front0.xhtml', WHOLE), ('front2.xhtml', WHOLE)], pages=('front1.xhtml', *CHAPTERS))
+            self.assertEqual('The Lantern', highlights['ch1.xhtml'][0])
+            # A script from an older version can still speak the list.
+            self.assert_exports(raw, story[:2] + contents + story[2:], [('front0.xhtml', WHOLE)],
+                                pages=('front1.xhtml', 'front2.xhtml', *CHAPTERS))
+            for name, changed, words in (
+                    ('title page', story[2:], 'The Ninth Boat'), ('subtitle', story[:1] + story[2:], 'A story of'),
+                    ('first heading', story[:2] + story[3:], 'The Lantern'),
+                    ('part of the list', story[:2] + contents[:2] + story[2:], 'The Lantern')):
+                with self.subTest(missing=name):
+                    self.assert_refuses(raw, changed, words)
+
+    def test_a_kept_text_with_other_lines_cuts_nothing(self):
+        lines = epub_readaloud._get_source_lines
+        self.assertEqual([], lines('one\n\ntwo', 'one\n\nthree'))
+        self.assertEqual([('one', False), ('two', True), ('three', False)], lines('one\n\ntwo\nthree', 'one\n\nthree'))
+
+    def test_a_line_that_comes_back_keeps_its_own_page(self):
+        # The title stands on two pages, and each page has a cut below it.
+        title = '<h1>The Ninth Boat</h1>'
+        raw = _book([title, LISTED_CONTENTS, title, RIGHTS],
+                    links=[('front1.xhtml', 'Table of Contents'), ('ch1.xhtml', 'The Lantern')])
+        text = extract_epub_text('book.epub', archive_bytes=raw)
+        self.assertIn('Table of Contents', text)
+        story = ['The Ninth Boat', 'The Ninth Boat', *_get_lines(_book())]
+        with patch.object(epub_readaloud, '_get_source_texts', return_value=(text, '\n\n'.join(story))):
+            self.assert_exports(raw, story, [('front1.xhtml', WHOLE), ('front3.xhtml', WHOLE)],
+                                pages=('front0.xhtml', 'front2.xhtml', *CHAPTERS))
+            self.assert_refuses(raw, story[1:], 'The Ninth Boat')
+        lines = epub_readaloud._get_source_lines
+        self.assertEqual([('one', False), ('two', True), ('one', False), ('two', True)],
+                         lines('one\ntwo\none\ntwo', 'one\none'))
+        self.assertEqual([], lines('one\ntwo', 'one\none'))
+        # The list and the story can share more than one line in a row.
+        self.assertEqual([True] * 3 + [False] * 3, [cut for _line, cut in lines(
+            'Part One\nThe Lantern\nThe Harbour\nPart One\nThe Lantern\nMara lit it.',
+            'Part One\nThe Lantern\nMara lit it.')])
+
+    def test_a_sign_without_letters_goes_with_the_text_around_it(self):
+        rights = '<p>\u25a0</p><p>Copyright © 2019 Tobin Ash</p><p>\u25a0</p><p>All rights reserved.</p>'
+        title = '<p>\u25a0</p><h1>The Ninth Boat</h1><p>\u25a0</p><p>A story of the quay</p>'
+        story = ['The Ninth Boat', 'A story of the quay', *_get_lines(_book())]
+        for name, pages, removed in (
+                ('cut page first', [rights, title, LISTED_CONTENTS], {'front0': [0, 1, 2, 3], 'front2': [0, 1, 2, 3]}),
+                ('kept page first', [title, LISTED_CONTENTS, rights], {'front1': [0, 1, 2, 3], 'front2': [0, 1, 2, 3]}),
+                ('one page', [rights + title + rights], {'front0': [0, 1, 2, 3, 9, 10, 11]})):
+            with self.subTest(name):
+                raw = _book(pages)
+                text = extract_epub_text('book.epub', archive_bytes=raw)
+                with patch.object(epub_readaloud, '_get_source_texts', return_value=(text, '\n\n'.join(story))):
+                    ends = epub_readaloud._get_cut_ends(epub_readaloud._get_source_lines(text, '\n\n'.join(story)))
+                    found = epub_readaloud._get_removed_segments(raw, ends)
+                    self.assertEqual({f'OEBPS/{page}.xhtml': rows for page, rows in removed.items()},
+                                     {path: sorted(rows) for path, rows in found.items()})
+                    self.assert_exports(raw, story, [
+                        (f'{page}.xhtml', PART if name == 'one page' else WHOLE) for page in removed],
+                        pages=(*(f'front{n}.xhtml' for n, body in enumerate(pages) if title in body), *CHAPTERS))
 
     def test_html_pages_are_left_out_too(self):
         raw = _book([RIGHTS], media_type='text/html')
@@ -323,7 +393,7 @@ class RemovedPagesTests(unittest.TestCase):
         raw = _book([RIGHTS, FLAT_CONTENTS], [RIGHTS])
         texts = _get_lines(raw, prepare=False)
         self.assertIn('ISBN', ' '.join(texts))
-        with patch.object(epub_readaloud, '_get_removed_source_text') as removed:
+        with patch.object(epub_readaloud, '_get_source_texts') as removed:
             self.assert_exports(raw, texts, [], pages=('front0.xhtml', 'front1.xhtml', *CHAPTERS, 'back0.xhtml'))
         removed.assert_not_called()
 
@@ -338,6 +408,19 @@ class RemovedPagesTests(unittest.TestCase):
             pages=('front2.xhtml', *CHAPTERS, 'back0.xhtml'))
         self.assert_exports(raw, today, [
             *((f'front{n}.xhtml', WHOLE) for n in range(3)), ('back0.xhtml', WHOLE), ('back1.xhtml', WHOLE)])
+
+    def test_an_older_script_can_speak_the_pages_next_to_the_story(self):
+        # Each spoken page has two lines, so a script that is read in another order does not fit.
+        front, back = ['Lantern Press', 'First published in 2019'], ['First published in 2019', 'Lantern Press']
+        before, after = (''.join(f'<p>{line}</p>' for line in lines) for lines in (front, back))
+        raw = _book([RIGHTS, before], [after, RIGHTS])
+        today = _get_lines(raw)
+        self.assertEqual(_get_lines(_book()), today)
+        self.assert_exports(raw, [*front, *today, *back], [('front0.xhtml', WHOLE), ('back1.xhtml', WHOLE)],
+                            pages=('front1.xhtml', *CHAPTERS, 'back0.xhtml'))
+        for name, texts in (('front', [*front[::-1], *today, *back]), ('back', [*front, *today, *back[::-1]])):
+            with self.subTest(other_order=name):
+                self.assert_refuses(raw, texts)
 
     def test_a_missing_chapter_still_refuses(self):
         raw = _book([RIGHTS, FLAT_CONTENTS], [RIGHTS])
