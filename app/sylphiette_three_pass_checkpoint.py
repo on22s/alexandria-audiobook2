@@ -39,7 +39,9 @@ from lmstudio_settings import TokenBudgetError
 from json_metadata import safe_load_json
 from utils import atomic_json_write, file_lock
 
-from sylphiette_three_pass_settings import BATCH_SIZE, copy_run_params
+from sylphiette_three_pass_settings import (
+    BATCH_SIZE, copy_run_params, get_endpoint_case_parts, get_endpoint_identity, get_provider_body_identity,
+)
 from sylphiette_segment_step import (
     LEXICAL_QUOTE_CLASSIFIER_VERSION,
     NATIVE_AUTO_QUOTE_PLAN,
@@ -252,6 +254,67 @@ def validate_auto_segment_prompt(saved, expected, output_path=None):
         raise RuntimeError("The saved Step 1 Auto prompt is missing or changed. " + advice)
 
 
+def _get_legacy_endpoints(raw, endpoint):
+    """Old workers saved only a digest. Check the configured spelling and common previous spellings."""
+    yield raw
+    if not isinstance(endpoint, str) or not endpoint.startswith(("http://", "https://")):
+        return
+    if get_endpoint_identity(raw.strip()) == endpoint:
+        yield raw.strip()
+    scheme, userinfo, host, tail = get_endpoint_case_parts(endpoint)
+    for prefix in (scheme, scheme.upper()):
+        for spelling in (host, host.upper()):
+            url = prefix + "://" + userinfo + spelling + tail
+            # Never vary a credential, a scoped interface name or another case-sensitive part.
+            if get_endpoint_identity(url) == endpoint:
+                yield url
+                yield " " + url
+                yield url + " "
+                yield " " + url + " "
+
+
+def _get_settings_digest(settings):
+    encoded = json.dumps(settings, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+class _RunFingerprint(dict):
+    """Compare a resolved run with saved JSON, including pre-normalization workers.
+
+    Both recovery admission and the worker compare the complete mapping. Only a
+    freshly computed identity can supply alternative hashes. Never write those
+    hashes to disk or trust alternatives from a checkpoint.
+    """
+
+    __slots__ = ("_digest", "_legacy")
+
+    def __init__(self, fields, settings, endpoint):
+        digest = _get_settings_digest(settings)
+        super().__init__(fields, settings_sha256=digest)
+        self._digest = digest
+        bodies = ({}, "") if "provider_extra_body" in settings and settings["provider_extra_body"] is None else ()
+        self._legacy = set()
+        for url in dict.fromkeys(_get_legacy_endpoints(endpoint, settings["endpoint"])):
+            old = dict(settings, endpoint=url)
+            if url != settings["endpoint"]:
+                self._legacy.add(_get_settings_digest(old))
+            for body in bodies:
+                self._legacy.add(_get_settings_digest(dict(old, provider_extra_body=body)))
+
+    def __eq__(self, other):
+        if not isinstance(other, dict):
+            return NotImplemented
+        if super().__eq__(other):
+            return True
+        saved = other.get("settings_sha256")
+        return (type(other) is dict and self.get("settings_sha256") == self._digest
+                and isinstance(saved, str) and saved in self._legacy
+                and super().__eq__(dict(other, settings_sha256=self._digest)))
+
+    def __ne__(self, other):
+        return not (self == other)
+
+
 def three_pass_fingerprint(source_text, model_name, chunk_size, params=None,
                            on_exhaustion="fail", context_windows=None,
                            context_rescue_retries=None, endpoint=None,
@@ -273,7 +336,7 @@ def three_pass_fingerprint(source_text, model_name, chunk_size, params=None,
         # passed every check, so it resumes under 'keep' unchanged (the app moved
         # from one to the other; a new identity would restart users' books), and
         # anything 'keep' adds is flagged attribution_unchecked in the output.
-        "endpoint": endpoint,
+        "endpoint": get_endpoint_identity(endpoint),
         "on_exhaustion": "fail" if on_exhaustion == "keep" else on_exhaustion,
         # Keep scope changes exhaustion behavior (a whole rejected batch retained
         # vs subdivided), so every new checkpoint binds it explicitly. Passing
@@ -374,9 +437,9 @@ def three_pass_fingerprint(source_text, model_name, chunk_size, params=None,
         # identity so changing the request contract cannot resume old output.
         if getattr(params, "structured_output", "auto") != "off":
             settings["response_schema"] = get_attribution_response_schema(speaker_traits)
-    encoded = json.dumps(settings, sort_keys=True, ensure_ascii=False).encode("utf-8")
-    return {"source_sha256": digest, "settings_sha256": hashlib.sha256(encoded).hexdigest(),
-            "model_name": model_name, "pipeline": "three_pass", **auto_prompt}
+        settings["provider_extra_body"] = get_provider_body_identity(settings["provider_extra_body"])
+    return _RunFingerprint({"source_sha256": digest, "model_name": model_name,
+                            "pipeline": "three_pass", **auto_prompt}, settings, endpoint)
 
 
 def get_attribution_prompt_params(params, variant, texts, narrator):
@@ -579,6 +642,10 @@ def _save_three_pass_checkpoint(output_path, fingerprint, stage, segmented,
     needs to show and to validate a hand-supplied segmentation: the failed
     chunk's number, its exact source text, how many chunks there are, and the
     attempt records for that chunk (issue #522 s23 / s4.4)."""
+    # The delta writer compares the actual bytes' values. A compatible old
+    # digest must still change to the canonical one at the next save.
+    if isinstance(fingerprint, _RunFingerprint):
+        fingerprint = dict(fingerprint)
     data = {"fingerprint": fingerprint, "stage": stage,
                        "chunks_done": chunks_done, "segmented": segmented,
                        "named": named, "annotated": annotated,
