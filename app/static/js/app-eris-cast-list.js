@@ -88,7 +88,7 @@
                 castListRefreshAfterMutation = true;
                 return;
             }
-            void loadCastList(isCastListEditorOpen() && !hasUnsavedCastListEdits());
+            void loadCastList((isCastListEditorOpen() || castListOpenRequested) && !hasUnsavedCastListEdits());
         }
 
         async function ensureCastListEditsDiscardable() {
@@ -100,13 +100,13 @@
             return ensureCastListDraftDiscardable();
         }
 
-        async function ensureCastListDraftDiscardable() {
+        async function ensureCastListDraftDiscardable(changedNotice = null) {
             if (!hasUnsavedCastListEdits()) { return true; }
             const snapshot = getCastListEditorSnapshot();
             const book = currentBookFilename;
             if (!await showConfirm(formatUiSafetyText('safety.script.cast_list.discard', 'Discard unsaved cast-list changes?'), {title: t('safety.script.cast_list.discard.title', 'Discard cast edits?'), actionLabel: t('safety.script.cast_list.discard.action', 'Discard edits'), danger: true})) { return false; }
             if (book !== currentBookFilename || snapshot !== getCastListEditorSnapshot()) {
-                showToast(t('safety.script.cast_list.book_changed', 'The book or cast edits changed. Review them before switching books.'), 'warning');
+                showToast(changedNotice || t('safety.script.cast_list.book_changed', 'The book or cast edits changed. Review them before switching books.'), 'warning');
                 return false;
             }
             return true;
@@ -222,11 +222,19 @@
         }
 
         function getCastListRowHtml(entry) {
-            const aliases = (entry.aliases || []).join(', ');
+            const aliases = (entry.aliases || [])
+                .map(alias => {
+                    const text = String(alias ?? '').trim();
+                    return (text.includes(',') || text.includes('"'))
+                        ? '"' + text.replaceAll('"', '""') + '"'
+                        : text;
+                })
+                .filter(Boolean)
+                .join(', ');
             return `
                 <div class="input-group input-group-sm mb-1 cast-list-row">
                     <input type="text" class="form-control cast-list-name" aria-label="${escapeHtml(t('script.cast_list.name-aria', 'Cast name'))}" placeholder="${escapeHtml(t('script.cast_list.name-placeholder', 'NAME or THE DESCRIPTION'))}" value="${escapeHtml(entry.name || '')}">
-                    <input type="text" class="form-control cast-list-aliases" aria-label="${escapeHtml(t('script.cast_list.aliases-aria', 'Aliases for {name}', {name: entry.name || t('script.cast_list.new-member', 'new cast member')}))}" placeholder="${escapeHtml(t('script.cast_list.aliases-placeholder', 'other names, comma-separated'))}" value="${escapeHtml(aliases)}">
+                    <input type="text" class="form-control cast-list-aliases" aria-label="${escapeHtml(t('script.cast_list.aliases-aria', 'Aliases for {name}', {name: entry.name || t('script.cast_list.new-member', 'new cast member')}))}" placeholder="${escapeHtml(t('script.cast_list.aliases-placeholder', 'other names, comma-separated; quote commas'))}" value="${escapeHtml(aliases)}">
                     <button class="btn btn-outline-danger" type="button" aria-label="${escapeHtml(t('script.cast_list.remove-aria', 'Remove {name} from cast', {name: entry.name || t('script.cast_list.new-member-short', 'new member')}))}" onclick="this.closest('.cast-list-row').remove()"><i class="fas fa-times"></i></button>
                 </div>`;
         }
@@ -249,11 +257,11 @@
                 showToast(t('safety.script.cast_list.edits-kept', 'Your cast-list edits are still here. Save them before refreshing the editor.'), 'warning');
                 return;
             }
-            if (show) {
-                castListOpenRequested = true;
-            }
             // After a failed read, Load can confirm the saved cast without replacing the draft.
             const refreshEditor = show && !hasDraft;
+            if (refreshEditor) {
+                castListOpenRequested = true;
+            }
             const book = currentBookFilename;
             const request = ++castListRequest;
             castListRequestBook = book;
@@ -263,7 +271,7 @@
                 result = await API.get('/api/cast_list');
             } catch (e) {
                 if (request !== castListRequest || book !== currentBookFilename) { return; }
-                if (show) {
+                if (refreshEditor) {
                     castListOpenRequested = false;
                 }
                 if (!book && !window._selectedUploadIdentity && editorSnapshot === '[]'
@@ -284,9 +292,6 @@
             if (typeof scriptIngestFacts !== 'undefined' && scriptIngestFacts) { scriptIngestFacts.cast.from_older_reading = false; }
             if (typeof refreshScriptIngestFacts === 'function' && currentTabName === 'script') { void refreshScriptIngestFacts(); }
             if (!refreshEditor) {
-                if (show) {
-                    castListOpenRequested = false;
-                }
                 return;
             }
             if (castListMutationPending || editorSnapshot !== getCastListEditorSnapshot()) {
@@ -335,13 +340,66 @@
             return _saveCastList({ overwrite: false });
         }
 
+        function parseCastListAliases(raw) {
+            const text = String(raw || '');
+            const aliases = [];
+            let i = 0;
+            while (i < text.length) {
+                while (i < text.length && /\s/.test(text[i])) { i++; }
+                if (i >= text.length) { break; }
+                if (text[i] === ',') { i++; continue; }
+                let alias = null;
+                if (text[i] === '"') {
+                    let j = i + 1;
+                    let value = '';
+                    let closed = false;
+                    while (j < text.length) {
+                        if (text[j] === '"') {
+                            if (text[j + 1] === '"') {
+                                value += '"';
+                                j += 2;
+                                continue;
+                            }
+                            closed = true;
+                            j++;
+                            break;
+                        }
+                        value += text[j];
+                        j++;
+                    }
+                    if (closed) {
+                        let k = j;
+                        while (k < text.length && /\s/.test(text[k])) { k++; }
+                        if (k === text.length || text[k] === ',') {
+                            alias = value.trim();
+                            i = k === text.length ? k : k + 1;
+                        }
+                    }
+                }
+                if (alias === null) {
+                    const nextComma = text.indexOf(',', i);
+                    if (nextComma === -1) {
+                        alias = text.slice(i).trim();
+                        i = text.length;
+                    } else {
+                        alias = text.slice(i, nextComma).trim();
+                        i = nextComma + 1;
+                    }
+                }
+                if (alias) { aliases.push(alias); }
+            }
+            return aliases;
+        }
+
         function renderCastListConflictBanner(visible) {
             const banner = document.getElementById('cast-list-conflict');
             if (banner) { banner.style.display = visible ? 'block' : 'none'; }
         }
 
         window.reloadConflictingCastList = async () => {
-            if (castListMutationPending || !await ensureCastListDraftDiscardable()) { return; }
+            if (castListMutationPending || !await ensureCastListDraftDiscardable(
+                t('safety.script.cast_list.reload.book_changed', 'The book or cast edits changed. Review them before reloading the cast list.')
+            )) { return; }
             await readCastList(true, { force: true });
         };
 
@@ -373,8 +431,7 @@
             const cast = [];
             for (const row of document.querySelectorAll('#cast-list-rows .cast-list-row')) {
                 const name = row.querySelector('.cast-list-name').value.trim();
-                const aliases = row.querySelector('.cast-list-aliases').value
-                    .split(',').map(a => a.trim()).filter(a => a);
+                const aliases = parseCastListAliases(row.querySelector('.cast-list-aliases').value);
                 if (!name && aliases.length) {
                     showToast(t('script.cast_list.aliases-need-name', 'Every row with aliases needs a name.'), 'error');
                     return;
@@ -440,6 +497,7 @@
                 castListEditorSha256 = null;
                 castListConflictSha256 = null;
                 castListRefreshAfterMutation = false;
+                castListOpenRequested = false;
                 await loadCastList(false);
                 showToast(t('script.cast_list.deleted', 'Cast list deleted.'), 'success');
             } catch (e) {
