@@ -28,7 +28,7 @@ AUTO, LLM, LEXICAL, QUOTES = ALL = ("auto", "llm", "lexical", "quotes")
 MA = (("S", "Yes,"), ("N", "Ma said."))
 
 
-def _get_resumed(chunks, batches, mode, *, system=False, resolutions=None, pass1_format="ordinary"):
+def _get_resumed(chunks, batches, mode, *, system=False, resolutions=None, pass1_format="ordinary", with_counts=True):
     """-> does (the live gate, the exact resume, the counted resume, the recovery route) take these rows?"""
     params = _get_params(mode)
     params.model_system, params.pass1_format = system, pass1_format
@@ -38,7 +38,7 @@ def _get_resumed(chunks, batches, mode, *, system=False, resolutions=None, pass1
                for chunk, rows, analysis in zip(chunks, batches, analyses, strict=True))
     decisions = [label for _, label, _ in tp.get_step1_quote_decisions(chunks, params)]
     resolutions = resolutions or [label or "clean" for label in decisions]
-    saved, counts = sum(batches, []), list(map(len, batches))
+    saved, counts = sum(batches, []), list(map(len, batches)) if with_counts else None
     options = dict(auto_quote_roles=policy, model_system=system)
     exact = pq.is_completed_prefix_matching(saved, chunks, len(chunks), **options)
     counted = pq.is_completed_prefix_matching(
@@ -741,6 +741,36 @@ class OlderReadingTests(QuotesMatchTests):
         before = now[roxy_system_quotes.UNSETTLED_READING_KEY]
         self.assertEqual([(0, len(chunk))], list(roxy_quote_region_match._iter_term_paragraphs(chunk, before)))
         self.assertEqual([], list(roxy_quote_region_match._iter_term_paragraphs(chunk, now)))
+
+    def test_lexical_resume_keeps_the_roles_of_an_older_marks_decision(self):
+        chunk = "— Is 서울 “big”?\n\nInez thought, ‘Never again!’"
+        tail = "?\n\nInez thought, ‘Never again!’"
+        prior = (("N", "— Is 서울"), ("S", "big"), ("N", tail))
+        wrong = (
+            (("S", "— Is 서울 big ?\n\nInez thought, ‘Never again!’"),),
+            (*prior[:2], ("S", tail)),
+        )
+        for with_counts in (True, False):
+            options = dict(modes=(LEXICAL,), systems=(False,), resolutions=["quote_presegmented"],
+                           with_counts=with_counts)
+            self.check_saves([chunk], [prior], want=(True, None, True, True), **options)
+            for rows in wrong:
+                self.check_saves([chunk], [rows], want=(False, None, False, False), **options)
+
+    def test_reopened_lexical_chunk_still_checks_each_historical_split(self):
+        chunk = "— Is 京都 “open”?\n\nMina whispered, ‘Come in.’"
+        question = (("N", "— Is 京都"), ("S", "open"))
+        tag = ("N", "?\n\nMina whispered,")
+        spoken = (*question, tag, ("S", "Come in."))
+        older = (*question, ("N", "?\n\nMina whispered, ‘Come in.’"))
+        wrong = ((*question, tag, ("N", "Come in.")), (*question, ("N", "?\n\nMina whispered, Come in.")))
+        for with_counts in (True, False):
+            options = dict(modes=(LEXICAL,), systems=(False,), resolutions=["quote_presegmented"],
+                           with_counts=with_counts)
+            self.check_saves([chunk], [spoken], **options)
+            self.check_saves([chunk], [older], want=(False, None, True, True), **options)
+            for rows in wrong:
+                self.check_saves([chunk], [rows], want=(False, None, False, False), **options)
 
     def test_equal_auto_readings_keep_the_pre_carry_split(self):
         """Read the same line on its own and with a saved split where a doubled closer started another speech."""

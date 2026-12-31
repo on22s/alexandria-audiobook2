@@ -1681,7 +1681,7 @@ def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, 
         found = _match_completed_rows(
             rows, admitted_chunks, chunks_done, start, cursor, readings, auto_quote_roles=auto_quote_roles,
             bracket_roles=bracket_roles, model_system=model_system, expected=expected, segmentation=segmentation,
-            earlier_reading=earlier_reading and earlier_reading != BEFORE_SETTLED_MARKS,
+            earlier_reading=earlier_reading,
             before_post_carry=before_post_carry, check_llm_roles=check_llm_roles,
             cut_chunks=cut_chunks, asked_chunks=asked_chunks, controls=controls)
         if found is True:
@@ -1698,6 +1698,8 @@ def _match_completed_rows(segmented, admitted_chunks, chunks_done, ordinary_star
     Where the rows of a chunk can end at two places, -> the arguments to go on with from each of them instead.
     """
     ordinary = []
+    before_settled_marks = earlier_reading == BEFORE_SETTLED_MARKS
+    check_earlier_roles = earlier_reading and not before_settled_marks
     if readings is not None:
         for index, (chunk, analysis, live_analysis) in readings:
             # The exact reader has no regions for a local single-quote role.
@@ -1710,6 +1712,11 @@ def _match_completed_rows(segmented, admitted_chunks, chunks_done, ordinary_star
                 analysis = _get_pre_carry_analysis(chunk, analysis, auto_quote_roles) or analysis
             start = cursor
             settled = expected is not None and expected[index] is not None
+            if not settled and expected is not None and segmentation == "lexical" and before_settled_marks:
+                # The older Lexical reader could settle a chunk that the current gate sends to the model.
+                prior, = _get_prior_resolutions([chunk], [analysis], controls,
+                                                auto_quote_roles=auto_quote_roles, model_system=model_system)
+                settled = prior is not None
             if settled:
                 analysis = _get_settled_analysis(analysis, chunk, segmented, start)
             # LLM-only keeps the saved quote controls even when every chunk's
@@ -1759,7 +1766,7 @@ def _match_completed_rows(segmented, admitted_chunks, chunks_done, ordinary_star
                           and (_has_cut_single_turn(analysis) or not analysis.get("unverified_carried_ranges"))):
                         analysis = dict(analysis, checkpoint_regions=_get_cut_word_regions(chunk, analysis))
                     # `expected` holds the decisions of the new reading, so the earlier one compares the roles here too.
-                    elif (expected is None or earlier_reading) and not pause_reading and auto_quote_roles in (False, True):
+                    elif (expected is None or check_earlier_roles) and not pause_reading and auto_quote_roles in (False, True):
                         regions = analysis["regions"]
                         if not regions and not auto_quote_roles and "‘" in chunk:
                             regions = split_outer_quote_regions(chunk)
@@ -2615,8 +2622,12 @@ def _matches_accepted_completed_prefix(segmented, admitted_chunks, chunks_done, 
         if (older_replies[index] and _keeps_dash_singles(chunk_rows, admitted_chunks[index], analyses[index])
                 and matches_reading(index, chunk_rows, older_replies[index], False)):
             return True
-        if any(matches_reading(index, chunk_rows, analysis, settled[index]) for analysis in readings[index]):
-            return True
+        # Reopening a Lexical chunk lets the model decide the current reading. Earlier readings
+        # matched the saved quote-mark label, so each still has to match its own split.
+        for analysis in readings[index]:
+            prior_split = segmentation == "lexical" and reopened[index] and analysis is not analyses[index]
+            if matches_reading(index, chunk_rows, analysis, settled[index] or prior_split):
+                return True
         if segmentation != "lexical" or not analyses[index].get(UNSETTLED_READING_KEY):
             return False
         if historical_lexical is None:
