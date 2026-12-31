@@ -76,8 +76,8 @@ seaborn==0.13.2
 # install.js provisions the backend-specific source build through llama_cpp.js.
 # Transformers 5.27.1 and PEFT 0.22.0 require Python 3.11; Python 3.10 keeps 4.57.3 / 0.21.2.
 # So does a Mac with an Intel chip: its last PyTorch is 2.2.2, and Transformers 5 needs 2.6.
-transformers==4.57.3; python_version < "3.11" or (sys_platform == "darwin" and platform_machine == "x86_64")
-transformers==5.27.1; python_version >= "3.11" and (sys_platform != "darwin" or platform_machine != "x86_64")
+transformers==5.25.0; python_version < "3.11" or (sys_platform == "darwin" and platform_machine == "x86_64")
+transformers==5.25.0; python_version >= "3.11" and (sys_platform != "darwin" or platform_machine != "x86_64")
 peft==0.21.2; python_version < "3.11" or (sys_platform == "darwin" and platform_machine == "x86_64")
 peft==0.22.0; python_version >= "3.11" and (sys_platform != "darwin" or platform_machine != "x86_64")
 # Imported directly by app code but arriving only through transformers/peft
