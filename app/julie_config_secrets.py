@@ -4,7 +4,7 @@ import copy
 from fastapi import HTTPException
 from config_settings import AppConfig, GenerationConfig, LLMConfig, PromptConfig, load_app_config
 from llm_provider import is_api_key_reference
-from lmstudio_settings import get_active_llm_config, get_saved_llm_profile
+from lmstudio_settings import get_active_llm_config, get_profile_neutral_values, get_saved_llm_profile
 from core import CONFIG_PATH, _validate_local_llm_base_url
 
 
@@ -295,15 +295,23 @@ def keep_unsent_fields(config: AppConfig, existing: dict) -> AppConfig:
     the merge is decided by the request, not by whether a value happens to
     equal its default. A section that the client left out is one with no
     field sent (#4636). An explicit null still resets it."""
-    merged = config
-    # An LLM profile is not here: it has required fields, so one that is left out is still removed.
+    existing = existing or {}
+    omitted = {key: existing[key] for key in ("llm_mode", "llm_remote_ssh", "llm_failover")
+               if key not in config.model_fields_set and key in existing}
+    # Restore only the named slot. The mirror can belong to the other mode.
+    # Older profiles can lack required strings. Leave those blank so a stored
+    # key never acquires a different endpoint.
+    for section in ("llm_local", "llm_remote"):
+        profile = existing.get(section)
+        if section not in config.model_fields_set and isinstance(profile, dict):
+            omitted[section] = LLMConfig.model_validate({**get_profile_neutral_values(), **profile})
+    merged = config.model_copy(update=omitted)
     left_out = {"generation": GenerationConfig, "prompts": PromptConfig}
     for section in ("tts", "generation", "prompts", "llm_local", "llm_remote"):
         sent = getattr(config, section)
         if section in left_out and section not in config.model_fields_set:
             sent = left_out[section]()
-        saved = (get_config_local_profile(existing or {}) if section == "llm_local"
-                 else (existing or {}).get(section))
+        saved = get_config_local_profile(existing) if section == "llm_local" else existing.get(section)
         if sent is None or not isinstance(saved, dict):
             continue
         # This hidden response-format option is absent from the Setup form.
@@ -316,7 +324,7 @@ def keep_unsent_fields(config: AppConfig, existing: dict) -> AppConfig:
         if keep:
             merged = merged.model_copy(update={section: sent.model_copy(update=keep)}, deep=False)
     if "prompt_presets" not in config.model_fields_set:
-        saved_presets = (existing or {}).get("prompt_presets")
+        saved_presets = existing.get("prompt_presets")
         if isinstance(saved_presets, list):
             merged = merged.model_copy(update={"prompt_presets": saved_presets}, deep=False)
     return merged

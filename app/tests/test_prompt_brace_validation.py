@@ -357,6 +357,39 @@ class PromptBraceValidationTests(unittest.TestCase):
                     self.assertEqual(400, raised.exception.status_code)
                     self.assertEqual(step_name, raised.exception.message_values["step"])
 
+    def test_edited_step2_preset_checks_braces_even_without_prompts(self):
+        preset = {"name": "mine", "variant": "default", "system_prompt": "S", "user_prompt": "{roster} {batch}"}
+        initial = _config_payload({"attribution_preset": "mine"}, [preset])
+        self.path.write_text(json.dumps(initial), encoding="utf-8")
+        before = self.path.read_bytes()
+        body = {key: value for key, value in initial.items() if key != "prompts"}
+        bad = {**preset, "user_prompt": '{roster} {batch} Return {"n": 1}'}
+        for extra in ({"prompts": {}}, {}, {"prompts": None}):
+            with self.subTest(extra=extra):
+                self.path.write_bytes(before)
+                result = self.client.post("/api/config", json={**body, **extra, "prompt_presets": [bad]})
+                self.assertEqual(422, result.status_code, result.text)
+                self.assertEqual("error.prompts.unescaped_braces", result.json()["message_key"])
+                self.assertEqual("mine", result.json()["message_values"]["preset"])
+                self.assertEqual(before, self.path.read_bytes())
+
+        self.path.write_bytes(before)
+        good = {**preset, "user_prompt": '{roster} {batch} Return {{"n": 1}}'}
+        result = self.client.post("/api/config", json={**body, "prompt_presets": [good]})
+        self.assertEqual(200, result.status_code, result.text)
+        saved = cs.load_app_config(str(self.path))
+        self.assertEqual("mine", saved["prompts"]["attribution_preset"])
+        self.assertEqual(good["user_prompt"], saved["prompt_presets"][0]["user_prompt"])
+        validate_active_saved_script_prompts(saved)
+
+    def test_invalid_preset_shape_without_prompts_still_returns_validation_error(self):
+        body = _config_payload({}, [{"name": "mine", "variant": ["default"]}])
+        del body["prompts"]
+        before = self.path.read_bytes()
+        result = self.client.post("/api/config", json=body)
+        self.assertEqual(422, result.status_code, result.text)
+        self.assertEqual(before, self.path.read_bytes())
+
     def test_canonical_step2_preset_with_json_braces_is_refused(self):
         problem = validate_preset_texts(
             "default", {"user": 'Return {"speaker": "Alice"}\n{roster}\n{batch}'}

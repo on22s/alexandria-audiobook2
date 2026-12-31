@@ -8,6 +8,8 @@ from unittest.mock import Mock, patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from hypothesis import example, given, strategies as st
+from tests import hypothesis_profile  # noqa: F401
 from routers import system
 import julie_config_secrets
 import julie_config_validation
@@ -33,6 +35,120 @@ class ConfigChangePreviewTests(unittest.TestCase):
 
     def preview(self, payload=None):
         return self.client.post('/api/config/preview', json=self.payload if payload is None else payload)
+
+    def _save_with_both_profiles(self):
+        remote = {**self.profile, 'base_url': 'http://127.0.0.1:9999/v1', 'model_name': 'Remote',
+                  'api_key': 'REMOTE_KEY', 'provider_headers': {'Authorization': 'REMOTE_HEADER'},
+                  'provider_extra_body': {'options': [False, 3]}, 'max_output_tokens': 1234}
+        initial = {**self.payload, 'llm': remote, 'llm_mode': 'remote', 'llm_remote': remote,
+                   'llm_remote_ssh': 'fixture-host', 'llm_failover': True}
+        result = self.client.post('/api/config', json=initial)
+        self.assertEqual(200, result.status_code, result.text)
+        return json.loads(self.path.read_text())
+
+    def test_partial_save_keeps_each_omitted_llm_setting_and_the_active_mirror(self):
+        original = self._save_with_both_profiles()
+        for field in ('llm_mode', 'llm_local', 'llm_remote', 'llm_remote_ssh', 'llm_failover'):
+            with self.subTest(field=field):
+                self.path.write_text(json.dumps(original))
+                body = {key: value for key, value in original.items() if key != field}
+                result = self.client.post('/api/config', json=body)
+                self.assertEqual(200, result.status_code, result.text)
+                saved = json.loads(self.path.read_text())
+                self.assertEqual(original[field], saved[field])
+                self.assertEqual(original['llm_remote'], saved['llm'])
+
+    def test_partial_preview_and_save_keep_profiles_and_redact_their_secrets(self):
+        original = self._save_with_both_profiles()
+        before = self.path.read_bytes()
+        body = {'llm': self.profile, 'tts': {'parallel_workers': 3}}
+        preview = self.preview(body)
+        self.assertEqual(200, preview.status_code, preview.text)
+        self.assertEqual('remote', preview.json()['active_after'])
+        self.assertEqual(['tts.parallel_workers'], [r['path'] for r in preview.json()['changes']])
+        self.assertEqual(before, self.path.read_bytes())
+        result = self.client.post('/api/config', json=body)
+        self.assertEqual(200, result.status_code, result.text)
+        saved = json.loads(self.path.read_text())
+        self.assertEqual({**original, 'tts': {**original['tts'], 'parallel_workers': 3}}, saved)
+        self.assertEqual([], self.preview(body).json()['changes'])
+        public = self.client.get('/api/config')
+        self.assertEqual(200, public.status_code, public.text)
+        for response in (preview, result, public):
+            for secret in ('REMOTE_KEY', 'REMOTE_HEADER', self.profile['api_key']):
+                self.assertNotIn(secret, response.text)
+
+    @given(sent=st.sets(st.sampled_from(('llm_mode', 'llm_local', 'llm_remote', 'llm_remote_ssh', 'llm_failover'))))
+    @example(sent=set())
+    @example(sent={'llm_mode', 'llm_failover', 'llm_remote_ssh'})
+    def test_partial_llm_edits_only_replace_the_requested_settings(self, sent):
+        original = self._save_with_both_profiles()
+        edits = {'llm_mode': 'local', 'llm_remote_ssh': None, 'llm_failover': False,
+                 'llm_local': {**original['llm_local'], 'model_name': 'New local'},
+                 'llm_remote': {**original['llm_remote'], 'model_name': 'New remote', 'api_key': 'NEW_KEY'}}
+        body = {'llm': self.profile, 'tts': {}, **{key: edits[key] for key in sent}}
+        result = self.client.post('/api/config', json=body)
+        self.assertEqual(200, result.status_code, result.text)
+        saved = json.loads(self.path.read_text())
+        for key in edits:
+            self.assertEqual(edits[key] if key in sent else original[key], saved[key], key)
+        self.assertEqual(saved['llm_' + saved['llm_mode']], saved['llm'])
+
+    def test_explicit_null_clears_only_an_inactive_profile(self):
+        for mode in ('local', 'remote'):
+            with self.subTest(mode=mode):
+                original = self._save_with_both_profiles()
+                active = 'llm_' + mode
+                other = 'llm_remote' if mode == 'local' else 'llm_local'
+                body = {'llm': self.profile, 'llm_mode': mode, 'tts': {}, active: original[active], other: None}
+                self.assertIn(other + '.api_key', [row['path'] for row in self.preview(body).json()['changes']])
+                result = self.client.post('/api/config', json=body)
+                self.assertEqual(200, result.status_code, result.text)
+                self.assertIsNone(json.loads(self.path.read_text())[other])
+                before = self.path.read_bytes()
+                self.assertEqual(400, self.client.post('/api/config', json={**body, active: None}).status_code)
+                self.assertEqual(before, self.path.read_bytes())
+
+    def test_omitted_local_profile_never_copies_the_remote_mirror(self):
+        remote_only = {**self._save_with_both_profiles(), 'llm_local': None}
+        self.path.write_text(json.dumps(remote_only))
+        body = {'llm': self.profile, 'tts': {}, 'llm_remote': remote_only['llm_remote'], 'llm_mode': 'remote'}
+        self.assertEqual([], self.preview(body).json()['changes'])
+        result = self.client.post('/api/config', json=body)
+        self.assertEqual(200, result.status_code, result.text)
+        self.assertIsNone(json.loads(self.path.read_text())['llm_local'])
+
+    def test_inactive_remote_key_survives_an_omission_but_cannot_follow_a_new_endpoint(self):
+        original = self._save_with_both_profiles()
+        result = self.client.post('/api/config', json=self.payload)
+        self.assertEqual(200, result.status_code, result.text)
+        saved = json.loads(self.path.read_text())
+        self.assertEqual('local', saved['llm_mode'])
+        self.assertEqual(original['llm_remote'], saved['llm_remote'])
+        before = self.path.read_bytes()
+        remote = self.client.get('/api/config').json()['llm_remote']
+        self.assertEqual('[REDACTED]', remote['api_key'])
+        remote['base_url'] = 'http://127.0.0.1:7777/v1'
+        body = {'llm': self.profile, 'tts': {}, 'llm_remote': remote}
+        self.assertEqual(400, self.preview(body).status_code)
+        self.assertEqual(400, self.client.post('/api/config', json=body).status_code)
+        self.assertEqual(before, self.path.read_bytes())
+        remote['api_key'] = 'NEW_KEY'
+        result = self.client.post('/api/config', json=body)
+        self.assertEqual(200, result.status_code, result.text)
+        updated = json.loads(self.path.read_text())['llm_remote']
+        self.assertEqual('NEW_KEY', updated['api_key'])
+        self.assertEqual({}, updated['provider_headers'])
+
+    def test_partial_save_keeps_a_sparse_inactive_profile_without_guessing_an_endpoint(self):
+        sparse = {'api_key': 'INACTIVE_KEY', 'provider_headers': {'X-Test': 'INACTIVE_HEADER'}}
+        self.path.write_text(json.dumps({**self.payload, 'llm_remote': sparse}))
+        result = self.client.post('/api/config', json=self.payload)
+        self.assertEqual(200, result.status_code, result.text)
+        remote = json.loads(self.path.read_text())['llm_remote']
+        self.assertIsNotNone(remote)
+        self.assertEqual(sparse, {key: remote[key] for key in sparse})
+        self.assertFalse(remote.get('base_url'))
 
     def test_actual_preview_matches_normalized_save_and_changes_no_file_or_engine(self):
         self.path.write_text(json.dumps(self.payload)); before = self.path.read_bytes()
@@ -165,6 +281,7 @@ for (const key of Object.keys(input.texts)) {
         rows = {row['path']:row for row in response.json()['changes']}
         self.assertIn('inactive after Save', rows['llm_remote.max_output_tokens']['scope'])
         self.assertNotIn('llm_local.max_output_tokens', rows)
+        self.assertNotIn('llm_local.api_key', rows)
         proposed['llm_mode'] = 'remote'; proposed['llm'] = proposed['llm_remote'].copy()
         data = self.preview(proposed).json(); self.assertEqual('remote', data['active_after'])
         self.assertEqual('Remote model · active after Save', next(r for r in data['changes'] if r['path']=='llm_remote.model_name')['scope'])

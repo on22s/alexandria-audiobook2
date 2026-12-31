@@ -84,7 +84,15 @@ def _get_config_preview_sync(config):
         if existing.read_error is not None:
             raise_unreadable_settings(existing.read_error)
         proposal = get_config_to_save(config, existing.data)
-        return get_config_change_preview(existing, proposal, get_config_local_profile,
+
+        def get_local_baseline(saved):
+            # Only compare against the legacy mirror when Save will write a
+            # local profile. Otherwise a remote-only save looks like a deletion.
+            if proposal.llm_local is None:
+                return saved.get("llm_local")
+            return get_config_local_profile(saved)
+
+        return get_config_change_preview(existing, proposal, get_local_baseline,
                                          exists=os.path.isfile(CONFIG_PATH))
 
 
@@ -188,13 +196,20 @@ async def ensure_finite_settings_body(request: Request):
         return
     _validate_settings_json(payload)
     validate_submitted_raw_sections(payload)
-    if isinstance(payload, dict) and isinstance(payload.get("prompts"), dict):
+    if isinstance(payload, dict) and ("prompts" in payload or "prompt_presets" in payload):
         from experimental_prompts import (
             PromptTemplateBraceError, PromptTemplateEvidenceError, validate_user_prompt_templates)
+        presets = payload.get("prompt_presets")
+        # The template check looks up variants in a set. Let AppConfig report
+        # malformed variants before a list or dict reaches that lookup.
+        if isinstance(presets, list) and any(
+                isinstance(preset, dict) and not isinstance(preset.get("variant", "default"), str)
+                for preset in presets):
+            return
         saved = await asyncio.to_thread(load_app_config, CONFIG_PATH)
         try:
             validate_user_prompt_templates(
-                payload["prompts"], prompt_presets=payload.get("prompt_presets"),
+                payload.get("prompts") or {}, prompt_presets=presets,
                 saved_config=saved)
         except PromptTemplateBraceError as error:
             step, preset, allowed = error.step, error.preset, error.allowed
