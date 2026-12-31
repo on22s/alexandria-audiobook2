@@ -10,6 +10,7 @@ What this verifies, with synthetic text only:
   tag. A sentence that goes on after the tag still has the same speaker.
 """
 import contextlib
+import copy
 import io
 import sys
 import unittest
@@ -20,6 +21,7 @@ from hypothesis import example, given, strategies as st
 import three_pass_generate as tp
 from generate_script import LLMGenParams
 from pass_quality import (
+    get_aligned_preceding_entries,
     get_attribution_tag_evidence,
     get_attribution_tag_evidence_projection,
     get_attribution_tag_proofs,
@@ -187,8 +189,74 @@ class WholeQuotationTests(unittest.TestCase):
                          get_attribution_tag_evidence_projection({0: {"speaker": "MARA"}}, {1: "TOM"}))
 
 
+class ScriptPositionTests(unittest.TestCase):
+    """The first row has no row before it, so its place in the script must survive every split."""
+
+    def test_the_first_row_reads_on_after_any_copy(self):
+        whole = get_preceding_entries(ROWS, range(len(ROWS)))
+        for name, rows in (("same", whole), ("slice", whole[:]), ("list", list(whole)), ("method", whole.copy()),
+                           ("copy", copy.copy(whole)), ("deepcopy", copy.deepcopy(whole)), ("iterator", iter(whole)),
+                           ("picked", [whole[at] for at in range(4)]), ("joined", whole[:2] + whole[2:])):
+            with self.subTest(copy=name):
+                aligned = get_aligned_preceding_entries(ROWS, rows)
+                self.assertEqual([None, *ROWS[:-1]], aligned)
+                for at in range(3):
+                    self.assertEqual({0: "MARA"}, get_attribution_tag_evidence(
+                        ROWS[at:at + 1], SOURCE, CAST, None, aligned[at:at + 1]))
+
+    def test_rows_out_of_order_keep_their_own_place(self):
+        for indices in ((0, 2), (2, 0), (2, 1, 0), (3, 0), (1, 3, 0)):
+            batch, rows = [ROWS[index] for index in indices], get_preceding_entries(ROWS, indices)
+            for copied in (rows, list(rows)):
+                aligned = get_aligned_preceding_entries(batch, copied)
+                for part in (slice(None), slice(None, None, -1), slice(None, None, 2), slice(-1, None), slice(1, 1)):
+                    with self.subTest(indices=indices, part=part, plain=type(copied) is list):
+                        self.assertEqual(
+                            {at: "MARA" for at, index in enumerate(indices[part]) if index < 3},
+                            get_attribution_tag_evidence(batch[part], SOURCE, CAST, None, aligned[part]))
+
+    def test_a_caller_may_change_the_list_it_gets(self):
+        whole = get_preceding_entries(ROWS, range(len(ROWS)))
+        get_aligned_preceding_entries(ROWS, whole).clear()
+        self.assertEqual([None, *ROWS[:-1]], whole)
+
+
 class WholeQuotationRunTests(unittest.TestCase):
     """The model names the wrong character for an early row first, then the right one."""
+
+    def test_the_first_script_row_is_checked_when_it_is_alone(self):
+        source = "“Leave the lantern, near the gate, before sunrise,” Mara whispered."
+        fragments = ("Leave the lantern,", "near the gate,", "before sunrise,")
+        rows = [*map(spoken, fragments), narrator("Mara whispered.")]
+        self.assertEqual({}, get_attribution_tag_evidence(rows[:1], source, CAST, None, [None]))
+        opening = get_preceding_entries(rows, range(len(rows)))[:1]
+        self.assertEqual([None], opening)
+        self.assertEqual({0: "MARA"}, get_attribution_tag_evidence(rows[:1], source, CAST, None, opening))
+
+        params = LLMGenParams(max_tokens=800, temperature=0.1, segmentation="llm", structured_output="off")
+        answers = {fragments[0]: ["TOM", "MARA"], fragments[1]: ["MARA"], fragments[2]: ["MARA"]}
+        client = ScriptedModel(rows, answers)
+        with contextlib.redirect_stdout(io.StringIO()), patch("time.sleep"):
+            result = tp.run_three_pass(client, "m", source, params, chunk_size=6000, attribute_batch_size=1,
+                                       cast=_load_orchestration_fixture_cast(("MARA", "TOM")), on_exhaustion="fail")
+        self.assertEqual(["MARA", "MARA", "MARA", "NARRATOR"], [row["speaker"] for row in result])
+        self.assertEqual(2, client.requests.count([fragments[0]]))
+
+    def test_the_first_script_row_is_checked_after_a_runtime_split(self):
+        # Tom's tag settles his line without the model, so Pass 2 picks the other
+        # rows one by one. The fallback runtime then cuts every longer reply off.
+        source = "“Leave the lantern, near the gate,” Mara whispered. “We will,” Tom said."
+        rows = [spoken("Leave the lantern,"), spoken("near the gate,"), narrator("Mara whispered."),
+                spoken("We will,"), narrator("Tom said.")]
+        params = LLMGenParams(max_tokens=800, temperature=0.1, segmentation="llm", structured_output="off")
+        answers = {"Leave the lantern,": ["TOM", "MARA"], "near the gate,": ["MARA"]}
+        client = ScriptedModel(rows, answers, cut_off=lambda texts: len(texts) > 1)
+        with contextlib.redirect_stdout(io.StringIO()), patch("time.sleep"):
+            result = tp.run_three_pass(client, "m", source, params, chunk_size=6000, attribute_batch_size=25,
+                                       cast=_load_orchestration_fixture_cast(("MARA", "TOM")), on_exhaustion="fail")
+        self.assertEqual(["MARA", "MARA", "NARRATOR", "TOM", "NARRATOR"], [row["speaker"] for row in result])
+        self.assertEqual(2, client.requests.count(["Leave the lantern,"]))
+        self.assertNotIn("We will,", [text for request in client.requests for text in request])
 
     def test_a_run_refuses_a_wrong_early_row_at_every_batch_size(self):
         source = f"Dusk fell. {SOURCE}"

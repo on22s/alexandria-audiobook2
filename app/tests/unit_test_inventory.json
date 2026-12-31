@@ -15035,6 +15035,9 @@
   , "test_issue_4554_4546_tag_speakers": [
     "tests.test_issue_4554_4546_tag_speakers.CutScriptPropertyTests.test_no_request_window_changes_what_the_tag_proves"
     , "tests.test_issue_4554_4546_tag_speakers.CutScriptPropertyTests.test_uses_the_shared_profile"
+    , "tests.test_issue_4554_4546_tag_speakers.ScriptPositionTests.test_a_caller_may_change_the_list_it_gets"
+    , "tests.test_issue_4554_4546_tag_speakers.ScriptPositionTests.test_rows_out_of_order_keep_their_own_place"
+    , "tests.test_issue_4554_4546_tag_speakers.ScriptPositionTests.test_the_first_row_reads_on_after_any_copy"
     , "tests.test_issue_4554_4546_tag_speakers.TagBeforeTheNextQuotationTests.test_a_clause_after_the_tag_may_lead_into_the_next"
     , "tests.test_issue_4554_4546_tag_speakers.TagBeforeTheNextQuotationTests.test_a_later_quotation_does_not_change_the_answer"
     , "tests.test_issue_4554_4546_tag_speakers.TagBeforeTheNextQuotationTests.test_a_sentence_that_goes_on_keeps_its_speaker"
@@ -15043,6 +15046,8 @@
     , "tests.test_issue_4554_4546_tag_speakers.TagBeforeTheNextQuotationTests.test_the_wrong_answer_is_no_longer_forced"
     , "tests.test_issue_4554_4546_tag_speakers.WholeQuotationRunTests.test_a_run_accepts_the_right_speaker_before_a_lost_closing_mark"
     , "tests.test_issue_4554_4546_tag_speakers.WholeQuotationRunTests.test_a_run_refuses_a_wrong_early_row_at_every_batch_size"
+    , "tests.test_issue_4554_4546_tag_speakers.WholeQuotationRunTests.test_the_first_script_row_is_checked_after_a_runtime_split"
+    , "tests.test_issue_4554_4546_tag_speakers.WholeQuotationRunTests.test_the_first_script_row_is_checked_when_it_is_alone"
     , "tests.test_issue_4554_4546_tag_speakers.WholeQuotationTests.test_a_paragraph_that_lost_its_closing_mark_keeps_its_own_speaker"
     , "tests.test_issue_4554_4546_tag_speakers.WholeQuotationTests.test_a_quotation_that_closes_and_opens_again_is_a_new_one"
     , "tests.test_issue_4554_4546_tag_speakers.WholeQuotationTests.test_a_request_that_ends_inside_the_quotation_reads_on"

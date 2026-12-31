@@ -24,6 +24,7 @@ from hypothesis import example, given, strategies as st
 import three_pass_generate as tp
 from generate_script import LLMGenParams
 from pass_quality import (
+    get_aligned_preceding_entries,
     get_attribution_tag_evidence,
     get_attribution_tag_proofs,
     get_preceding_entries,
@@ -442,6 +443,8 @@ class DividedQuotePropertyTests(unittest.TestCase):
                    [spoken("Hey,"), spoken("look"), *ROWS[2:]], [2, 3], {0: "MARA", 1: "MARA", 2: "MARA"}))
     @example(case=("“Hey, look under the stone,” Mara whispered.",
                    [spoken("Hey,"), spoken("look"), *ROWS[2:]], [0, 1], {0: "MARA", 1: "MARA", 2: "MARA"}))
+    @example(case=("“Hey, look under the stone,” Mara whispered.",
+                   [spoken("Hey,"), spoken("look"), *ROWS[2:]], [0], {0: "MARA", 1: "MARA", 2: "MARA"}))
     @example(case=("“amber birch,” Mara whispered.",
                    [spoken("amber"), spoken("birch,"), narrator("Mara whispered.")], [1, 2],
                    {0: "MARA", 1: "MARA"}))
@@ -449,12 +452,13 @@ class DividedQuotePropertyTests(unittest.TestCase):
         source, rows, batch, proven = case
         frozen = [rows[index] for index in batch]
         preceding = get_preceding_entries(rows, batch)
-        if batch == [0] and rows[1]["type"] == "SPOKEN":
-            # Known limit: no row comes before the first one, so a request
-            # that holds nothing else cannot find the rest of its quote.
-            proven = {}
         self.assertEqual({position: proven[index] for position, index in enumerate(batch) if index in proven},
                          get_attribution_tag_evidence(frozen, source, CAST, None, preceding))
+        # Pass 2 can pick the rows one by one and then split them down to one row.
+        picked = get_aligned_preceding_entries(frozen, [preceding[position] for position in range(len(batch))])
+        for position, index in enumerate(batch if len(batch) > 1 else ()):
+            self.assertEqual({0: proven[index]} if index in proven else {}, get_attribution_tag_evidence(
+                frozen[position:position + 1], source, CAST, None, picked[position:position + 1]))
         # The same batch with any other row in front of a later part loses that proof.
         for position, index in enumerate(batch):
             if index not in proven or not index or rows[index - 1]["type"] != "SPOKEN":

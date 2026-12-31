@@ -1159,9 +1159,29 @@ class _PrecedingScriptRow(dict):
         self.index = index
 
 
+class _PrecedingScriptRows(list):
+    """Keep the script position of every row, also of the first, which has None before it.
+
+    A slice keeps them. get_aligned_preceding_entries restores them after any
+    other copy, as long as one row in it knows its script.
+    """
+
+    def __init__(self, rows, script, positions):
+        super().__init__(rows)
+        self.script = script
+        self.positions = positions
+
+    def __getitem__(self, key):
+        rows = super().__getitem__(key)
+        if isinstance(key, slice):
+            return _PrecedingScriptRows(rows, self.script, self.positions[key])
+        return rows
+
+
 def get_preceding_entries(entries, indices):
     """The row just before each indexed row of `entries`, or None for the first."""
     preceding = []
+    positions = []
     for index in indices:
         if isinstance(index, bool) or not isinstance(index, int):
             raise TypeError(f"a row index must be an int, not {type(index).__name__}")
@@ -1171,18 +1191,27 @@ def get_preceding_entries(entries, indices):
         if isinstance(row, dict):
             row = _PrecedingScriptRow(entries, index - 1)
         preceding.append(row)
-    return preceding
+        positions.append(index)
+    return _PrecedingScriptRows(preceding, entries, positions)
 
 
 def get_aligned_preceding_entries(entries, preceding_entries=None):
     """`preceding_entries` as a list with one row for each of `entries`.
 
     A list, because Pass 2 slices the rows for each half and rereads them for
-    each vote. Without rows, `entries` must be consecutive script rows.
+    each vote. A half can hold only the first row of the script, so the
+    positions must be known before the split (#4554). Without rows, `entries`
+    must be consecutive script rows.
     """
     if preceding_entries is None:
         return get_preceding_entries(entries, range(len(entries)))
-    preceding = list(preceding_entries)
+    if isinstance(preceding_entries, _PrecedingScriptRows):
+        preceding = preceding_entries[:]
+    else:
+        rows = list(preceding_entries)
+        script = next((row.script for row in rows if isinstance(row, _PrecedingScriptRow)), [])
+        preceding = _PrecedingScriptRows(
+            rows, script, [row.index + 1 if isinstance(row, _PrecedingScriptRow) else 0 for row in rows])
     if len(preceding) != len(entries):
         raise ValueError(f"{len(preceding)} preceding rows for {len(entries)} entries")
     return preceding
@@ -1236,13 +1265,11 @@ def _count_spoken_prefix_rows(source, spans, span_pos, content_start, start, pre
     return None
 
 
-def _get_script_positions(entries, preceding_entries):
+def _get_script_positions(entries, preceding):
     """-> (script, {script position: batch index}) for the rows whose place in the script is known."""
-    script = next((previous.script for previous in preceding_entries
-                   if isinstance(previous, _PrecedingScriptRow)), [])
+    script = preceding.script
     positions = {}
-    for index, (entry, previous) in enumerate(zip(entries, preceding_entries, strict=True)):
-        at = previous.index + 1 if isinstance(previous, _PrecedingScriptRow) else 0
+    for index, (entry, at) in enumerate(zip(entries, preceding.positions, strict=True)):
         # A neighbor from another place proves nothing about this row.
         if at < len(script) and isinstance(script[at], dict) and script[at].get("text") == entry.get("text"):
             positions[at] = index
