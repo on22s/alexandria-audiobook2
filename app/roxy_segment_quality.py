@@ -136,6 +136,7 @@ _TWO_DOT_PAUSE = lazy_compile(r"(?<![・･。｡])[・･。｡]{2}(?![・･�
 _DOT_LEADER_RUN = lazy_compile(r"[・･。｡]{2,}")
 # The dots of a whole turn, which a reply can print as one ellipsis.
 _TWO_DOT_TURN = lazy_compile(rf"{_TWO_DOT_PAUSE.pattern}|(?<![.．\u2024])[.．\u2024]{{2}}(?![.．\u2024])")
+_SPELLED_SIGNS = str.maketrans("・。–―-", "..———")
 _REPLY_PAUSE = lazy_compile(
     r"(?:[?!？！]{1,2}[\s—–―-]*|[—–―-]\s*)?(?P<dots>" + _REPLY_ELLIPSIS.pattern + r")(?:[\s—–-]*[?!？！]{1,2})?")
 _SINGLE_PAUSE_DASH = lazy_compile(r"([—–-])\s*’")
@@ -590,6 +591,10 @@ def _get_pause_turn_signs(marks, turns, words, offsets, spoken_signs):
     found = []
     carried, run = "", None
     for number, (mark, turn) in enumerate(zip(marks, turns, strict=True)):
+        if mark.run is None:
+            # The exact source sequence placed this mark, so its text has all its signs.
+            found.append(_get_pause_signs(mark.text))
+            continue
         lead = _get_pause_signs(mark.lead)
         if mark.run == run:
             lead = carried
@@ -809,6 +814,66 @@ def _get_placed_system_marks(source, entries, analysis):
     return taken, kept
 
 
+def _get_silent_turns(source, analysis):
+    """-> the (left mark, right mark) places of each quotation without words, in order. -1 is the edge of a cut half."""
+    pairs = [(left, right) for left, right, *_ in analysis.get("outer_quote_pairs", ())]
+    closers = {right for _, right in pairs}
+    pairs += [(-1, right) for right in analysis.get("outer_quote_closers", ())[:1] if right not in closers]
+    return sorted((left, right) for left, right in pairs
+                  if (body := source[left + 1:right].strip()) and not tokens(body))
+
+
+def _get_spelled_signs(text):
+    """-> each dot, dash, question mark and exclamation mark of `text`, in order. `…` has three dots."""
+    text = unicodedata.normalize("NFKC", text.replace("⋯", "...")).translate(_SPELLED_SIGNS)
+    return "".join(char for char in text if char in ".?!—")
+
+
+def _is_silent_turn_lost(source, entries, analysis):
+    """-> whether the speech of a SYSTEM reply lost a turn such as `“!”`, or the wordless end of a turn that a cut divides.
+
+    The words of the reply cannot show it, and the pause checks read only turns with an ellipsis. At each word position,
+    a reply has a row for each turn, or it joins turns in one row and prints the dots of each one. A turn without an
+    ellipsis has only its signs, so beside one, the row prints all the signs in order.
+    """
+    # A mask can hide the marks between two turns, so read their own pairs.
+    silent = _get_silent_turns(source, analysis.get("unmasked_analysis", analysis))
+    places = defaultdict(list)
+    cuts = [0, *(max(0, left) for left, _ in silent)]
+    counts = _get_pause_word_counts([source[a:b] for a, b in itertools.pairwise(cuts)])
+    for words, turn in zip(itertools.accumulate(counts), silent, strict=True):
+        places[words].append(turn)
+    texts, label_words = _get_pause_row_texts(entries, analysis.get("regions") or ())
+    rows, printed, pos = Counter(), defaultdict(str), 0
+    for row, text, count in zip(entries, texts, map(operator.add, _get_pause_word_counts(texts), label_words), strict=True):
+        start, pos = pos, pos + count
+        if row.get("type") != "SPOKEN" and not is_model_system_row(row, True):
+            # The narrator can have a turn in single quotes.
+            single = [source[left + 1:right] for left, right in places.get(pos, ()) if left >= 0 and source[left] == "‘"]
+            if _get_spelled_signs(text) not in map(_get_spelled_signs, single):
+                continue
+        if not count:
+            rows[pos] += 1
+            printed[pos] += _get_spelled_signs(text)
+        else:
+            # A row with words can also hold the turns beside them, behind the signs of its own words.
+            for words, last in ((start, False), (pos, True)):
+                if words in places:
+                    beside = source[:places[words][0][0]] if last else source[places[words][-1][1]:]
+                    own = len(_get_spelled_signs(_get_edge_marks(beside, last=last)))
+                    signs = _get_spelled_signs(_get_edge_marks(text, last=last))
+                    printed[words] += signs[own:] if last else signs[:max(0, len(signs) - own)]
+    for words, turns in places.items():
+        signs = [_get_spelled_signs(source[left + 1:right]) for left, right in turns]
+        bare = any(not _REPLY_ELLIPSIS.search(source, left, right) for left, right in turns)
+        others = "".join(signs).replace(".", "")
+        # A reply can print an ellipsis shorter or drop a sign beside it. It still needs dots for each ellipsis.
+        if rows[words] < len(turns) and (printed[words].count(".") < sum(min(3, turn.count(".")) for turn in signs)
+                                         or bare and _get_owned_sign_count(others, printed[words]) < len(others)):
+            return True
+    return False
+
+
 def _get_system_text_mismatch(source, source_tokens, entries, analysis):
     """-> the number of the first row that breaks the text check of a SYSTEM reply, or None.
 
@@ -821,6 +886,11 @@ def _get_system_text_mismatch(source, source_tokens, entries, analysis):
     taken, kept = _get_placed_system_marks(source, entries, analysis)
     if not taken:
         return mismatch
+    if _is_silent_turn_lost(source, entries, analysis):
+        unmasked = analysis.get("unmasked_analysis")
+        # `_validate_typed_segment_quality` runs the pause check next. If that finds the lost turn, it names a better row.
+        if unmasked is None or _get_hidden_pause_mismatch(source, entries, unmasked) is None:
+            return mismatch
     masked = _get_system_masked_source(analysis.get("system_masked_source", source), taken)
     rest = _get_model_system_mismatch(
         _get_system_masked_source(source, taken), source_tokens, [row for _, row in kept],
@@ -1103,6 +1173,8 @@ def _get_printed_pause_mismatch(source, rows, pauses, model_system, regions, *, 
             if before and boundary:
                 continue
             same_row = offsets[index] < words if before else offsets[index + 1] > words
+            if before and not same_row:
+                continue  # The row of the words before dropped its ellipsis. The mark belongs to a pause.
             expected, actual = punctuation(attached), punctuation(mark)
             # Changing ? to ! cannot detach a tail from its words. Only
             # a boundary above or another mark can prove the next pause.
@@ -1475,8 +1547,9 @@ def _validate_typed_segment_quality(source_text, entries, quote_analysis=None, *
             unmasked, analysis = analysis, get_system_quote_analysis(
                 source_text, entries, analysis, auto_quote_roles=True)
             if analysis is not unmasked:
-                reports = [_validate_typed_segment_quality(source_text, entries, view, **options)
-                           for view in get_system_mask_views(analysis)]
+                reports = [_validate_typed_segment_quality(
+                    source_text, entries, {**view, "unmasked_analysis": unmasked}, **options)
+                    for view in get_system_mask_views(analysis)]
                 report = next((report for report in reports if not report["passed"]), reports[0])
                 mismatch = _get_hidden_pause_mismatch(source_text, entries, unmasked) if report["passed"] else None
                 return report if mismatch is None else _get_pause_refusal(
