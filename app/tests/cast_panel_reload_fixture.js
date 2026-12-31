@@ -442,15 +442,39 @@ function getRows(f) {
     }));
 }
 
+test('manual matches offer only the narrator that Apply can save, even after another tab changes the cast', async () => {
+    for (const start of [f => f.matchOpenBook(), f => f.match('Saved')]) {
+        const f = await openPage();
+        const narrator = {key: 'narrator', name: 'Narrator'};
+        for (const source of ['shared', 'cast', 'shared']) {
+            const library = getLibrary();
+            library.shared = [narrator];
+            library.casts[1].members.push(narrator);
+            if (source === 'cast') { library.casts[0].members.push(narrator); }
+            await reload(f, library);
+            assert.equal(getView(f), 'members');
+            const request = start(f);
+            request.resolve({book_count: 1, book_tokens: {Saved: 'reviewed'}, book_token: 'reviewed',
+                proposals: [{character: 'Reader', line_count: 2, match: null}]});
+            await request.done;
+            const row = getRows(f).Reader;
+            assert.deepEqual(row.selected, []);
+            assert.deepEqual(row.options.filter(text => text.startsWith('Narrator')), [`Narrator (${source})`]);
+            assert.equal(f.snapshot()[0].match(/value="narrator"/g)?.length, 1);
+        }
+    }
+});
+
 test('a match selects the voice that the server found, also if another tab saved or removed voices', async () => {
     const shared = {key: 'narrator', name: 'Narrator', source: 'shared'}, own = {...shared, source: 'cast'};
     const extra = {key: 'extra', name: 'Extra', source: 'cast'};
-    for (const [listed, found] of [
-        [[], extra],               // another tab added a voice to the cast
-        [[], shared],              // another tab added a shared voice
-        [[shared], own],           // the cast got its own voice for a shared name
-        [[shared, own], shared],   // the cast lost that voice again
-        [[shared, own], own],      // nothing changed
+    const member = {name: 'CastA', source: 'cast'};
+    for (const [listed, found, offered] of [
+        [[], extra, [member, extra]],               // another tab added a voice to the cast
+        [[], shared, [member, shared]],             // another tab added a shared voice
+        [[shared], own, [own, member]],             // the cast got its own voice for a shared name
+        [[shared, own], shared, [shared, member]],  // the cast lost that voice again
+        [[shared, own], own, [own, member]],        // nothing changed
     ]) {
         for (const start of [f => f.matchOpenBook(), f => f.match('Saved')]) {
             const f = await openPage(), library = getLibrary();
@@ -468,9 +492,7 @@ test('a match selects the voice that the server found, also if another tab saved
             assert.equal(rows.Hero.badge, 'exact');
             assert.deepEqual(rows.Twin.selected, [[found.key, text]]);
             assert.deepEqual(rows.Nobody.selected, [], 'a character without a match stays on skip');
-            // The list of this page comes first, and the voice that it lacks comes once.
-            const known = [...listed.filter(voice => voice.source === 'shared'), {name: 'CastA', source: 'cast'}, ...listed.filter(voice => voice.source === 'cast')];
-            const offered = known.some(voice => voice.name === found.name && voice.source === found.source) ? known : [...known, found];
+            // A match replaces any stale voice for its key, including in the other rows.
             for (const row of Object.values(rows)) { assert.deepEqual(row.options, ['— skip —', ...offered.map(voice => `${voice.name} (${voice.source})`)]); }
             f.submit();
             assert.equal(f.requests.at(-1).body.mapping.Hero, found.key, 'Apply sends the voice that the match shows');
@@ -721,6 +743,81 @@ for (const [name, change] of Object.entries(CHANGES)) {
         assert.equal(refused.f.reads.length, 1, 'nothing changed, so nothing reloads');
     });
 }
+
+test('a confirmed retry clears the old removal error and keeps any newer message', async () => {
+    const change = CHANGES['Remove from library'];
+    for (const newer of ['', 'A newer error']) {
+        const {f, done, request} = await startChange(change);
+        request.reject(Error('refused'));
+        await done;
+        const remove = () => f.ui.deleteCastMember('CastA', 'CastAVoice');
+        f.ui.showConfirm = async () => false;
+        await remove();
+        assert.equal(f.requests.length, 1);
+        assert.match(f.snapshot()[1], /text-danger.*Cast member removal failed.*refused/);
+        f.ui.showConfirm = async () => true;
+        const retry = remove();
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(f.requests[1].path, change.path);
+        if (newer) { f.ui.setCastStatus(newer, true); }
+        const expected = newer ? f.snapshot()[1] : '';
+        f.requests[1].resolve(change.reply);
+        const library = getLibrary();
+        change.after(library);
+        (await waitForRead(f, 2)).resolve(library);
+        await retry;
+        assert.match(f.snapshot()[0], change.shows);
+        assert.equal(f.snapshot()[1], expected);
+        assert.equal(f.ui._castStatusHasError, !!newer);
+    }
+    const f = await openPage();
+    f.ui.setCastStatus(APPLIED);
+    const done = f.ui.deleteCastMember('CastA', 'CastAVoice');
+    await new Promise(resolve => setImmediate(resolve));
+    f.requests[0].resolve({});
+    const library = getLibrary();
+    change.after(library);
+    (await waitForRead(f, 2)).resolve(library);
+    await done;
+    assert.equal(f.snapshot()[1], APPLIED);
+});
+
+test('after deletion a failed reload leaves only surviving casts and their actions', async () => {
+    for (const remaining of [[], ['CastB']]) {
+        for (const review of ['review', 'bulk review']) {
+            const f = await openPage();
+            await reload(f, getLibrary({casts: ['CastA', ...remaining]}));
+            await OPEN[review](f);
+            let cleared = 0;
+            f.ui.clearVoiceSuggestions = () => cleared++;
+            const done = f.ui.deleteCast();
+            await new Promise(resolve => setImmediate(resolve));
+            assert.equal(f.requests.at(-1).path, CHANGES['Delete cast'].path);
+            f.requests.at(-1).resolve({});
+            (await waitForRead(f, 3)).reject(Error('unavailable'));
+            await done;
+            assert.match(f.snapshot()[1], /Cast deleted.*Voice reload failed.*unavailable/);
+            assert.deepEqual(Array.from(f.ui._voiceLibrary.casts, cast => cast.name), remaining);
+            assert.doesNotMatch(f.elements['cast-select'].innerHTML, /CastA/);
+            assert.equal(f.ui._selectedCast, remaining[0] ?? '');
+            assert.equal(f.ui._castApplyContext, null);
+            assert.equal(cleared, 1, 'clear voice suggestions for the deleted cast once');
+            assert.equal(f.snapshot()[2], null, 'the old review must close');
+            for (const action of ['save', 'apply', 'apply-bulk', 'delete']) {
+                assert.equal(f.elements['btn-cast-' + action].disabled, !remaining.length, action);
+            }
+            if (remaining.length) {
+                assert.match(f.elements['cast-select'].innerHTML, /value="CastB" selected/);
+                assert.match(f.snapshot()[0], /CastBVoice/);
+            } else {
+                assert.match(f.snapshot()[0], /No casts yet/);
+                await f.ui.openCastApply();
+                await f.ui.openCastApplyBulk();
+                assert.equal(f.requests.length, 2, 'the deleted cast cannot start another match');
+            }
+        }
+    }
+});
 
 test('a review that the reload after Save to cast closes is told beside the result of that save', async () => {
     for (const name of ['review', 'bulk review']) {

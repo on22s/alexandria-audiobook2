@@ -9,6 +9,22 @@ SOURCE = (build_frontend_js_dir() / 'app-core.js')
 
 
 class CastApplyContextJsTests(unittest.TestCase):
+    def test_only_the_selected_cast_can_shadow_a_shared_key(self):
+        code = r'''
+const assert = require('node:assert/strict');
+const {ui, change} = require(process.argv[1]).setup();
+const shared = [{key: 'reader', name: 'Reader'}, {key: 'constructor', name: 'Reader'}];
+ui._voiceLibrary.shared = shared;
+ui._voiceLibrary.casts[0].members.push({key: 'reader', name: 'Local reader'});
+const options = () => Array.from(ui._getCastMatchPool(), m => [m.key, m.name, m.source]);
+assert.deepEqual(options(), [['reader', 'Local reader', 'cast'], ['constructor', 'Reader', 'shared'], ['CastAVoice', 'CastA', 'cast']]);
+change('CastB');
+assert.deepEqual(options(), [['reader', 'Reader', 'shared'], ['constructor', 'Reader', 'shared'], ['CastBVoice', 'CastB', 'cast']]);
+'''
+        page = Path(__file__).with_name('cast_panel_page.cjs')
+        result = subprocess.run(['node', '-e', code, str(page), str(SOURCE)], capture_output=True, text=True, timeout=15)
+        self.assertEqual(0, result.returncode, result.stderr)
+
     def test_both_dialogs_say_that_saved_voices_stay(self):
         source = SOURCE.read_text(encoding='utf-8')
         catalog = json.loads((STATIC / 'i18n/ui.en.json').read_text(encoding='utf-8'))

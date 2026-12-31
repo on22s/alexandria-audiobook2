@@ -39,10 +39,13 @@
             window._voiceLibrary = lib;
             window._lineCounts = Object.create(null);
             (lib.current_characters || []).forEach(c => { window._lineCounts[c.name] = c.line_count; });
+            renderCastLibrary();
+        }
 
+        function renderCastLibrary() {
             // Populate the cast selector, preserving the current selection if still valid
             const sel = document.getElementById('cast-select');
-            const castNames = (lib.casts || []).map(c => c.name);
+            const castNames = (window._voiceLibrary.casts || []).map(c => c.name);
             if (!castNames.includes(window._selectedCast)) {
                 const nextCast = castNames[0] || '';
                 if (nextCast !== window._selectedCast) { clearVoiceSuggestions(); }
@@ -177,17 +180,30 @@
                         return;
                     }
                     await API.del(`/api/voice_library/casts/${encodeURIComponent(cast)}`);
-                    if (window._selectedCast === cast) { window._selectedCast = ''; }
+                    if (window._selectedCast === cast) {
+                        window._selectedCast = '';
+                        window._castApplyContext = null;
+                    }
                     let note = '';
-                    try { await loadCastLibrary(); } catch (e) { note = getCastReloadNote(e); }
+                    try { await loadCastLibrary(); } catch (e) {
+                        window._voiceLibrary.casts = window._voiceLibrary.casts.filter(item => item.name !== cast);
+                        renderCastLibrary();
+                        note = getCastReloadNote(e);
+                    }
                     setCastStatus('<i class="fas fa-check text-success me-1"></i>' + escapeHtml(t('voice.cast.deleted', 'Cast deleted')) + note);
                 });
+                if (!window._selectedCast) {
+                    // No replacement cast cleared the suggestions. The confirmation helper also restored the button.
+                    clearVoiceSuggestions();
+                    button.disabled = true;
+                }
             } catch (e) { setCastStatus(escapeHtml(getActionErrorMessage(t('voice.cast.delete_failed', 'Cast deletion failed'), e, t('safety.voice.cast_delete_recovery', 'Refresh the cast library and check whether the cast was deleted before deleting again.'))), true); }
         }
 
         async function deleteCastMember(cast, key, button = null) {
             try {
                 await applyConfirmedVoiceRemoval(button, formatUiSafetyText('safety.voice.cast_member_remove', 'Remove "{member}" from cast "{cast}"?', {member: key, cast}), async () => {
+                    if (window._castStatusHasError) { setCastStatus(''); }
                     await API.del(`/api/voice_library/casts/${encodeURIComponent(cast)}/members/${encodeURIComponent(key)}`);
                     // The new list shows the removal. Without that list, the status must tell it.
                     try { await loadCastLibrary(); } catch (e) {
@@ -293,11 +309,16 @@
             }
         }
 
-        // Build the candidate-member pool for the current cast (shared + cast-specific)
-        function _getCastMatchPool() {
-            const cast = getSelectedCastObj();
-            return [...(window._voiceLibrary.shared || []).map(m => ({ ...m, source: 'shared' })),
-                    ...((cast && cast.members) || []).map(m => ({ ...m, source: 'cast' }))];
+        // Apply sends only the key. A cast member takes precedence over a shared voice with that key.
+        function _getCastMatchPool(proposals = []) {
+            const voices = new Map();
+            for (const member of window._voiceLibrary.shared || []) { voices.set(member.key, {...member, source: 'shared'}); }
+            for (const member of getSelectedCastObj()?.members || []) { voices.set(member.key, {...member, source: 'cast'}); }
+            // Another tab may have added or removed the cast voice since the last library read (#4719).
+            for (const {match} of proposals) {
+                if (match) { voices.set(match.key, match); }
+            }
+            return [...voices.values()];
         }
 
         // Render the <tr> rows for a cast-match proposals table (shared by the
@@ -320,12 +341,7 @@
 
         function _renderCastMatchRows(proposals, pool) {
             const isSame = (voice, match) => voice.key === match.key && voice.source === match.source;
-            // Another tab can save a voice that this page has not loaded yet. The match names it, so offer it too (#4719).
-            const voices = [...pool];
-            for (const {match} of proposals) {
-                if (match && !voices.some(voice => isSame(voice, match))) { voices.push(match); }
-            }
-            const optionsFor = match => '<option value="">' + escapeHtml(t('voice.cast.skip', '— skip —')) + '</option>' + voices.map(m =>
+            const optionsFor = match => '<option value="">' + escapeHtml(t('voice.cast.skip', '— skip —')) + '</option>' + pool.map(m =>
                 `<option value="${escapeHtml(m.key)}" ${match && isSame(m, match) ? 'selected' : ''}>${escapeHtml(m.name)} (${m.source})</option>`).join('');
             return proposals.map(p => {
                 const m = p.match;
@@ -365,7 +381,7 @@
             if (error) { setCastStatus(escapeHtml(getActionErrorMessage(t('voice.cast.match_failed', 'Matching cast voices failed'), error, t('safety.voice.cast_match_recovery', 'Check the selected cast and current book, then reopen Apply cast.'))), true); renderCastMembers(); return; }
 
             context.matchBookToken = res.book_token;
-            const pool = _getCastMatchPool();
+            const pool = _getCastMatchPool(res.proposals);
             const anyMatch = res.proposals.some(p => p.match);
             const rows = _renderCastMatchRows(res.proposals, pool);
 
@@ -608,7 +624,7 @@
                 return;
             }
 
-            const pool = _getCastMatchPool();
+            const pool = _getCastMatchPool(res.proposals);
             const anyMatch = res.proposals.some(p => p.match);
             const rows = _renderCastMatchRows(res.proposals, pool);
 

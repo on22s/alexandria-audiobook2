@@ -7,6 +7,45 @@ SOURCE = (build_frontend_js_dir() / 'app-core.js')
 
 
 class CastLibraryRequestOrderJsTests(unittest.TestCase):
+    def test_a_failed_delete_refresh_keeps_a_later_selection_and_rejects_an_older_read(self):
+        code = r'''
+const assert = require('node:assert/strict');
+const {setup, settle} = require(process.argv[1]);
+const {test} = require('node:test');
+test('an older library cannot bring the deleted cast back', async () => {
+    const f = setup(), initial = f.ui.loadCastLibrary();
+    const before = {casts: [...f.ui._voiceLibrary.casts, {name: 'CastC', members: []}], shared: [], current_characters: []};
+    f.reads[0].resolve({...before});
+    await initial;
+    const old = f.ui.loadCastLibrary();
+    const done = f.ui.deleteCast();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(f.requests[0].path, '/api/voice_library/casts/CastA');
+    f.change('CastC');
+    await settle(f.matchOpenBook(), 'Hero');
+    const review = f.snapshot()[0];
+    let cleared = 0;
+    f.ui.clearVoiceSuggestions = () => cleared++;
+    f.requests[0].resolve({});
+    await new Promise(resolve => setImmediate(resolve));
+    f.reads[2].reject(Error('offline'));
+    await done;
+    f.reads[1].resolve(before);
+    await old;
+    assert.equal(f.ui._selectedCast, 'CastC');
+    assert.equal(cleared, 0);
+    assert.equal(f.snapshot()[0], review);
+    assert.equal(f.ui._castApplyContext.cast, 'CastC');
+    assert.match(f.elements['cast-select'].innerHTML, /value="CastC" selected/);
+    assert.doesNotMatch(f.elements['cast-select'].innerHTML, /CastA/);
+    assert.deepEqual(Array.from(f.ui._voiceLibrary.casts, cast => cast.name), ['CastB', 'CastC']);
+    assert.match(f.snapshot()[1], /Cast deleted.*Voice reload failed/);
+});
+'''
+        page = Path(__file__).with_name('cast_panel_page.cjs')
+        result = subprocess.run(['node', '-e', code, str(page), str(SOURCE)], capture_output=True, text=True, timeout=15)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
     def test_creation_and_current_book_keep_newer_library_despite_old_response(self):
         code = r'''
 const fs=require('fs'),vm=require('vm'),assert=require('assert'),source=fs.readFileSync(process.argv[1],'utf8');

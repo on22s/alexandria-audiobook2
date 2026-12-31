@@ -70,6 +70,9 @@ class CastApplyOrderPropertyTests(unittest.TestCase):
     @example(steps=["own voice changes", "review", "match ends", "apply"])  # #4719, item 3
     @example(steps=["own voice changes", "bulk review", "match ends", "apply"])  # #4719, item 3
     @example(steps=["own voice changes", "reload", "review", "match ends", "apply", "lines change", "reload", "save ends"])
+    @example(steps=["shared voice changes", "own voice changes", "reload", "review", "match ends", "apply"])  # #4729
+    @example(steps=["shared voice changes", "reload", "own voice changes", "bulk review", "match ends", "apply"])
+    @example(steps=["shared voice changes", "own voice changes", "reload", "own voice changes", "review", "match ends"])
     def test_a_closed_match_is_told_and_a_match_selects_the_voice_of_the_server(self, steps):
         result = subprocess.run(["node", str(MESSAGE_FIXTURE), str(SOURCE), json.dumps(steps)],
                                 capture_output=True, text=True, encoding="utf-8", timeout=30)

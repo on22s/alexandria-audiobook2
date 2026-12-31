@@ -96,6 +96,9 @@ async function run(steps) {
         if (view.choice) {
             const choice = Array.from(html.matchAll(/<option value="[^"]*" selected>([^<]*)</g), row => row[1]);
             assert.deepEqual(choice, view.choice, `the voice after "${step}" is the one that the server matched`);
+            const keys = Array.from(html.matchAll(/<option value="([^"]+)"/g), row => row[1]);
+            assert.equal(new Set(keys).size, keys.length, 'each submitted key must identify just one option');
+            assert.ok(keys.includes('CastAVoice'), 'an unrelated cast member stays available');
         }
     }
 }
