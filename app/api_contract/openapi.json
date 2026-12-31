@@ -3843,6 +3843,18 @@
             "title": "Cast",
             "type": "string"
           },
+          "library_token": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Library Token"
+          },
           "mapping": {
             "additionalProperties": {
               "type": "string"
@@ -3876,6 +3888,18 @@
           "cast": {
             "title": "Cast",
             "type": "string"
+          },
+          "library_token": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Library Token"
           },
           "mapping": {
             "additionalProperties": {

@@ -391,7 +391,7 @@
             if (voices !== window._castPanelVoices) { renderStaleCastApply(); return; }
             if (error) { setCastStatus(escapeHtml(getActionErrorMessage(t('voice.cast.match_failed', 'Matching cast voices failed'), error, t('safety.voice.cast_match_recovery', 'Check the selected cast and current book, then reopen Apply cast.'))), true); renderCastMembers(); return; }
 
-            context.matchBookToken = res.book_token;
+            context.matchTokens = {book_token: res.book_token, ...(res.library_token && {library_token: res.library_token})};
             const pool = res.choices ?? _getCastMatchPool(res.proposals);
             const anyMatch = res.proposals.some(p => p.match);
             const rows = _renderCastMatchRows(res.proposals, pool);
@@ -490,7 +490,7 @@
             castApplyPending = context;
             try {
                 renderCastApplyState();
-                const res = await API.post('/api/voice_library/apply', { cast: context.cast, mapping, book_token: context.matchBookToken });
+                const res = await API.post('/api/voice_library/apply', { cast: context.cast, mapping, ...context.matchTokens });
                 saved = true;
                 left = hasLeftReview();
                 const summary = res.count === 1 ? t('voice.cast.applied.one', 'Applied {count} voice', {count: res.count}) : t('voice.cast.applied.many', 'Applied {count} voices', {count: res.count});
@@ -686,7 +686,7 @@
                 ? describeApiError({message: row.error, messageKey: row.message_key, messageValues: row.message_values})
                 : row.error;
             try {
-                const res = await API.post('/api/voice_library/apply_bulk', { cast, mapping, script_names: [...script_names], book_tokens: match.book_tokens });
+                const res = await API.post('/api/voice_library/apply_bulk', { cast, mapping, script_names: [...script_names], book_tokens: match.book_tokens });  // these also cover the library (#4744)
                 const successful = res.results.filter(row => !row.error);
                 const failed = res.results.length - successful.length;
                 const failedText = failed ? t('voice.cast.bulk-summary-failed', '; {count} failed', {count: failed}) : '';
