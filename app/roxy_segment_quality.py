@@ -132,7 +132,8 @@ def _introduced_character_findings(source_text, output_text, entries, quote_anal
 # One ellipsis can itself contain spaced periods or several glyphs.
 # A run of one dot leaders (U+2024) is also how `_get_dot_leader_mismatch` prints Japanese dots.
 _REPLY_ELLIPSIS = lazy_compile(r"(?:[.．](?:\s*[.．])+|[…‥⋯]|[・･。｡]{3,}|\u2024{2,})+")
-_TWO_DOT_PAUSE = lazy_compile(r"[・･。｡]{2,}")
+_TWO_DOT_PAUSE = lazy_compile(r"(?<![・･。｡])[・･。｡]{2}(?![・･。｡])")
+_DOT_LEADER_RUN = lazy_compile(r"[・･。｡]{2,}")
 _REPLY_PAUSE = lazy_compile(
     r"(?:[?!？！]{1,2}[\s—–―-]*|[—–―-]\s*)?(?P<dots>" + _REPLY_ELLIPSIS.pattern + r")(?:[\s—–-]*[?!？！]{1,2})?")
 _SINGLE_PAUSE_DASH = lazy_compile(r"([—–-])\s*’")
@@ -211,7 +212,7 @@ _ELLIPSIS_GLYPHS = r"[…‥⋯]+"
 _SINGLE_QUOTED_MARKS = lazy_compile(rf"(?<=‘)(?:(?!{_ANY_DELIMITER})[^\w])+(?=’)")
 # One mark each. Four dots are a full stop and an ellipsis.
 _SINGLE_MARKS = lazy_compile(
-    rf"(?P<dots>{_ELLIPSIS_GLYPHS}|[・･。｡]{{3,}}|[.．]{{3}}(?![.．])|[.．]{{5,}}|"
+    rf"(?P<dots>{_ELLIPSIS_GLYPHS}|[・･。｡]{{3,}}|\u2024{{2,}}|[.．]{{3}}(?![.．])|[.．]{{5,}}|"
     r"[.．](?:[^\S\n]+[.．]){2}(?![^\S\n]*[.．]))|[^\w\s]")
 _SINGLE_DOT_MARKS = lazy_compile(rf"(?P<dots>{_ELLIPSIS_GLYPHS})|[^\w\s]")
 
@@ -448,7 +449,7 @@ def _get_quoted_mark_turns(source, regions, leading_end):
 # Read the literal pair, including signs the reply scanner may leave outside the ellipsis.
 # Stop at the next delimiter if the following turn has no words.
 _MASKED_PAUSE_HEAD = lazy_compile(
-    rf"\s*(?P<left>{_ANY_DELIMITER})(?P<body>[\s.．…⋯‥・･。｡?!？！—–―-]+)(?P<right>{_ANY_DELIMITER})"
+    rf"\s*(?P<left>{_ANY_DELIMITER})(?P<body>[\s.．…⋯‥\u2024・･。｡?!？！—–―-]+)(?P<right>{_ANY_DELIMITER})"
     rf"\s*(?P<next>{_ANY_DELIMITER})(?P<lead>(?:(?!{_ANY_DELIMITER})[^\w])*)[^\W_]")
 _LEADING_MARKS = lazy_compile(r"[^\w]*")
 
@@ -899,28 +900,31 @@ def _get_pause_mismatch(source, rows, pauses, model_system, regions, *, word_reg
     mismatch = _get_printed_pause_mismatch(source, rows, pauses, model_system, regions, word_regions=word_regions,
                                            raw_source=raw_source)
     if mismatch is None and (any(_TWO_DOT_PAUSE.search(source, start + 1, end) for start, end, _ in pauses) or any(
-            _TWO_DOT_PAUSE.search(region["text"]) and not any(map(str.isalnum, region["text"]))
-            for region in regions if region["type"] == "SPOKEN")):
+            _TWO_DOT_PAUSE.search(head) and not any(map(str.isalnum, head))
+            for region in regions if region["type"] == "SPOKEN"
+            for head in (region["text"], *(re.split(_ANY_DELIMITER, region["text"], maxsplit=1)[:1]
+                                           if model_system else ())))):
         # The first reading compared the roles of `word_regions`.
-        return _get_dot_leader_mismatch(source, rows, pauses, model_system, regions)
+        return _get_dot_leader_mismatch(source, rows, pauses, model_system, regions, raw_source=raw_source)
     return mismatch
 
 
-def _get_dot_leader_mismatch(source, rows, pauses, model_system, regions):
+def _get_dot_leader_mismatch(source, rows, pauses, model_system, regions, *, raw_source=None):
     """-> `_get_printed_pause_mismatch` with two-dot runs printed as ellipses.
 
     One dot leaders keep the length of each run and the offsets of `pauses`, and `・・・` stays as long as `…`.
     Full stops would join the one that ends the sentence before them.
     """
     def with_leaders(text):
-        return _TWO_DOT_PAUSE.sub(lambda run: "\u2024" * len(run[0]), text) if isinstance(text, str) else text
+        return _DOT_LEADER_RUN.sub(lambda run: "\u2024" * len(run[0]), text) if isinstance(text, str) else text
 
     respell = _TWO_DOT_PAUSE.search(source) and not any(
         _TWO_DOT_PAUSE.search(text) for row in rows
         if isinstance(row, dict) and isinstance(text := row.get("text"), str))
     rows, regions = ([{**part, "text": with_leaders(part.get("text"))} for part in parts] for parts in (rows, regions))
     return _get_printed_pause_mismatch(with_leaders(source), rows, pauses, model_system, regions,
-                                       respell_short_leaders=bool(respell))
+                                       respell_short_leaders=bool(respell),
+                                       raw_source=with_leaders(raw_source) if raw_source else None)
 
 
 def _get_printed_pause_mismatch(source, rows, pauses, model_system, regions, *, word_regions=None,
@@ -1041,7 +1045,7 @@ def _get_printed_pause_mismatch(source, rows, pauses, model_system, regions, *, 
                 head = _MASKED_PAUSE_HEAD.match(raw_source or source, spans[words][-1][1] + 1)
                 if (head and head["left"] in _SYSTEM_DOUBLE_CLOSER_OPENERS.get(head["right"], ())
                         and head["next"] in QUOTE_MARKS
-                        and (_REPLY_ELLIPSIS.search(head["body"]) or _TWO_DOT_PAUSE.search(head["body"]))
+                        and _REPLY_ELLIPSIS.search(head["body"])
                         and _get_compact_marks(texts[last_row]) == _get_compact_marks(head["body"])):
                     if final_row == last_row:
                         return last_row
@@ -1409,7 +1413,8 @@ def _get_hidden_pause_mismatch(source, entries, analysis):
     for view in get_system_mask_views(get_system_quote_analysis(source, rows, analysis, auto_quote_roles=True)):
         pauses = view.get("auto_quote_pauses")
         mismatch = _get_dot_leader_mismatch(
-            view.get("system_masked_source", source), rows, pauses, True, view["regions"]) if pauses else None
+            view.get("system_masked_source", source), rows, pauses, True, view["regions"],
+            raw_source=source) if pauses else None
         if mismatch is not None:
             return mismatch
     return None

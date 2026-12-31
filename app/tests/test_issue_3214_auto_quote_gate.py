@@ -1412,6 +1412,60 @@ class AutoQuoteGateTests(unittest.TestCase):
             self.assert_pause_reply(chunk, [spoken(dots), spoken("…?"), spoken("Go on.")], True, system=system)
             self.assert_pause_reply(chunk, [spoken("…"), spoken("Go on.")], False, system=system)
 
+    def test_dropped_ellipsis_before_japanese_or_leader_pause_passes_with_system(self):
+        for dots, reply in (("・・・", "…"), ("・・・・", "……"), ("。。。", "…"), ("。。。。", "……")):
+            chunk = f"“Wait…” “{dots}” “Go on.”"
+            self.assert_pause_reply(chunk, [spoken("Wait"), spoken(reply), spoken("Go on.")], True,
+                                    exact=False, counted=True, system=True)
+            # Also when a two-dot pause elsewhere in the chunk forces the one-dot-leader second reading.
+            with_short = f"{chunk} “・・” “Yes.”"
+            tail = [spoken("Go on."), spoken("・・"), spoken("Yes.")]
+            self.assert_pause_reply(with_short, [spoken("Wait"), spoken(reply), *tail], True,
+                                    exact=False, counted=True, system=True)
+        # Two printed one dot leaders are one ellipsis, not two full stops.
+        self.assert_pause_reply("“Wait…” “・・・” “\u2024\u2024” “Go on.”", list(map(spoken, ("Wait", "…", "…", "Go on."))), True,
+                                exact=False, counted=True, system=True)
+        self.assert_pause_reply("“Wait.” “・・・” “\u2024\u2024” “Go on.”", list(map(spoken, ("Wait", ". …", "…", "Go on."))), False,
+                                system=True)
+        # Moving a dropped full stop into a pause stays refused.
+        self.assert_pause_reply("“Wait.” “・・・・” “Go on.” “・・” “Yes.”",
+                                [spoken("Wait"), spoken(". ……"), spoken("Go on."), spoken("・・"), spoken("Yes.")],
+                                False, system=True)
+
+    def test_two_dot_respell_survives_literal_longer_japanese_dots_elsewhere(self):
+        for short, literal, system in itertools.product(("・・", "。。"), ("・・・", "・・・・", "。。。"), (False, True)):
+            options = dict(system=system, exact=False, counted=system)
+            self.assert_pause_reply(
+                f"「{short}」「・・・」「はい。」 彼は{literal}と言った。",
+                [spoken("…"), spoken("……"), spoken("はい。"), *narrated(f"彼は{literal}と言った。")],
+                True, **options)
+            self.assert_pause_reply(
+                f"「{short}」「・・・」「はい。」「{literal}」「いいえ。」",
+                [spoken("…"), spoken("……"), spoken("はい。"), spoken(literal), spoken("いいえ。")],
+                True, **options)
+            self.assert_pause_reply(
+                f"“{short}” “…？” he said{literal}",
+                [spoken("⋯"), spoken("……？"), *narrated(f"he said{literal}")],
+                True, **options)
+            # Negative control: swapping longer runs beside a literal two-dot turn stays refused.
+            self.assert_pause_reply(
+                f"「{short}」「・・・」「・・・・」「はい。」",
+                [spoken(short), spoken("……"), spoken("…"), spoken("はい。")],
+                False, system=system)
+
+    def test_masked_system_row_still_refuses_narrated_two_dot_and_leader_pauses(self):
+        for gap, pause, final in itertools.product(
+                ("", " ", "\n\n"), ("・・", "。。", "・・ —", "\u2024\u2024", "\u2024\u2024\u2024"),
+                ("Go on.", "¿Listo?", "…Go on.")):
+            rows = [spoken("…??!"), {"type": "SYSTEM", "text": "“…?”"}, spoken(pause), spoken(final)]
+            chunk = gap.join(("“…??!”", "“…?”", f"“{pause}”", f"“{final}”"))
+            self.assert_split_recovery([chunk], [rows], 0, True, True)
+            rows[2] = {"type": "NARRATOR", "text": pause}
+            self.assert_split_recovery([chunk], [rows], 0, False, True)
+            if gap:
+                unquoted = gap.join(("“…??!”", "“…?”", pause, f"“{final}”"))
+                self.assert_split_recovery([unquoted], [rows], 0, True, True)
+
     def test_joined_pause_keeps_its_literal_inner_spacing(self):
         tag = narrated("he said.")
         for gap in (" ", "\n\n"):
