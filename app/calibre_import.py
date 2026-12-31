@@ -41,7 +41,7 @@ import zipfile
 import calibre_opds
 from calibre_catalog import CatalogError
 from calibre_opds import CancelledError, CrossOriginReviewRequired, OpdsError
-from file_access import get_task_failure_text
+from diagnostics import get_redacted_credentials, get_task_failure_text
 
 _GLOBAL_STAGING_CAP = 200 * 1024 * 1024
 _DEFAULT_TTL = 600.0
@@ -56,7 +56,7 @@ class ImportRefused(ValueError):
     """User-facing refusal with an HTTP status for the route wrapper."""
 
     def __init__(self, message, status=400):
-        super().__init__(message)
+        super().__init__(get_redacted_credentials(message))
         self.status = status
 
 
@@ -463,7 +463,7 @@ class CalibreImportService:
                             job.get("preview_token"), exc.destination_url,
                             exc.destination_origin)
                         review_token = review["review_token"]
-                        review_url = review["destination_url"]
+                        review_url = get_redacted_credentials(review["destination_url"])
                         review_operation = review["operation"]
                     except (CatalogError, OpdsError, ValueError):
                         review_token = None
@@ -471,7 +471,7 @@ class CalibreImportService:
                     live = self._jobs.get(job_token)
                     if live is not None:
                         live["status"] = "review_required"
-                        live["error"] = str(exc)
+                        live["error"] = get_redacted_credentials(str(exc))
                         live["review_token"] = review_token
                         live["review_destination_url"] = review_url
                         live["review_operation"] = review_operation

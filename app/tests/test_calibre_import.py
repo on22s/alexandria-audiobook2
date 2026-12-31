@@ -1084,6 +1084,60 @@ class RedirectReviewTests(ImportMixin):
 
 
 class TruthfulStatusTests(ImportMixin):
+    def test_capture_masks_credentials_in_download_and_file_errors(self):
+        for error, state, expected in (
+                (opds.OpdsError("Download refused: api_key=DummyFirst/DummyLast"),
+                 "failed", "Download refused: api_key=[REDACTED]"),
+                (OSError(5, "Remote failure%0Apassword=DummyFirst/DummyLast", "/srv/data/book.epub"),
+                 "failed", "OSError (Remote failure%0Apassword=[REDACTED])")):
+            with self.subTest(state=state, kind=type(error)), \
+                    mock.patch.object(opds, "capture_epub", side_effect=error):
+                status = self.wait_captured(self.service.start_capture(self.browse_preview()))
+                self.assertEqual((state, expected), (status["status"], status["error"]))
+                self.assertIsNone(status["confirmation_token"])
+
+    def test_redirect_status_masks_the_key_but_approval_keeps_the_exact_destination(self):
+        token = self.browse_preview()
+        origin = "https://books.example"
+        destination = origin + "/sk-Synthetic0123456789"
+        error = opds.CrossOriginReviewRequired(origin, destination)
+        with mock.patch.object(opds, "capture_epub", side_effect=error):
+            status = self.wait_captured(self.service.start_capture(token))
+        self.assertEqual("review_required", status["status"])
+        self.assertEqual(f"cross-origin destination requires explicit review: {origin} ({origin}/[REDACTED])",
+                         status["error"])
+        self.assertEqual(origin + "/[REDACTED]", status["review_destination_url"])
+        self.catalog.approve_review(status["review_token"])
+        self.assertEqual({destination}, self.catalog.get_capture_binding(token)["approved_urls"])
+
+    def test_capture_masks_archive_refusals_and_keeps_package_guidance(self):
+        for reason, expected in (
+                ("Invalid member: access_token=DummyFirst/DummyLast", "Invalid member: access_token=[REDACTED]"),
+                ("Missing META-INF/container.xml", "Missing META-INF/container.xml")):
+            with self.subTest(reason=reason), mock.patch(
+                    "alexandria_alignment.validate_epub_archive", side_effect=ValueError(reason)):
+                status = self.wait_captured(self.service.start_capture(self.browse_preview()))
+                self.assertEqual("failed", status["status"])
+                self.assertEqual("EPUB archive refused: " + expected, status["error"])
+
+    def test_import_masks_upload_errors_and_keeps_the_refusal_status(self):
+        for error, expected in (
+                (RuntimeError("Upload denied: Bearer DummyToken123456789"),
+                 "Import failed: RuntimeError: Upload denied: Bearer [REDACTED]"),
+                (importer.ImportRefused(r"Upload denied\napi_key=DummyFirst/DummyLast", 409),
+                 r"Upload denied\napi_key=[REDACTED]")):
+            with self.subTest(kind=type(error)):
+                job = self.service.start_capture(self.browse_preview())
+                ready = self.wait_captured(job)
+                with self.assertRaises(type(error)) as raised:
+                    self.service.import_confirmed(ready["confirmation_token"], ready["sha256"],
+                                                  mock.Mock(side_effect=error))
+                status = self.service.get_capture_status(job)
+                self.assertEqual(("failed", expected), (status["status"], status["error"]))
+                if isinstance(error, importer.ImportRefused):
+                    self.assertEqual((409, expected), (raised.exception.status, str(raised.exception)))
+                self.assertEqual([], self.staging_files())
+
     def test_a_refused_file_of_an_import_is_named_without_its_folder(self):
         for error, expected in ((PermissionError(errno.EACCES, "Permission denied", "/synthetic/data/uploads/book.epub"),
                                  "PermissionError"),

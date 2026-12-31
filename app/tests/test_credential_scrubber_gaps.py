@@ -1,4 +1,4 @@
-"""Keys stay out of error text in every format and router that #4709 names."""
+"""Keys stay out of error text in the formats and routers in #4709 and #4735."""
 import asyncio
 from contextlib import contextmanager
 from importlib import import_module
@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 from fastapi import BackgroundTasks, HTTPException
 from hypothesis import example, given, strategies as st
 
+import ariel_render_errors as render
 import diagnostics
 import readalong_export
 from routers import dataset_builder, editor, script, voice_design, voicelab
@@ -30,7 +31,8 @@ VALUE = 'headPart/tailPart'  # shortening a path first would keep "tailPart"
 LEAK = f'server refused {KEY} with access_token={VALUE}'
 SAFE = f'server refused {HIDDEN} with access_token={HIDDEN}'
 ROUTERS = ('ariel_batch_audio', 'ariel_exports', 'ariel_readalong', 'ariel_reports', 'dataset_builder',
-           'editor', 'ruijerd_script_batch', 'ruijerd_script_generation', 'script', 'voice_design', 'voicelab')
+           'editor', 'ruijerd_script_batch', 'ruijerd_script_generation', 'ruijerd_script_status',
+           'script', 'voice_design', 'voicelab')
 # Text that can stand directly before a key: nothing, or an escape that ends in a letter or digit.
 ESCAPES = ('', '\n', r'\n', r'\r\n', r'\t', r'\u0022', r'\x00', '%0A', '%22',
            '\x1b[31m', '\x1b[0;1;31m', '\x1b[38;5;196m', '\x1b[38:5:196m', '\x1b[2K', '\x1b[?25l', '\x1b[m',
@@ -243,6 +245,39 @@ class RouterFailureTextTests(unittest.TestCase):
                 asyncio.run(endpoint(request, None))
                 self.assertEqual(SAFE, case.run_job('audio')['error'])
 
+    def test_returned_render_failure_keeps_fixed_advice_and_masks_the_reason(self):
+        case = self.get_harness(editor_harness.EditorLogs())
+        advice = 'Restore the missing voice/model asset before retrying.'
+        for raw, shown in ((LEAK, SAFE), (advice, advice),
+                           (f'Authorization: Basic {VALUE} {advice}', f'Authorization: {HIDDEN} {advice}')):
+            with self.subTest(raw=raw):
+                case.manager.generate_chunk_audio.return_value = False, raw
+                asyncio.run(editor.generate_chunk_endpoint(0, None))
+                state = case.run_job('audio')
+                self.assertEqual(('failed', shown), (state['status'], state['error']))
+                self.assert_masked(state['logs'])
+
+    def test_editor_row_protects_slash_names_without_restoring_a_secret(self):
+        speaker = 'Captain/SoldierOne'
+        advice = 'Restore the missing voice/model asset before retrying.'
+        for raw, shown in (
+                (f'{speaker} lost /srv/audio/voice.wav. {LEAK}', f'{speaker} lost voice.wav. {SAFE}'),
+                (f'{speaker} Authorization: Basic {VALUE} {advice}', f'{speaker} Authorization: {HIDDEN} {advice}'),
+                (f'Bearer {speaker}', f'Bearer {HIDDEN}')):
+            with self.subTest(raw=raw):
+                row = dict(speaker=speaker, error=raw)
+                self.assertEqual(dict(speaker=speaker, error=shown), render._get_path_free_row(row))
+                self.assertEqual(raw, row['error'])
+
+    def test_export_success_and_exact_cancellation_keep_their_contract(self):
+        path = '/srv/audio/finished.m4b'
+        self.assertEqual({'status': 'done', 'message': path}, render.get_export_task_result(True, path))
+        cancelled = {'status': 'cancelled', 'message': 'Export cancelled'}
+        self.assertEqual(cancelled, render.get_export_task_result(False, 'Export cancelled'))
+        self.assertEqual(cancelled, render.get_export_task_error(render.ExportCancelled(LEAK)))
+        self.assertEqual({'status': 'failed', 'message': 'Export cancelled: ' + SAFE},
+                         render.get_export_task_result(False, 'Export cancelled: ' + LEAK))
+
     def test_export_and_readalong_workers(self):
         case = self.get_harness(editor_harness.EditorLogs())
         for key, method, endpoint, args in (
@@ -265,8 +300,48 @@ class RouterFailureTextTests(unittest.TestCase):
                     self.assertTrue(state['logs'][-1].endswith(': ' + SAFE), state['logs'][-1])
                     if key == 'audio':
                         self.assertEqual(SAFE, state['error'])
-                    if readalong and outcome['side_effect']:
+                    else:
                         self.assertEqual({'status': 'failed', 'message': SAFE}, state['result'])
+
+    @given(prefix=st.sampled_from(('', r'\n', '%0A', '\x1b[31m', r'\x1b[31m')),
+           tail=st.text(alphabet='abcXYZ0123456789-_', min_size=1, max_size=40))
+    @example(prefix='', tail='rest')
+    @example(prefix=r'\n', tail='rest')
+    @example(prefix='%0A', tail='rest')
+    @example(prefix='\x1b[31m', tail='rest')
+    def test_slash_keys_are_masked_before_an_export_or_render_shortens_paths(self, prefix, tail):
+        from review_startup import get_path_free_text
+        message = f'Refused {prefix}api_key=first/{tail} retry'
+        expected = get_path_free_text(f'Refused {prefix}api_key={HIDDEN} retry')
+        for shown in (render.get_export_task_error(ValueError(message))['message'],
+                      render.get_export_task_result(False, message)['message'],
+                      render._get_render_error(message)):
+            self.assertEqual(expected, shown)
+
+    def test_delivery_review_masks_the_retry_refusal_and_the_get_and_post_conflicts(self):
+        from routers import ruijerd_script_status as status
+        snapshot = dict(entries=[dict(speaker='Guide', text='Wait.', instruct_unchecked=True)],
+                        chunks=None, token='a' * 64)
+        request = status.DeliveryRetryRequest(snapshot=snapshot['token'])
+        for raw, shown in (
+                ('Cannot load /srv/data/script.json\nmore', 'Cannot load script.json'),
+                (LEAK, SAFE), (r'bad\napi_key=first/rest', 'napi_key=' + HIDDEN),
+                ('bad%0Aapi_key=first/rest', 'bad%0Aapi_key=' + HIDDEN),
+                ('bad\x1b[31mapi_key=first/rest', '<redacted>'),
+                ('x' * 2100, 'x' * 2000 + '…[truncated]')):
+            with self.subTest(raw=raw), patch('delivery_review.ensure_delivery_review_snapshot', return_value=snapshot), \
+                    patch('delivery_review.get_delivery_retry_chunks', side_effect=ValueError(raw)):
+                result = asyncio.run(status.get_delivery_review())
+                self.assertFalse(result['retry_available'])
+                self.assertEqual(shown, result['retry_refusal'])
+                with self.assertRaises(HTTPException) as retry:
+                    asyncio.run(status.retry_delivery_review(request, BackgroundTasks()))
+                self.assertEqual((409, shown), (retry.exception.status_code, retry.exception.detail))
+            with self.subTest(load=raw), patch('delivery_review.ensure_delivery_review_snapshot',
+                                               side_effect=ValueError(raw)):
+                with self.assertRaises(HTTPException) as load:
+                    asyncio.run(status.get_delivery_review())
+                self.assertEqual((409, shown), (load.exception.status_code, load.exception.detail))
 
     def test_editor_checks_and_report(self):
         case = self.get_harness(editor_harness.EditorLogs())

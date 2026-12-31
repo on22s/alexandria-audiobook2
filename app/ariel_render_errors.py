@@ -2,7 +2,7 @@
 import functools
 import re
 from audio_generation_owner import AUDIO_GENERATION_CANCELLED, AudioGenerationCancelled
-from file_access import get_task_failure_text
+from diagnostics import get_redacted_credentials, get_shareable_text, get_task_failure_text
 from review_startup import get_path_free_text
 from validation_reporting import get_log_safe_value
 from core import process_state, update_claimed_task_state
@@ -53,25 +53,29 @@ _FIXED_RENDER_REASONS = frozenset({
 })
 
 
-def _get_render_error(message):
-    """-> a render failure for the status: its fixed advice as written, the rest without folders."""
+def _get_render_error(message, *, speaker=""):
+    """Keep fixed advice even when a credential header covers the rest of the line."""
     message = str(message)
     if message in _RENDER_ACTIONS:
         return message
+    advice = ""
     for action in _RENDER_ACTIONS:
         if message.endswith(" " + action):
-            return f"{get_path_free_text(message[:-len(action) - 1])} {action}"
-    return get_path_free_text(message)
+            advice = " " + action
+            message = message[:-len(advice)]
+            break
+    if "/" not in speaker and "\\" not in speaker:
+        return get_shareable_text(message) + advice
+    # Mask credentials before protecting a name like Guard/Soldier from path shortening.
+    mask = "\ue000"
+    masked = re.sub(rf"(?<![\w/\\]){re.escape(speaker)}(?![\w/\\])", mask, get_redacted_credentials(message))
+    return get_path_free_text(masked).replace(mask, speaker) + advice
 
 
 @functools.lru_cache(maxsize=2 ** 15)  # more than the lines of a long book
 def _get_line_error(error, speaker):
     """-> the saved failure text of a line, without folders. Each poll asks again for every failed line."""
-    if "/" not in speaker and "\\" not in speaker:
-        return _get_render_error(error)
-    mask = "\ue000"  # "Guard/Soldier" is a name, not a path, unless it stands inside one.
-    masked = re.sub(rf"(?<![\w/\\]){re.escape(speaker)}(?![\w/\\])", mask, error)
-    return _get_render_error(masked).replace(mask, speaker)
+    return _get_render_error(error, speaker=speaker)
 
 
 def _get_path_free_row(row):
@@ -114,7 +118,7 @@ def _set_audio_task_state(*, logs_append=None, **fields):
 def get_export_task_result(success, message):
     """Adapt the project's success flag and exact cancellation sentinel, not logs."""
     return {"status": "done" if success else ("cancelled" if message == "Export cancelled" else "failed"),
-            "message": str(message) if success else get_path_free_text(message)}
+            "message": str(message) if success else get_shareable_text(message)}
 
 
 def get_export_task_error(error):
