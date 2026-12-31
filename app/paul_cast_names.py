@@ -986,7 +986,15 @@ def _get_name_without_title(label, single_names=()):
 def _get_personal_titles_and_name(label):
     """({"miss"}, HART) for MISS HART, and ({"senora"}, ORTEGA) for SEÑORA ORTEGA. "The" and "his" are no titles here."""
     from pass_quality import _get_speaker_title_and_words
+    raw_words = remove_silent_word_characters(str(label or "")).split()
     titles, words = _get_speaker_title_and_words(label, compare_aliases=True)
+    if not words and len(titles) >= 2 and set(titles[:-1]) - _DESCRIPTION_START_WORDS:
+        # Surnames that match a known title (MR. KING, MISS KING) keep the surname when preceded by a personal title (#4692).
+        titles, words = titles[:-1], raw_words[-1:]
+    while len(titles) >= 2 and _are_titles_of_two(set(titles[:-1]) - _DESCRIPTION_START_WORDS, {titles[-1]}):
+        # A title-matching middle/surname word (MISS KING HART) never gives one label opposite-gender titles (#4692).
+        words = [raw_words[len(titles) - 1], *words]
+        titles = titles[:-1]
     while len(words) > 1 and get_speaker_identity_key(words[0]) in _EU_PERSONAL_TITLES:
         titles, words = [*titles, get_speaker_identity_key(words[0])], words[1:]
     return set(titles) - _DESCRIPTION_START_WORDS, " ".join(words)
@@ -994,14 +1002,29 @@ def _get_personal_titles_and_name(label):
 
 # The titles in NAME_TITLE_PREFIXES and _EU_PERSONAL_TITLES that only a man or only a woman has. Anybody can be a doctor.
 _WOMENS_ADDRESS = frozenset(
-    "mrs miss ms madame mme mademoiselle mlle frau fraulein fraeulein senora senorita signora senhora dona госпожа миссис".split())
+    "mrs miss ms madame mme mademoiselle mlle madam frau fraulein fraeulein senora senorita sra srta signora signorina senhora senhorita dona госпожа миссис".split())
 _MENS_TITLES = frozenset(
     "mr monsieur herr senor signor senhor don господин мистер sir lord king prince duke count baron father brother".split())
 _WOMENS_TITLES = _WOMENS_ADDRESS | frozenset("lady dame queen princess duchess countess baroness mother sister".split())
+_FRENCH_WOMENS_TITLES = frozenset("madame mme mademoiselle mlle".split())
+_IBERIAN_WOMENS_TITLES = frozenset("senora senorita sra srta senhora senhorita dona".split())
+
+
+def _strip_french_monsieur_abbrev(label):
+    """Return the surname after French ``M.`` (with dot) so English initial ``M.`` stays safe against ``MISS``/``MRS.``."""
+    parts = remove_silent_word_characters(str(label or "")).split()
+    if len(parts) > 1 and parts[0].casefold() == "m.":
+        return " ".join(parts[1:])
+    return ""
 
 
 def _are_titles_of_two(titles, others):
-    """True for the titles of MR. HART and LADY HART. MISS and MRS. can be one woman, before and after her wedding."""
+    """True for the titles of MR. HART and LADY HART. MISS and MRS. can be one woman, before and after her wedding.
+
+    SR. is a man only next to a Spanish or Portuguese woman's title. SR. AGNES is SISTER AGNES in English.
+    """
+    if any("sr" in one and not other.isdisjoint(_IBERIAN_WOMENS_TITLES) for one, other in ((titles, others), (others, titles))):
+        return True
     return not (titles.isdisjoint(_MENS_TITLES) or others.isdisjoint(_WOMENS_TITLES)) or not (
         titles.isdisjoint(_WOMENS_TITLES) or others.isdisjoint(_MENS_TITLES))
 
@@ -1028,7 +1051,12 @@ def _are_two_of_a_family(label, other):
     titles, name = _get_personal_titles_and_name(label)
     other_titles, other_name = _get_personal_titles_and_name(other)
     if not _are_titles_of_two(titles, other_titles):
-        return False
+        if not titles and other_titles & _FRENCH_WOMENS_TITLES and (m_name := _strip_french_monsieur_abbrev(label)):
+            titles, name = {"monsieur"}, m_name
+        elif not other_titles and titles & _FRENCH_WOMENS_TITLES and (m_name := _strip_french_monsieur_abbrev(other)):
+            other_titles, other_name = {"monsieur"}, m_name
+        else:
+            return False
     words, other_words = _get_name_words(name), _get_name_words(other_name)
     if not words or not other_words:
         return False

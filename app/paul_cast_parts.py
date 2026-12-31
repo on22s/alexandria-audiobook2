@@ -220,7 +220,7 @@ def _get_unfinished_reply_text(finish_reason):
     from generate_script import get_display_finish_reason
     shown = get_display_finish_reason(finish_reason)
     if shown not in (None, "unrecognized"):
-        # A whole-book build would save such a reply without a warning, so it is no way out here.
+        # A whole-book build refuses such a reply too, so it is no way out here.
         return f'the provider ended the reply with "{shown}", not with "stop". Try again or use another model'
     return ('the provider did not report "stop", so part of the reply can be missing. Try again. If this happens each '
             'time, you can send the whole book in one request, which does not need "stop". The book must fit in one '
@@ -228,8 +228,8 @@ def _get_unfinished_reply_text(finish_reason):
             'strategy. Clear "Incremental cast and Step 2 aliases" and select Save Configuration. This option is for all '
             'books. While it is off, do not resume a book that started with it on. That book would start over and lose '
             'its saved progress. '
-            'Build the cast again and check it for missing characters, because this build can save a cut reply without a '
-            'warning. Then turn the option on again before you resume other books')
+            'Build the cast again and check it for missing characters, because this build can save a cut reply. '
+            'Then turn the option on again before you resume other books')
 
 
 def _get_provider_errors():
@@ -320,7 +320,10 @@ def _request_cast_window(client, model, text, max_tokens, max_attempts=MAX_ATTEM
             # an unhandled IndexError/AttributeError instead of the refuse-and-
             # keep-the-previous-cast path both callers already implement (#2276).
             raise _CastReplyMissing("cast list call returned no choices or no message")
-        if require_stop and finish_reason != "stop":
+        from generate_script import get_display_finish_reason
+        shown_finish = get_display_finish_reason(finish_reason)
+        is_documented_interruption = shown_finish not in (None, "stop", "length", "unrecognized")
+        if (require_stop and finish_reason != "stop") or is_documented_interruption:
             log_malformed_cast_reply(finish_reason, window_label, attempt, max_attempts, "unexpected finish reason")
             raise _CastReplyInterrupted(f"{window_label} did not complete: {_get_unfinished_reply_text(finish_reason)}")
         content = getattr(message, "content", None)
