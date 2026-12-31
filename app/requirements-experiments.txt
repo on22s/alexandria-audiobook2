@@ -12,7 +12,7 @@ scipy==1.15.3; python_version < "3.14"
 scipy==1.18.1; python_version >= "3.14"
 scikit-learn==1.7.2; python_version < "3.14"
 scikit-learn==1.10.0; python_version >= "3.14"
-pyarrow==25.0.1
+pyarrow==26.0.1
 datasets==5.0.1
 tiktoken==0.13.0
 funasr==1.4.1
