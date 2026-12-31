@@ -3938,6 +3938,7 @@
     , "tests.test_cast_apply_context_js.CastApplyContextJsTests.test_a_review_waits_for_an_earlier_save_and_says_so"
     , "tests.test_cast_apply_context_js.CastApplyContextJsTests.test_a_save_whose_review_the_user_left_is_told_in_a_toast"
     , "tests.test_cast_apply_context_js.CastApplyContextJsTests.test_both_dialogs_say_that_saved_voices_stay"
+    , "tests.test_cast_apply_context_js.CastApplyContextJsTests.test_only_the_selected_cast_can_shadow_a_shared_key"
     , "tests.test_cast_apply_context_js.CastApplyContextJsTests.test_stale_matches_and_old_panel_submission_are_refused"
   ]
   , "test_cast_apply_keeps_voices": [
@@ -4218,7 +4219,8 @@
     , "tests.test_cast_label_warnings.CastStorageTests.test_library_writes_and_book_admission_translate_storage_errors"
   ]
   , "test_cast_library_request_order_js": [
-    "tests.test_cast_library_request_order_js.CastLibraryRequestOrderJsTests.test_creation_and_current_book_keep_newer_library_despite_old_response"
+    "tests.test_cast_library_request_order_js.CastLibraryRequestOrderJsTests.test_a_failed_delete_refresh_keeps_a_later_selection_and_rejects_an_older_read"
+    , "tests.test_cast_library_request_order_js.CastLibraryRequestOrderJsTests.test_creation_and_current_book_keep_newer_library_despite_old_response"
   ]
   , "test_cast_list": [
     "tests.test_cast_list.CastListTest.test_a_build_records_the_version_of_the_builder"
@@ -6475,6 +6477,9 @@
     , "tests.test_damaged_cast_and_books.DamagedMemberTests.test_the_shared_voice_does_not_stand_in_for_a_damaged_one"
     , "tests.test_damaged_cast_and_books.DamagedMemberTests.test_the_user_can_remove_the_damaged_member"
     , "tests.test_damaged_cast_and_books.DamagedMemberTests.test_two_members_for_one_speaker_are_named_when_one_is_damaged"
+    , "tests.test_damaged_cast_and_books.MatchChoiceTests.test_choices_keep_unmatched_voices_and_respect_book_scope"
+    , "tests.test_damaged_cast_and_books.MatchChoiceTests.test_guard_from_another_book_hides_only_the_exact_shared_key_in_single_match"
+    , "tests.test_damaged_cast_and_books.MatchChoiceTests.test_manual_choices_follow_the_cast_even_without_a_proposal"
   ]
   , "test_damaged_voice_cards": [
     "tests.test_damaged_voice_cards.CardTests.test_choosing_a_type_hides_the_warning"
