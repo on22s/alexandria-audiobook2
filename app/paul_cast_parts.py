@@ -76,7 +76,8 @@ def _get_group_rows_refusal_reason(rows, source_text, prior_set, prior_persons=N
     return _preview_cast_window(rows, source_text, prior_set, prior_persons, contested)[3]
 
 
-def _preview_cast_window(rows, source_text, prior_set, prior_persons, contested, *, retry_disputes=(), book_text=None):
+def _preview_cast_window(rows, source_text, prior_set, prior_persons, contested, *, retry_disputes=(), book_text=None,
+                         is_lenient=False):
     attested, _, _ = get_cast_attested_in_source(
         rows, source_text, prior_keys=prior_set, contested=contested)
     repeated = _get_repeated_alias_leads(attested, prior_persons, book_text or source_text, contested, retry_disputes)
@@ -93,7 +94,7 @@ def _preview_cast_window(rows, source_text, prior_set, prior_persons, contested,
         spellings = [labels] if isinstance(labels, str) else labels
         name = next(label for label in spellings if get_speaker_identity_key(label) == owner)
         previous.append({"name": name, "aliases": [label for label in spellings if label != name]})
-    return _resolve_cast_window(previous, attested, contested, retry_disputes=retry_disputes)
+    return _resolve_cast_window(previous, attested, contested, retry_disputes=retry_disputes, is_lenient=is_lenient)
 
 
 def _get_rows_and_preview(rows, source_text, prior_set, prior_persons, contested, *, retry_disputes=(), book_text=None, prior_disputed=()):
@@ -105,8 +106,9 @@ def _get_rows_and_preview(rows, source_text, prior_set, prior_persons, contested
     """
     prior, text = prior_persons or {}, book_text or source_text
 
-    def get_preview(its):
-        return _preview_cast_window(its, source_text, prior_set, prior_persons, contested, retry_disputes=retry_disputes, book_text=book_text)
+    def get_preview(its, **options):
+        return _preview_cast_window(its, source_text, prior_set, prior_persons, contested, retry_disputes=retry_disputes,
+                                    book_text=book_text, **options)
 
     given = get_preview(rows)
     is_refused = given[3] is not None
@@ -120,6 +122,9 @@ def _get_rows_and_preview(rows, source_text, prior_set, prior_persons, contested
         preview = get_preview(proposed)
         if preview[3] is None:
             return proposed, preview
+    # This only admits the reply. The merge still sees both claims, so a question can say if the two are one person (#4801).
+    if is_refused and (preview := get_preview(rows, is_lenient=True))[3] is None:
+        return rows, preview
     return rows, given
 
 
@@ -490,9 +495,16 @@ def merge_cast_window(previous, contribution, contested=frozenset(), *, retry_di
 
 def _resolve_prior_alias_disputes(prior_canonical_by_key, prior_owner_by_key, normalized_rows,
                                   has_non_self_alias, contested_in, retry_disputes, *,
-                                  allowed_only):
-    """Resolve row owners to a fixed point as prior aliases separate or become contested."""
+                                  allowed_only, is_lenient=False):
+    """Resolve row owners to a fixed point as prior aliases separate or become contested.
+
+    TOBY HART [HART, TOBY] alone takes no alias from HART [TOBY]. Next to TOBY [], or with another claim on TOBY, the
+    dispute stays, because a question can join the two. ``is_lenient`` drops it there too (#4801).
+    """
     row_keys = {key for _, key, _ in normalized_rows}
+    mentions = collections.Counter(key for _, label_key, aliases in normalized_rows for key in {label_key, *(
+        get_speaker_identity_key(remove_silent_word_characters(alias.strip().upper())) for alias in aliases)})
+    unrivaled = {key for key in prior_owner_by_key if is_lenient or mentions[key] == 1}
     # An unclaimed row stands alone when the reply names both people or
     # clarifies a prior attempt's dispute. A repeated claim still needs resolution.
     separable = {
@@ -548,6 +560,7 @@ def _resolve_prior_alias_disputes(prior_canonical_by_key, prior_owner_by_key, no
              for name, raw_label, _, aliases in resolved_rows),
             contested_in,
             allowed_only=allowed_only,
+            unrivaled=unrivaled,
         )
         newly_lost = active_alias_owner.keys() & contested_claims
         if not newly_lost:
@@ -558,7 +571,7 @@ def _resolve_prior_alias_disputes(prior_canonical_by_key, prior_owner_by_key, no
     return canonical_by_key, resolved_rows, contested_claims, frozenset(disputed_prior_keys), separated
 
 
-def _resolve_cast_window(previous, contribution, contested, *, retry_disputes=()):
+def _resolve_cast_window(previous, contribution, contested, *, retry_disputes=(), is_lenient=False):
     """Reserve canonical names before alias claims and preview the exact merge for admission."""
     from three_pass_generate import is_cast_alias_allowed
     contested_in = frozenset(contested)
@@ -594,7 +607,7 @@ def _resolve_cast_window(previous, contribution, contested, *, retry_disputes=()
     canonical_by_key, resolved_rows, contested_claims, disputed_prior_keys, separated = (
         _resolve_prior_alias_disputes(
             prior_canonical_by_key, prior_owner_by_key, normalized_rows,
-            has_non_self_alias, contested_in, retry_disputes, allowed_only=False,
+            has_non_self_alias, contested_in, retry_disputes, allowed_only=False, is_lenient=is_lenient,
         )
     )
     for name, _, _, _ in resolved_rows:
@@ -697,7 +710,7 @@ def _resolve_cast_window(previous, contribution, contested, *, retry_disputes=()
     )
     _, _, _, retry_disputed_keys, _ = _resolve_prior_alias_disputes(
         prior_canonical_by_key, prior_owner_by_key, normalized_rows,
-        has_non_self_alias, contested_in, retry_disputes, allowed_only=True,
+        has_non_self_alias, contested_in, retry_disputes, allowed_only=True, is_lenient=is_lenient,
     )
     return merged, dropped, contested_in | newly_contested, refusal_reason, retry_disputed_keys
 
@@ -963,9 +976,9 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
                 for row in contribution
             ]
         accepted += contribution
-        for lead_name in rewritten_leads:
-            if get_speaker_identity_key(lead_name) in prior_keys or get_cast_label_attestation(lead_name, part):
-                accepted.append({"name": remove_silent_word_characters(lead_name.strip().upper()), "aliases": []})
+        # _get_rows_and_preview only rewrites leads already in prior_persons or attested in part (#4801).
+        accepted.extend({"name": remove_silent_word_characters(lead_name.strip().upper()), "aliases": []}
+                        for lead_name in rewritten_leads)
         # Register leads before aliases (#4764).
         for row in contribution:
             labels.setdefault(get_speaker_identity_key(row["name"]), row["name"])

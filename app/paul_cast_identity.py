@@ -462,7 +462,9 @@ def _get_row_links(rows, labels):
                 row[:1] if key != row[0] else [
                     other for other in row
                     if _is_part_of(labels[key], labels[other])
-                    and not (_is_full_name(labels[key]) and _get_bare_name(labels[key]) == _get_bare_name(labels[other]))
+                    # CLARA HART, not 美咲さん: without a space, a first name with a title looks like a full name.
+                    and not (len(_get_words(labels[key])) > 1 and _is_full_name(labels[key])
+                             and _get_bare_name(labels[key]) == _get_bare_name(labels[other]))
                 ]
             )
     return near, claims

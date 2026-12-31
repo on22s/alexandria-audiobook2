@@ -54,6 +54,29 @@ class Issue4767NightlyCastIdentityTests(unittest.TestCase):
             "A man in the crowd spoke to Toby. Miles answered Toby.",
         )
         self.assertFalse(any("TOBY" in g for g in get_groups(named_cast)), named_cast)
+        # Guard checks: promote at most one speaker per group-mention row, skip group keys, and require a disputed pair.
+        two_names_text = "A man in the crowd met Toby and Miles. The guard met Hart."
+        two_names_cast, _ = build_whole(
+            [("A MAN IN THE CROWD", ["TOBY", "MILES"]), (GUARD, ["TOBY", "MILES", "HART"])],
+            two_names_text,
+        )
+        self.assertTrue(any("TOBY" in g for g in get_groups(two_names_cast)), two_names_cast)
+        self.assertFalse(any("MILES" in g for g in get_groups(two_names_cast)), two_names_cast)
+        rows_no_dispute = [{"name": "A MAN IN THE CROWD", "aliases": ["TOBY"]}, {"name": GUARD, "aliases": ["TOBY", "HART"]}]
+        no_dispute_cast, _ = paul_cast_identity._get_finished_cast(
+            [{"name": "HART", "aliases": []}], [], [rows_no_dispute], rows_no_dispute, two_names_text
+        )
+        self.assertFalse(any("TOBY" in g for g in get_groups(no_dispute_cast)), no_dispute_cast)
+        group_text = "A man in the crowd heard Thecrowd. The guard met Hart. The crowd cheered."
+        group_rows = [{"name": "A MAN IN THE CROWD", "aliases": [UNSPACED]}, {"name": GUARD, "aliases": [UNSPACED, "HART"]}]
+        group_cast, _ = paul_cast_identity._get_finished_cast(
+            [{"name": "HART", "aliases": []}],
+            [(UNSPACED, "A MAN IN THE CROWD", "more than one character claims it")],
+            [[*group_rows, {"name": CROWD, "aliases": []}]],
+            group_rows,
+            group_text,
+        )
+        self.assertFalse(any(UNSPACED in g for g in get_groups(group_cast)), group_cast)
 
     def test_repeating_known_labels_across_rows_keeps_part_and_miles(self):
         text = "The guard met Hart. Mabel saw the tall man. Miles waited."
@@ -73,6 +96,13 @@ class Issue4767NightlyCastIdentityTests(unittest.TestCase):
             ENGLISH,
         )
         self.assertEqual(["completed", "refused"], [w["status"] for w in bad_report])
+        # Direct guard checks on _get_rows_per_known_person: neither two named leads nor a bare row collapses.
+        prior_val = ("theguard", frozenset({"hart", "mabel", "thetallman"}), (GUARD, "HART", "MABEL", TALL))
+        prior_map = {key: prior_val for key in ("theguard", "hart", "mabel", "thetallman")}
+        two_named_leads = [{"name": "MABEL", "aliases": [GUARD]}, {"name": "HART", "aliases": [GUARD]}]
+        self.assertEqual(2, len(paul_cast_identity._get_rows_per_known_person(two_named_leads, prior_map, text, frozenset())))
+        with_bare_row = [{"name": "MABEL", "aliases": [GUARD, TALL]}, {"name": GUARD, "aliases": ["HART"]}, {"name": TALL, "aliases": []}]
+        self.assertEqual(3, len(paul_cast_identity._get_rows_per_known_person(with_bare_row, prior_map, text, frozenset())))
 
     def test_unspaced_crowd_alias_with_description_does_not_link_toby_and_tall_man(self):
         text = "Toby passed the guard. The tall man nodded. The crowd roared. Thecrowd cheered."
@@ -193,6 +223,21 @@ class Issue4762CastPartsFollowupsTests(unittest.TestCase):
         sisters_cast, _, _, _ = build_parts([[("ANNE HART", [])], [("MARY ANNE HART", ["ANNE HART"]), MILES]], sisters_text)
         self.assertFalse(is_one_row(sisters_cast, "ANNE HART", "MARY ANNE HART"), sisters_cast)
 
+        # Shared shorter titled name (two Captain Wentworths in text) must not merge with Captain Frederick Wentworth.
+        two_captains_text = write_text("Captain Wentworth, Captain Frederick Wentworth, Captain Edward Wentworth, Miles, Miles Vane")
+        two_captains_cast, _, _, _ = build_parts(
+            [[("CAPTAIN WENTWORTH", [])], [("CAPTAIN FREDERICK WENTWORTH", ["CAPTAIN WENTWORTH"]), MILES]],
+            two_captains_text,
+        )
+        self.assertFalse(is_one_row(two_captains_cast, "CAPTAIN WENTWORTH", "CAPTAIN FREDERICK WENTWORTH"), two_captains_cast)
+        # Shared untitled 2-word name (Anne Hart Vane vs Anne Hart Stone) must check the shorter known key, not the longer new key.
+        two_annes_text = write_text("Anne Hart, Anne Hart Vane, Anne Hart Stone, Miles, Miles Vane")
+        two_annes_cast, _, _, _ = build_parts(
+            [[("ANNE HART", [])], [("ANNE HART VANE", ["ANNE HART"]), ("ANNE HART STONE", [])]],
+            two_annes_text,
+        )
+        self.assertFalse(is_one_row(two_annes_cast, "ANNE HART", "ANNE HART VANE"), two_annes_cast)
+
     def test_group_label_skips_one_person_question_and_completes_build(self):
         for windows in (
             [[(GUARD, ["CLARA HART"])], [(CROWD, [])], [(UNSPACED, ["CLARA HART"])], []],
@@ -208,6 +253,20 @@ class Issue4762CastPartsFollowupsTests(unittest.TestCase):
                 self.assertFalse(is_one_row(cast, "CLARA HART", CROWD), cast)
                 if windows[1] == [(CROWD, [])]:
                     self.assertEqual([], model.questions)
+        # Direct _get_people check: a group key leading a row naming two cast members skips the one-person question.
+        row_labels = {"thecrowd": UNSPACED, "clarahart": "CLARA HART", "miles": "MILES"}
+        row_cast = [{"name": "CLARA HART", "aliases": []}, {"name": "MILES", "aliases": []}]
+        row_text = ENGLISH + " The speaker heard thecrowd cheer."
+        _, group_doubts, _ = paul_cast_identity._get_people(
+            row_cast, [(1, ["thecrowd", "clarahart", "miles"])], (), row_labels, row_text,
+            group_keys=frozenset({"thecrowd"}),
+        )
+        self.assertEqual([], group_doubts)
+        _, plain_doubts, _ = paul_cast_identity._get_people(
+            row_cast, [(1, ["thecrowd", "clarahart", "miles"])], (), row_labels, row_text,
+            group_keys=frozenset(),
+        )
+        self.assertTrue(plain_doubts)
 
     def test_titled_restatement_of_full_name_skips_redundant_question(self):
         cast, _, model, report = build_parts(
@@ -283,6 +342,13 @@ class Issue4801ThreePartMergeCastWindowTests(unittest.TestCase):
             ENGLISH,
         )
         self.assertEqual(["completed", "refused"], [w["status"] for w in refused])
+        # Direct guard check: a contested honorific alias that belonged to the same canonical owner still refuses.
+        owner_dispute = paul_cast_parts._resolve_cast_window(
+            [{"name": "花子", "aliases": ["花子さん"]}, {"name": "太郎", "aliases": []}],
+            [{"name": "花子さん", "aliases": ["花子"]}, {"name": "太郎", "aliases": ["花子さん"]}],
+            frozenset(),
+        )
+        self.assertIsNotNone(owner_dispute[3])
 
     def test_part3_unchanged_standalone_description_allows_restatement_rescue(self):
         people = (
@@ -301,6 +367,17 @@ class Issue4801ThreePartMergeCastWindowTests(unittest.TestCase):
                 self.assertTrue(is_one_row(cast, "TOBY HART", "CAPTAIN TOBY HART"), cast)
                 self.assertTrue(is_one_row(cast, "MILES", "MILES VANE"), cast)
                 self.assertFalse(is_one_row(cast, "TOBY HART", "CLARA HART"), cast)
+        # Direct _is_restatement check: standalone prior NAME (not description) cannot bypass duplicate-row rejection.
+        prior_name_only = {
+            "clara": ("clara", frozenset(), ("CLARA",)),
+            "tobyhart": ("tobyhart", frozenset({"toby"}), ("TOBY HART", "TOBY")),
+            "toby": ("tobyhart", frozenset({"toby"}), ("TOBY HART", "TOBY")),
+        }
+        self.assertFalse(paul_cast_parts._is_restatement(
+            [{"name": "TOBY", "aliases": ["TOBY HART"]}, {"name": "CLARA", "aliases": [GUARD]}, {"name": "CLARA", "aliases": [TALL]}],
+            [{"name": "TOBY HART", "aliases": ["TOBY"]}, {"name": "CLARA", "aliases": [GUARD]}, {"name": "CLARA", "aliases": [TALL]}],
+            prior_name_only, ENGLISH, ENGLISH, frozenset(), is_refused=True,
+        ))
 
     def test_part3_dispute_preserves_rewritten_part2_lead_and_longer_spanish_name(self):
         # Case 6: CAPTAIN TOBY HART led part 2, was folded into TOBY HART, then disputed in part 3.
@@ -351,6 +428,57 @@ class Issue4801ThreePartMergeCastWindowTests(unittest.TestCase):
         merged2, _, contested2 = paul_cast_parts.merge_cast_window(prev, [{"name": "CLARA", "aliases": ["MISS CLARA HART"]}])
         self.assertEqual([{"name": "CLARA HART", "aliases": []}, {"name": "CLARA", "aliases": []}], merged2)
         self.assertEqual(frozenset({"missclarahart"}), contested2)
+
+    def test_owner_and_alias_row_keeps_a_dispute_with_another_row_for_a_question(self):
+        text = write_text("Hart, Toby, Toby Hart, Clara, Miss Vane, Clara Vane, the guard, Miles, Miles Vane")
+        cases = (
+            # TOBY [] rivals the claim of TOBY HART on TOBY. One question joins all three names.
+            ([[("HART", ["TOBY"])], [("TOBY HART", ["HART", "TOBY"]), ("TOBY", [])]], {"HART", "TOBY", "TOBY HART"}, {"HART", "TOBY HART"}),
+            # THE GUARD [MISS VANE] does the same for a description that repeats her title.
+            ([[("CLARA", ["MISS VANE"])], [("CLARA VANE", [GUARD, "MISS VANE", "CLARA"]), (GUARD, ["MISS VANE"])]],
+             {"CLARA", "MISS VANE", "CLARA VANE", GUARD}, {"CLARA", "CLARA VANE"}),
+        )
+        for (first, second), person, together in cases:
+            for ordered in (second, second[::-1]):
+                with self.subTest(ordered=ordered):
+                    cast, _, model, report = build_parts([first, ordered], text, people=[person])
+                    self.assertEqual([("completed", 1), ("completed", 1)], [(w["status"], w["attempts"]) for w in report])
+                    self.assertTrue(is_one_row(cast, *together), cast)
+                    self.assertTrue(model.questions)
+        # Positive control: without the second claim, the alias stays with HART and one question joins TOBY HART.
+        lone_cast, _, _, _ = build_parts([[("HART", ["TOBY"])], [("TOBY HART", ["TOBY", "HART"])]], text, people=[{"HART", "TOBY", "TOBY HART"}])
+        self.assertEqual({frozenset({"HART", "TOBY", "TOBY HART"})}, get_groups(lone_cast))
+
+    def test_lenient_admission_leaves_the_dispute_in_the_merge(self):
+        prev = [{"name": "HART", "aliases": ["TOBY"]}]
+        reply = [{"name": "TOBY HART", "aliases": ["HART", "TOBY"]}, {"name": "TOBY", "aliases": []}]
+        for rows in (reply, reply[::-1]):
+            with self.subTest(rows=rows):
+                self.assertEqual(frozenset({"toby"}), paul_cast_parts.merge_cast_window(prev, rows)[2])
+                lenient = paul_cast_parts._resolve_cast_window(prev, rows, frozenset(), is_lenient=True)
+                self.assertEqual(frozenset(), lenient[2])
+
+    def test_japanese_first_name_with_a_title_still_proves_whose_row_it_is(self):
+        text = write_text("店の女, 美咲さん, 佐藤美咲, 美咲", "今日は{}が来た。")
+        first, second = [("店の女", ["美咲さん", "佐藤美咲"])], [("美咲さん", ["佐藤美咲"]), ("美咲", ["店の女", "美咲さん"])]
+        person = {"店の女", "美咲さん", "佐藤美咲", "美咲"}
+        for ordered in (second, second[::-1]):
+            with self.subTest(ordered=ordered):
+                self.assertEqual({frozenset(person)}, get_groups(build_parts([first, ordered], text, people=[person])[0]))
+        # 鈴木健さん has no space, so it can't show that 鈴木健 has a title. The row of 健さん keeps 鈴木さん.
+        rows = [("鈴木健", ["鈴木健さん"]), ("健さん", ["鈴木さん", "鈴木健"])]
+        text = write_text("鈴木健, 鈴木健さん, 健さん, 鈴木さん", "今日は{}が来た。")
+        for ordered in (rows, rows[::-1]):
+            with self.subTest(ordered=ordered):
+                self.assertTrue(is_one_row(build_parts([ordered, []], text)[0], "健さん", "鈴木さん"))
+
+    def test_reply_leads_name_labels_before_aliases_in_both_orders(self):
+        text = write_text("el portero, Lucia, Señorita Vidal, Señorita Lucia Vidal")
+        first = [("EL PORTERO", ["LUCIA"])]
+        second = [("SEÑORITA VIDAL", ["EL PORTERO", "SEÑORITA LUCIA VIDAL"]), ("EL PORTERO", ["SEÑORITA LUCIA VIDAL"])]
+        people = [{"EL PORTERO", "LUCIA", "SEÑORITA VIDAL", "SEÑORITA LUCIA VIDAL"}]
+        casts = [get_groups(build_parts([first, rows], text, people=people)[0]) for rows in (second, second[::-1])]
+        self.assertEqual(casts[0], casts[1])
 
 
 if __name__ == "__main__":
