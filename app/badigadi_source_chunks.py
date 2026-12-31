@@ -60,7 +60,7 @@ def get_preprocessed_source(text, strip_front_matter=True):
     front_matter_removed = None
     if strip_front_matter:
         text, front_matter_removed = strip_known_front_matter(text)
-    text, publisher_matter = strip_publisher_matter(text)
+    text, publisher_matter = strip_publisher_matter(text, strip_contents=strip_front_matter)
     return text, {
         "source_normalizations": source_normalizations,
         "front_matter_removed": front_matter_removed,

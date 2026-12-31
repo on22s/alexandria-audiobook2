@@ -43,7 +43,17 @@ class RightsNoticeTests(unittest.TestCase):
                    "permission must be obtained by contacting the publisher at permissions@lantern.example.com. "
                    "Thank you for your support of the author’s rights.",
                    "Reprinted by permission.",
-                   "For permissions contact Ash & Sons, c/o the copyright owner, or visit rights.example.com/ask.")
+                   "For permissions contact Ash & Sons, c/o the copyright owner, or visit rights.example.com/ask.",
+                   "For permissions contact Lantern Press, Tel:555-1234, or write to contact@lantern.example.com:Press.",
+                   "For permission to copy excerpts write to contact@lantern.example.com",
+                   # The period of "Inc.", "N.Y." and "Co." also ends the sentence here.
+                   "Used by permission of Lantern Inc. For information about permission to copy excerpts, write to Ash, N.Y. "
+                   "All requests should be sent to Ash & Co. Thank you for your support of the author’s rights.",
+                   # Here the words that ask come twice.
+                   "Requests for notes that should be made public should be sent to Lantern Press.",
+                   "If you would like to use the book, please contact us or please contact Lantern Press.",
+                   "If you would like to use the book, please contact us, or for a part of the work (other than for review "
+                   "purposes, for a class at a school, or for any use that the law allows), please contact Lantern Press.")
 
     def test_a_notice_goes_on_with_where_to_ask(self):
         long_notice = f"{self.COPYING[:-1]}, {BY_MEANS[:300]}or at all. {self.PERMISSIONS[9]}"
@@ -79,6 +89,11 @@ class RightsNoticeTests(unittest.TestCase):
                     self.assertEqual((kept, {"front_paragraphs": len(HEAD), "back_paragraphs": 0}),
                                      self.strip(HEAD + kept))
 
+    def test_a_shout_is_no_notice(self):
+        for shout in ("All rights reserved!", "All rights reserved! For permissions contact Lantern Press."):
+            with self.subTest(shout=shout):
+                self.assertEqual(shout, self.strip([*HEAD, shout, *STORY])[0][0])
+
     def test_a_legal_term_in_a_second_sentence_is_kept(self):
         kept = [f"{self.COPYING} Under copyright law, Mara owed him a song.", "All rights reserved."] + STORY
         self.assertEqual(kept, self.strip(HEAD + kept)[0])
@@ -112,6 +127,10 @@ class RightsNoticeTests(unittest.TestCase):
                         self.assertEqual((kept, {"front_paragraphs": len(HEAD), "back_paragraphs": 0}),
                                          self.strip(HEAD + kept))
 
+    def test_nothing_below_a_joined_heading_goes(self):
+        kept = ["© 2019 Tobin Ash\nPart One", "Mara read the stone", "© 1889 Lantern Press", *STORY]
+        self.assertEqual((kept, {"front_paragraphs": len(HEAD), "back_paragraphs": 0}), self.strip(HEAD + kept))
+
     def test_a_title_or_a_number_on_the_rights_page_is_not_a_heading(self):
         for page in (["© 2019 Tobin Ash\nPart One\nISBN: 978-0-00-000000-0"],
                      ["© 2019 Tobin Ash\nLantern Days\nPart One", "ISBN: 978-0-00-000000-0"],
@@ -122,6 +141,40 @@ class RightsNoticeTests(unittest.TestCase):
             with self.subTest(page=page):
                 self.assertEqual((STORY, {"front_paragraphs": len(page), "back_paragraphs": 0}),
                                  self.strip(page + STORY))
+
+    def test_a_contents_page_is_no_joined_heading(self):
+        # "Copyright" and "Contents" are entries here, and so are "Afterword" and "Part One" below them.
+        entries = ["Cover", "Title Page", "Copyright", *(f"Chapter {i} The Gate" for i in range(1, 6)), "Afterword"]
+        for page in (["Contents", "\n".join(entries), "Navigation\nTable of Contents"],
+                     ["Contents\nPreface\n" + "\n".join(entries[3:])],
+                     ["© 2019 Tobin Ash", "Contents\nPreface\nThe Gate\nThe Road", "The Harbor", "ISBN 978-1-2345-6789-7"]):
+            with self.subTest(page=page):
+                self.assertEqual((STORY, {"front_paragraphs": 0, "back_paragraphs": len(page)}), self.strip(STORY + page))
+
+    def test_a_quoted_attention_line_is_story(self):
+        kept = ["“Attention: Mara”", "Names: Tobin Ash, Mara Venn", *STORY]
+        self.assertEqual((kept, {"front_paragraphs": len(HEAD), "back_paragraphs": 0}), self.strip(HEAD + kept))
+
+    def test_no_page_takes_long(self):
+        verses = "© 2019 Tobin Ash\n" + "\n".join(f"{i}\nMara lit lantern {i}" for i in range(4000))
+        pair = ("One lantern", "Two lanterns")
+        contents = "\n".join(["Contents", "Preface", *pair * 2000, "Preface", *(
+            line for i in range(4000) for line in (*pair, f"Mara lit lantern {i} and went on."))])
+        # Each of these had two readings or more, so every repeat doubled the time.
+        requests = {
+            "All rights reserved. For information, visit ": (
+                "www.lantern.example.com, ", "Used by permission of Lantern Inc. ", "https://lantern.example.com:80/a, ",
+                "https://lantern.example.com/a:Press, ", "lantern.example.com/a:Press, ", "www.lantern.example.com/a:The:Press "),
+            "All rights reserved. ": (
+                "For permission rights rights call Press. ", "For permission rights contact rights contact Press. ",
+                "For information about permission to reproduce copies of excerpts, write to Permissions. ",
+                "If you would like to use the book the book please contact please contact Press. ")}
+        pages = [f"{start}{request * (1100 // len(request))}and she ran."
+                 for start, words in requests.items() for request in words]
+        started = time.process_time()
+        for page in (verses, contents, *pages):
+            strip_publisher_matter("\n\n".join([page, *STORY]))
+        self.assertLess(time.process_time() - started, 5)
 
 
 def get_chapters(headings, size=10):
@@ -252,6 +305,76 @@ class ContentsPageTests(unittest.TestCase):
         body = get_chapters(["Chapter 1", "Part Two: The Road", "Chapter 1", "Afterword"])
         self.check(["Contents", *titles], body)
 
+    def test_an_opening_that_returns_line_by_line_is_kept(self):
+        titles = [f"Chapter {i}" for i in range(1, 7)]
+        chapters = get_chapters(titles)
+        for opening in (["The lamp is low", "The harbor sleeps", "And no boat is home"],
+                        ["When the lamp burns low", "And the harbor sleeps,", "Take the road below", "And carry the light alone."],
+                        ["THE RULES", "1. Keep the lamp lit", "2. Count the boats", "3. Never open the gate"]):
+            with self.subTest(opening=opening):
+                self.check(["Contents", *titles], [*opening, *chapters, *opening, "The end."])
+
+    def test_the_list_ends_where_the_opening_starts(self):
+        titles, chapters = ["The Gate", "The Road", "The Sea"], get_chapters(["Chapter 1", "Chapter 2"])
+        play = [part for act in range(3) for part in (f"ACT {act}", *(
+            line for i in range(6) for line in (("ASH.", "KEEPER.")[i % 2], f"Lantern {act}.{i} went out.")))]
+        for name, page, body in (
+                ("the second contents line stands right above chapter 1", ["Cover", "Chapter 1", "Chapter 2", "Table of Contents"],
+                 [chapters[0], "The lantern stone", *chapters[1:], "The lantern stone", "The end.", "Cover"]),
+                ("each heading has two lines", ["Part One", "The Gate", "Mara", "Part Two", "The Road", "Tobin"],
+                 ["Part One", "The Gate", "Mara", *STORY, "Part Two", "The Road", "Tobin", *STORY]),
+                ("the first heading has other words, and sections have numbers", titles,
+                 ["THE GATES", *(line for title in (*titles[1:], "") for line in ("1", *STORY, "2", *STORY, title) if line)]),
+                ("the first and the last heading have two lines", ["Part One", *titles, "Part Two", "The End"],
+                 ["Part One", *get_chapters(titles), "Part Two", "The End", *STORY]),
+                ("a cast list", ["ACT 0", "ACT 1", "ACT 2"], ["Persons of the Play", "ASH", "KEEPER", *play])):
+            with self.subTest(name):
+                self.check(["Contents", *page], body)
+
+    def test_labels_that_end_the_book_one_below_the_other_go_with_the_list(self):
+        titles, labels = ["The Gate", "The Road", "The Sea"], ["Appendix", "Afterword", "Harbor Newsletter"]
+        self.check(["Contents", *titles, *labels], [*get_chapters(titles), *labels])
+        self.check(["Contents", *titles, *labels], [*get_chapters(titles), *labels[:2]])
+
+    def test_the_first_heading_is_kept_when_the_list_does_not_name_it(self):
+        def get_book(*headings):
+            """Chapters with a name or a place below each heading."""
+            return [part for heading in headings
+                    for part in (*heading, *(f"Mara lit lantern {heading[0]}.{j} and went on." for j in range(8)))]
+
+        titles = ["The Gate", "The Road", "The Sea", "The End"]
+        words = [[f"CHAPTER {word}", title, name]
+                 for word, title, name in zip(("ONE", "TWO", "THREE", "FOUR"), titles, ("MARA", "TOBIN") * 2, strict=True)]
+        numbers = [f"Chapter {i}" for i in range(1, 13)]
+        named = [[number, ("MARA", "TOBIN")[i % 2]] for i, number in enumerate(numbers)]
+        others = ["Other books by Tobin Ash", "The Harbor"]
+        for page, body in (
+                ([*(f"{i}. {title}" for i, title in enumerate(titles, 1)), "Epilogue"], get_book(*words, ["Epilogue", "MARA"])),
+                ([others[0], *numbers, "Epilogue"], [*others, *get_book(*named, ["Epilogue", "MARA"]), *others]),
+                (numbers, get_book(["Prologue", "TOBIN"], *named)),
+                # A name that comes back only once, below the last heading.
+                (["Chapter 1", "Chapter 2", "Epilogue"], get_book(["CHAPTER ONE", "MARA"], ["Chapter 2", "TOBIN"], ["Epilogue", "MARA"])),
+                (["Chapter 1: The Gate", "Chapter 2: The Road", "Chapter 3: The Sea"],
+                 get_book(["CHAPTER ONE", "THE GATES", "MARA"], ["Chapter 2", "The Road", "TOBIN"], ["Chapter 3", "The Sea", "MARA"])),
+                (["Part One: The Gate", "Part Two: The Road", "Part Three: The Sea"],
+                 get_book(["PART ONE: THE GATES", "Chapter 1"], ["Chapter 2"], ["Part Two: The Road", "Chapter 1"], ["Chapter 2"],
+                          ["Part Three: The Sea", "Chapter 1"], ["Chapter 2"]))):
+            with self.subTest(page=page):
+                text = self.strip("\n\n".join(["Contents", *page, *body]))[0].split("\n\n")
+                self.assertEqual(body, text[-len(body):])
+
+    def test_a_heading_in_pieces_below_a_second_contents_line_is_kept(self):
+        # A text file made from an EPUB: large first letters stand alone, and a link says "Table of Contents".
+        entries = [f"Chapter {i} The {name}" for i, name in enumerate(("Gate", "Road", "Sea", "End"), 1)]
+        page = ["Contents", "\n".join(["Cover", "Insert", "Title Page", "Copyright", *entries, "Afterword", "Newsletter"]),
+                "Navigation", "Begin Reading", "Table of Contents"]
+        for number in ("1", "I"):
+            with self.subTest(number=number):
+                body = [part for i, name in enumerate(("GATE", "ROAD", "SEA", "END"), 1)
+                        for part in ("CHA", "PT", f"ER {i}", f"THE {name}", number,
+                                     *(f"Mara lit lantern {i}.{j} and went on." for j in range(10)))]
+                self.assertEqual(body, self.strip("\n\n".join([*page, *body]))[0].split("\n\n")[-len(body):])
+
     def test_a_listed_rights_page_does_not_stop_its_own_removal(self):
         titles = ["Copyright", "The Gate", "The Road"]
         page = ["Contents", *titles, "Copyright", "Lantern Days", "Cover art by Tobin Ash", "All rights reserved."]
@@ -325,6 +448,16 @@ class ContentsPageTests(unittest.TestCase):
         text, _report = self.strip("\n\n".join(page + body))
         self.assertEqual(body, text.split("\n\n"))
 
+    @given(count=st.integers(3, 12), opening=st.lists(st.sampled_from(
+               ("The lamp is low", "The harbor sleeps,", "And no boat is home", "Oh, Mara", "MARA", "London, 1889", "Run home;")),
+               min_size=2, max_size=7, unique=True))
+    @example(count=3, opening=["The lamp is low", "The harbor sleeps,", "And no boat is home"])
+    def test_no_line_of_an_opening_that_returns_is_lost(self, count, opening):
+        titles = [f"Chapter {i}" for i in range(1, count + 1)]
+        body = [*opening, *get_chapters(titles), *opening, "The end."]
+        text, _report = self.strip("\n\n".join(["Contents", *titles, *body]))
+        self.assertEqual(body, text.split("\n\n")[-len(body):])
+
     def test_the_contents_list_goes_and_the_title_page_stays(self):
         titles = ["STORY OF THE DOOR", "THE LAST NIGHT"]
         title_page = "LANTERN DAYS\n\nby Tobin Ash\n\n‘Who keeps the light?’\n\n"
@@ -337,11 +470,18 @@ class ContentsPageTests(unittest.TestCase):
         kept = get_preprocessed_source(source, strip_front_matter=False)
         self.assertEqual((source, {"front_paragraphs": 0, "back_paragraphs": 0}), (kept[0], kept[1]["publisher_matter"]))
 
+    def test_the_front_matter_option_keeps_the_list_of_any_book(self):
+        titles, book = ContentsPageTests.TITLES, "\n\n".join(get_chapters(ContentsPageTests.TITLES))
+        listed = "\n\n".join([*titles, book])
+        self.assertEqual(book, get_preprocessed_source(f"Contents\n\n{listed}")[0])
+        # The heading is a publisher line, and those go with the option off too.
+        self.assertEqual(listed, get_preprocessed_source(f"Contents\n\n{listed}", strip_front_matter=False)[0])
+
 
 class ProfileTests(unittest.TestCase):
     def test_the_property_test_uses_the_bounded_profile(self):
         configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
-        self.assertEqual(1, len(configured))
+        self.assertEqual(2, len(configured))
         for name, active in configured.items():
             self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)
 
