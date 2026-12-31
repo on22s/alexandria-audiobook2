@@ -23,9 +23,10 @@ ROWS = [spoken(word) for word in ("Hey,", "look", "under the stone,")]
 class ClosingTagTests(unittest.TestCase):
     def test_a_shorter_batch_cannot_supply_the_missing_prefix(self):
         saved = json.loads(json.dumps(ROWS))
-        self.assertEqual({2: "MARA"}, get_attribution_tag_evidence(saved, SOURCE, CAST))
+        self.assertEqual({0: "MARA", 1: "MARA", 2: "MARA"}, get_attribution_tag_evidence(saved, SOURCE, CAST))
         lead = {"type": "NARRATOR", "text": "Night fell. " * 30}
-        self.assertEqual({3: "MARA"}, get_attribution_tag_evidence([lead, *saved], lead["text"] + SOURCE, CAST))
+        self.assertEqual({1: "MARA", 2: "MARA", 3: "MARA"},
+                         get_attribution_tag_evidence([lead, *saved], lead["text"] + SOURCE, CAST))
         self.assertEqual({1: "MARA"}, get_attribution_tag_evidence(
             [lead, spoken("Hey, look under the stone,")], lead["text"] + SOURCE, CAST))
         self.assertEqual([None, *ROWS[:-1]], get_preceding_entries(ROWS, range(len(ROWS))))
@@ -33,9 +34,11 @@ class ClosingTagTests(unittest.TestCase):
         self.assertEqual({}, get_attribution_tag_evidence(ROWS[-1:], SOURCE, CAST, None, [ROWS[1]]))
         whole_prefix = spoken("Hey, look")
         self.assertEqual({0: "MARA"}, get_attribution_tag_evidence(ROWS[-1:], SOURCE, CAST, None, [whole_prefix]))
-        self.assertEqual({1: "MARA"}, get_attribution_tag_evidence([whole_prefix, ROWS[-1]], SOURCE, CAST))
+        self.assertEqual({0: "MARA", 1: "MARA"},
+                         get_attribution_tag_evidence([whole_prefix, ROWS[-1]], SOURCE, CAST))
         repeated = "“Hey,” " + SOURCE
-        self.assertEqual({1: "MARA"}, get_attribution_tag_evidence([whole_prefix, ROWS[-1]], repeated, CAST))
+        self.assertEqual({0: "MARA", 1: "MARA"},
+                         get_attribution_tag_evidence([whole_prefix, ROWS[-1]], repeated, CAST))
         self.assertEqual({}, get_attribution_tag_evidence([*ROWS[1:], ROWS[0]], SOURCE, CAST))
 
     def test_step_one_omits_the_opening_mark_at_each_new_paragraph(self):
@@ -75,7 +78,7 @@ class ClosingTagTests(unittest.TestCase):
                     self.assertEqual(({len(rows) - cut - 1: proof}, {}),
                                      get_attribution_tag_proofs(rows[cut:], source, CAST, None, iter(preceding)))
 
-    def test_speakers_are_checked_only_at_the_end_of_the_tagged_quote(self):
+    def test_a_batch_that_holds_only_the_end_of_the_tagged_quote_is_checked(self):
         source = "“No.” Tom said. " + SOURCE
         rows = [spoken("No."), {"type": "NARRATOR", "text": "Tom said."}, *ROWS]
         batch = [rows[0], rows[-1]]
@@ -131,14 +134,16 @@ class ClosingTagTests(unittest.TestCase):
                 self.assertEqual(({}, {}), get_attribution_tag_proofs(ROWS, source, CAST))
 
     def test_an_adjacent_speech_can_have_its_own_speaker(self):
-        self.assertEqual({2: "MARA"}, get_attribution_tag_evidence(ROWS, "“Hey” " + SOURCE, CAST))
-        self.assertEqual({2: "MARA"}, get_attribution_tag_evidence(ROWS, SOURCE + " “Hey, look”", CAST))
-        self.assertEqual({2: "MARA"}, get_attribution_tag_evidence(ROWS, "“Hey,”—" + SOURCE, CAST))
+        whole = {0: "MARA", 1: "MARA", 2: "MARA"}
+        self.assertEqual(whole, get_attribution_tag_evidence(ROWS, "“Hey” " + SOURCE, CAST))
+        self.assertEqual(whole, get_attribution_tag_evidence(ROWS, SOURCE + " “Hey, look”", CAST))
+        self.assertEqual(whole, get_attribution_tag_evidence(ROWS, "“Hey,”—" + SOURCE, CAST))
         for gap in (" ", "\n\n", " Tom whispered. "):
             source = f"“Wait!”{gap}{SOURCE}"
             rows = [spoken("Wait!"), *ROWS]
             with self.subTest(gap=gap):
-                expected = {0: "TOM", 3: "MARA"} if "Tom" in gap else {3: "MARA"}
+                # The adjacent speech never takes the speaker of the split one.
+                expected = {1: "MARA", 2: "MARA", 3: "MARA", **({0: "TOM"} if "Tom" in gap else {})}
                 self.assertEqual(expected, get_attribution_tag_evidence(rows, source, CAST))
 
     def test_a_speaker_change_cannot_supply_a_missing_opening_row(self):
@@ -149,4 +154,5 @@ class ClosingTagTests(unittest.TestCase):
         batch = [rows[0], *rows[2:]]
         self.assertEqual({}, get_attribution_tag_evidence(batch, source, CAST, None,
                                                          get_preceding_entries(rows, [0, 2, 3])))
-        self.assertEqual({4: "MARA"}, get_attribution_tag_evidence([*rows[:2], *ROWS], source, CAST))
+        self.assertEqual({2: "MARA", 3: "MARA", 4: "MARA"},
+                         get_attribution_tag_evidence([*rows[:2], *ROWS], source, CAST))

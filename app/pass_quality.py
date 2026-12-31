@@ -900,8 +900,12 @@ _TAG_STOP = lazy_compile(r"[ \t]*(?:(?P<ellipsis>…+|\.{3,})|[.。])")
 _TAG_ELLIPSIS_CLOSERS = frozenset(close for _, close in _TAG_QUOTE_PAIRS).union(")]}!?。")
 # Gutenberg texts are hard-wrapped, so the tag's comma and the next quotation
 # can be separated by one line break or by one blank line (#2388 gate 3).
-_TAG_NEXT_QUOTE_WRAP = lazy_compile(
-    rf"[ \t]*(?:{_LINE_BREAK}[ \t]*){{1,2}}")
+_TAG_NEXT_QUOTE_LEAD = lazy_compile(
+    rf"[ \t]*[,:][ \t]*(?:(?:{_LINE_BREAK}[ \t]*){{1,2}})?")
+# A quotation that ends in one of these was cut off (#4546).
+_TAG_INTERRUPTION_MARKS = frozenset("-–—―")
+# The end of a sentence. An ellipsis or a decimal point is not one.
+_TAG_CLAUSE_STOP = lazy_compile(rf"(?P<word>{_TAG_WORD})?(?:(?<!\.)\.(?![.\d])|[!?。！？])")
 # A bare reply after a question is very often the other speaker, so a
 # continuation that follows a question abstains instead of inheriting.
 _CONTINUATION_QUESTION_VERBS = frozenset({
@@ -1137,14 +1141,16 @@ def _get_tag_source_index(source_text):
 
 
 class _AttributionTags(dict):
-    """Keep unresolved titles out of speaker proofs and exact-shift repairs."""
+    """Keep unresolved titles and the earlier rows of a tagged quotation out of
+    speaker proofs and exact-shift repairs."""
 
     def __init__(self, *args, unresolved_titles=None):
         super().__init__(*args)
         self.unresolved_titles = unresolved_titles or {}
+        self.fragment_speakers = {}
 
 
-class _PrecedingSpokenRow(dict):
+class _PrecedingScriptRow(dict):
     """Keep the script position with the row through batch slices and votes."""
 
     def __init__(self, script, index):
@@ -1153,30 +1159,59 @@ class _PrecedingSpokenRow(dict):
         self.index = index
 
 
+class _PrecedingScriptRows(list):
+    """Keep the script position of every row, also of the first, which has None before it.
+
+    A slice keeps them. get_aligned_preceding_entries restores them after any
+    other copy, as long as one row in it knows its script.
+    """
+
+    def __init__(self, rows, script, positions):
+        super().__init__(rows)
+        self.script = script
+        self.positions = positions
+
+    def __getitem__(self, key):
+        rows = super().__getitem__(key)
+        if isinstance(key, slice):
+            return _PrecedingScriptRows(rows, self.script, self.positions[key])
+        return rows
+
+
 def get_preceding_entries(entries, indices):
     """The row just before each indexed row of `entries`, or None for the first."""
     preceding = []
+    positions = []
     for index in indices:
         if isinstance(index, bool) or not isinstance(index, int):
             raise TypeError(f"a row index must be an int, not {type(index).__name__}")
         if not 0 <= index < len(entries):
             raise IndexError(f"row index {index} is out of range for {len(entries)} rows")
         row = entries[index - 1] if index else None
-        if isinstance(row, dict) and row.get("type") == "SPOKEN":
-            row = _PrecedingSpokenRow(entries, index - 1)
+        if isinstance(row, dict):
+            row = _PrecedingScriptRow(entries, index - 1)
         preceding.append(row)
-    return preceding
+        positions.append(index)
+    return _PrecedingScriptRows(preceding, entries, positions)
 
 
 def get_aligned_preceding_entries(entries, preceding_entries=None):
     """`preceding_entries` as a list with one row for each of `entries`.
 
     A list, because Pass 2 slices the rows for each half and rereads them for
-    each vote. Without rows, `entries` must be consecutive script rows.
+    each vote. A half can hold only the first row of the script, so the
+    positions must be known before the split (#4554). Without rows, `entries`
+    must be consecutive script rows.
     """
     if preceding_entries is None:
         return get_preceding_entries(entries, range(len(entries)))
-    preceding = list(preceding_entries)
+    if isinstance(preceding_entries, _PrecedingScriptRows):
+        preceding = preceding_entries[:]
+    else:
+        rows = list(preceding_entries)
+        script = next((row.script for row in rows if isinstance(row, _PrecedingScriptRow)), [])
+        preceding = _PrecedingScriptRows(
+            rows, script, [row.index + 1 if isinstance(row, _PrecedingScriptRow) else 0 for row in rows])
     if len(preceding) != len(entries):
         raise ValueError(f"{len(preceding)} preceding rows for {len(entries)} entries")
     return preceding
@@ -1184,31 +1219,38 @@ def get_aligned_preceding_entries(entries, preceding_entries=None):
 
 def _iter_preceding_rows(previous):
     yield previous
-    if isinstance(previous, _PrecedingSpokenRow):
+    if isinstance(previous, _PrecedingScriptRow):
         for index in range(previous.index - 1, -1, -1):
             yield previous.script[index]
 
 
-def _has_spoken_quote_prefix(source, spans, span_pos, content_start, start, previous):
-    """Match consecutive script rows back to this opener, never across a missing word."""
+def _count_spoken_prefix_rows(source, spans, span_pos, content_start, start, previous):
+    """Match consecutive script rows back to this opener, never across a missing word.
+
+    -> how many of them the closing tag speaks for, or None when they do not match.
+    A repeated opening mark ends that count. It goes on with the same speech or,
+    where the closing mark before it was lost, starts another character's (#4554).
+    """
     opener = spans[span_pos][0] - 1
     prefix = remove_silent_word_characters(source[content_start:start])
     end = len(prefix)
-    for row in _iter_preceding_rows(previous):
+    tagged = None
+    for matched, row in enumerate(_iter_preceding_rows(previous)):
         if (not isinstance(row, dict) or row.get("type") != "SPOKEN"
                 or not isinstance(row.get("text"), str)):
-            return False
+            return None
         # Step 1 omits the repeated opening mark of a continued paragraph.
         boundary = end
         while end and prefix[end - 1].isspace():
             end -= 1
         if end and prefix[end - 1] == source[opener] and _is_paragraph_continuation_opener(prefix, end - 1):
+            tagged = matched if tagged is None else tagged
             end -= 1
             while end and prefix[end - 1].isspace():
                 end -= 1
         part = remove_silent_word_characters(row["text"].strip())
         if end == boundary or not part or not prefix.endswith(part, 0, end):
-            return False
+            return None
         end -= len(part)
         if not end:
             # An adjacent quote can supply the first words of a split prefix
@@ -1218,9 +1260,48 @@ def _has_spoken_quote_prefix(source, spans, span_pos, content_start, start, prev
                 other = remove_silent_word_characters(source[left:right].strip())
                 if (not source[right + 1:opener].strip() and prefix.startswith(other)
                         and prefix[len(other):len(other) + 1].isspace()):
-                    return False
-            return True
-    return False
+                    return None
+            return matched + 1 if tagged is None else tagged
+    return None
+
+
+def _get_script_positions(entries, preceding):
+    """-> (script, {script position: batch index}) for the rows whose place in the script is known."""
+    script = preceding.script
+    positions = {}
+    for index, (entry, at) in enumerate(zip(entries, preceding.positions, strict=True)):
+        # A neighbor from another place proves nothing about this row.
+        if at < len(script) and isinstance(script[at], dict) and script[at].get("text") == entry.get("text"):
+            positions[at] = index
+    return script, positions
+
+
+def _get_later_quote_rows(script, positions, folded_source, source_offsets, span_index):
+    """-> the positions of the script rows that finish a quotation this batch leaves open.
+
+    The tag after the last row names the speaker of the earlier rows too, so
+    a batch that ends inside a quotation has to read on (#4554).
+    """
+    def is_spoken(row):
+        return isinstance(row, dict) and row.get("type") == "SPOKEN" and isinstance(row.get("text"), str)
+
+    def may_run_on(row):
+        """Can this row end anywhere but at the end of a quotation?"""
+        needle = remove_silent_word_characters(row["text"].strip())
+        at = folded_source.find(needle) if needle else -1
+        while at != -1:
+            if source_offsets[at + len(needle) - 1] + 1 not in span_index:
+                return True
+            at = folded_source.find(needle, at + 1)
+        return False
+
+    later = []
+    for position in positions:
+        while (position + 1 < len(script) and position + 1 not in positions and is_spoken(script[position])
+               and is_spoken(script[position + 1]) and may_run_on(script[position])):
+            position += 1
+            later.append(position)
+    return later
 
 
 def get_attribution_tag_proofs(entries, source_text, established_names=(),
@@ -1276,6 +1357,11 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
                 roster_folded_labels.setdefault(person_key, set()).add(label)
     spans, span_index, folded_source, source_offsets, undotted = _get_tag_source_index(
         source_text)
+    batch_size = len(entries)
+    script, positions_in_batch = _get_script_positions(entries, preceding_entries)
+    later = _get_later_quote_rows(script, positions_in_batch, folded_source, source_offsets, span_index)
+    entries = [*entries, *(script[position] for position in later)]
+    preceding_entries = [*preceding_entries, *get_preceding_entries(script, later)]
     # One folded traversal for the whole batch (#2316), so repeated retries do
     # not rescan the source and an occurrence count still spans every entry.
     folded_needles = [remove_silent_word_characters(entry.get("text", "").strip())
@@ -1513,6 +1599,34 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
                 return None
         return speaker
 
+    def may_introduce_next_quote(text, span_pos, tag_end):
+        """Can the tag after this quotation belong to the next one instead?
+
+        The first quotation is over: it ends its sentence (#2388) or was cut
+        off (#4546). The tag then runs on into the next quotation, straight
+        after a comma or colon, or after a clause that ends in one:
+        `"I won't go." Mara replied, turning to the door, "Then stay."`
+        """
+        ended = text[-1:] in _SENTENCE_END
+        if not ended and text[-1:] not in _TAG_INTERRUPTION_MARKS:
+            return False
+        # Read past the tag from the source, not from the line-truncated
+        # tail, so a single hard line wrap can be seen (#2388 gate 2).
+        lead = _TAG_NEXT_QUOTE_LEAD.match(source_text, tag_end)
+        if not lead:
+            return False
+        if source_text[lead.end():lead.end() + 1] in _TAG_NEXT_QUOTE_OPENERS:
+            # Lower case goes on with the sentence that was cut off.
+            return ended or not source_text[lead.end() + 1:lead.end() + 2].islower()
+        if span_pos + 1 >= len(spans):
+            return False
+        following = spans[span_pos + 1][0]
+        clause = source_text[lead.end():following - 1].rstrip()
+        return (clause.endswith((",", ":")) and not _PARAGRAPH_BREAK.search(clause)
+                and not source_text[following:following + 1].islower()
+                and all(stop["word"] and is_abbreviation(stop["word"])
+                        for stop in _TAG_CLAUSE_STOP.finditer(clause)))
+
     evidence = _AttributionTags()
     continuation_evidence = {}
     for index, (entry, previous) in enumerate(zip(entries, preceding_entries, strict=True)):
@@ -1530,9 +1644,16 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         content_start, span_pos = span_index[end]
         raw_start, close = spans[span_pos]
         opener = raw_start - 1
-        if start != content_start and not _has_spoken_quote_prefix(
-                source_text, spans, span_pos, content_start, start, previous):
-            continue
+        earlier_rows = []
+        if start != content_start:
+            count = _count_spoken_prefix_rows(
+                source_text, spans, span_pos, content_start, start, previous)
+            if count is None:
+                continue
+            # The tag after the last row names the speaker of these rows too.
+            if isinstance(previous, _PrecedingScriptRow):
+                earlier_rows = [positions_in_batch[at] for at in range(previous.index - count + 1, previous.index + 1)
+                                if at in positions_in_batch]
         after = source_text[close:close + 160]
         if not after or (source_text[opener], after[0]) not in _TAG_QUOTE_PAIRS:
             continue
@@ -1550,18 +1671,9 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
             if tag.group("adv_before") and (tag.group("adv_after")
                                             or tag.group("adv_after_t")):
                 continue
-            if (text and text[-1] in _SENTENCE_END and tag.group("before")
-                    and not line_tail.lstrip(" \t").startswith((",", ";"))):
-                # Read past the tag from the source, not from the line-truncated
-                # tail, so a single hard line wrap can be seen (#2388 gate 2).
-                rest = after[1:][tag.end():].lstrip(" \t")
-                after_punct = (rest[1:].lstrip(" \t")
-                               if rest and rest[0] in (",", ":") else "")
-                wrap = _TAG_NEXT_QUOTE_WRAP.match(after_punct)
-                if wrap:
-                    after_punct = after_punct[wrap.end():]
-                if after_punct and after_punct[0] in _TAG_NEXT_QUOTE_OPENERS:
-                    continue
+            if (tag.group("before") and not line_tail.lstrip(" \t").startswith((",", ";"))
+                    and may_introduce_next_quote(text, span_pos, close + 1 + tag.end())):
+                continue
             obj = tag.group("obj_b") or tag.group("obj_a") or tag.group("obj_t")
             if obj is not None:
                 obj_clean = remove_silent_word_characters(obj)
@@ -1571,7 +1683,7 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
             if speaker is None:
                 subject = remove_silent_word_characters(tag["before"] or tag["after"])
                 if _is_valid_tag_name(subject) and _uses_title_lookup(subject):
-                    evidence.unresolved_titles[index] = subject
+                    evidence.unresolved_titles.update(dict.fromkeys([*earlier_rows, index], subject))
                 continue
             # Identity uses only fields the original evidence decision reads.
             # Opaque unrelated row metadata must not break the legacy projection.
@@ -1586,6 +1698,7 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
                 "name_bounds": [base + tag.start(group), base + tag.end(group)],
                 "resolver_context_sha256": context_digest,
             }
+            evidence.fragment_speakers.update(dict.fromkeys(earlier_rows, speaker))
             # The quotation carries its own tag, even when its name did not
             # resolve: it must never inherit the previous quotation's speaker.
             continue
@@ -1678,6 +1791,9 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         if len(paragraph_speakers) >= 2:
             continue
         continuation_evidence[index] = speaker
+    for rows in (evidence, evidence.unresolved_titles, continuation_evidence):
+        for index in range(batch_size, len(entries)):
+            rows.pop(index, None)
     return evidence, continuation_evidence
 
 
@@ -1690,7 +1806,8 @@ def get_attribution_tag_evidence_projection(proofs, continuation_evidence=None):
     exact-shift repair consumes (Rule 15).
     """
     evidence = _AttributionTags(
-        {index: proof["speaker"] for index, proof in proofs.items()},
+        {**getattr(proofs, "fragment_speakers", {}),
+         **{index: proof["speaker"] for index, proof in proofs.items()}},
         unresolved_titles=getattr(proofs, "unresolved_titles", None))
     evidence.update(continuation_evidence or {})
     return evidence
