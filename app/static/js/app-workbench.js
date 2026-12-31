@@ -426,7 +426,9 @@
                 t('core.voices.startup-load-recovery', 'Retry loading Voices after configuration finishes loading.'),
             );
         }).finally(() => { window._voiceRosterStartupPending = null; });
-        loadCastList(false);
+        // Before the book name is known, the page drops the reply as one for another book.
+        const loadStartupCastList = () => loadCastList(null);
+        startupConfig.then(loadStartupCastList, loadStartupCastList);
         loadSavedScripts();
         loadDesignedVoices();
         dsbLoadProjects();

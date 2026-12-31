@@ -54,6 +54,7 @@ from paul_cast_identity import (
     _get_cast_with_joined_rows,
     _get_claims,
     _get_finished_cast,
+    _get_group_claims,
     _get_group_owners,
     _get_name_answer,
     _get_name_passages,
@@ -63,6 +64,7 @@ from paul_cast_identity import (
     _get_restated_labels,
     _get_reply_rows,
     _get_rows_per_known_person,
+    _get_rows_with_known_names,
     _get_rows_without_group_names,
     build_name_question,
 )
@@ -93,19 +95,79 @@ def _preview_cast_window(rows, source_text, prior_set, prior_persons, contested,
     return _resolve_cast_window(previous, attested, contested, retry_disputes=retry_disputes)
 
 
-def _get_rows_and_preview(rows, source_text, prior_set, prior_persons, contested, *, retry_disputes=(), book_text=None):
+def _get_rows_and_preview(rows, source_text, prior_set, prior_persons, contested, *, retry_disputes=(), book_text=None, prior_disputed=()):
     """(rows, preview) of a reply. If it doesn't fit, but only describes a known person again, her rows become one row (#4630).
 
     CLARA HART [THE GUARD] and THE GUARD [THE TALL MAN] claim the guard twice. If she is all three, nobody is in dispute.
+    If a row says that CLARA is a new name of hers, CLARA HART takes its place (#4679). If no change makes the reply fit, it stays
+    as the model wrote it.
     """
-    options = {"retry_disputes": retry_disputes, "book_text": book_text}
-    preview = _preview_cast_window(rows, source_text, prior_set, prior_persons, contested, **options)
-    if preview[3] is not None:
-        joined = _get_rows_per_known_person(rows, prior_persons or {}, book_text or source_text, contested)
-        other = _preview_cast_window(joined, source_text, prior_set, prior_persons, contested, **options)
-        if other[3] is None:
-            return joined, other
-    return rows, preview
+    prior, text = prior_persons or {}, book_text or source_text
+
+    def get_preview(its):
+        return _preview_cast_window(its, source_text, prior_set, prior_persons, contested, retry_disputes=retry_disputes, book_text=book_text)
+
+    given = get_preview(rows)
+    is_refused = given[3] is not None
+    if is_refused:
+        joined = _get_rows_per_known_person(rows, prior, text, contested)
+        if joined != rows and (preview := get_preview(joined))[3] is None:
+            return joined, preview
+    disputed = frozenset(contested) | frozenset(prior_disputed)
+    proposed = _get_rows_with_known_names(rows, prior, text, is_refused=is_refused, contested=disputed)
+    if proposed != rows and _is_restatement(rows, proposed, prior, text, source_text, disputed, is_refused=is_refused):
+        preview = get_preview(proposed)
+        if preview[3] is None:
+            return proposed, preview
+    return rows, given
+
+
+def _is_restatement(rows, proposed, prior, text, source_text, contested, *, is_refused):
+    """A new lead can split a prior alias even when both previews pass (#4679).
+
+    Check the people whose rows change. Rescuing a refused part admits all its rows, so check every established person it mentions.
+    """
+    def get_labels(reply):
+        return {(row["name"], *row["aliases"]) for row in reply}
+
+    changed = {label for row in get_labels(rows) ^ get_labels(proposed) for label in row}
+    keys = {get_speaker_identity_key(label) for label in changed}
+    bare = {get_speaker_identity_key(row["name"]) for row in rows if not row["aliases"]}
+    # The book can show that a name is shared. Only this window can establish a new name.
+    if not keys.isdisjoint(contested) or any(get_speaker_identity_key(label) not in prior and (
+            get_speaker_identity_key(label) in bare or not get_cast_label_attestation(label, source_text)) for label in changed):
+        return False
+    owners = {prior[key][0] for key in keys if key in prior}
+    original = {get_speaker_identity_key(label) for row in rows for label in (row["name"], *row["aliases"])}
+    claims = [{get_speaker_identity_key(label): label for label in (row["name"], *row["aliases"])} for row in proposed]
+    counts = collections.Counter(key for own in claims for key in own)
+    leads = collections.Counter(next(iter(own)) for own in claims)
+    seen = set()
+    for own in claims:
+        touched = {prior[key][0] for key in own if key in prior}
+        if not touched or not is_refused and owners.isdisjoint(touched):
+            continue
+        if len(touched) != 1 or any(counts[key] > 1 for key in own if key not in prior):
+            return False
+        lead = next(iter(own))
+        names = {key for key in own if key in prior and _get_label_kind(own[key], text) == "name"}
+        # Leave an established description for the identity graph if it only adds descriptions
+        # to a named row, or if it is the sole link to a different speaker.
+        if lead in prior and lead not in names and leads[lead] == 1 and len(own) > 1:
+            if counts[lead] > 1 and len(own.keys() & prior.keys()) == 1:
+                continue
+            if counts[lead] == 1 and names & leads.keys() and all(_get_label_kind(own[key], text) == "words" for key in own if key not in prior):
+                continue
+        owner, = touched
+        if not names or owner in seen and (not is_refused or owner in leads):
+            return False
+        # The final merge can split a description's names. If the reply gives the person's
+        # name explicitly, only a named row can collect new labels. THE GUARD [CLARA]
+        # can still identify Clara Hart through the guard when her full name is implicit.
+        if lead not in names and (not bare.isdisjoint(own) or not names.isdisjoint(original) and not prior.keys() >= own.keys()):
+            return False
+        seen.add(owner)
+    return True
 
 
 def log_malformed_cast_reply(content, window_label, attempt, max_attempts, reason):
@@ -144,6 +206,23 @@ class _CastReplyMissing(RuntimeError):
     """The provider returned no choices or no message."""
 
 
+def _get_unfinished_reply_text(finish_reason):
+    """Say why a reply without ``stop`` is refused. Never quote a reason that the provider made up (#4636)."""
+    from generate_script import get_display_finish_reason
+    shown = get_display_finish_reason(finish_reason)
+    if shown not in (None, "unrecognized"):
+        # A whole-book build would save such a reply without a warning, so it is no way out here.
+        return f'the provider ended the reply with "{shown}", not with "stop". Try again or use another model'
+    return ('the provider did not report "stop", so part of the reply can be missing. Try again. If this happens each '
+            'time, you can send the whole book in one request, which does not need "stop". The book must fit in one '
+            'request to your model. Wait until no batch is running. In Setup, turn on Expert settings and open Script '
+            'strategy. Clear "Incremental cast and Step 2 aliases" and select Save Configuration. This option is for all '
+            'books. While it is off, do not resume a book that started with it on. That book would start over and lose '
+            'its saved progress. '
+            'Build the cast again and check it for missing characters, because this build can save a cut reply without a '
+            'warning. Then turn the option on again before you resume other books')
+
+
 def _get_provider_errors():
     import httpx2
     import openai
@@ -157,7 +236,8 @@ def request_cast_list(client, model, text, max_tokens, max_attempts=MAX_ATTEMPTS
 
 def _request_cast_window(client, model, text, max_tokens, max_attempts=MAX_ATTEMPTS, *, prompt=None,
                          require_stop=False, limits=None, window=1, windows=1, is_question=False,
-                         on_discard=lambda reason: None, prior_keys=(), prior_persons=None, contested=(), book_text=None):
+                         on_discard=lambda reason: None, prior_keys=(), prior_persons=None, contested=(),
+                         book_text=None, prior_disputed=()):
     """Return cast, response, attempts and disputed keys from earlier replies to this prompt.
 
     A reply that stops at max_tokens is a runaway (Anne of Green Gables, 2026-09-29: 40 names
@@ -233,7 +313,7 @@ def _request_cast_window(client, model, text, max_tokens, max_attempts=MAX_ATTEM
             raise _CastReplyMissing("cast list call returned no choices or no message")
         if require_stop and finish_reason != "stop":
             log_malformed_cast_reply(finish_reason, window_label, attempt, max_attempts, "unexpected finish reason")
-            raise _CastReplyInterrupted(f"{window_label} did not complete")
+            raise _CastReplyInterrupted(f"{window_label} did not complete: {_get_unfinished_reply_text(finish_reason)}")
         content = getattr(message, "content", None)
         if content is None:
             reason = "missing content"
@@ -258,7 +338,8 @@ def _request_cast_window(client, model, text, max_tokens, max_attempts=MAX_ATTEM
                         raise ValueError(refusal_reason)
                 else:
                     parsed, (_, _, _, refusal_reason, disputed) = _get_rows_and_preview(
-                        parsed, text, prior_set, prior_persons, contested, retry_disputes=retry_disputes, book_text=book_text)
+                        parsed, text, prior_set, prior_persons, contested, retry_disputes=retry_disputes,
+                        book_text=book_text, prior_disputed=prior_disputed)
                     if refusal_reason is not None:
                         if refusal_reason == _GROUP_TOO_MANY_ALIASES_REASON and book_text is not None:
                             group_replies.append(parsed)
@@ -723,7 +804,7 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
     accepted = []               # the reply rows with labels that the book has
     people, near_names = [], {}     # ``cast`` plus the descriptions and titles, as _get_people gives it
     rows, labels, answers, repeated_leads, restated_leads = [], {}, [], {}, {}      # what _get_people reads
-    group_refusals, groups = [], {}         # ``groups`` is _get_group_owners of the replies so far
+    group_refusals, group_claims = [], set()        # ``group_claims`` has _get_group_claims of the reply to each part so far
     contested = frozenset()
     asked = 0                   # questions sent so far
     # Plan all ranges before sending. Store offsets, not a second copy of the whole book.
@@ -763,11 +844,12 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
                 prior_persons[row_key] = person
                 for alias_key in alias_keys:
                     prior_persons[alias_key] = person
+        prior_disputed = {key for _, row in rows if row[0] is not None for key in row if key not in prior_keys}
         try:
             contribution, response, attempts, retry_disputes = _request_cast_window(
                 client, model, part, max_tokens, prompt=prompt, require_stop=True, limits=limits,
                 window=index, windows=count, on_discard=discarded.append, prior_keys=prior_keys,
-                prior_persons=prior_persons, contested=contested, book_text=text)
+                prior_persons=prior_persons, contested=contested, book_text=text, prior_disputed=prior_disputed)
         except (ValueError, RuntimeError, *_get_provider_errors()) as exc:
             # Only a prior content refusal makes a terminal failure reportable.
             # Return through the same locked, source-checked partial write.
@@ -779,6 +861,8 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
                 report(f"WARNING: {exc}. Skipping this window. The cast is partial.")
                 if exc.group_replies:
                     group_refusals.append((index, start, end, exc.group_replies))
+            elif isinstance(exc, _CastReplyInterrupted):
+                report(f"WARNING: {exc}. The cast is partial.")
             windows.append({"start": start, "end": end, "status": "refused", "window": index,
                             "reason": reason, "attempts": attempts,
                             "discarded_finish_reasons": discarded,
@@ -807,9 +891,8 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
             report(f"Cast window {index}/{count}: refused {len(unattested_names)} unattested cast name(s).")
         if refused_names_out is not None:
             refused_names_out.extend(unattested_names)
-        for key, owners in _get_group_owners(replies[-1:]).items():
-            groups.setdefault(key, set()).update(owners)
-        contribution, group_names = _get_rows_without_group_names(contribution, replies, groups)
+        group_claims |= _get_group_claims(replies[-1])
+        contribution, group_names = _get_rows_without_group_names(contribution, replies, _get_group_owners(group_claims))
         dropped.extend(group_names)
         accepted += contribution
         for row in contribution:

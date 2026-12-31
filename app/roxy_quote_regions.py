@@ -2,6 +2,8 @@
 
 import bisect
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
 from lazy_regex import lazy_compile
 from recall_core import tokens
 from qwen_align import split_sentences
@@ -73,6 +75,7 @@ from roxy_auto_quote_roles import (
 )
 from roxy_single_quote_spans import (
     DashSpeech,
+    EarlierText,
     OpenSpeech,
     _agrees_with_open_turn,
     _follows_sentence_end,
@@ -142,7 +145,7 @@ _WORD = lazy_compile(r"\S+")
 # Two older readings that `earlier_reading` can name: the one without the rules of #3091, #3198 to #3200, #4536 and #4541,
 # and the one without the rules of #3194, #4413, #4597 and #4603. The first one has none of the second group either.
 BEFORE_LATER_MARKS, BEFORE_DAMAGED_MARKS = "before_later_marks", "before_damaged_marks"
-# The same for `before_label_doubts`, alone or behind one of these two, so that `iter_chunk_quote_analyses` can read a plan with it.
+# `iter_chunk_quote_analyses` takes this alone or behind the name of another reading, and then reads with `before_label_doubts` too.
 BEFORE_LABEL_DOUBTS = "before_label_doubts"
 _SPACED_ELLIPSIS = lazy_compile(rf"\.[{_HORIZONTAL_SPACE}]+\.[{_HORIZONTAL_SPACE}]+\.")
 
@@ -173,13 +176,61 @@ def _get_text_without_marks(text, marks):
     return "".join(" " if at in positions else char for at, char in enumerate(text))
 
 
+def _get_joined_paragraphs(text, spans):
+    """-> {opener: the ranges of its paragraphs} for each of `spans` that goes on behind a blank line (#3191)."""
+    joined = {}
+    for opener, start, end, _ in spans:
+        gaps = [gap.span() for gap in _iter_single_quote_paragraph_ends(text, start, end)]
+        if gaps and not _SCENE_BREAK_RE.search(text, start, end):
+            joined[opener] = list(zip([start, *(stop for _, stop in gaps)], [*(first for first, _ in gaps), end], strict=True))
+    return joined
+
+
+def get_joined_single_quote_paragraphs(text):
+    """Find complete, unambiguous joined speeches in the original text before masking any SYSTEM marks."""
+    if not any(mark in text for mark in _SINGLE_QUOTE_OPEN_CLOSE) or not _BLANK_LINE.search(text):
+        return {}
+    return _get_joined_paragraphs(text, get_unambiguous_single_quoted_speech_spans(text, joins_paragraphs=True))
+
+
+def _get_joined_speech_breaks(text):
+    return sorted(end for parts in get_joined_single_quote_paragraphs(text).values() for _, end in parts[:-1])
+
+
+def _crosses_joined_speech(breaks, start, stop):
+    """A SYSTEM row cannot take both paragraphs of one speech, even if it keeps the outer marks."""
+    at = bisect.bisect_left(breaks, start)
+    return at < len(breaks) and breaks[at] < stop
+
+
+_applies_older_reading = ContextVar("applies_older_quote_reading", default=False)
+
+
+def is_older_quote_reading_applied():
+    return _applies_older_reading.get()
+
+
+@contextmanager
+def apply_older_quote_reading(applies):
+    """If `applies`, each reading within it is the one of `before_paragraph_join`.
+
+    The gate also reads parts of a chunk on their own, and those readers do not know that it checks a saved row.
+    """
+    token = _applies_older_reading.set(applies)
+    try:
+        yield
+    finally:
+        _applies_older_reading.reset(token)
+
+
 def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, mixed_siblings=True,
                                 unverified_continuation=False, initial_outer_opener=None, unmarked_start=False,
                                 auto_quote_roles=True, previous_tail="", next_head="", enclosing_speech=None,
                                 carried_cut_word_roles=False, single_turns=None, closes_later=True,
                                 earlier_reading=True, is_copy=False, before_post_carry=False,
                                 before_asked_her=False, before_label_doubts=False, straight_close_ahead=False,
-                                lexical_dash_singles=None, line_width=None):
+                                lexical_dash_singles=None, line_width=None, before_paragraph_join=False,
+                                joins_paragraphs=False, follows_pair=False):
     """Split source into narrator/spoken regions using outer quote boundaries.
 
     Curly quotes may be nested. Some source dialogue also uses an inner opening
@@ -191,13 +242,14 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
 
     `earlier_reading` gives the reading from before #2928, #3784 and #3803. Only the Step 1 gate asks for the later
     one. Every other reader of the marks, a saved cut and a saved row keep the earlier one. `before_post_carry` gives
-    the later reading as it was before #3787 and #3215, `before_asked_her` as it was before #4305 and #4289, and
-    `before_label_doubts` as it was before #4693 and #4696. Only a saved row asks for them, and for the two readings that
-    `earlier_reading` can name instead (`BEFORE_LATER_MARKS`, `BEFORE_DAMAGED_MARKS`). `line_width` is the wrap width of
-    the whole chunk, for a caller that reads one part of it.
+    the later reading as it was before #3787 and #3215, and `before_asked_her` as it was before #4305 and #4289.
+    `before_paragraph_join` gives the reading from before #3191, #3245 and #4525. `before_label_doubts` gives any of these
+    readings, or the current one, with the speaker names from before #4693 and #4696. Only a saved row asks for them, and for
+    the two readings that `earlier_reading` can name instead (`BEFORE_LATER_MARKS`, `BEFORE_DAMAGED_MARKS`).
+    With `joins_paragraphs` an earlier reading joins the speeches of #3191 too, for a part of a chunk that is read so.
+    With `follows_pair` a double-quoted speech stands in front of that part.
+    `line_width` is the wrap width of the whole chunk, for a caller that reads one part of it.
     """
-    if isinstance(earlier_reading, str) and earlier_reading.endswith(BEFORE_LABEL_DOUBTS):
-        earlier_reading, before_label_doubts = earlier_reading.removesuffix(BEFORE_LABEL_DOUBTS) or False, True
     context = dict(initial_depth=initial_depth, initial_outer_opener=initial_outer_opener,
                    allow_open_end=allow_open_end, unverified_continuation=unverified_continuation,
                    mixed_siblings=mixed_siblings, previous_tail=previous_tail, next_head=next_head,
@@ -211,6 +263,10 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         context["before_asked_her"] = True
     if before_label_doubts:
         context["before_label_doubts"] = True
+    is_current = joins_paragraphs or not (before_paragraph_join or _applies_older_reading.get()
+                                          or earlier_reading or before_post_carry or before_asked_her)
+    if not is_current:
+        context["before_paragraph_join"] = True  # each older reading is from before it too
     if line_width is not None:
         context["line_width"] = line_width
     older_marks = earlier_reading if isinstance(earlier_reading, str) else None
@@ -477,7 +533,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         # for a line outside it.
         pairs = _paired_quote_intervals(text, 0, len(text), unpaired=[]) if has_marks else []
         single_spans = (
-            _scan_single_quoted_speech_spans(text, mixed_siblings=mixed_siblings)[0]
+            _scan_single_quoted_speech_spans(
+                text, mixed_siblings=mixed_siblings, joins_paragraphs=is_current, follows_pair=follows_pair)[0]
             if has_single else ())
         if single_spans:
             pairs = sorted([*pairs, *((span[0], span[3]) for span in single_spans)])
@@ -941,7 +998,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     # analysis did not adopt. A span-start scan is not repeated (#2331).
     (_all_single_spans, _failed_single_ranges, _ambiguous_single_marks,
      _elision_single_spans, _settled_single_levels) = _scan_single_quoted_speech_spans(
-        text, mixed_siblings=mixed_siblings)
+        text, mixed_siblings=mixed_siblings, joins_paragraphs=is_current, follows_pair=follows_pair)
     closed, single_speeches, open_ranges = {}, [], []
     # The half of a pause at the chunk's edge (`He said ‘…`) is no speech. Where it holds the only single quotation mark
     # that opens anything, `_get_cut_pause_analysis` reads it.
@@ -966,10 +1023,14 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             pieces = {**{start: (end, True) for start, end in _iter_single_pauses(text)}, **pieces}
         (_all_single_spans, _failed_single_ranges, _ambiguous_single_marks,
          _elision_single_spans, _settled_single_levels) = _scan_single_quoted_speech_spans(
-            text, mixed_siblings=mixed_siblings, pieces=pieces)
+            text, mixed_siblings=mixed_siblings, pieces=pieces, joins_paragraphs=is_current, follows_pair=follows_pair)
         # The search has read every mark in these speeches, so the scan's doubt about one of them is settled.
         get_read_reach = get_range_reach([*closed.items(), *((start, end) for start, end, *_ in (*single_speeches, *open_ranges))])
         _ambiguous_single_marks = [mark for mark in _ambiguous_single_marks if mark > get_read_reach(mark + 1)]
+        if is_current:
+            # The scan has found the closer of these speeches behind a blank line (#3191), so no part of them is open.
+            joined = _get_joined_paragraphs(text, _all_single_spans)
+            open_ranges = [found for found in open_ranges if found[0] not in joined]
     unresolved_sibling, confirmed = (False, [])
     if mixed_siblings and not initial_depth:
         unresolved_sibling, confirmed = _get_mixed_sibling_evidence(text, _all_single_spans)
@@ -1733,6 +1794,11 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
               # gate accepts them as SPOKEN rows and "quotes" mode abstains from
               # certifying when any exist (#2331 review 2).
               "unadopted_single_quote_spans": unadopted_single_spans}
+    joined = is_current and _get_joined_paragraphs(text, opened_single_spans)
+    if joined:
+        # A row can put a space between these paragraphs and still keep the marks inside them. Skip saves this split too.
+        result.update(joined_single_quote_paragraphs=True,
+                      quoted_term_ranges=[part for parts in joined.values() for part in parts], tagged_single_speech=True)
     if exact_siblings:
         result["exact_sibling_regions"] = True
     reply_decides = {start for start, *_ in open_ranges}
@@ -1901,9 +1967,14 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                 # Without these marks the others pair, so each quotation keeps its role (#4541, #3091, #4597).
                 pairing_text = _get_text_without_marks(
                     text, doubled_closers.union(line_continuations, (at - 1 for at in extra_closers)))
+            if not is_current:
+                pairing_text = EarlierText(pairing_text)
             reading = _get_auto_quote_reading(pairing_text, _all_single_spans, auto_quote_roles, previous_tail,
                                               next_head, abstention_sink=abstentions, **hint_options)
             result.update(reading)
+            if joined:
+                # A save from before #2735 has the split of an older reading, so its rule does not hold here.
+                result.pop("auto_quote_strict_unbalanced", None)
             if (doubled_closers or extra_closers) and later_reading:
                 result["auto_quote_unverified"] = True  # the model still splits
             if line_continuations:
@@ -2077,11 +2148,12 @@ def _analyze_quote_remainder(text, boundary, analysis, auto_quote_roles):
     """Read the rest of a cut chunk without letting the carried words supply a speech tag."""
     context = analysis.get("chunk_quote_context", {})
     options = {key: context[key] for key in ("allow_open_end", "mixed_siblings", "next_head", "earlier_reading",
-                                              "is_copy", "before_asked_her", "before_label_doubts",
+                                              "is_copy", "before_asked_her", "before_paragraph_join", "before_label_doubts",
                                               "line_width") if key in context}
     if boundary and "line_width" not in options:
         options["line_width"] = _get_line_layout(text)[1]
-    return analyze_outer_quote_regions(text[boundary:], auto_quote_roles=auto_quote_roles, **options)
+    return analyze_outer_quote_regions(text[boundary:], auto_quote_roles=auto_quote_roles,
+                                       follows_pair=_contains_paired_quote(text, 0, boundary), **options)
 
 
 def _get_post_carry_reading(text, analysis, carried_until, reopenings, auto_quote_roles):
@@ -2234,7 +2306,8 @@ def _get_single_turn_analysis(text, turns, context, opens=None, cut=0):
         # The filler keeps the offsets and holds no mark, except for the closer before the rest.
         read = "x" * (end - 1) + text[end - 1:] if sure else text
         options = {key: context[key] for key in ("allow_open_end", "mixed_siblings", "next_head", "earlier_reading",
-                                                  "before_asked_her", "before_label_doubts") if key in context}
+                                                  "before_asked_her", "before_paragraph_join",
+                                                  "before_label_doubts") if key in context}
         half = len(_get_pause_across_cut(read, context["next_head"])[0]) if sure else 0
         if half:
             # Auto cannot pair a pause that the chunk's end cuts. Main still carries its opener into the next chunk.
@@ -2245,12 +2318,14 @@ def _get_single_turn_analysis(text, turns, context, opens=None, cut=0):
         first = next(first for start, first, _, _ in turns if start == opens)
         start, end, last, sure = opens, len(text), len(text), True
         read = " " * cut + text[cut:opens]
-        options = {key: context[key] for key in (
-            "mixed_siblings", "earlier_reading", "before_asked_her", "before_label_doubts") if key in context}
+        options = {key: context[key] for key in ("mixed_siblings", "earlier_reading", "before_asked_her",
+                                                 "before_paragraph_join", "before_label_doubts") if key in context}
     result = dict(_get_original_analysis(analyze_outer_quote_regions(read, auto_quote_roles=True, **options)))
     result.update(runs_on)
     regions, adopted = result["regions"], result["adopted_single_quote_spans"]
     known, ranges = {opens, *(span[0] for span in adopted)}, []
+    # The search for turns ends one at a blank line. Only the scan knows where a joined speech ends (#3191).
+    joined = _get_joined_paragraphs(read, adopted)
     spans, _ = _get_auto_quote_gate_spans(read, result, True)
     # What main grants only to a chunk that starts outside a quotation.
     for key in ("auto_quote_spans", "auto_quote_defaults", "auto_quote_strict_unbalanced", "auto_quote_continuations",
@@ -2259,9 +2334,11 @@ def _get_single_turn_analysis(text, turns, context, opens=None, cut=0):
     if spans and not any(region.get("source_label") for region in regions):
         ends = {start: closer for start, _, closer, certain in turns if certain}
         spans = [span for span in spans
-                 if text[span[0]] not in _SINGLE_QUOTE_OPEN_CLOSE or ends.get(span[0]) == span[1]]
+                 if text[span[0]] not in _SINGLE_QUOTE_OPEN_CLOSE or ends.get(span[0]) == span[1] or span[0] in joined]
         known.update(span[0] for span in spans)
-        regions, result["quoted_term_ranges"], ranges = _get_role_regions(read, 0, spans)
+        # As the words of a dash turn, those of a joined speech stay one region.
+        regions, result["quoted_term_ranges"], ranges = _get_role_regions(read, 0, [
+            (*span[:2], DashSpeech(span[0])) if span[0] in joined and span[2] == "SPOKEN" else span for span in spans])
     ranges.extend(_get_loose_turn_ranges(text, turns, known))
     if opens is not None and first < len(text):
         # The turn can end here already.

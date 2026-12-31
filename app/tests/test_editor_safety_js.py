@@ -563,7 +563,7 @@ assert.deepStrictEqual(plain(posts), [{url:'/api/character_aliases',data:{nickna
     def test_cast_refresh_clears_suggestions_only_when_selected_cast_changes(self):
         self.run_scenario(r'''
 load('function clearVoiceSuggestions()', '// --- Series Cast:');
-load('async function loadCastLibrary()', 'function getSelectedCastObj()');
+load('async function loadCastLibrary(', 'function getSelectedCastObj()');
 context._selectedCast = 'old';
 context._voiceSuggestions = {CHARACTER:{adapter_id:'old-adapter'}};
 context.API.get = async () => ({casts:[{name:'replacement'}],current_characters:[]});

@@ -414,8 +414,11 @@ def _skip_opf_doctype(text, pos):
     return len(text)
 
 
-def _count_opf_markup_attributes(text, count_attributes):
-    """Count start-tag attributes in recovered OPF text without backtracking."""
+def _iter_opf_start_tags(text):
+    """Yield the attribute count and the end of each start tag in recovered OPF text.
+
+    The scan skips text, comments, CDATA, instructions and quoted values, and never backtracks.
+    """
     pos = 0
     while (pos := text.find('<', pos)) >= 0:
         if text.startswith('<!--', pos):
@@ -444,7 +447,12 @@ def _count_opf_markup_attributes(text, count_attributes):
                 count += 1
                 if match[1]:
                     pos = _skip_opf_until(text, pos, match[1])
-            count_attributes(count)
+            yield count, pos
+
+
+def _count_opf_markup_attributes(text, count_attributes):
+    for count, _ in _iter_opf_start_tags(text):
+        count_attributes(count)
 
 
 def _check_opf_tree_attributes(root, path):
@@ -526,7 +534,6 @@ def _read_epub_container(archive):
 
 
 _SIGIL_IDENTIFIER_ATTRIBUTE = b' refines">"#pub-i"'
-_SIGIL_IDENTIFIER_TAG = re.compile(rb'<[^<>!?][^<>]*' + re.escape(_SIGIL_IDENTIFIER_ATTRIBUTE))
 
 
 class EpubPackageXmlError(ET.ParseError, EpubMarkupRefusal):
@@ -538,20 +545,14 @@ class EpubPackageXmlError(ET.ParseError, EpubMarkupRefusal):
 
 
 def _is_sigil_damage(raw):
-    """Say whether the Sigil attribute is damage here, or only text that names it.
+    """Say whether a tag has the Sigil attribute, or only quoted text names it (#4648).
 
-    Expat stops at the first fault. The attribute is that fault, or it is in a
-    tag after it. The caller has checked the size and the DTD of the document.
+    The damage ends its tag early, at the ">" inside the attribute.
     """
-    parser = expat.ParserCreate(get_epub_xml_parser_encoding(raw))
-    try:
-        parser.Parse(raw, True)
-    except (expat.ExpatError, LookupError, ValueError):
-        pass  # the caller got the same error, and here only its place counts
-    fault = parser.ErrorByteIndex
-    if raw.startswith(_SIGIL_IDENTIFIER_ATTRIBUTE, max(fault - len(b' refines'), 0)):
-        return True
-    return _SIGIL_IDENTIFIER_TAG.search(raw, max(raw.rfind(b'<', 0, fault), 0)) is not None
+    text = raw.decode(_decode_head_encoding(raw)[0], errors='replace')
+    name, _, value = _SIGIL_IDENTIFIER_ATTRIBUTE.decode().partition('>')
+    return any(text.endswith(name + '>', 0, end) and text.startswith(value, end)
+               for _, end in _iter_opf_start_tags(text))
 
 
 def _read_epub_opf(archive, path):

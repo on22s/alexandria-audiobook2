@@ -303,7 +303,7 @@ def request_persona_with_evidence(client, model_name, system_prompt, build_promp
                 groups = [parts[:middle], parts[middle:]]
         elif parts:
             kind, text = parts[0]
-            fragments = split_failed_chunk(text)
+            fragments = split_failed_chunk(text, minimum_chars=200)
             groups = [[(kind, fragment)] for fragment in fragments]
         else:
             groups = []
@@ -433,7 +433,7 @@ def _resolve_aliases_batch(client, model_name, speakers_info, existing_names,
                     groups = [evidence[:middle], evidence[middle:]]
                 elif evidence:
                     kind, text = evidence[0]
-                    texts = split_failed_chunk(text)
+                    texts = split_failed_chunk(text, minimum_chars=200)
                     groups = [[(kind, part)] for part in (texts or [])]
                 else:
                     groups = []

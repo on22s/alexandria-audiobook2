@@ -103,6 +103,7 @@ from pass_quality import (
     validate_instruct,
 )
 from quotation_style import QUOTATION_STYLE_KEY, respell_marks
+from lilia_turn_slip import get_record_with_hand_rows
 from speaker_identity import stabilize_speaker_identities
 from generate_script import LLMGenParams
 from json_metadata import safe_load_json
@@ -949,6 +950,13 @@ def resolve_authoritative_run_spec(prepared_text, input_file, options, captured,
             if _recovery_fingerprint_identity(old_fingerprint) == _recovery_fingerprint_identity(saved_identity):
                 params, native_fingerprint = old_params, old_fingerprint
                 settings = {key: value for key, value in settings.items() if key != 'cast_aliases'}
+        # The native checkpoint and any later receipt share the saved
+        # encoding after the current settings verify the whole fingerprint.
+        if (isinstance(saved_identity, dict)
+                and _recovery_fingerprint_identity(native_fingerprint)
+                == _recovery_fingerprint_identity(saved_identity)):
+            native_fingerprint = dict(native_fingerprint,
+                                      settings_sha256=saved_identity['settings_sha256'])
     else:
         native_fingerprint = three_pass_fingerprint(
             prepared_text, llm.get('model_name'), settings['chunk_size'], params,
@@ -1794,6 +1802,8 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                     named.append(None)
                 named[index] = entry
             checkpoint["named"] = named
+            if not pass_fallback:
+                checkpoint["turn_slip"] = get_record_with_hand_rows(checkpoint.get("turn_slip"), destinations)
             checkpoint["stage"] = "attribute"
             ensure_recovered_checkpoint_shape(checkpoint, fingerprint, chunk_count)
             unit = {"batch_indices": destinations}
@@ -1812,6 +1822,9 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                 base = named[index] if index < len(named) and isinstance(named[index], dict) else frozen[position]
                 annotated[index] = get_directed_entry(base, by_n[position], direction)
             checkpoint["annotated"] = annotated
+            if not pass_fallback:
+                checkpoint["turn_slip"] = get_record_with_hand_rows(
+                    checkpoint.get("turn_slip"), failed.get("indices") or ())
             checkpoint["stage"] = "instruct"
             unit = {"batch_indices": failed.get("indices") or []}
         else:

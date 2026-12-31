@@ -3,8 +3,8 @@ if __name__ == '__main__':
     import sys as _startup_sys
     from pathlib import Path as _StartupPath
     from utils import get_runtime_data_dir as _startup_data_dir
-    from review_startup import (ReviewStartupTrace, CURRENT as _STARTUP_CURRENT, ENV_ID, ENV_PATH,
-                                get_path_free_traceback as _startup_traceback)
+    from review_startup import ReviewStartupTrace, CURRENT as _STARTUP_CURRENT, ENV_ID, ENV_PATH
+    from diagnostics import get_safe_traceback as _startup_traceback
     _startup_path = _startup_os.environ.get(ENV_PATH) or str(_StartupPath(_startup_data_dir(str(_StartupPath(__file__).resolve().parent.parent))) / 'logs' / 'api' / 'review-startup.log')
     _startup_trace = ReviewStartupTrace(_startup_path, _startup_os.environ.get(ENV_ID))
     _STARTUP_CURRENT.set(_startup_trace)
@@ -98,8 +98,11 @@ from review_startup import (
     get_provider_mode,
     get_safe_model_name,
     get_safe_file_name,
+)
+from diagnostics import (
+    get_redacted_credentials,
     get_safe_error,
-    get_path_free_text,
+    get_shareable_text,
 )
 from bracket_roles import SYSTEM_SPEAKER, is_bracket_system_row
 
@@ -751,7 +754,7 @@ def review_batch(client, model_name, batch_entries, batch_num, total_batches, pa
         parts = [batch_entries[:middle], batch_entries[middle:]]
     elif batch_entries and not params.review_labels_only:
         from generate_script import split_failed_chunk
-        texts = split_failed_chunk(batch_entries[0].get("text", ""))
+        texts = split_failed_chunk(batch_entries[0].get("text", ""), minimum_chars=200)
         if not texts:
             return None
         parts = [[{**batch_entries[0], "text": text}] for text in texts]
@@ -958,15 +961,22 @@ RESUME_MISALIGNED_KIND = 'resume_misaligned'
 def get_review_failure_message(error):
     """Return the first line of a fatal error as plain, user-facing text.
 
-    The marker goes to the task log, so no directory reaches it (#2869). An
-    OSError gives its type, reason and file name; any other message keeps
-    its first line with each path cut to its file name.
+    The marker goes to the task log, so no credential or directory reaches it
+    (#2869, #4709). Credentials are scrubbed before shortening paths so a slash
+    inside a secret cannot cut off its label. An OSError gives its type, reason
+    and file name; any other message keeps its first line with each path cut to
+    its file name.
     """
     if isinstance(error, OSError):
-        names = [get_safe_file_name(name) for name in (error.filename, error.filename2)
-                 if name is not None]
+        names = [
+            get_safe_file_name(
+                get_redacted_credentials(os.fsdecode(name) if isinstance(name, bytes) else str(name))
+            )
+            for name in (error.filename, error.filename2)
+            if name is not None
+        ]
         return get_safe_error(error) + (': ' + ' -> '.join(names) if names else '')
-    return get_path_free_text((str(error).strip().splitlines() or [''])[0])
+    return get_shareable_text((str(error).strip().splitlines() or [''])[0])
 
 
 def emit_review_failure(error):
@@ -1975,10 +1985,15 @@ def main():
         if any(is_bracket_system_row(entry) for entry in all_corrected)
         else ()
     )
-    voice_remapper = partial(_remapped_voice_config, keep_sources=preserved_voice_sources,
-                             remaining_speakers=remaining_voice_speakers,
-                             original_speakers=original_voice_speakers, is_usable=is_voice_usable,
-                             reviewed_entries=all_corrected)
+    renamed_voices = 0  # The proof also counts a voice change that only followed its line (#4600, #4647).
+
+    def remap_voices(cards, mapping):
+        nonlocal renamed_voices
+        remapped, renamed_voices = _remapped_voice_config(
+            cards, mapping, keep_sources=preserved_voice_sources, remaining_speakers=remaining_voice_speakers,
+            original_speakers=original_voice_speakers, is_usable=is_voice_usable, reviewed_entries=all_corrected)
+        return remapped, renamed_voices
+
     if publication_withheld:
         pass
     elif active_review:
@@ -1987,26 +2002,24 @@ def main():
         publication_proof = publish_controlled_script_edit(data_dir, original_script_bytes,
             output_bytes,
             voice_config_path=args.remap_voice_config, voice_mapping=dedupe_map,
-            remap_voice_config=voice_remapper, registry_staging=registry_staging,
+            remap_voice_config=remap_voices, registry_staging=registry_staging,
             alias_registry_path=args.alias_registry,
             expected_voice_sha256=expected_voice_sha256,
             expected_source_identity=review_source_identity)
-        moved = publication_proof
-        if moved and dedupe_map:  # without a join, a count means that a voice change followed its line (#4600)
-            print(f"Remapped {moved} voice config entr(y/ies) to canonical names.")
+        if renamed_voices:
+            print(f"Remapped {renamed_voices} voice config entr(y/ies) to canonical names.")
     elif saved_review:
         from script_selection_binding import publish_saved_script_edit
         ensure_review_not_cancelled()
         publication_proof = publish_saved_script_edit(data_dir, saved_dir, output_path, original_script_bytes,
             output_bytes,
             voice_config_path=args.remap_voice_config, voice_mapping=dedupe_map,
-            remap_voice_config=voice_remapper, registry_staging=registry_staging,
+            remap_voice_config=remap_voices, registry_staging=registry_staging,
             alias_registry_path=args.alias_registry,
             expected_voice_sha256=expected_voice_sha256,
             expected_source_identity=review_source_identity)
-        moved = publication_proof
-        if moved:
-            print(f"Remapped {moved} voice config entr(y/ies) to canonical names.")
+        if renamed_voices:
+            print(f"Remapped {renamed_voices} voice config entr(y/ies) to canonical names.")
     else:
         ensure_review_not_cancelled()
         publish_standalone_review(script_path, output_path, output_entries, companions,

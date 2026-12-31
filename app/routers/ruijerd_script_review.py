@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import os
 import sys
@@ -641,6 +642,7 @@ def build_cast_list_command(input_file, path, settings, strip_front_matter=True)
 
 class CastListUpdate(BaseModel):
     cast: List[Dict[str, Any]] = Field(max_length=2000)
+    expected_cast_sha256: Optional[str] = Field(default=None, pattern=r"^([0-9a-f]{64})?$")
 
 
 def get_current_cast_list_target():
@@ -682,15 +684,28 @@ def get_saved_cast_identity_collisions(document):
         return []
 
 
+def _read_cast_file_snapshot(path):
+    """Read one consistent (raw_bytes, parsed_document) snapshot of a cast list file."""
+    try:
+        raw = Path(path).read_bytes()
+    except FileNotFoundError:
+        return None, None
+    document = safe_load_json(path, max_depth=SCRIPT_MAX_JSON_DEPTH, content=raw,
+                              default=None, raise_on_recursion=True)
+    return raw, document
+
+
 def get_current_cast_list():
     _, path = get_current_cast_list_target()
-    document = safe_load_json(path, max_depth=SCRIPT_MAX_JSON_DEPTH, default=None, raise_on_recursion=True)
+    raw, document = _read_cast_file_snapshot(path)
     if not isinstance(document, dict) or not isinstance(document.get("cast"), list):
-        return {"cast": None}
+        # A damaged file still needs its digest, or the next save looks like a conflict with another tab.
+        return {"cast": None} if raw is None else {"cast": None, "cast_sha256": hashlib.sha256(raw).hexdigest()}
     provenance = document.get("provenance") or {}
     result = {"cast": document["cast"], "count": len(document["cast"]),
               "written": provenance.get("edited") or provenance.get("written"),
-              "edited": bool(provenance.get("edited"))}
+              "edited": bool(provenance.get("edited")),
+              "cast_sha256": hashlib.sha256(raw).hexdigest()}
     collisions = get_saved_cast_identity_collisions(document)
     if collisions:
         result["identity_collisions"] = collisions
@@ -703,11 +718,26 @@ def get_current_cast_list():
 async def get_cast_list():
     """Return the selected book's cast list, or {"cast": null} if absent.
 
-    Includes identity_collisions when validation reports accent-fold conflicts,
-    and built_by_older_version when an older version built the list.
+    Includes cast_sha256 for optimistic concurrency, identity_collisions when
+    validation reports accent-fold conflicts, and built_by_older_version when
+    an older version built the list.
     """
     with translate_book_storage_errors():
         return await asyncio.to_thread(get_current_cast_list)
+
+
+def get_saved_cast_rows(document):
+    """The names in a saved cast, or [] when we cannot read and write the whole snapshot."""
+    from three_pass_generate import get_cast_from_data
+    try:
+        groups = get_cast_from_data(document)["alias_groups"]
+        # JSON can contain an escaped lone surrogate. Copying it would prevent the editor from repairing the cast.
+        for group in groups:
+            for label in group:
+                label.encode("utf-8")
+        return [{"name": name, "aliases": aliases} for name, *aliases in groups]
+    except (TypeError, ValueError):
+        return []
 
 
 def save_current_cast_list(update: CastListUpdate):
@@ -718,13 +748,27 @@ def save_current_cast_list(update: CastListUpdate):
         # Read the provenance being carried forward under the same lock as the
         # write, or a delete or build between them is overwritten by stale data.
         with file_lock(path):
-            previous = safe_load_json(path, max_depth=SCRIPT_MAX_JSON_DEPTH, default={}, raise_on_recursion=True)
+            raw, loaded = _read_cast_file_snapshot(path)
+            current_sha256 = hashlib.sha256(raw).hexdigest() if raw is not None else ""
+            if update.expected_cast_sha256 is not None and update.expected_cast_sha256 != current_sha256:
+                raise AppError(
+                    409,
+                    "The saved cast list changed since it was loaded. Reload the latest cast list or confirm overwriting it.",
+                    key="error.cast_list.save_conflict",
+                    data={"cast_sha256": current_sha256 or None},
+                )
+            previous = loaded if loaded is not None else {}
             provenance = dict((previous.get("provenance") or {}) if isinstance(previous, dict) else {})
             provenance["edited"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+            # The Voices tab compares with the rows of the build to find each name that the user gave to somebody (#4690).
+            # For a cast that an older version of the app edited, the rows of that edit are the oldest that exist.
+            if provenance.get("dropped_aliases") and "built_cast" not in provenance and (rows := get_saved_cast_rows(previous)):
+                provenance["built_cast"] = rows
             collisions = save_cast_list(path, update.cast, provenance, lock=False, kept=get_cast_alias_pairs(previous))
+            saved_sha256 = hashlib.sha256(Path(path).read_bytes()).hexdigest()
     except (ValueError, RecursionError) as exc:
         raise HTTPException(status_code=400, detail=f"Cast list refused: {exc}") from exc
-    result = {"status": "saved", "count": len(update.cast)}
+    result = {"status": "saved", "count": len(update.cast), "cast_sha256": saved_sha256}
     if collisions:
         result["identity_collisions"] = collisions
     if is_cast_from_older_builder(provenance):
@@ -736,10 +780,13 @@ def save_current_cast_list(update: CastListUpdate):
 async def save_cast_list_endpoint(update: CastListUpdate):
     """Save a hand-edited cast list that passes generation validation.
 
-    Includes identity_collisions when validation reports accent-fold conflicts,
-    and built_by_older_version when an older version built the edited list.
+    Validates expected_cast_sha256 when provided (returning 409 on conflict),
+    and includes cast_sha256, identity_collisions when validation reports
+    accent-fold conflicts, and built_by_older_version when an older version
+    built the edited list.
     """
-    return await asyncio.to_thread(save_current_cast_list, update)
+    with translate_book_storage_errors():
+        return await asyncio.to_thread(save_current_cast_list, update)
 
 
 def delete_current_cast_list():

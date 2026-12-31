@@ -1,7 +1,9 @@
+from collections import OrderedDict
 import hashlib
 import json
 import os
 import re
+import threading
 from pathlib import Path
 from config_settings import load_app_config
 from generate_script import fix_mojibake, validate_generation_output_path
@@ -28,7 +30,9 @@ from cast_list import get_cast_list_path_for_digest
 from cast_list_settings import has_cast_build_choice
 from default_prompts import load_segment_prompts, load_attribute_prompts, load_instruct_prompts
 from core import CONFIG_PATH, DATA_DIR, SCRIPTS_DIR, UPLOADS_DIR
-from utils import secure_filename
+from json_depth import SCRIPT_MAX_JSON_DEPTH
+import sylphiette_cast_context
+from utils import safe_load_json, secure_filename
 
 from ruijerd_upload_store import SELECTABLE_SOURCE_EXTENSIONS, _is_single_link_regular_file
 from ruijerd_script_recovery_admission import get_resume_sizing_settings
@@ -418,8 +422,60 @@ def get_batch_script_source_preflight(job, text, settings, context, context_wind
     return report
 
 
-def build_batch_script_preflight(jobs, *, config=None):
-    """Build the shared read-only sizing report used by the UI and dispatcher."""
+class DigestCache:
+    """The last few small results by the digests of everything that they depend on. Never keep a book in it.
+
+    The lock guards only the entries. Two threads that miss the same key both compute, and no thread waits for a book.
+    """
+
+    def __init__(self, maxsize):
+        self._maxsize = maxsize
+        self._entries = OrderedDict()
+        self._lock = threading.Lock()
+
+    def get(self, key, compute):
+        with self._lock:
+            if key in self._entries:
+                self._entries.move_to_end(key)
+                return self._entries[key]
+        result = compute()      # An error is no result, so the next caller tries again.
+        with self._lock:
+            self._entries[key] = result
+            self._entries.move_to_end(key)
+            while len(self._entries) > self._maxsize:
+                self._entries.popitem(last=False)
+        return result
+
+
+_OLDER_READING_VERDICTS = DigestCache(64)
+
+
+def get_older_reading_verdict(document, raw, source_sha256):
+    """is_cast_from_older_reading, asked once for the same book and cast (#4783). ``source_sha256`` is the hash of ``raw``.
+
+    The hash of the whole document covers the names, the refused rows and the strip_front_matter choice of the build.
+    """
+    cast_sha256 = hashlib.sha256(json.dumps(document, sort_keys=True).encode()).hexdigest()
+    return _OLDER_READING_VERDICTS.get(
+        (source_sha256, cast_sha256), lambda: sylphiette_cast_context.is_cast_from_older_reading(document, raw))
+
+
+def is_batch_cast_from_older_reading(job, source_sha256):
+    """True if this batch book will use a saved cast that still shows an older reading of the book (#4705)."""
+    from script_selection_binding import _capture_raw_source
+    document = safe_load_json(get_cast_list_path_for_digest(source_sha256, DATA_DIR), None,
+                              max_depth=SCRIPT_MAX_JSON_DEPTH, raise_on_recursion=True)
+    if document is None:
+        return False
+    proof, raw = _capture_raw_source(job["input_path"])
+    return proof.get("sha256") == source_sha256 and get_older_reading_verdict(document, raw, source_sha256)
+
+
+def build_batch_script_preflight(jobs, *, config=None, include_cast_notices=False, include_text_audit=True):
+    """Build the shared read-only sizing report used by the UI and dispatcher.
+
+    Only the UI shows the cast notices and the text audit (``scripts`` and ``is_nfc``), and both read the whole book.
+    """
     config = load_app_config(CONFIG_PATH) if config is None else config
     planned = get_planned_request_context(config)
     parallel, context = planned["parallel"], planned["context"]
@@ -431,20 +487,21 @@ def build_batch_script_preflight(jobs, *, config=None):
         text, normalization_count, identity = _get_validated_batch_source_capture(job)
         report = get_batch_script_source_preflight(
             job, text, settings, context, context_windows, get_cast_list_path_for_digest(identity[0], DATA_DIR))
-        unicode_report = audit_unicode_text(text)
+        unicode_report = audit_unicode_text(text) if include_text_audit else None
         books.append({
             "filename": job["filename"],
             "chunk_count": report["chunk_count"],
             "worst_predicted_tokens": report["worst_predicted_tokens"],
             "p95_predicted_tokens": report["p95_predicted_tokens"],
             "average_predicted_tokens": report["average_predicted_tokens"],
-            "scripts": unicode_report["scripts"],
-            "is_nfc": unicode_report["is_nfc"],
+            **({"scripts": unicode_report["scripts"], "is_nfc": unicode_report["is_nfc"]} if unicode_report else {}),
             "known_normalizations": normalization_count,
             "largest_predicted_completion": report.get("largest_predicted_completion", 0),
             "output_ceiling": report.get("output_ceiling", 0),
             "exceeds_output_ceiling": bool(report.get("exceeds_output_ceiling")),
             "suggested_chunk_size": report.get("suggested_chunk_size"),
+            **({"cast_from_older_reading": True}
+               if include_cast_notices and is_batch_cast_from_older_reading(job, identity[0]) else {}),
         })
     worst = max((book["worst_predicted_tokens"] for book in books), default=0)
     safe = min(parallel, len(jobs))
@@ -541,5 +598,5 @@ def output_ceiling_refusal(settings, reports):
 
 
 def _get_batch_script_workers(jobs, *, config=None):
-    report = build_batch_script_preflight(jobs, config=config)
+    report = build_batch_script_preflight(jobs, config=config, include_text_audit=False)
     return report["workers"], report["worst_request_tokens"], report["context_length"]

@@ -244,6 +244,7 @@ from lara_single_quote_scan import (
     _has_ambiguous_mark_in_paired_span,
     _has_only_nested_single_quotes_in_paired,
     _has_paired_quote_outside,
+    _has_reporting_tag_behind,
     _is_plausible_uncertain_opener,
     _scan_single_quoted_speech_spans,
     get_adopted_single_quote_spans,
@@ -456,6 +457,7 @@ from lara_quoted_labels import (
     is_displayed_object_narrator_row,
 )
 from lara_auto_quote_spans import (
+    EarlierText,
     LEGACY_AUTO_QUOTE_ROLES,
     _AUTO_BARE_READ,
     _AUTO_FRONTED_QUOTE,
@@ -520,7 +522,7 @@ from lara_facade import forward_facade_writes as _forward_facade_writes
 # __all__, so a star import still gives the same names.
 _FACADE_NAMES = (
     ASIDE_SPAN_AUTO_QUOTE_ROLES, ASSERTION_AUTO_QUOTE_ROLES, AutoQuoteRoleAbstention,
-    DOTTED_TITLE_PREFIXES, DashSpeech, EVENT_AUTO_QUOTE_ROLES, GROUNDED_AUTO_QUOTE_ROLES,
+    DOTTED_TITLE_PREFIXES, DashSpeech, EVENT_AUTO_QUOTE_ROLES, EarlierText, GROUNDED_AUTO_QUOTE_ROLES,
     LEGACY_AUTO_QUOTE_ROLES, MAIN_CLAUSE_AUTO_QUOTE_ROLES, NamedTuple, OpenSpeech, QUOTE_MARKS,
     ReplyRange, TIME_AUTO_QUOTE_ROLES, _ADVERBS_BEHIND_NEGATION, _APOSTROPHE_FOLD, _ATTRIBUTION_CLAUSE_BREAK,
     _ATTRIBUTION_WINDOW, _AUTO_ARTICLE, _AUTO_AUDIBLE_PREDICATE, _AUTO_AUXILIARY,
@@ -620,7 +622,7 @@ _FACADE_NAMES = (
     _has_balanced_single_quotes_in_slice, _has_bare_writing_lead, _has_certain_double_end, _has_clause_word,
     _has_clipped_single_continuation, _has_cut_single_turn, _has_explicit_dash_tag,
     _has_guillemet_interruption, _has_inch_or_reopen_mark, _has_lower_case_word,
-    _has_only_nested_single_quotes_in_paired, _has_paired_quote_outside, _has_speech_inside,
+    _has_only_nested_single_quotes_in_paired, _has_paired_quote_outside, _has_reporting_tag_behind, _has_speech_inside,
     _has_stopped_dash_lead, _has_unclosed_nested_prefix, _has_unsettled_possessive_closer,
     _has_unspaced_closer, _has_worded_paired_quote, _is_apostrophe_before_word,
     _is_apostrophe_shaped_opener, _is_auto_letter_lead, _is_auto_plain_speaker_subject,

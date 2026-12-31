@@ -252,7 +252,7 @@ def validate_epub_readaloud(archive_bytes):
         _validate_archive_package_entities(archive, member_index)
         opf_path, package = get_epub_package(
             archive, max_xml_bytes=MAX_PUBLICATION_XML_BYTES, require_unique=True,
-            allow_source_spaces=False)
+            allow_source_faults=False)
         namespace = package.tag.split('}')[0] + '}' if '}' in package.tag else ''
         if package.tag != namespace + 'package' or _namespace(package.tag) != OPF_NS:
             raise ValueError("Built EPUB package is not in the OPF namespace.")

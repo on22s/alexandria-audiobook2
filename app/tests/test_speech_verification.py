@@ -583,6 +583,17 @@ class FinishedSpeechVerificationTests(unittest.TestCase):
         self.assertLessEqual(len(receipt['reason']), 240)
         return json.dumps(receipt, ensure_ascii=False)
 
+    def test_saved_reason_masks_before_path_shortening_and_the_240_character_limit(self):
+        prefix = "x" * 225 + " "
+        for reason, expected in (
+                ("Cannot load /srv/models/voice.bin with api_key=DummyFirst/DummyLast",
+                 "Cannot load voice.bin with api_key=[REDACTED]"),
+                (prefix + "sk-Synthetic0123456789", prefix + "[REDACTED]"),
+                ("retry " * 60, "retry " * 40)):
+            with self.subTest(reason=reason):
+                receipt = json.loads(self.get_failed_receipt(ValueError(reason)))
+                self.assertEqual(expected, receipt["reason"])
+
     def test_4455_a_saved_receipt_names_no_folder(self):
         folder = '/srv/Private Person/audiobooks'
         for error, shown in (

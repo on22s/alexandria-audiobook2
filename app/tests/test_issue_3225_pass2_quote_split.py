@@ -24,6 +24,7 @@ from hypothesis import example, given, strategies as st
 import three_pass_generate as tp
 from generate_script import LLMGenParams
 from pass_quality import (
+    get_aligned_preceding_entries,
     get_attribution_tag_evidence,
     get_attribution_tag_proofs,
     get_preceding_entries,
@@ -223,7 +224,7 @@ class DividedQuoteEvidenceTests(unittest.TestCase):
 
     def test_a_batch_without_script_rows_does_not_prove_its_first_suffix(self):
         self.assertEqual({}, get_attribution_tag_evidence(ROWS[2:], SOURCE, CAST))
-        self.assertEqual({2: "MARA"}, get_attribution_tag_evidence(ROWS, SOURCE, CAST))
+        self.assertEqual({1: "MARA", 2: "MARA"}, get_attribution_tag_evidence(ROWS, SOURCE, CAST))
 
     def test_the_last_script_row_does_not_come_before_the_first(self):
         source = "“Look under the stone,” Mara whispered. “Look”"
@@ -414,7 +415,7 @@ class DividedQuoteRecoveryTests(unittest.TestCase):
 @st.composite
 def divided_scripts(draw):
     """Tagged quotes, the rows Step 1 saved, the rows of one batch, and the
-    speaker each row's closing tag proves."""
+    speaker that the closing tag of its quote proves for each row (#4554)."""
     words = iter(("amber", "birch", "cedar", "delta", "ember", "flint", "grove", "heath", "inlet",
                   "jolly", "knoll", "larch", "maple", "north", "ochre", "pearl", "quill", "ridge"))
     paragraphs, rows, proven = [], [], {}
@@ -425,8 +426,8 @@ def divided_scripts(draw):
         tag = f"{name} whispered."
         paragraphs.append(f"“{' '.join(pieces)},” {tag}")
         pieces[-1] += ","
+        proven.update(dict.fromkeys(range(len(rows), len(rows) + len(pieces)), name.upper()))
         rows.extend(spoken(piece) for piece in pieces)
-        proven[len(rows) - 1] = name.upper()
         rows.append(narrator(tag))
     batch = draw(st.lists(st.integers(0, len(rows) - 1), min_size=1, unique=True).map(sorted))
     return "\n\n".join(paragraphs), rows, batch, proven
@@ -439,16 +440,26 @@ class DividedQuotePropertyTests(unittest.TestCase):
 
     @given(case=divided_scripts())
     @example(case=("“Hey, look under the stone,” Mara whispered.",
-                   [spoken("Hey,"), spoken("look"), *ROWS[2:]], [2, 3], {2: "MARA"}))
+                   [spoken("Hey,"), spoken("look"), *ROWS[2:]], [2, 3], {0: "MARA", 1: "MARA", 2: "MARA"}))
+    @example(case=("“Hey, look under the stone,” Mara whispered.",
+                   [spoken("Hey,"), spoken("look"), *ROWS[2:]], [0, 1], {0: "MARA", 1: "MARA", 2: "MARA"}))
+    @example(case=("“Hey, look under the stone,” Mara whispered.",
+                   [spoken("Hey,"), spoken("look"), *ROWS[2:]], [0], {0: "MARA", 1: "MARA", 2: "MARA"}))
     @example(case=("“amber birch,” Mara whispered.",
-                   [spoken("amber"), spoken("birch,"), narrator("Mara whispered.")], [1, 2], {1: "MARA"}))
+                   [spoken("amber"), spoken("birch,"), narrator("Mara whispered.")], [1, 2],
+                   {0: "MARA", 1: "MARA"}))
     def test_dividing_a_script_never_changes_what_a_tag_proves(self, case):
         source, rows, batch, proven = case
         frozen = [rows[index] for index in batch]
         preceding = get_preceding_entries(rows, batch)
         self.assertEqual({position: proven[index] for position, index in enumerate(batch) if index in proven},
                          get_attribution_tag_evidence(frozen, source, CAST, None, preceding))
-        # The same batch with any other row in front of a suffix loses that proof.
+        # Pass 2 can pick the rows one by one and then split them down to one row.
+        picked = get_aligned_preceding_entries(frozen, [preceding[position] for position in range(len(batch))])
+        for position, index in enumerate(batch if len(batch) > 1 else ()):
+            self.assertEqual({0: proven[index]} if index in proven else {}, get_attribution_tag_evidence(
+                frozen[position:position + 1], source, CAST, None, picked[position:position + 1]))
+        # The same batch with any other row in front of a later part loses that proof.
         for position, index in enumerate(batch):
             if index not in proven or not index or rows[index - 1]["type"] != "SPOKEN":
                 continue

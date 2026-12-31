@@ -1239,6 +1239,15 @@ class SingleQuotedSpeechTests(unittest.TestCase):
             self.assertLessEqual(endpos, pos + pq._SINGLE_QUOTE_MAX_SPAN)
 
     def test_the_per_scan_memo_key_discriminates(self):
+        from roxy_quote_marks import _contains_paired_quote_cached
+
+        # The same start can reach the opening mark alone or the whole pair (#2445).
+        text = "‘“go” players’"
+        memo = {}
+        self.assertFalse(_contains_paired_quote_cached(text, 1, 4, memo))
+        self.assertTrue(_contains_paired_quote_cached(text, 1, 5, memo))
+        self.assertFalse(_contains_paired_quote_cached(text, 2, 5, memo))
+
         # Gate review 3 finding 2: the memo must key on every input that can
         # change the result. Each pair below returns different results for the
         # same scan but a different `closer`, `limit` or `start`; if the key
@@ -1297,6 +1306,14 @@ class SingleQuotedSpeechTests(unittest.TestCase):
         self.assertFalse(
             pq._record_single_quote_opener_between(
                 chunk, start, end, None, len(chunk), "\u2019", memo))
+        # Moving either boundary past the candidate changes the sibling answer.
+        self.assertFalse(pq._record_single_quote_opener_between(
+            chunk, start + 1, end, None, end + 1, "’", memo))
+        self.assertTrue(pq._record_single_quote_opener_between(
+            chunk, start, end - 1, None, len(chunk), "’", memo))
+        # Only the curly mark has a later closer in this text.
+        self.assertTrue(pq._record_single_quote_opener_between(
+            chunk, start, end, None, len(chunk), "'", memo))
         # The possessive cache is limit-sensitive in the same way.
         memo = {}
         mark = chunk.index("dogs") + len("dogs")

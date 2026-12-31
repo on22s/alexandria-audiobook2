@@ -42,6 +42,7 @@ from generation_checkpoint_shards import (
 from utils import file_lock, atomic_json_write
 from review_startup import record_failure, get_safe_file_name, get_safe_error
 from bracket_roles import BRACKET_ROLE_FIELD
+from voice_config_store import get_voice_config_write_options
 
 from cliff_review_source_order import (
     _atomic_write_bytes,
@@ -1323,8 +1324,8 @@ def publish_standalone_review(script_path, output_path, output_entries, companio
             atomic_json_write(output_entries, output_path, allow_nonatomic_fallback=False)
             committed.append(output_path)
             if staged_voice_bytes is not None and voice_path:
-                atomic_json_write(staged_voice_bytes, voice_path,
-                                  allow_nonatomic_fallback=False)
+                atomic_json_write(staged_voice_bytes, voice_path, allow_nonatomic_fallback=False,
+                                  **get_voice_config_write_options(staged_voice_bytes, voice_path))
                 committed.append(voice_path)
             if staged_alias_bytes is not None and alias_path:
                 atomic_json_write(staged_alias_bytes, alias_path,

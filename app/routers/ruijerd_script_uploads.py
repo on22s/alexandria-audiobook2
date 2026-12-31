@@ -58,7 +58,7 @@ from ruijerd_upload_store import (
     _reuse_duplicate_upload,
     _select_upload,
 )
-from ruijerd_batch_script_jobs import BATCH_SOURCE_EXTENSIONS
+from ruijerd_batch_script_jobs import BATCH_SOURCE_EXTENSIONS, DigestCache, get_older_reading_verdict
 from ruijerd_script_requests import (
     MAX_UPLOAD_STORAGE_BYTES,
     _HELD_UPLOAD_DETAIL,
@@ -87,13 +87,14 @@ async def select_existing_upload(request: ExistingUploadRequest):
 SINGLE_NARRATOR_PREVIEW_CHARS = 4000
 
 
-def _get_single_narrator_source_preview(*, include_metrics=False, probe=False, expected_book_token=None):
-    """Bounded, book-bound source preview for the single-narrator guide (#1724).
+def _capture_active_source(*, probe=False, expected_book_token=None):
+    """-> (identity, raw bytes, selection_pending) of the active book, captured together under the book lock.
 
     Read-only: takes no path input, reads only the active book's recorded
     source (state.json input_file_path), applies the existing ownership/size
-    controls, and never writes. Returns a truncated excerpt plus the source
-    digest and book token so the client can bind inspection to this source.
+    controls, and never writes. Decoding takes seconds for a long book, and
+    a character approval doesn't wait for this lock, so the caller decodes
+    the returned bytes after the lock is free (#4783).
 
     The read is descriptor-confined via project_scope_files.capture_scope_file
     (both for DOCX groups and for plain TXT/MD sources): a realpath/lstat
@@ -105,7 +106,6 @@ def _get_single_narrator_source_preview(*, include_metrics=False, probe=False, e
     """
     from docx_publication import capture_docx_group
     from project_scope_files import capture_scope_file
-    from source_encoding import get_decoded_source_text, is_lossy_source_encoding
     from script_selection_binding import is_script_selection_pending
 
     def load_book_state():
@@ -230,36 +230,6 @@ def _get_single_narrator_source_preview(*, include_metrics=False, probe=False, e
         if not raw:
             raise AppError(400, 'Active source is empty; import a non-empty book first.', key='error.upload.source_empty')
         source_name = Path(source_abs).name
-        # Check the decoded document. Valid UTF-16 and UTF-32 contain zero
-        # bytes even when the text contains no NUL character.
-        text, encoding = get_decoded_source_text(raw)
-        if is_lossy_source_encoding(encoding):
-            # The decoder's last-resort replacement would show garbled text as
-            # a confirmable excerpt; fail loud instead (#1724 C034).
-            raise HTTPException(status_code=409, detail=(
-                "Active source text could not be decoded; inspect it in Script instead."))
-        if '\x00' in text:
-            raise HTTPException(status_code=409, detail=(
-                "Active source text could not be decoded; inspect it in Script instead."))
-        # Zero-length check only (CR2068): do not strip-scan the whole
-        # book. The bounded excerpt check below refuses empty, whitespace-
-        # leading and whitespace-only previews honestly without certifying
-        # whole-book emptiness; decoder/BOM/NUL/counts above are unchanged.
-        if not text:
-            raise AppError(400, 'Active source is empty; import a non-empty book first.', key='error.upload.source_empty')
-        _excerpt = text[:SINGLE_NARRATOR_PREVIEW_CHARS]
-        if not _excerpt.strip():
-            raise HTTPException(status_code=400, detail=(
-                "Source excerpt is empty or blank in the displayed excerpt; import a book whose beginning is readable before confirming."))
-        # Zero-width/format-only excerpts (U+200B/U+2060/BOM-only) render
-        # as nothing: refuse when the bounded excerpt has no readable,
-        # non-format content. BOM followed by text stays valid; this
-        # scans only the bounded excerpt, never the whole source.
-        if not ''.join(char for char in _excerpt
-                       if not char.isspace()
-                       and unicodedata.category(char) not in ('Cf', 'Cc')):
-            raise HTTPException(status_code=400, detail=(
-                "Source excerpt is empty or blank in the displayed excerpt; import a book whose beginning is readable before confirming."))
         # Derive the operation token from the already-loaded state instead
         # of re-reading state.json for every token use. Token derivation
         # can raise ValueError (filesystem admission/alias race): map it
@@ -281,18 +251,73 @@ def _get_single_narrator_source_preview(*, include_metrics=False, probe=False, e
                 "Active book could not be verified while reading the preview.")) from exc
         if token_after != book_token:
             raise AppError(409, 'Active book changed while reading the preview.', key='safety.book.changed_while_preview')
-        result = {"book_token": book_token, "source_name": source_name,
-                "imported_source_name": imported_source_name,
-                "source_sha256": source_sha256, "encoding": encoding,
-                "total_chars": len(text), "truncated": len(text) > SINGLE_NARRATOR_PREVIEW_CHARS,
-                "text_start": text[:SINGLE_NARRATOR_PREVIEW_CHARS]}
-        if include_metrics:
-            from project import get_chapter_heading_offsets
-            words = sum(1 for _ in re.finditer(r'\S+', text))
-            result.update(word_count=words, chapter_count=len(get_chapter_heading_offsets(text)),
-                          estimated_minutes=round(words / 150, 1))
-            result['selection_pending'] = is_script_selection_pending(state)
-        return result
+        identity = {"book_token": book_token, "source_name": source_name,
+                    "imported_source_name": imported_source_name, "source_sha256": source_sha256}
+        return identity, raw, is_script_selection_pending(state)
+
+
+def _get_source_facts(raw, *, include_metrics=False):
+    """Decode a captured source and describe its text, or refuse a text that nobody can read. Needs no lock."""
+    from source_encoding import get_decoded_source_text, is_lossy_source_encoding
+    # Check the decoded document. Valid UTF-16 and UTF-32 contain zero
+    # bytes even when the text contains no NUL character.
+    text, encoding = get_decoded_source_text(raw)
+    if is_lossy_source_encoding(encoding):
+        # The decoder's last-resort replacement would show garbled text as
+        # a confirmable excerpt; fail loud instead (#1724 C034).
+        raise HTTPException(status_code=409, detail=(
+            "Active source text could not be decoded; inspect it in Script instead."))
+    if '\x00' in text:
+        raise HTTPException(status_code=409, detail=(
+            "Active source text could not be decoded; inspect it in Script instead."))
+    # Zero-length check only (CR2068): do not strip-scan the whole
+    # book. The bounded excerpt check below refuses empty, whitespace-
+    # leading and whitespace-only previews honestly without certifying
+    # whole-book emptiness; decoder/BOM/NUL/counts above are unchanged.
+    if not text:
+        raise AppError(400, 'Active source is empty; import a non-empty book first.', key='error.upload.source_empty')
+    _excerpt = text[:SINGLE_NARRATOR_PREVIEW_CHARS]
+    if not _excerpt.strip():
+        raise HTTPException(status_code=400, detail=(
+            "Source excerpt is empty or blank in the displayed excerpt; import a book whose beginning is readable before confirming."))
+    # Zero-width/format-only excerpts (U+200B/U+2060/BOM-only) render
+    # as nothing: refuse when the bounded excerpt has no readable,
+    # non-format content. BOM followed by text stays valid; this
+    # scans only the bounded excerpt, never the whole source.
+    if not ''.join(char for char in _excerpt
+                   if not char.isspace()
+                   and unicodedata.category(char) not in ('Cf', 'Cc')):
+        raise HTTPException(status_code=400, detail=(
+            "Source excerpt is empty or blank in the displayed excerpt; import a book whose beginning is readable before confirming."))
+    facts = {"encoding": encoding, "total_chars": len(text),
+             "truncated": len(text) > SINGLE_NARRATOR_PREVIEW_CHARS, "text_start": _excerpt}
+    if include_metrics:
+        from project import get_chapter_heading_offsets
+        words = sum(1 for _ in re.finditer(r'\S+', text))
+        facts.update(word_count=words, chapter_count=len(get_chapter_heading_offsets(text)),
+                     estimated_minutes=round(words / 150, 1))
+    return facts
+
+
+# The facts of a text depend on its bytes alone, and the Script tab asks at each visit (#4783).
+_SOURCE_FACTS = DigestCache(16)
+
+
+def _get_single_narrator_source_preview(*, include_metrics=False, probe=False, expected_book_token=None,
+                                        identity_only=False):
+    """Bounded, book-bound source preview for the single-narrator guide (#1724).
+
+    Returns a truncated excerpt plus the source digest and book token so the
+    client can bind inspection to this source. ``identity_only`` returns the
+    digest, token and names without decoding, to check an earlier preview.
+    """
+    identity, raw, selection_pending = _capture_active_source(probe=probe, expected_book_token=expected_book_token)
+    if identity_only:
+        return identity
+    if not include_metrics:
+        return {**identity, **_get_source_facts(raw)}
+    facts = _SOURCE_FACTS.get(identity['source_sha256'], lambda: _get_source_facts(raw, include_metrics=True))
+    return {**identity, **facts, 'selection_pending': selection_pending, 'raw': raw}
 
 
 def _get_script_ingest_status(expected_book_token=None):
@@ -314,6 +339,8 @@ def _get_script_ingest_status(expected_book_token=None):
             document = loads_bounded(raw, max_depth=SCRIPT_MAX_JSON_DEPTH)
             get_cast_from_data(document['cast'])
             cast = {'status': 'available', 'count': len(document['cast'])}
+            if get_older_reading_verdict(document, source['raw'], source['source_sha256']):
+                cast['from_older_reading'] = True
     except FileNotFoundError:
         pass
     except (OSError, ValueError, KeyError, TypeError):
@@ -327,11 +354,11 @@ def _get_script_ingest_status(expected_book_token=None):
         script['reason'] = diff['reason']
     # Include the source hash as well as selection identity: editing bytes
     # in place need not change the book operation token.
-    after = _get_single_narrator_source_preview()
+    after = _get_single_narrator_source_preview(identity_only=True)
     if any(source[key] != after[key] for key in ('book_token', 'source_sha256')):
         raise HTTPException(409, 'Source changed while reading ingest facts; refresh.')
     return {'book_token': source['book_token'],
-            'source': {key: value for key, value in source.items() if key not in {'text_start', 'selection_pending'}},
+            'source': {key: value for key, value in source.items() if key not in {'text_start', 'selection_pending', 'raw'}},
             'cast': cast, 'script': script}
 
 

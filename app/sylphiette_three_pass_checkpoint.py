@@ -16,6 +16,7 @@ from generation_checkpoint_deltas import load_generation_delta_checkpoint
 from run_spec_receipt import CHECKPOINT_DIGEST
 import os
 import re
+from copy import deepcopy
 from pathlib import Path
 from llm_provider import get_run_fingerprint_identity
 from bracket_roles import MODEL_SYSTEM_KEY, is_model_system_allowed
@@ -39,7 +40,9 @@ from lmstudio_settings import TokenBudgetError
 from json_metadata import safe_load_json
 from utils import atomic_json_write, file_lock
 
-from sylphiette_three_pass_settings import BATCH_SIZE, copy_run_params
+from sylphiette_three_pass_settings import (
+    BATCH_SIZE, copy_run_params, get_endpoint_case_parts, get_endpoint_identity, get_provider_body_identity,
+)
 from sylphiette_segment_step import (
     LEXICAL_QUOTE_CLASSIFIER_VERSION,
     NATIVE_AUTO_QUOTE_PLAN,
@@ -252,6 +255,81 @@ def validate_auto_segment_prompt(saved, expected, output_path=None):
         raise RuntimeError("The saved Step 1 Auto prompt is missing or changed. " + advice)
 
 
+def _get_legacy_endpoints(raw, endpoint):
+    """Old workers saved only a digest. Check the configured spelling and common previous spellings."""
+    yield raw
+    if not isinstance(endpoint, str) or not endpoint.startswith(("http://", "https://")):
+        return
+    if get_endpoint_identity(raw.strip()) == endpoint:
+        yield raw.strip()
+    scheme, userinfo, host, tail = get_endpoint_case_parts(endpoint)
+    for prefix in (scheme, scheme.upper()):
+        for spelling in (host, host.upper()):
+            url = prefix + "://" + userinfo + spelling + tail
+            # Never vary a credential, a scoped interface name or another case-sensitive part.
+            if get_endpoint_identity(url) == endpoint:
+                yield url
+                yield " " + url
+                yield url + " "
+                yield " " + url + " "
+
+
+def _get_settings_digest(settings):
+    encoded = json.dumps(settings, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+class _RunFingerprint(dict):
+    """Compare a resolved run with saved JSON, including pre-normalization workers.
+
+    Both recovery admission and the worker compare the complete mapping. Only a
+    freshly computed identity can supply alternative hashes. Never write those
+    hashes to disk or trust alternatives from a checkpoint.
+    """
+
+    __slots__ = ("_digest", "_settings", "_endpoint", "_legacy")
+
+    def __init__(self, fields, settings, endpoint):
+        # Prompt presets, request options and context windows can belong to the
+        # caller. Both the current and delayed hashes must see the same values.
+        self._settings = dict(settings)
+        for key, value in settings.items():
+            if isinstance(value, (dict, list, tuple)):
+                self._settings[key] = deepcopy(value)
+        self._endpoint = endpoint
+        self._legacy = None
+        self._digest = _get_settings_digest(self._settings)
+        super().__init__(fields, settings_sha256=self._digest)
+
+    def _get_legacy_digests(self):
+        settings = self._settings
+        bodies = ({}, "") if "provider_extra_body" in settings and settings["provider_extra_body"] is None else ()
+        for url in dict.fromkeys(_get_legacy_endpoints(self._endpoint, settings["endpoint"])):
+            old = dict(settings, endpoint=url)
+            if url != settings["endpoint"]:
+                yield _get_settings_digest(old)
+            for body in bodies:
+                yield _get_settings_digest(dict(old, provider_extra_body=body))
+
+    def __eq__(self, other):
+        if not isinstance(other, dict):
+            return NotImplemented
+        if super().__eq__(other):
+            return True
+        if type(other) is not dict or self.get("settings_sha256") != self._digest:
+            return False
+        saved = other.get("settings_sha256")
+        if not isinstance(saved, str) or not super().__eq__(dict(other, settings_sha256=self._digest)):
+            return False
+        if self._legacy is None:
+            # Concurrent readers may compute the same set. Publish only a complete result.
+            self._legacy = frozenset(self._get_legacy_digests())
+        return saved in self._legacy
+
+    def __ne__(self, other):
+        return not (self == other)
+
+
 def three_pass_fingerprint(source_text, model_name, chunk_size, params=None,
                            on_exhaustion="fail", context_windows=None,
                            context_rescue_retries=None, endpoint=None,
@@ -273,7 +351,7 @@ def three_pass_fingerprint(source_text, model_name, chunk_size, params=None,
         # passed every check, so it resumes under 'keep' unchanged (the app moved
         # from one to the other; a new identity would restart users' books), and
         # anything 'keep' adds is flagged attribution_unchecked in the output.
-        "endpoint": endpoint,
+        "endpoint": get_endpoint_identity(endpoint),
         "on_exhaustion": "fail" if on_exhaustion == "keep" else on_exhaustion,
         # Keep scope changes exhaustion behavior (a whole rejected batch retained
         # vs subdivided), so every new checkpoint binds it explicitly. Passing
@@ -374,9 +452,9 @@ def three_pass_fingerprint(source_text, model_name, chunk_size, params=None,
         # identity so changing the request contract cannot resume old output.
         if getattr(params, "structured_output", "auto") != "off":
             settings["response_schema"] = get_attribution_response_schema(speaker_traits)
-    encoded = json.dumps(settings, sort_keys=True, ensure_ascii=False).encode("utf-8")
-    return {"source_sha256": digest, "settings_sha256": hashlib.sha256(encoded).hexdigest(),
-            "model_name": model_name, "pipeline": "three_pass", **auto_prompt}
+        settings["provider_extra_body"] = get_provider_body_identity(settings["provider_extra_body"])
+    return _RunFingerprint({"source_sha256": digest, "model_name": model_name,
+                            "pipeline": "three_pass", **auto_prompt}, settings, endpoint)
 
 
 def get_attribution_prompt_params(params, variant, texts, narrator):
@@ -517,7 +595,7 @@ def _load_three_pass_checkpoint(output_path, fingerprint, chunk_count=None, *,
 
 
 def _refuse_checkpoint_replay_over_edited_publication(output_path):
-    """Preserve a later edit when a completed checkpoint is replayed."""
+    """Preserve a later edit when a completed checkpoint is replayed. -> the run's manifest, or None without one."""
     from project_scope_files import capture_scope_file
     from script_selection_binding import _unique_pairs
 
@@ -529,7 +607,7 @@ def _refuse_checkpoint_replay_over_edited_publication(output_path):
     except (OSError, ValueError) as error:
         raise RuntimeError('Generation manifest could not be inspected; saved progress was preserved.') from error
     if raw is None:
-        return  # Older checkpoints have no publication receipt.
+        return None  # Older checkpoints have no publication receipt.
     try:
         value = loads_bounded(raw, object_pairs_hook=_unique_pairs,
                            parse_constant=lambda _: (_ for _ in ()).throw(ValueError('Invalid numeric constant')))
@@ -539,7 +617,7 @@ def _refuse_checkpoint_replay_over_edited_publication(output_path):
         raise RuntimeError('Generation manifest is invalid; saved progress was preserved.')
     receipt = value.get('publication')
     if receipt is None:
-        return  # Existing incomplete and legacy checkpoints remain available.
+        return value  # Existing incomplete and legacy checkpoints remain available.
     if value.get('status') != 'complete':
         raise RuntimeError('Generation publication receipt is inconsistent; saved progress was preserved.')
     if (not isinstance(receipt, dict) or not isinstance(receipt.get('script_sha256'), str)
@@ -551,6 +629,21 @@ def _refuse_checkpoint_replay_over_edited_publication(output_path):
         raise RuntimeError('Published script could not be inspected; saved progress was preserved.') from error
     if current['sha256'] != receipt['script_sha256']:
         raise RuntimeError('The published script changed after this checkpoint; saved progress and edits were preserved. Use Start over in Generate to begin again.')
+    return value
+
+
+def get_pasted_entries(manifest, fingerprint):
+    """The entries whose speaker or delivery note the user pasted in the recovery panel, as this run's manifest says.
+
+    Checkpoints from before the second look (#4627) do not hold them, and only an incomplete manifest still does.
+    """
+    units = (manifest or {}).get('recovered_units')
+    if (not isinstance(units, list) or manifest.get('status') != 'incomplete'
+            or get_run_fingerprint_identity(manifest.get('fingerprint')) != get_run_fingerprint_identity(fingerprint)):
+        return set()
+    return {index for unit in units if isinstance(unit, dict) and unit.get('resolution') == 'manual'
+            and unit.get('pass') in ('attribute', 'instruct') and isinstance(unit.get('batch_indices'), list)
+            for index in unit['batch_indices'] if type(index) is int}
 
 
 def _save_three_pass_checkpoint(output_path, fingerprint, stage, segmented,
@@ -559,11 +652,15 @@ def _save_three_pass_checkpoint(output_path, fingerprint, stage, segmented,
                                 failed=None, model_binding=None,
                                 diagnostic_segment_resume=None, checkpoint_writer=None,
                                 pass2_keep_scope=None, checkpoint_spec_digest=None,
-                                segment_chunk_counts=None, reasoning_allowance=None):
+                                segment_chunk_counts=None, reasoning_allowance=None, turn_slip=None):
     """`failed` (only on a pass-1 fail-fast) carries what the recovery panel
     needs to show and to validate a hand-supplied segmentation: the failed
     chunk's number, its exact source text, how many chunks there are, and the
     attempt records for that chunk (issue #522 s23 / s4.4)."""
+    # The delta writer compares the actual bytes' values. A compatible old
+    # digest must still change to the canonical one at the next save.
+    if isinstance(fingerprint, _RunFingerprint):
+        fingerprint = dict(fingerprint)
     data = {"fingerprint": fingerprint, "stage": stage,
                        "chunks_done": chunks_done, "segmented": segmented,
                        "named": named, "annotated": annotated,
@@ -578,6 +675,8 @@ def _save_three_pass_checkpoint(output_path, fingerprint, stage, segmented,
         data["segment_chunk_counts"] = segment_chunk_counts
     if reasoning_allowance is not None and reasoning_allowance > 0:
         data["reasoning_allowance"] = reasoning_allowance
+    if turn_slip is not None:
+        data["turn_slip"] = turn_slip
     if checkpoint_spec_digest is not None:
         data[CHECKPOINT_DIGEST] = checkpoint_spec_digest
     path = three_pass_checkpoint_path(output_path)

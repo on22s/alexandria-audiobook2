@@ -1,8 +1,9 @@
 # Cast list in parts: incremental cast discovery (#1931)
 
 The app builds the cast list in parts by default (#3781). To send the whole book in
-one request instead, clear **Incremental cast and Step 2 aliases** in
-Setup, then Save Configuration.
+one request instead, open Setup and turn on **Expert settings**. In **Script
+strategy**, clear **Incremental cast and Step 2 aliases**, then select **Save
+Configuration**.
 
 The default applies only to settings that never held this option. If your saved
 settings have it off, it stays off until you turn it on. The change also leaves saved
@@ -86,6 +87,17 @@ windows, saves a separate partial file and ends with an error. If the last reply
 off, the build stops at that window. It then saves a partial file only if it already
 refused an earlier window. Other unfinished or unknown completion
 reasons are refused in a build in parts even if the JSON parses. No repair of truncated JSON is attempted.
+
+Some servers never report the completion reason `stop`. The task log then says that the provider did not
+report it. Try again first. If it happens each time, you can send the whole book in one request, because
+that build does not need `stop`. The book must fit in one request to your model.
+
+- Wait until no batch is running before you clear the option. It is one option for all books. While it
+  is off, do not resume a book that started with it on. That book would start over and lose its saved
+  progress.
+- After the build, check the cast for missing characters. Without `stop`, a whole-book build can save a
+  reply that was cut off, and it gives no warning.
+- Turn the option on again before you resume other books.
 
 A description such as "the guard" or a title such as "the Doctor" does not join the rows
 of two characters, because two characters can share it. That is also true if neither of
@@ -198,5 +210,6 @@ source_chars and max_tokens overrides. Omitted controls use the saved configurat
 POST /api/generate_script/batch/start accepts the same controls in cast_list_settings;
 the batch snapshots them for all books, including its Step 2 alias switch.
 The persistent generation keys are cast_list_incremental, cast_list_source_chars,
-and cast_list_max_tokens. No provider credential or source text is stored in this
-feature's provenance.
+and cast_list_max_tokens. A POST /api/config that leaves out the generation or
+prompts section keeps its saved values. An explicit null resets the section.
+No provider credential or source text is stored in this feature's provenance.

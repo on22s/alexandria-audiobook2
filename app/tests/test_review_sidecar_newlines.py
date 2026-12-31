@@ -1,8 +1,9 @@
 """Review receipts bind the exact bytes of each alias and voice file."""
 import hashlib
+import io
 import json
 import os
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
 from unittest.mock import patch
 
 import badigadi_llm
@@ -13,6 +14,7 @@ from tests import hypothesis_profile as _hypothesis_profile
 from hypothesis import example, given, strategies as st
 from tests.refactor_patch_helpers import patch_family
 from tests.test_review_receipt_identity_boundary import Harness
+import voice_config_store
 
 
 @contextmanager
@@ -89,6 +91,37 @@ class ReviewSidecarNewlineTests(Harness):
             same = review.dedupe_speakers(None, 'fixture', rows, str(alias), stage_aliases=True)
             self.assertIsNone(same.alias_bytes)
             self.assertEqual(hashlib.sha256(other).hexdigest(), same.alias_identity['sha256'])
+
+    def test_a_voice_file_of_a_loose_script_stays_small_enough_to_be_read_again(self):
+        """#4663: a review of a script outside the open book wrote indents without a limit."""
+        voice, target = self.root / 'voice.json', self.root / 'solo.json'
+        cards = {'ANN': {'notes': [[[[1, 2], [3]]]]}, 'JANE': {'voice': 'one'}}
+        raw = json.dumps(cards, separators=(',', ':')).encode()
+        size = len(raw) + len('JANE DOE') - len('JANE')
+        for limit, is_saved in ((size, True), (size - 1, False)):
+            for options in ({'strict': True, 'stage_only': True}, {'strict': True}, {'strict': False}):
+                voice.write_bytes(raw)
+                before, out = review.get_review_sidecar_identity(str(voice)), io.StringIO()
+                with self.subTest(limit=limit, options=options), redirect_stdout(out), \
+                        patch.object(voice_config_store, 'MAX_VOICE_CONFIG_BYTES', limit, create=True):
+                    if options['strict'] and not is_saved:
+                        with self.assertRaisesRegex(ValueError, 'The voices were not saved'):
+                            review._remap_voice_config(str(voice), {'JANE': 'JANE DOE'}, return_identity=True, **options)
+                        self.assertEqual(raw, voice.read_bytes())
+                        continue
+                    moved, identity, *staged = review._remap_voice_config(
+                        str(voice), {'JANE': 'JANE DOE'}, return_identity=True, **options)
+                    if staged:
+                        review.publish_standalone_review(str(target), str(target.with_name('new.json')), self.rows, {},
+                                                         expected_companions={'voice': before}, staged_voice_bytes=staged[0])
+                    written = voice.read_bytes()
+                    self.assertEqual((int(is_saved), hashlib.sha256(written).hexdigest()), (moved, identity['sha256']))
+                    if is_saved:
+                        self.assertEqual({'ANN': cards['ANN'], 'JANE DOE': cards['JANE']}, json.loads(written))
+                        self.assertEqual(size, len(written))
+                    else:
+                        self.assertEqual(raw, written)
+                        self.assertIn('Warning: failed to write voice.json: The voices were not saved', out.getvalue())
 
     def test_unchanged_voice_uses_original_bytes_and_invalid_remap_is_refused(self):
         voice = self.root / 'voice.json'

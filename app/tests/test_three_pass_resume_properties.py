@@ -6,6 +6,7 @@ bounded, deterministic CI execution; run with ``HYPOTHESIS_PROFILE=thorough``
 for deeper local exploration.
 """
 import contextlib
+import copy
 import io
 import json
 from pathlib import Path
@@ -16,8 +17,10 @@ from unittest.mock import patch
 from hypothesis import example, given, strategies as st
 
 from generate_script import LLMGenParams
+from lilia_turn_slip import build_recheck_plan, get_rows_with_speakers
 import three_pass_generate as tp
 from tests import hypothesis_profile
+from tests import test_lilia_turn_slip as pages       # its classes by name would be collected here a second time
 from tests.test_three_pass_checkpoint_recovery import delivery_client
 from tests.refactor_patch_helpers import patch_family
 from tests.three_pass_family import THREE_PASS_FAMILY
@@ -270,6 +273,124 @@ class ThreePassResumePropertyTests(unittest.TestCase):
             self.assertEqual([], final_cp['diagnostic_failures'])
             self.assertEqual('complete',
                              json.loads(Path(tp.three_pass_manifest_path(diag_out)).read_text(encoding='utf-8'))['status'])
+
+
+# What can stand between two quotations of one paragraph, and whether the first speaker must go on. {a} and {b}
+# are the two speakers, {he} is the first one's pronoun.
+_BETWEEN_QUOTES = {
+    ",” said {a}, “": True, ",” {he} said, “": True, "?” {a} asked, “": True, ",” said {a} quietly, “": True,
+    "?” asked {a}. “": False, ",” said {a}. The door shut. “": False, ",” said {a}.-- “": False, ",” said {a}; “": False,
+    ",” said {a}—“": False, ".” “": False, ",” and {b} said, “": False, ",” then {b} said, “": False,
+    ",” said {a}, upon {b} saying “": False, ",” said {a}, and the other, “": False,
+    "—” {a} began, but {b} cut in, “": False, "—” {he} began; and then {b}, who had heard it all, replied: “": False,
+    "—” {a} began, as {b} cut in, “": False, "—” {b} began to pack. “": False, "!” {b} went on packing. “": False,
+    "—” {b} interrupted. “": False}
+
+
+@st.composite
+def _draw_paragraph(draw):
+    """-> (a paragraph of one to five quotations, who really says each)."""
+    who, spoken, page = draw(st.sampled_from(("Olaf", "Nita"))), [], "“Line 0"
+    spoken.append(who.upper())
+    for number, between in enumerate(draw(st.lists(st.sampled_from(sorted(_BETWEEN_QUOTES)), max_size=4)), 1):
+        after = who if _BETWEEN_QUOTES[between] else draw(st.sampled_from(("Olaf", "Nita")))
+        page += between.format(a=who, b=after, he={"Olaf": "he", "Nita": "she"}[who]) + f"Line {number}"
+        spoken.append(after.upper())
+        who = after
+    return page + ".”\n", spoken
+
+
+_SPOKEN_WORDS = st.text(alphabet="aéİz 012…'!", max_size=18)
+
+
+class TurnSlipBoundaryProperties(unittest.TestCase):
+    """The free repair of split paragraphs (#4633) on pages whose real speakers are known."""
+
+    @given(words=st.lists(st.tuples(_SPOKEN_WORDS, _SPOKEN_WORDS), min_size=1, max_size=4),
+           reverse=st.booleans(), settled=st.sets(st.sampled_from([0, 2])))
+    @example(words=[("Come", "stay")], reverse=False, settled=set())
+    @example(words=[("Wait", "wait")], reverse=True, settled={0})
+    def test_only_an_unambiguous_join_changes_a_split_paragraph(self, words, reverse, settled):
+        """A shared surname cannot choose between two speakers, even with different titles."""
+        pair = ["MR JON BERG", "MRS IVA BERG"]
+        if reverse:
+            pair.reverse()
+        for tag, who in (("said Jon,", "MR JON BERG"), ("Iva said,", "MRS IVA BERG"),
+                         ("said Berg,", None), ("said Dale,", None), ("said Jon.", None),
+                         ("said Iva,\n\n", None), ("the bell rang,", None)):
+            source, entries, speakers, expected, protected = [], [], [], {}, set()
+            for n, (left, right) in enumerate(words):
+                offset = len(entries)
+                left, right = f"Wait {n} {left},", f"then {right} go."
+                source.append(f"“{left}” {tag} “{right}”")
+                entries.extend([{"type": "SPOKEN", "text": left}, {"type": "NARRATOR", "text": tag.strip()},
+                                {"type": "SPOKEN", "text": right}])
+                speakers.extend([pair[0], "NARRATOR", pair[1]])
+                protected.update(offset + index for index in settled)
+                if who:
+                    change = offset + (2 if who == pair[0] else 0)
+                    if change not in protected:
+                        expected[change] = who
+            page = "\n\n".join(source)
+            named = [dict(row, speaker=who) for row, who in zip(entries, speakers, strict=True)]
+            before = copy.deepcopy((entries, speakers, named))
+            plan = build_recheck_plan(entries, speakers, page, protected, asks=False)
+            after = plan["found"]["speakers"]
+            rows, changed = get_rows_with_speakers(named, after)
+            self.assertEqual(before, (entries, speakers, named))
+            self.assertEqual(expected, plan["repairs"], tag)
+            self.assertEqual({i: named[i] for i in expected}, changed)
+            self.assertEqual([dict(row, speaker=expected.get(i, row["speaker"])) for i, row in enumerate(named)], rows)
+            self.assertEqual({}, build_recheck_plan(entries, after, page, protected, asks=False)["repairs"])
+
+    @staticmethod
+    def get_repairs(page, spoken, settled=()):
+        """-> (entry types, speakers before, {entry index: new speaker}, the plan of a second repair)."""
+        page, spoken = pages.SplitRepairTests.GENDERS + page, pages.SplitRepairTests.KNOWN + spoken
+        entries = pages.get_page_entries(page)
+        speakers = pages.get_speakers(entries, spoken)
+        repairs = build_recheck_plan(entries, speakers, page, settled, asks=False)["repairs"]
+        after = [repairs.get(index, who) for index, who in enumerate(speakers)]
+        return ([entry["type"] for entry in entries], speakers, repairs,
+                build_recheck_plan(entries, after, page, settled, asks=False)["repairs"])
+
+    @given(end=st.sampled_from((".", ". He sat down.", ".--", ";", "—")))
+    @example(end=".")
+    def test_a_tag_that_ends_before_a_reply_cannot_reassign_the_reply(self, end):
+        tag = f"asked Olaf{end}"
+        page = f"“Can you hear me?” {tag} “Yes, I can hear you now.”"
+        rows = [{"type": "SPOKEN", "text": "Can you hear me?"},
+                {"type": "NARRATOR", "text": tag},
+                {"type": "SPOKEN", "text": "Yes, I can hear you now."}]
+        plan = build_recheck_plan(rows, ["OLAF", "NARRATOR", "NITA"], page, asks=False)
+        self.assertEqual({}, plan["repairs"])
+
+    @given(paragraph=_draw_paragraph())
+    @example(paragraph=("“Can you hear me?” asked Olaf. “Yes, I can hear you now.”\n", ["OLAF", "NITA"]))
+    @example(paragraph=("“Come,” said Olaf, “it is late,” and Nita said, “No.”\n", ["OLAF", "OLAF", "NITA"]))
+    def test_a_right_paragraph_is_never_changed(self, paragraph):
+        self.assertEqual({}, self.get_repairs(*paragraph)[2])
+
+    @given(paragraph=_draw_paragraph())
+    @example(paragraph=("“But I—” Olaf began, but Nita cut in, “No!”\n", ["OLAF", "NITA"]))
+    def test_no_tag_speaks_against_a_right_speaker(self, paragraph):
+        page, spoken = pages.SplitRepairTests.GENDERS + paragraph[0], pages.SplitRepairTests.KNOWN + paragraph[1]
+        entries = pages.get_page_entries(page)
+        found = build_recheck_plan(entries, pages.get_speakers(entries, spoken), page, asks=False)["found"]
+        self.assertEqual([], [index for index, cues in found["cues"].items() if "tag" in cues])
+
+    @given(paragraph=_draw_paragraph(), names=st.lists(st.sampled_from(("OLAF", "NITA", "PETER", "UNKNOWN")), min_size=5,
+                                                       max_size=5), settled=st.sets(st.integers(12, 24), max_size=3))
+    @example(paragraph=("“It is far,” said Nita, “and it is cold.”\n", ["NITA", "NITA"]),
+             names=["OLAF", "NITA"] * 2 + ["OLAF"], settled=set())
+    def test_a_repair_only_spreads_a_speaker_of_the_paragraph(self, paragraph, names, settled):
+        page, real = paragraph
+        types, before, repairs, again = self.get_repairs(page, names[:len(real)], settled)
+        self.assertEqual({}, again)
+        for index, who in repairs.items():
+            self.assertEqual("SPOKEN", types[index])
+            self.assertNotIn(index, settled)
+            self.assertIn(who, set(names[:len(real)]) - {before[index], "UNKNOWN"})
 
 
 if __name__ == '__main__':

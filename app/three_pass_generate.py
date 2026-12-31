@@ -31,9 +31,11 @@ from core import llm_timeout_seconds
 from cast_list_settings import has_cast_build_choice
 from source_encoding import read_source_text, get_normalized_source_newlines
 from llm_provider import (
+    FailoverClient,
     make_run_client,
     get_effective_authorization,
     apply_script_split_policy,
+    is_transport_failure,
     get_run_model_binding,
     get_run_fingerprint_identity,
 )
@@ -102,9 +104,21 @@ from pass_quality import (
     analyze_outer_quote_regions,
     split_outer_quote_regions,
 )
-from language_prompt_packs import PROMPT_LANGUAGE_MODES
+from language_prompt_packs import PROMPT_LANGUAGE_MODES, detect_book_language
+from lilia_turn_slip import (
+    build_recheck_plan,
+    build_saved_record,
+    build_slice_passage,
+    get_answer_key,
+    get_matching_annotations,
+    get_rechecked_speakers,
+    get_record_with_hand_rows,
+    get_restored_rows,
+    get_rows_with_speakers,
+    get_saved_record,
+)
 from review_script import normalize_text
-from config_settings import load_app_config, get_generation_config
+from config_settings import load_app_config, get_generation_config, is_turn_slip_recheck_on
 from lmstudio_settings import (
     ensure_ideal_settings,
     get_active_llm_config,
@@ -373,6 +387,7 @@ from sylphiette_three_pass_checkpoint import (
     get_auto_segment_prompt_fields,
     get_interrupted_checkpoint_cut,
     get_native_three_pass_fingerprint,
+    get_pasted_entries,
     get_segment_chunk_digests,
     get_three_pass_manifest_snapshot,
     get_three_pass_publication_blocker,
@@ -774,6 +789,157 @@ class RunProgress:
                 f"[eta_seconds={int(round(remaining))} fraction={fraction:.3f}]")
 
 
+def ask_turn_slip_slice(client, model_name, params, segmented, targets, request, roster, *, source_text, cast,
+                        record_attempt):
+    """One second-look question through the normal Pass 2 call, so the same checks and retries apply."""
+    batch = [segmented[index] for index in targets]
+
+    def get_slice_params(request_params, profile_bound=False):
+        return get_indexed_reasoning_request_params(
+            request_params, params, lambda _params: [request], allow_retry_growth=True,
+            profile_bound=profile_bound)
+
+    request_params = ensure_run_request_params(client, replace(
+        params, request_params_resolver=get_slice_params,
+        reasoning_reservation={"entry_count": len(batch), "per_entry_tokens": ATTRIBUTE_TOKENS_PER_ENTRY}))
+    if not does_request_fit_context(*request, request_params, max(256, 24 * len(batch)), allow_retry_growth=True):
+        raise TokenBudgetError("the passage does not fit the model's context")
+    from attribution_prompt_variants import make_turn_slip_provider
+    return [row["speaker"] for row in attribute_batch(
+        client, model_name, batch, request_params, roster, max_retries=2, on_exhaustion="fail",
+        attempt_observer=lambda attempt: record_attempt("turn_slip", attempt),
+        source_text=source_text, cast=cast,
+        entries_provider=make_turn_slip_provider(request, len(batch)),
+        preceding_entries=get_preceding_entries(segmented, targets))]
+
+
+# A server that answers nothing ends the second look at once; other errors get this many passages in a row.
+TURN_SLIP_FAILURE_LIMIT = 3
+
+
+def try_turn_slip_step(step, *args, **kwargs):
+    """-> (result, None) or (None, the problem). The second look is an extra, so no problem in it stops the book."""
+    try:
+        return step(*args, **kwargs), None
+    except Exception as exc:                                   # noqa: BLE001
+        return None, exc
+
+
+def get_turn_slip_questions(segmented, speakers, source_text, cast, narrator, by_hand, asks):
+    """-> (the recheck plan, the roster, one (system, user) request per slice, one answer key per slice)."""
+    from attribution_prompt_variants import build_turn_slip_request
+    aliases = (cast or {}).get("alias_groups") or ()
+    settled = {index for index, entry in enumerate(segmented)
+               if index in by_hand or get_deterministic_named_entry(entry, cast) is not None}
+    plan = build_recheck_plan(segmented, speakers, source_text, settled, aliases, narrator, asks=asks)
+    roster = get_seeded_attribution_roster(build_roster(
+        [{"speaker": speaker} for speaker in plan["found"]["speakers"]], source_text), cast, narrator)
+    requests = [build_turn_slip_request(*build_slice_passage(plan["page"], plan["found"], piece),
+                                        roster, aliases, narrator) for piece in plan["slices"]]
+    keys = [get_answer_key(piece["targets"], request)
+            for piece, request in zip(plan["slices"], requests, strict=True)]
+    return plan, roster, requests, keys
+
+
+def recheck_turn_slips(client, model_name, params, segmented, named, source_text, *, cast, narrator, asks,
+                       answers, attempts, record_attempt, save_answers, by_hand=(), progress=None):
+    """The focused second look between Pass 2 and Pass 3 (#4627, #4633; lilia_turn_slip has the rules).
+
+    The repair of split paragraphs is free and always runs; `asks` says whether the model may be asked
+    about the rest. `named` holds Pass 2's own speakers and `answers` what an earlier run
+    already asked. Each new answer goes to save_answers, so that no question is paid for twice. The
+    entries in `by_hand` keep the speaker that the user gave them.
+    -> {"speakers", "answers", "summary"}. Whatever goes wrong here, the book goes on with the speakers
+    that Pass 2 gave; only a failed save stops the run, as everywhere else.
+    """
+    speakers, answers = [row["speaker"] for row in named], dict(answers)
+
+    def get_result(status, speakers=speakers, **summary):
+        return {"speakers": speakers, "answers": answers, "summary": {"status": status, **summary}}
+
+    def get_failed_result(problem):
+        print(f"Second look at the speakers FAILED ({type(problem).__name__}: {get_path_free_text(problem)}); "
+              "every line keeps its Step 2 speaker", flush=True)
+        return get_result("failed")
+
+    language, problem = try_turn_slip_step(detect_book_language, source_text)
+    if problem is not None:
+        return get_failed_result(problem)
+    if language != "en":
+        print("Second look at the speakers: skipped. It reads English only, and this book reads as "
+              f"{language or 'no known language'}.", flush=True)
+        return get_result("not_english")
+    questions, problem = try_turn_slip_step(
+        get_turn_slip_questions, segmented, speakers, source_text, cast, narrator, by_hand, asks)
+    if questions is None:
+        return get_failed_result(problem)
+    plan, roster, requests, keys = questions
+    repaired = len(plan["repairs"])
+    if not asks:
+        print(f"Second look at the speakers: {repaired} lines corrected from their own speech tags; asking the "
+              "model about other passages is off", flush=True)
+        return get_result("repair_only", plan["found"]["speakers"], repaired=repaired, changed=repaired)
+    for piece, key in zip(plan["slices"], keys, strict=True):
+        if answers.get(key) is not None and len(answers[key]) != len(piece["targets"]):
+            del answers[key]            # damaged in the checkpoint: ask this one again and keep the others
+    lines = sum(len(piece["targets"]) for piece in plan["slices"])
+    waiting = sum(key not in answers for key in keys)
+    print(f"Second look at the speakers: {repaired} lines corrected from their own speech tags; "
+          f"{len(keys)} passages ({lines} lines) do not fit the page, {waiting} still to ask", flush=True)
+    if progress:
+        progress.set_total(2, progress.total_for(2) + waiting)
+    unanswered, failures = 0, 0
+    for number, (piece, request, key) in enumerate(zip(plan["slices"], requests, keys, strict=True), 1):
+        if key in answers:
+            continue
+        attempt_start = len(attempts)
+        announce_step(2, "second look", number, len(keys))
+        if progress:
+            progress.note_call_started(2)
+        answer, problem = try_turn_slip_step(
+            ask_turn_slip_slice, client, model_name, params, segmented, piece["targets"], request, roster,
+            source_text=source_text, cast=cast, record_attempt=record_attempt)
+        tried = attempts[attempt_start:]
+        last = tried[-1] if tried else {}
+        # A reply that breaks the rules, or a passage that is too long, would only repeat itself, so it
+        # counts as asked. A server error says nothing about the question.
+        if (problem is None or isinstance(problem, TokenBudgetError)
+                or last.get("error_category") == "context_budget"
+                or (isinstance(problem, PassExhausted) and last and last.get("outcome") != "api_error")):
+            answers[key] = answer
+            failures = 0
+            save_answers(answers)
+        else:
+            unanswered, failures = unanswered + 1, failures + 1
+        if problem is not None:
+            print(f"  Second look {number} of {len(keys)} gave no usable answer ({type(problem).__name__}: "
+                  f"{get_path_free_text(problem)}); its {len(piece['targets'])} lines keep their speakers", flush=True)
+        if progress:
+            (progress.note_done if key in answers else progress.note_dropped)(2)
+            print(progress.eta_line(2, requests=len(attempts)), flush=True)
+        if is_attribution_outage(tried) or failures >= TURN_SLIP_FAILURE_LIMIT:
+            break
+    missing = sum(key not in answers for key in keys)
+    if progress:
+        progress.set_total(2, progress.total_for(2) - (missing - unanswered))
+    judged, problem = try_turn_slip_step(
+        get_rechecked_speakers, plan, [answers.get(key) for key in keys], roster,
+        (cast or {}).get("alias_groups") or (), narrator)
+    if judged is None:
+        return get_failed_result(problem)
+    checked, taken = judged
+    changed = sum(before != after for before, after in zip(speakers, checked, strict=True))
+    print(f"Second look at the speakers: {changed} lines have a new speaker; {taken} of {len(keys)} answers "
+          "fit the page better and were used", flush=True)
+    if missing:
+        print(f"  No answer came for {missing} passages, so they keep their speakers. They are asked again only "
+              "if this run stops before the script is finished. Generate and Retry cannot reopen a finished script. "
+              "Start over repeats all three steps.", flush=True)
+    return get_result("incomplete" if missing else "complete", checked,
+                      passages=len(keys), lines=lines, repaired=repaired, answers_used=taken,
+                      refused=sum(answers.get(key, ()) is None for key in keys), unanswered=missing, changed=changed)
+
+
 def require_nonempty_source(source_text):
     if not source_text or not source_text.strip():
         raise ValueError("prepared source contains no text to generate")
@@ -796,6 +962,12 @@ def _get_worker_checkpoint_fingerprint(source_text, model_name, chunk_size, para
     return native
 
 
+def has_failed_segment_chunk(state):
+    counts = state.get("segment_chunk_counts")
+    return ((isinstance(counts, list) and 0 in counts)
+            or "fail" in state.get("resolutions", [])[:state["chunks_done"]])
+
+
 @record_judge_run()
 def run_three_pass(client, model_name, source_text, params, chunk_size,
                    on_exhaustion="fail", output_path=None,
@@ -810,7 +982,8 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                     defer_final_publication=False, require_matching_checkpoint=False,
                     run_id=None, run_spec_receipt=None, source_normalizations=None,
                     attribution_attempt_sink=None, on_completed_checkpoint=None,
-                    relocate_source_cuts=None, on_run_start=None, count_unspaced_scripts=True):
+                    relocate_source_cuts=None, on_run_start=None, count_unspaced_scripts=True,
+                    turn_slip_recheck=False, runtime_available=None, batch_inputs=None):
     """Full flow. Returns the assembled [{speaker,text,instruct}] list, or raises
     RuntimeError if pass 1 exhausts a chunk. first_person_narrator optionally
     seeds that exact character into the pass-2 roster. When output_path is given, saves a
@@ -824,7 +997,10 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
     and attribute_prompt_texts is the active preset's {"system", "user",
     "example"} (None = the variant's builtin texts). A preset with edited
     text is sent through the variant provider for every variant, default
-    included, so what Setup shows is what the model gets."""
+    included, so what Setup shows is what the model gets. turn_slip_recheck
+    lets the second look after pass 2 ask the model (recheck_turn_slips); it
+    is no part of the run's identity, so a resumed run may change it. A finished
+    script keeps its speakers whatever it says."""
     require_nonempty_source(source_text)
     # Rule 17: observed_calls and reasoning_allowance are run-local counters,
     # not outputs the caller asked us to write into its params. The nested
@@ -930,10 +1106,11 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
 
     if run_spec_receipt is not None:
         fingerprint = dict(run_spec_receipt['fingerprint'])
-        if run_spec_receipt['spec'].get('legacy_runtime') and {
-                **make_fingerprint(keep_scope, binding=None),
-                **get_inert_parser_fields(fingerprint, plan, params)} != fingerprint:
-            raise RuntimeError('The native recovery settings changed; saved progress was preserved.')
+        if run_spec_receipt['spec'].get('legacy_runtime'):
+            current_fingerprint = make_fingerprint(keep_scope, binding=None)
+            current_fingerprint.update(get_inert_parser_fields(fingerprint, plan, params))
+            if current_fingerprint != fingerprint:
+                raise RuntimeError('The native recovery settings changed; saved progress was preserved.')
         scope_fingerprints = {scope: dict(fingerprint) for scope in PASS2_KEEP_SCOPES}
         legacy_fingerprint = dict(fingerprint)
     else:
@@ -958,8 +1135,9 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
             state["stage"] != "segment" or state["chunks_done"] != len(chunks)
             or state["named"] or state["annotated"] or state.get("diagnostic_failures")):
         raise RuntimeError("Usage capture requires a complete Pass 1 checkpoint with no later progress.")
+    resumed_manifest = None
     if state is not None:
-        _refuse_checkpoint_replay_over_edited_publication(output_path)
+        resumed_manifest = _refuse_checkpoint_replay_over_edited_publication(output_path)
         # A durable admission without accepted work still needs fresh-run
         # preflight and must start at the first chunk.
         if state['stage'] == 'segment' and state['chunks_done'] == 0:
@@ -976,9 +1154,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
             has_segment_failure = any(
                 failure.get("pass") == "segment" for failure in state.get("diagnostic_failures", []))
             if not has_segment_failure:
-                counts = state.get("segment_chunk_counts")
-                if ((isinstance(counts, list) and any(count == 0 for count in counts))
-                        or "fail" in state.get("resolutions", [])[:state["chunks_done"]]):
+                if has_failed_segment_chunk(state):
                     raise RuntimeError(
                         "Invalid three-pass checkpoint: saved chunk counts or resolutions record a failed "
                         "segment chunk without diagnostic_failures; saved progress was preserved.")
@@ -1014,7 +1190,6 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
         on_run_start('fresh' if state is None else 'recovered' if (
             state.get('diagnostic_failures') or state.get('diagnostic_segment_resume')) else 'resumed', plan)
     if instruct_context_chars and not state and not collect_all_failures:
-        from llm_provider import FailoverClient
         # A later pass may switch to a more permissive serving profile. Do not
         # refuse that run using only the primary endpoint's current budget.
         if not isinstance(client, FailoverClient):
@@ -1188,10 +1363,22 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                                          pass2_keep_scope=keep_scope,
                                          checkpoint_spec_digest=checkpoint_spec_digest,
                                          segment_chunk_counts=segment_chunk_counts,
+                                         turn_slip=turn_slip,
                                          reasoning_allowance=(reasoning_allowance.current()
                                                               if reasoning_allowance.has_observations
                                                               else None))
     passes = {}
+    # What the second look asked and changed so far (#4627, lilia_turn_slip.build_saved_record).
+    turn_slip = state.get("turn_slip") if state else None
+    if state and (pasted := get_pasted_entries(resumed_manifest, state["fingerprint"])):
+        # Older checkpoints list manual answers only in the manifest. Keep them across an interruption
+        # before the first new answer, even if a later manifest no longer lists the recovered units.
+        pasted = {i for i in pasted if 0 <= i < len(named) and named[i] is not None}
+        if pasted and (recovered := get_record_with_hand_rows(turn_slip, pasted)) != turn_slip:
+            turn_slip = recovered
+            save(state["stage"], failed=state.get("failed"))
+    # Every line of a finished script has its speaker. Only Start over may change it.
+    is_finished = bool(state and state["stage"] == "done" and named and all(named))
     narration_resets = None            # set once the dialogue map has run (#1534)
 
     def emit_manifest(status, failed_pass=None, failed_chunk=None):
@@ -1213,6 +1400,9 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                         model_binding=get_run_model_binding(client, model_name, resumed_binding),
                         telemetry={
                             "model_name": model_name,
+                            "context_length": params.context_length,
+                            **({"batch_inputs": batch_inputs, "runtime_available": runtime_available}
+                               if batch_inputs is not None else {}),
                             "first_person_narrator": narrator or None,
                             "thinking_mode": thinking_mode or "default",
                             "pass2_keep_scope": keep_scope,
@@ -1726,6 +1916,36 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                                f["pass"] == "attribute" for f in diagnostic_failures)
                                else "complete"),
                            "unchecked_entries": unchecked_entries}
+    if is_finished:
+        print("Second look at the speakers: skipped, because this script is already finished. Use Start over in "
+              "Generate to begin again.", flush=True)
+        passes["attribute"]["turn_slip"] = {"status": "already_finished"}
+    elif passes["attribute"]["status"] != "complete" or unchecked_entries:
+        print("Second look at the speakers: waits until Step 2 has a checked speaker for every line", flush=True)
+        passes["attribute"]["turn_slip"] = {"status": "waiting"}
+    else:
+        saved_look = get_saved_record(turn_slip)
+
+        def save_turn_slip(answers, changed=saved_look["changed"]):
+            nonlocal turn_slip
+            record = build_saved_record(answers, changed, saved_look["by_hand"])
+            elapsed_s["attribute"] = attr_base + time.time() - attr_start
+            if record != (turn_slip or build_saved_record({}, {})):
+                turn_slip = record
+                save("attribute")
+
+        # It starts from Pass 2's own speakers each time, so the saved answers belong to the same questions.
+        # Until it is over, the checkpoint keeps the rows and the delivery notes that belong together.
+        step_2_rows = get_restored_rows(named, saved_look["changed"])
+        result = recheck_turn_slips(
+            client, model_name, params, segmented, step_2_rows, source_text, cast=cast, narrator=narrator,
+            asks=turn_slip_recheck, answers=saved_look["answers"], attempts=attempts, record_attempt=record_attempt,
+            save_answers=save_turn_slip, by_hand=saved_look["by_hand"], progress=progress)
+        checked_rows, changed_rows = get_rows_with_speakers(step_2_rows, result["speakers"])
+        annotated = get_matching_annotations(annotated, named, checked_rows)
+        named = checked_rows
+        save_turn_slip(result["answers"], changed_rows)
+        passes["attribute"].update(elapsed_s=round(elapsed_s["attribute"], 3), turn_slip=result["summary"])
     # Pass 3 uses the same duplicate-free scheduling so ambiguous heads cannot
     # slip through there either (finding #5).
     annotated.extend([None] * (len(named) - len(annotated)))
@@ -2034,16 +2254,18 @@ def get_generation_source_decoding(raw, strip_front_matter, recovery_proof=None)
     expected_raw, expected_prepared = recovery_proof
     if hashlib.sha256(raw).hexdigest() != expected_raw:
         return current
-    previous = get_legacy_source_text(raw)
-    if previous[0] == current[0]:
-        return current
-    try:
-        candidate, _, _ = get_prepared_generation_text(
-            get_normalized_source_newlines(previous[0]), strip_front_matter)
-    except ValueError:
-        return current
-    if hashlib.sha256(candidate.encode('utf-8')).hexdigest() == expected_prepared:
-        return previous
+    # Before #4674, Windows-1252 letters could also pass through the mojibake
+    # repair. It changed pairs that Romanian has, such as the start of "Îşi".
+    for previous in (get_legacy_source_text(raw), get_decoded_source_text(raw, central_european=False)):
+        if previous[0] == current[0]:
+            continue
+        try:
+            candidate, _, _ = get_prepared_generation_text(
+                get_normalized_source_newlines(previous[0]), strip_front_matter)
+        except ValueError:
+            continue
+        if hashlib.sha256(candidate.encode('utf-8')).hexdigest() == expected_prepared:
+            return previous
     return current
 
 
@@ -2114,6 +2336,81 @@ def get_prepared_source(path, strip_front_matter=True, report=lambda message: No
         expected_source_sha256=expected_source_sha256, owning_root=owning_root,
         recovery_proof=recovery_proof)
     return book, unicode_report
+
+
+def is_batch_provider_offline(client):
+    """Check one provider with a bounded read-only request."""
+    from openai import APIConnectionError, APIStatusError
+    with apply_script_split_policy():
+        _, problem = try_turn_slip_step(
+            lambda: client.with_options(timeout=3, max_retries=0).models.with_raw_response.list())
+        # The SDK can wrap a body-read error after HTTP headers have arrived.
+        if isinstance(problem, APIConnectionError) and is_transport_failure(problem):
+            return True
+    if problem is not None and not isinstance(problem, APIStatusError):
+        print(f"Could not check the model list ({type(problem).__name__}). Continuing with replacement.")
+    return False
+
+
+def is_finished_batch_current(output_path, book, model_name, chunk_size, params, options, client, batch_inputs):
+    """Can this batch keep the completed book without replacing it or removing its sound design?"""
+    from project_scope_files import MAX_SCRIPT_BYTES, capture_scope_file
+
+    manifest = _refuse_checkpoint_replay_over_edited_publication(output_path)
+    if not manifest or manifest.get("status") != "complete":
+        return False
+    # Only a missing field identifies a legacy run. A partial or damaged record cannot prove a match.
+    telemetry = manifest.get("telemetry")
+    if not isinstance(telemetry, dict):
+        telemetry = {}
+    saved_inputs = telemetry.get("batch_inputs")
+    if "batch_inputs" in telemetry and (
+            not isinstance(saved_inputs, dict) or type(saved_inputs.get("strip_front_matter")) is not bool
+            or saved_inputs != batch_inputs):
+        return False
+    # Some working APIs never expose a native runtime. The same negative probe as on their
+    # successful run is no evidence of an outage. Keep normal replacement and crash recovery.
+    if telemetry.get("runtime_available") is False:
+        return False
+    # The server may have capped a declared context. Use the saved limit only to reproduce
+    # the fingerprint, never to size a request or override a different profile.
+    context = telemetry.get("context_length")
+    if type(context) is int and context > 0:
+        if params.context_length is None or (isinstance(saved_inputs, dict) and saved_inputs.get("config_sha256")):
+            params = copy_run_params(params, context_length=min(context, params.context_length or context))
+    if params.cast_aliases:
+        params = copy_run_params(params, cast_alias_groups=(options["cast"] or {}).get("alias_groups"))
+    plan = get_context_cut_plan(options["relocate_source_cuts"], chunk_size, params)
+    fingerprint = _get_worker_checkpoint_fingerprint(
+        book, model_name, chunk_size, params, options, scope=options["keep_scope"], plan=plan,
+        count_unspaced_scripts=options["count_unspaced_scripts"], binding=get_run_model_binding(client, model_name))
+    if get_run_fingerprint_identity(manifest.get("fingerprint")) != get_run_fingerprint_identity(fingerprint):
+        return False
+    records = get_segment_chunk_records(
+        book, chunk_size, params, relocate_source_cuts=plan,
+        count_unspaced_scripts=options["count_unspaced_scripts"], context_windows=options["context_windows"])
+    checkpoint = _load_three_pass_checkpoint(output_path, fingerprint, len(records), receipt=None)
+    if (not checkpoint or checkpoint["stage"] != "done" or checkpoint.get("failed") or checkpoint.get("diagnostic_failures")
+            or has_failed_segment_chunk(checkpoint)
+            or len(checkpoint["annotated"]) != len(checkpoint["segmented"])
+            or any(not row or row.get("instruct_unchecked") for row in checkpoint["annotated"])
+            or any(row.get("attribution_unchecked") for row in checkpoint["named"])):
+        return False
+    if not plan:
+        _verify_unmarked_checkpoint_layout(
+            book, chunk_size, params, records, checkpoint,
+            count_unspaced_scripts=options["count_unspaced_scripts"], context_windows=options["context_windows"])
+    script = Path(output_path)
+    current, _ = capture_scope_file(script.parent, script.name, limit=MAX_SCRIPT_BYTES)
+    staged = json.dumps(checkpoint["annotated"], ensure_ascii=False, indent=2, allow_nan=False).encode("utf-8")
+    if not current["exists"] or get_three_pass_publication_blocker(
+            manifest, staged_script_sha256=current["sha256"], staged_script_bytes=staged, require_receipt_free=True):
+        return False
+    # The runtime check in main covers only the primary, even on a run with saved
+    # runtime history. An HTTP answer from either provider keeps replacement available.
+    if isinstance(client, FailoverClient):
+        return all(is_batch_provider_offline(provider) for provider in client.get_profile_clients())
+    return telemetry.get("runtime_available") is True or is_batch_provider_offline(client)
 
 
 def publish_batch_replacement(data_dir, output_path, script_bytes, manifest_bytes, *,
@@ -2229,6 +2526,43 @@ def save_batch_output(output_path, entries, *, params, before_replace):
                       newline="\n", before_replace=save_choice_first)
 
 
+def _get_older_cast_warning(cast_path, source_path, *, owning_root=None, expected_source_sha256=None):
+    """Advisory startup notice when ``cast_path`` came from an older builder or older source reading (#4790).
+
+    Never modifies the cast file and never blocks generation if reading fails."""
+    from cast_list import is_cast_from_older_builder
+    from json_depth import SCRIPT_MAX_JSON_DEPTH
+    from json_metadata import safe_load_json
+    from script_selection_binding import _read_source_snapshot
+    from sylphiette_cast_context import is_cast_from_older_reading
+
+    try:
+        document = safe_load_json(cast_path, max_depth=SCRIPT_MAX_JSON_DEPTH, default=None, raise_on_recursion=True)
+    except (OSError, ValueError, RecursionError):
+        return None
+    if not isinstance(document, dict):
+        return None
+    provenance = document.get("provenance")
+    older_builder = is_cast_from_older_builder(provenance)
+    older_reading = False
+    if isinstance(provenance, dict) and isinstance(provenance.get("prepared_source_sha256"), str):
+        try:
+            digest, raw = _read_source_snapshot(source_path, owning_root=owning_root, include_bytes=True)
+            if isinstance(raw, bytes) and (expected_source_sha256 is None or digest == expected_source_sha256):
+                older_reading = is_cast_from_older_reading(document, raw)
+        except (OSError, ValueError, RecursionError):
+            older_reading = False
+    if not older_builder and not older_reading:
+        return None
+    reasons = []
+    if older_builder:
+        reasons.append("built by an older app version")
+    if older_reading:
+        reasons.append("built from an older source decoding")
+    return (f"Warning: cast list {get_safe_file_name(cast_path)} was {' and '.join(reasons)}; "
+            "rebuilding it on the Script tab may fix merged rows or mis-decoded names.")
+
+
 @record_run_refusal
 def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_checkpoint=None):
     parser = argparse.ArgumentParser(description="Three-pass annotated script generation.")
@@ -2284,6 +2618,9 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
                         default=True)
     parser.add_argument("--cast-aliases", action=argparse.BooleanOptionalAction, default=None,
                         help="Explicit Pass 2 cast aliases; saved incremental-cast setting by default")
+    parser.add_argument("--turn-slip-recheck", action=argparse.BooleanOptionalAction, default=None,
+                        help="After Pass 2, ask again about short English passages whose speakers do "
+                             "not fit the page (#4627); generation.three_pass_turn_slip_recheck, on by default")
     parser.add_argument("--cast-file", default=None,
                         help="JSON cast list [{name, aliases}] put on the pass-2 roster "
                              "ahead of attested names (experiments/build_cast_list.py).")
@@ -2424,8 +2761,13 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
 
     try:
         config = load_app_config(get_app_config_path(data_dir, root, app_dir))
-        if args.batch_config_sha256 is not None and get_batch_config_digest(config) != args.batch_config_sha256:
-            raise ValueError("Batch generation settings changed after sizing. Run preflight again.")
+        batch_inputs = None
+        if args.batch_source_snapshot:
+            config_sha256 = get_batch_config_digest(config)
+            if args.batch_config_sha256 is not None and config_sha256 != args.batch_config_sha256:
+                raise ValueError("Batch generation settings changed after sizing. Run preflight again.")
+            batch_inputs = {"source_sha256": input_source_sha256, "config_sha256": config_sha256,
+                            "strip_front_matter": args.strip_front_matter}
         config = get_generation_config(config, args.model)
     except (OSError, ValueError) as exc:
         parser.error(get_path_free_text(exc))
@@ -2473,6 +2815,12 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
                 parser.error('The admitted cast changed after this run was accepted')
         print(f"Cast list: {len(cast['names'])} characters from {get_safe_file_name(args.cast_file)} "
               f"(sha256 {cast['sha256'][:12]})")
+        if not args.preflight:
+            older_cast_warning = _get_older_cast_warning(
+                args.cast_file, source_to_prepare,
+                owning_root=owning_root, expected_source_sha256=input_source_sha256)
+            if older_cast_warning:
+                print(older_cast_warning)
     try:
         generation_settings = (dict(admitted_spec['settings']) if admitted_receipt is not None
                                else resolve_three_pass_generation_settings(
@@ -2671,6 +3019,9 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
         "attribute_prompt_variant": attribute_prompt_variant,
         "attribute_prompt_texts": attribute_prompt_texts,
         "cast": cast,
+        # Never from a receipt: a resumed run follows the current setting (#4627).
+        "turn_slip_recheck": (is_turn_slip_recheck_on(config) if args.turn_slip_recheck is None
+                              else args.turn_slip_recheck),
     })
     resumes_legacy_cast_default = False
     if (saved_checkpoint is not None and saved_checkpoint["chunks_done"] > 0 and not args.preflight
@@ -2780,6 +3131,7 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
             'literal_source_preserving': bool(params.literal_source_preserving),
             **({'bracket_roles': params.bracket_roles} if params.bracket_roles else {}),
             **({MODEL_SYSTEM_KEY: True} if is_model_system_allowed(params) else {}),
+            'turn_slip_recheck': run_options['turn_slip_recheck'],
             **get_generation_setting_sources(model_profile, {
                 **({} if admitted_receipt is not None else {
                     'chunk_size': args.chunk_size, 'quote_mode': args.segmentation,
@@ -2796,11 +3148,22 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
         record_run_info('batch_script' if args.batch_source_snapshot else 'script', resume,
                         config=config, llm=llm, settings=settings, setup_fields=GENERATION_SETUP_FIELDS)
 
+    if (args.batch_backup_output and chunks_path is None and saved_checkpoint and saved_checkpoint["stage"] == "done"
+            and lm_status.get("available") is False and llm.get("transport") != "manual"
+            and is_finished_batch_current(output_path, book, model_name, chunk_size, params, run_options,
+                                          client, batch_inputs)):
+        from script_selection_binding import require_unchanged_source
+        require_unchanged_source(args.input_file, input_source_sha256, owning_root=owning_root)
+        record_generation_run_info("resumed", relocate)
+        print("Kept the finished script and its companion files unchanged. The model server could not be verified.")
+        return
     try:
         entries = run_three_pass(client, model_name, book, params, chunk_size,
                                  output_path=output_path,
                                  planned_calls=planned_calls,
                                  run_id=run_id,
+                                 **({"runtime_available": lm_status.get("available"), "batch_inputs": batch_inputs}
+                                    if batch_inputs is not None else {}),
                                  source_normalizations=preprocessing["source_normalizations"],
                                  **({'defer_final_publication': True}
                                     if defer_publication else {}),

@@ -1,6 +1,5 @@
 """Settings JSON validation, preview sync, and file-error translation helpers."""
 
-import asyncio
 import math
 import os
 import file_access
@@ -10,7 +9,6 @@ from fastapi import HTTPException, Request
 from config_settings import (
     _MAX_CONFIG_JSON_DEPTH,
     backup_damaged_app_config,
-    load_app_config,
     load_app_config_result,
 )
 from review_startup import get_safe_error
@@ -83,8 +81,21 @@ def _get_config_preview_sync(config):
         existing = load_app_config_result(CONFIG_PATH)
         if existing.read_error is not None:
             raise_unreadable_settings(existing.read_error)
-        proposal = get_config_to_save(config, existing.data)
-        return get_config_change_preview(existing, proposal, get_config_local_profile,
+        try:
+            proposal = get_config_to_save(config, existing.data)
+        except AppError as error:
+            # Route-level preview validation returns a generic error without
+            # including the submitted preset name.
+            raise HTTPException(status_code=error.status_code) from error
+
+        def get_local_baseline(saved):
+            # Only compare against the legacy mirror when Save will write a
+            # local profile. Otherwise a remote-only save looks like a deletion.
+            if proposal.llm_local is None:
+                return saved.get("llm_local")
+            return get_config_local_profile(saved)
+
+        return get_config_change_preview(existing, proposal, get_local_baseline,
                                          exists=os.path.isfile(CONFIG_PATH))
 
 
@@ -188,30 +199,3 @@ async def ensure_finite_settings_body(request: Request):
         return
     _validate_settings_json(payload)
     validate_submitted_raw_sections(payload)
-    if isinstance(payload, dict) and isinstance(payload.get("prompts"), dict):
-        from experimental_prompts import (
-            PromptTemplateBraceError, PromptTemplateEvidenceError, validate_user_prompt_templates)
-        saved = await asyncio.to_thread(load_app_config, CONFIG_PATH)
-        try:
-            validate_user_prompt_templates(
-                payload["prompts"], prompt_presets=payload.get("prompt_presets"),
-                saved_config=saved)
-        except PromptTemplateBraceError as error:
-            step, preset, allowed = error.step, error.preset, error.allowed
-            raise AppError(
-                422,
-                f'{step} prompt preset "{preset}" has single curly braces ({{ and }}) '
-                f"that are not a supported placeholder ({allowed}). If you included a "
-                f"JSON example, double every brace like {{{{ and }}}}, then save again.",
-                key="error.prompts.unescaped_braces",
-                values={"step": step, "preset": preset, "allowed": allowed},
-            ) from error
-        except PromptTemplateEvidenceError as error:
-            step, preset, needed = error.step, error.preset, error.needed
-            raise AppError(
-                400,  # the published 422 body has a list in detail, not a sentence
-                f'{step} prompt preset "{preset}" has no placeholder for the character\'s text. '
-                f"Add at least one of these, then save again: {needed}.",
-                key="error.prompts.missing_evidence",
-                values={"step": step, "preset": preset, "needed": needed},
-            ) from error

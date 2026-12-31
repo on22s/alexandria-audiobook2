@@ -11,6 +11,7 @@ import logging
 import os
 import re
 from typing import Dict, List, Optional, Tuple
+from unicodedata import normalize
 
 from core import BoundedJSONRoute
 from fastapi import APIRouter, HTTPException
@@ -56,7 +57,8 @@ from casting_catalog import (CastingMarksCorrupt, get_casting_marks, get_casting
 from cast_list import get_cast_list_path
 from cliff_speaker_dedupe import _has_own_voice
 from paul_cast_parsing import _DESCRIPTION_JOIN_REASON, _GROUP_MERGE_DROPPED_REASON, _SHARED_DESCRIPTION_REASON
-from speaker_identity import get_speaker_identity_key
+from speaker_identity import (get_case_folded, get_normalized_speaker_label, get_speaker_identity_key,
+                              remove_silent_word_characters)
 from sylphiette_cast_context import get_cast_from_data
 from tts import (VoiceAliasResolutionError, get_resolved_speaker, get_voice_alias, get_voice_config_for_version,
                  voice_is_set)
@@ -265,13 +267,14 @@ def _cast_match_pool(lib: dict, cast_name: str, book_id: Optional[str] = None,
                 "known_as": add_known_label(entry["known_as"], entry["name"]),
                 "labels": get_member_labels(entry, aliases)}
     pool = {k: candidate(k, m, "shared") for k, m in get_library_pool(lib)[0].items()}
-    members, damaged = get_library_pool(lib, cast_name)
-    members = {k: m for k, m in members.items()
+    stored_members, damaged = get_library_pool(lib, cast_name)
+    members = {k: m for k, m in stored_members.items()
                if (include_all_generic or not m.get("generic") or m.get("book_id") == book_id)
                and (m.get("book_id") or not is_generic_speaker(m.get("name", k)))}  # legacy ambiguous generic entry
     # A damaged member still counts here: the user chooses, the shared voice does not take its place.
     own = {get_cast_member_identity(k) for k in (*members, *damaged)}
-    pool = {k: shared for k, shared in pool.items() if get_cast_member_identity(k) not in own}
+    # Apply resolves exact keys against all saved cast members, even those excluded from matching.
+    pool = {k: shared for k, shared in pool.items() if k not in stored_members and get_cast_member_identity(k) not in own}
     pool.update({k: candidate(k, m, "cast") for k, m in members.items()})
     return pool
 
@@ -280,6 +283,11 @@ def _get_damaged_member_warnings(lib, cast_name):
     """Name the saved voices that a matching leaves out because they are damaged (#3743)."""
     names = [*get_library_pool(lib, cast_name)[1].values(), *get_library_pool(lib)[1].values()]
     return [CastNote("voice.cast.note.members_damaged", members=get_member_spelling_list(names))] if names else []
+
+
+def _get_cast_match_choices(pool):
+    """Manual choices from the same library snapshot used to propose matches."""
+    return [{field: candidate[field] for field in ("key", "name", "source")} for candidate in pool.values()]
 
 
 def _build_match_proposals(counts: Dict[str, int], pool: dict) -> List[dict]:
@@ -1116,7 +1124,7 @@ def _build_cast_match_response(request: CastCreateRequest):
             raise HTTPException(status_code=400, detail="No characters in the current book. Generate a script first.")
         proposals = _build_match_proposals(counts, pool)
         warnings = _get_damaged_member_warnings(lib, cast_name)
-        return {"cast": cast_name, "proposals": proposals, "warnings": warnings,
+        return {"cast": cast_name, "proposals": proposals, "choices": _get_cast_match_choices(pool), "warnings": warnings,
                 "warning_items": get_note_items(warnings), "book_token": get_book_snapshot_token(snapshot)}
 
 
@@ -1166,7 +1174,8 @@ def _build_bulk_cast_match_response(request: CastMatchBulkRequest):
     proposals = _build_match_proposals(counts, pool)
     warnings = left_out + _get_damaged_member_warnings(lib, cast_name)
 
-    return {"cast": cast_name, "proposals": proposals, "book_count": len(book_tokens), "book_tokens": book_tokens,
+    return {"cast": cast_name, "proposals": proposals, "choices": _get_cast_match_choices(pool),
+            "book_count": len(book_tokens), "book_tokens": book_tokens,
             "warnings": warnings, "warning_items": get_note_items(warnings)}
 
 
@@ -1309,34 +1318,239 @@ _SEPARATED_REASONS = (_DESCRIPTION_JOIN_REASON, _SHARED_DESCRIPTION_REASON, _GRO
 _DISPUTED_REASON = "more than one character claims it"
 
 
-def _get_connected_names(document):
-    """-> {key of a name: the keys of the other names that the cast list connects with it}.
+def _get_offer_spelling(label):
+    """Compare spellings without losing accents, punctuation or word boundaries."""
+    return normalize("NFC", get_case_folded(get_normalized_speaker_label(label)))
 
-    A renamed character has its old name among its aliases. `dropped_aliases` has each label that left a row, and why.
-    Only some reasons mean that the builder separated a row. The others are for a guess of the model that it refused."""
-    rows = {}
-    for group in get_cast_from_data(document)["alias_groups"]:
-        keys = {get_speaker_identity_key(label) for label in group}
-        rows.update(dict.fromkeys(keys, keys))
-    connected = {key: row - {key} for key, row in rows.items()}
+
+def _get_offer_key_lookup(groups, built_groups):
+    """Use the usual identity key unless it points to several rows in either cast.
+
+    A split key needs a spelling as well. Keep punctuation and word boundaries. If the cast itself contains two
+    spellings that normalize alike, only their exact editor spellings tell them apart.
+    """
+    split, exact = set(), set()
+    for cast in (groups, built_groups):
+        seen = {}
+        for index, group in enumerate(cast):
+            for label in group:
+                key = get_speaker_identity_key(label)
+                if seen.setdefault(key, index) != index:
+                    split.add(key)
+
+    if split:
+        for cast in (groups, built_groups):
+            forms = {}
+            for group in cast:
+                for label in group:
+                    if get_speaker_identity_key(label) in split:
+                        form = _get_offer_spelling(label)
+                        if forms.setdefault(form, label) != label:
+                            exact.add(form)
+
+    def get_key(label):
+        spelling = remove_silent_word_characters(label.strip().upper())
+        key = get_speaker_identity_key(spelling)
+        if key not in split:
+            return key, None
+        form = _get_offer_spelling(spelling)
+        return key, spelling if form in exact else form
+
+    return get_key
+
+
+def _is_description(label):
+    """If a label is one such as A MAN IN THE YARD. A label without an article, such as OLD MAN or WILL, can be a name."""
+    text = _get_offer_spelling(label)
+    return re.match(r"the \S|an? (\d|\w[^\s.]|\w\.\w)", text) is not None  # A J RAFFLES has no article.
+
+
+def _get_labels_with_a_new_owner(rows, built_rows, descriptions, unclear, speaking_keys):
+    """The separated labels the user gave to somebody after the build. Without the original rows the builder
+    could have placed the label there, so keep the earlier offers."""
+    if not built_rows:
+        return set()
+    built = {key: index for index, row in enumerate(built_rows) for key in row}
+    now = {key for row in rows for key in row}
+    unnamed = unclear | {key for row in built_rows for key, label in row.items() if _is_description(label)}
+    has_new_row = any(built.keys().isdisjoint(row) for row in rows)  # MABEL can be there with a new name.
+
+    def is_as_built(key, new):
+        old = built_rows[built[key]].keys() if key in built else {key}
+        people, added, main_name = old - descriptions, new.keys() - old, next(iter(new))
+        still_there, speaking = people.intersection(new), speaking_keys & added
+        if still_there - unnamed:  # The label is still with HARRY.
+            return True
+
+        def is_here(index):
+            """If the character with this row in the build came to the label. A name of hers with lines is enough, and so is a
+            clear name beside another name with lines. Without lines, THE COOK can go to OLD MAN without MABEL. So her main name
+            must come, or each name that is left of her, if no row can be hers with a new name. If only descriptions of her
+            came, both must be true, or one of them must also be the main name now."""
+            saved = built_rows[index]
+            came = saved.keys() & new.keys()
+            canonical, clear = next(iter(saved)), came - unnamed
+            main = canonical in came
+            whole = saved.keys() & now <= new.keys() and (main or not has_new_row)
+            # Two descriptions such as THE FIANCÉE and THE FIANCEE can merge under either spelling.
+            if whole and canonical not in now and _is_description(saved[canonical]):
+                if any(get_person_key(label) == get_person_key(saved[canonical]) for label in new.values()):
+                    return True
+            return ((speaking and (clear or came & speaking)) or (main and whole)
+                    or ((main or whole) and (clear or main_name in came)))
+        is_known = any(map(is_here, {built[name] for name in added if name in built}))
+        # OTTO has lines, but alone he can be the name of OLD MAN, or of THE BAKER in the same row.
+        if not is_known and (still_there or not speaking):
+            return True
+        # OTTO can also be the new name of HARRY. If he has no lines, he is one more alias of MABEL when she has lines or her name
+        # is the main name of the row.
+        return not people <= now and any(name not in built for name in speaking or added & {main_name} or added)
+
+    separated = descriptions | unclear
+    return {key for row in rows for key in row if key in separated and not is_as_built(key, row)}
+
+
+def _get_connected_names(document, speakers):
+    """Return the card lookup and the old names each speaker can use. All speakers in a row share its links.
+
+    A renamed character has its old name among its aliases. Only some reasons in dropped_aliases mean the builder
+    separated a row. Once the user assigns a separated name, its record no longer offers that voice to previous owners.
+    """
+    groups = get_cast_from_data(document)["alias_groups"]
     provenance = document.get("provenance") if isinstance(document, dict) else None
+    provenance = provenance if isinstance(provenance, dict) else {}
+    try:
+        built_groups = get_cast_from_data(provenance.get("built_cast"))["alias_groups"]
+    except (TypeError, ValueError):
+        built_groups = []
+    get_key = _get_offer_key_lookup(groups, built_groups)
+    rows = [{get_key(label): label for label in group} for group in groups]
+    built_rows = [{get_key(label): label for label in group} for group in built_groups]
+    speaker_keys = {speaker: get_key(speaker) for speaker in speakers}
+    listed = {key for row in rows for key in row}
 
     def get_records(field):
-        items = provenance.get(field) if isinstance(provenance, dict) else None
+        items = provenance.get(field)
         return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
     disputed = [item.get("key") for item in get_records("contested_aliases")]
+    disputes, separations, descriptions, unclear, names = [], [], set(), set(), set()
     for item in get_records("dropped_aliases"):
-        labels, reason = [item.get("alias"), item.get("name")], item.get("reason")
+        labels, reason = (item.get("alias"), item.get("name")), item.get("reason")
         if all(isinstance(label, str) and label.strip() for label in labels):
-            one, other = map(get_speaker_identity_key, labels)
+            one, other = map(get_key, labels)
+            if reason in _SEPARATED_REASONS:
+                separations.append((one, other))
+                descriptions.update(key for key, label in zip((one, other), labels, strict=True) if _is_description(label))
+                # The builder writes a label that was no clear name to it first for this reason, and last for a join. But if
+                # MABEL and TOBY shared a label, her name is last for both reasons. A label of a group can also be a name.
+                if reason == _SHARED_DESCRIPTION_REASON:
+                    unclear.add(one)
+                    names.add(other)
+                elif reason == _DESCRIPTION_JOIN_REASON:
+                    unclear.add(other)
             # The roster can assign a label after the builder recorded its dispute.
-            is_open_dispute = reason == _DISPUTED_REASON and one in disputed and one not in rows
-            if reason not in _SEPARATED_REASONS and not is_open_dispute:
-                continue
+            elif reason == _DISPUTED_REASON and one[0] in disputed and one not in listed:
+                disputes.append((one, other))
+
+    # THE FIANCÉE and THE FIANCEE can name one separated card. Keep word boundaries, punctuation and row ownership.
+    description_cards = {get_person_key(form) for _, form in descriptions if form is not None}
+
+    def get_card_key(key):
+        folded, form = key
+        if form is not None and get_person_key(form) in description_cards:
+            return folded, get_person_key(form)
+        return key
+
+    descriptions.update(key for row in (*rows, *built_rows) for key in row if get_card_key(key) != key)
+    owned = _get_labels_with_a_new_owner(rows, built_rows, descriptions, unclear - names, set(speaker_keys.values()))
+    connected = {}
+    for row in rows:
+        links = {get_card_key(key) for key in row}
+        for key in row:
+            connected[key] = links
+    for pairs, closed in ((disputes, ()), (separations, {get_card_key(key) for key in owned})):
+        for one, other in pairs:
             for here, there in ((one, other), (other, one)):
-                for key in rows.get(here, {here}):
-                    connected.setdefault(key, set()).add(there)
-    return connected
+                target = get_card_key(there)
+                if target not in closed:
+                    connected.setdefault(here, set()).add(target)
+
+    def get_voice_key(name):
+        return get_card_key(get_key(name))
+
+    listed_voice_keys = {get_card_key(key) for key in listed}
+    row_labels = {}
+    for row in rows:
+        labels = tuple(row.values())
+        for row_key in row:
+            row_labels[row_key] = labels
+    speaker_labels = {speaker: row_labels.get(key, ()) for speaker, key in speaker_keys.items()}
+    return get_voice_key, {speaker: connected.get(key, ()) for speaker, key in speaker_keys.items()}, listed_voice_keys, speaker_labels
+
+
+_REPAIR_SOURCE_ENCODINGS = (
+    "cp1250", "iso8859_2", "cp1251", "koi8_r",
+    "utf-8", "cp932", "euc_jp", "gb18030", "big5",
+)
+_REPAIR_MISREAD_ENCODINGS = ("cp1252", "latin-1")
+
+
+def _normalize_repair_label(label):
+    """Normalize whitespace, silent characters, case, and NFC without stripping diacritics."""
+    return normalize("NFC", remove_silent_word_characters(get_normalized_speaker_label(label)).upper())
+
+
+def _get_misread_spellings(char, source_encoding, misread_encoding, is_last):
+    """How ``char`` can look in either case after the wrong decoding, longest spelling first."""
+    spellings = set()
+    for variant in (char.lower(), char.upper()):
+        try:
+            decoded = variant.encode(source_encoding).decode(misread_encoding)
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            continue
+        garbled = normalize("NFC", remove_silent_word_characters(decoded).upper()).replace("\u00a0", " ")
+        spellings.add(garbled.rstrip(" ") if is_last else garbled)
+    return tuple(sorted(spellings - {""}, key=len, reverse=True))
+
+
+def _get_misread_forms(label):
+    """Return the normalized ``label`` and, for each wrong legacy decoding, the spellings of each character (#4789).
+
+    An ASCII label has no forms, because these encodings all agree on ASCII."""
+    target = _normalize_repair_label(label)
+    forms = {}
+    if not target.isascii():
+        last = len(target) - 1
+        for source_encoding, misread_encoding in itertools.product(_REPAIR_SOURCE_ENCODINGS, _REPAIR_MISREAD_ENCODINGS):
+            form = []
+            for index, char in enumerate(target):
+                spellings = (char,) if char.isascii() else _get_misread_spellings(
+                    char, source_encoding, misread_encoding, index == last)
+                if not spellings:
+                    break
+                form.append(spellings)
+            else:
+                forms[tuple(form)] = None
+    return target, tuple(forms)
+
+
+def _is_misread_form(old_label, form):
+    pos = 0
+    for spellings in form:
+        matched = next((spelling for spelling in spellings if old_label.startswith(spelling, pos)), None)
+        if matched is None:
+            return False
+        pos += len(matched)
+    return pos == len(old_label)
+
+
+def _get_speakers_with_misread_name(name, speaker_forms):
+    """The speakers whose name or alias turns into the old ``name`` when the book is decoded wrongly."""
+    old_label = _normalize_repair_label(name)
+    if old_label.isascii():
+        return []
+    return [speaker for speaker, labels in speaker_forms.items() if any(
+        old_label != target and any(_is_misread_form(old_label, form) for form in forms) for target, forms in labels)]
 
 
 def _has_voice(name, card):
@@ -1349,19 +1563,25 @@ def get_earlier_voices(document, voices, speakers):
 
     An offer needs a character without a voice, and an old name that has a voice and no lines. If one of the
     characters has the old voice already, there is no offer: the voice belongs to one of them."""
-    connected = _get_connected_names(document)
-    cards = {speaker: get_voice_card_entry(voices, speaker, same_person_only=True)[1] for speaker in speakers}
-    in_use = {get_speaker_identity_key(name) for speaker in speakers for name in (
+    get_voice_key, connected, listed_voice_keys, speaker_labels = _get_connected_names(document, speakers)
+    cards = {speaker: get_voice_card_entry(voices, speaker, same_person_only=True) for speaker in speakers}
+    in_use = {get_voice_key(name) for speaker in speakers for name in (
         speaker, get_speaking_name(speaker, voices)) if name}
-    offers = []
+    offers, speaker_forms = [], None
     for name, card in voices.items():
-        key = get_speaker_identity_key(name)
+        key = get_voice_key(name)
         if key in in_use or _is_damaged_voice(name, card) or not _has_voice(name, card) or get_voice_alias(card):
             continue
-        related = [speaker for speaker in speakers if key in connected.get(get_speaker_identity_key(speaker), ())]
-        waiting = [speaker for speaker in related if not _has_voice(speaker, cards[speaker])
-                   and not _is_damaged_voice(speaker, cards[speaker])]
-        if waiting and not any(isinstance(cards[speaker], dict) and is_same_voice(cards[speaker], card)
+        related = [speaker for speaker in speakers if key in connected[speaker]]
+        if not related and key not in listed_voice_keys:
+            # A long cast has thousands of labels, so read each one once and not once for every old voice.
+            if speaker_forms is None:
+                speaker_forms = {speaker: [_get_misread_forms(label) for label in speaker_labels[speaker]]
+                                 for speaker in speakers}
+            related = _get_speakers_with_misread_name(name, speaker_forms)
+        waiting = [speaker for speaker in related if not _has_voice(*cards[speaker])
+                   and not _is_damaged_voice(speaker, cards[speaker][1])]
+        if waiting and not any(isinstance(cards[speaker][1], dict) and is_same_voice(cards[speaker][1], card)
                                for speaker in related if speaker not in waiting):
             offers.append({"name": name, "speakers": waiting})
     return offers

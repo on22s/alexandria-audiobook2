@@ -50,6 +50,59 @@ class LibraryCase(ApplyCase):
         return {row["character"]: row["match"] and (row["match"]["key"], row["match"]["source"]) for row in answer["proposals"]}
 
 
+class MatchChoiceTests(LibraryCase):
+    def test_manual_choices_follow_the_cast_even_without_a_proposal(self):
+        self.write_book({}, ["XYLOPHONE"])
+        self.save_book("one", {}, ["XYLOPHONE"])
+        shared = {"narrator": {"name": "Series narrator", "config": BASS}}
+        own = {"name": "Book narrator", "config": TENOR}
+        legacy_shared = {"guard": {"name": "Shared guard", "config": BASS}, **shared}
+        shared_narrator = {"key": "narrator", "name": "Series narrator", "source": "shared"}
+        for members, library, expected in (
+            ({"narrator": own}, shared, [{"key": "narrator", "name": "Book narrator", "source": "cast"}]),
+            ({"Narrator": own}, shared, [{"key": "Narrator", "name": "Book narrator", "source": "cast"}]),
+            ({}, shared, [{"key": "narrator", "name": "Series narrator", "source": "shared"}]),
+            ({"narrator": 5}, shared, []),
+            ({"guard": {"name": "Guard", "config": TENOR}}, legacy_shared, [shared_narrator]),
+            ({}, legacy_shared, [{"key": "guard", "name": "Shared guard", "source": "shared"}, shared_narrator]),
+            ({}, {}, []),
+        ):
+            self.write_pools(members, library)
+            for path, extra in (("match", {}), ("match_bulk", {"script_names": ["one"]})):
+                with self.subTest(path=path, members=members, shared=library):
+                    answer = self.get_answer("POST", f"/api/voice_library/{path}", name="series", **extra)
+                    self.assertEqual({"XYLOPHONE": None}, self.get_matches(answer))
+                    self.assertEqual(expected, answer["choices"])
+
+    def test_choices_keep_unmatched_voices_and_respect_book_scope(self):
+        self.write_book({}, ["BEN"])
+        self.save_book("one", {}, ["BEN"])
+        self.write_pools({"ben": HEALTHY, "guard::other": {
+            "name": "Guard", "config": TENOR, "generic": True, "book_id": "other"}},
+            {"narrator": {"name": "Narrator", "config": BASS}})
+        common = [{"key": "ben", "name": "Ben", "source": "cast"},
+                  {"key": "narrator", "name": "Narrator", "source": "shared"}]
+        single = self.get_answer("POST", "/api/voice_library/match", name="series")
+        bulk = self.get_answer("POST", "/api/voice_library/match_bulk", name="series", script_names=["one"])
+        self.assertCountEqual(common, single["choices"])
+        self.assertCountEqual([*common, {"key": "guard::other", "name": "Guard", "source": "cast"}], bulk["choices"])
+
+    def test_guard_from_another_book_hides_only_the_exact_shared_key_in_single_match(self):
+        self.write_book({}, ["SENTINEL"])
+        self.save_book("one", {}, ["SENTINEL"])
+        guard = {"name": "Guard", "config": TENOR, "generic": True, "book_id": "other"}
+        shared = {"guard::other": {"name": "Sentinel", "config": BASS}}
+        choice = {"key": "guard::other", "name": "Sentinel", "source": "shared"}
+        for key, expected in (("guard::other", []), ("Guard::other", [choice])):
+            with self.subTest(key=key):
+                self.write_pools({key: guard}, shared)
+                single = self.get_answer("POST", "/api/voice_library/match", name="series")
+                self.assertEqual(expected, single["choices"])
+                self.assertEqual({"SENTINEL": ("guard::other", "shared") if expected else None}, self.get_matches(single))
+                bulk = self.get_answer("POST", "/api/voice_library/match_bulk", name="series", script_names=["one"])
+                self.assertEqual([{"key": key, "name": "Guard", "source": "cast"}], bulk["choices"])
+
+
 class DamagedMemberTests(LibraryCase):
     WARNING = ('These saved voices are damaged, so they were left out: "{name}". Remove them on the Voices tab, '
                "then save them again.")
