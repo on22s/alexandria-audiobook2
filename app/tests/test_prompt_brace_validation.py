@@ -411,6 +411,41 @@ class PromptBraceValidationTests(unittest.TestCase):
                     self.assertEqual(preset["name"], result.json()["message_values"]["preset"])
                     self.assertEqual(before, self.path.read_bytes())
 
+    def test_invalid_step2_index_uses_the_brace_error_on_both_routes(self):
+        name = "private-index-fixture"
+        preset = {"name": name, "variant": "default", "system_prompt": "S",
+                  "user_prompt": "{roster} {batch}"}
+        initial = _config_payload({"attribution_preset": name}, [preset])
+        before = json.dumps(initial).encode("utf-8")
+        self.path.write_bytes(before)
+        body = {key: value for key, value in initial.items() if key != "prompts"}
+
+        with TestClient(self.app, raise_server_exceptions=False) as client:
+            for field in ("{roster[]}", "{roster[0]x}"):
+                with self.subTest(field=field):
+                    bad = {**preset, "builtin": "off", "user_prompt": f"{{roster}} {{batch}} First: {field}"}
+                    proposal = {**body, "prompt_presets": [bad]}
+                    preview = client.post("/api/config/preview", json=proposal)
+                    self.assertEqual(before, self.path.read_bytes())
+                    saved = client.post("/api/config", json=proposal)
+                    self.assertEqual((400, 422), (preview.status_code, saved.status_code))
+                    self.assertIn("Settings preview did not pass Save validation", preview.json()["detail"])
+                    self.assertNotIn(name, preview.text)
+                    self.assertEqual("error.prompts.unescaped_braces", saved.json()["message_key"])
+                    self.assertEqual(name, saved.json()["message_values"]["preset"])
+                    self.assertEqual(before, self.path.read_bytes())
+
+            good = {**preset, "user_prompt": "{roster} {batch} First: {roster[0]}"}
+            proposal = {**body, "prompt_presets": [good]}
+            preview = client.post("/api/config/preview", json=proposal)
+            self.assertEqual(200, preview.status_code, preview.text)
+            self.assertEqual(before, self.path.read_bytes())
+            saved = client.post("/api/config", json=proposal)
+            self.assertEqual(200, saved.status_code, saved.text)
+            snapshot = cs.load_app_config(str(self.path))
+            self.assertEqual(good["user_prompt"], snapshot["prompt_presets"][0]["user_prompt"])
+            script_router._validate_saved_script_prompts(snapshot)
+
     def test_preview_hides_prompt_errors_that_save_localizes(self):
         name = "private-persona-name"
         for prompts, status, key in (

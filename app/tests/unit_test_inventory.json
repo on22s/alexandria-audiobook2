@@ -21335,6 +21335,7 @@
     , "tests.test_prompt_brace_validation.PromptBraceValidationTests.test_doubled_braces_format_specs_and_builtin_passage_instructions_are_accepted"
     , "tests.test_prompt_brace_validation.PromptBraceValidationTests.test_edited_step2_preset_checks_braces_even_without_prompts"
     , "tests.test_prompt_brace_validation.PromptBraceValidationTests.test_invalid_preset_shape_without_prompts_still_returns_validation_error"
+    , "tests.test_prompt_brace_validation.PromptBraceValidationTests.test_invalid_step2_index_uses_the_brace_error_on_both_routes"
     , "tests.test_prompt_brace_validation.PromptBraceValidationTests.test_json_example_is_refused_by_save_endpoint_naming_step_and_preset"
     , "tests.test_prompt_brace_validation.PromptBraceValidationTests.test_one_decision_function_drives_start_routes_and_modes"
     , "tests.test_prompt_brace_validation.PromptBraceValidationTests.test_preview_and_save_refuse_single_braces_in_a_parsed_custom_preset"
