@@ -667,8 +667,7 @@ class _HTMLTextExtractor(HtmlFlowParser):
                     letter = data.lstrip().rstrip(_INITIAL_SPACES)
                     if letter[:1] in ('“', '‘', '"', "'"):
                         letter = letter[1:]
-                    letter = unicodedata.normalize('NFC', letter)
-                    if self._line_has_text or len(letter) != 1 or not (letter.isalpha() and letter.isupper()):
+                    if self._line_has_text or not _is_uppercase_initial(letter):
                         self._initial_tag = None
                 self._line_has_text = True
                 self._paragraph_start = False
@@ -1407,6 +1406,11 @@ _LETTER = r"\p{L}\p{M}*+"
 _WORD_BODY = rf"{_LETTER}(?:{_LETTER}|['’])*+"
 
 
+def _is_uppercase_initial(text):
+    return (text[:1].isalpha() and text[0].isupper()
+            and all(unicodedata.category(mark).startswith('M') for mark in text[1:]))
+
+
 def _get_spelling(word):
     return unicodedata.normalize('NFC', word.rstrip("'’").lower().replace('’', "'"))
 
@@ -1418,11 +1422,9 @@ def _get_initial_joins(pages):
 
     import regex
 
-    initial_rest = regex.compile(rf"([{re.escape(_INITIAL_SPACES)}]*)({_WORD_BODY})(?!\w)")
-    next_word = regex.compile(rf"[ \t\u00a0\u202f\u2009]+({_WORD_BODY})(?!\w)")
+    initial_rest = regex.compile(rf"[{re.escape(_INITIAL_SPACES)}]+({_WORD_BODY})(?!\w)")
     candidates = []
     wanted = set()
-    printed = set()
     for index, page in pages.items():
         for start, style in page.stats['initials']:
             # The gap can start before the initial's closing tag.
@@ -1434,24 +1436,21 @@ def _get_initial_joins(pages):
             while letter_start and unicodedata.category(page.text[letter_start]).startswith('M'):
                 letter_start -= 1
             letter = unicodedata.normalize('NFC', page.text[letter_start:start])
-            if len(letter) != 1 or not letter.isupper():
+            if not _is_uppercase_initial(letter):
                 continue
             match = initial_rest.match(page.text, start)
             if not match:
                 continue
-            rest = match[2].rstrip("'’")
+            rest = match[1].rstrip("'’")
             if rest[0].isupper() and not rest.isupper():
                 continue  # an initial followed by a name
             suffix = _get_spelling(rest)
-            whole = letter.lower() + suffix
-            needs_sample = whole[0] in 'aio' and len(suffix) > 1
-            following = next_word.match(page.text, match.end()) if needs_sample and style else None
-            sample = (style, whole, _get_spelling(following[1])) if following else None
-            if not match[1]:
-                if sample is not None:
-                    printed.add(sample)
+            whole = _get_spelling(letter + rest)
+            # The same opening can be valid with or without a space.
+            # Preserve a possible one-letter word before a longer suffix.
+            if letter in 'AIO' and len(suffix) > 1:
                 continue
-            candidates.append((index, start, match.start(2), style, whole, suffix, sample))
+            candidates.append((index, start, match.start(1), style, letter, whole, suffix))
             wanted.update((whole, suffix))
     if not candidates:
         return {}
@@ -1460,16 +1459,12 @@ def _get_initial_joins(pages):
                      if (word := _get_spelling(match[0])) in wanted)
     # For a possible one-letter word, require the same style on a different
     # initial that the book also spells out as part of a word.
-    styles = {style for _, _, _, style, whole, suffix, _ in candidates
-              if style and whole[0].isascii() and whole[0] not in 'aio' and counts[whole] > counts[suffix]}
-    split_counts = Counter(suffix for *_, suffix, _ in candidates)
+    styles = {style for _, _, _, style, letter, whole, suffix in candidates
+              if style and letter.isascii() and letter not in 'AIO' and counts[whole] > counts[suffix]}
+    split_counts = Counter(suffix for *_, suffix in candidates)
     joins = {}
-    for index, start, end, style, whole, suffix, sample in candidates:
-        # Frequency and a matching drop-cap class cannot decide where a real
-        # one-letter word ends. Require the same styled phrase printed joined.
-        if whole[0] in 'aio' and len(suffix) > 1 and sample not in printed:
-            continue
-        if whole[0] in 'aio' or not whole[0].isascii():
+    for index, start, end, style, letter, whole, suffix in candidates:
+        if letter in 'AIO' or not letter.isascii():
             # Styling applies to standalone initials too. A recurring whole
             # word cannot override an independently attested word ("A way").
             independent = counts[suffix] > split_counts[suffix]

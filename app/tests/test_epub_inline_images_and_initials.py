@@ -187,18 +187,20 @@ class UploadTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('extraction_report', result.json())
 
     async def test_upload_keeps_a_one_letter_word_even_when_its_suffix_occurs_once(self):
-        raw = _book('<p><span class="initial">A </span>part of the frame fell.</p>'
-                    '<p><span class="initial">F</span> lint rolled.</p>'
-                    '<p>Flint, flint. Apart from the rain, all was calm.</p>'
-                    '<p>Apart from the fog, they could see.</p>')
+        support = ('<p><span class="initial">F</span> lint rolled.</p>'
+                   '<p>Flint, flint. Apart from the rain, all was calm.</p>'
+                   '<p><span class="initial">A</span>part from the fog, they could see.</p>')
         async with upload_client() as client:
-            response = await client.post('/api/upload?select_active=false&include_extraction_report=true',
-                                         files={'file': ('book.epub', raw)})
-            self.assertEqual(200, response.status_code)
-            saved = Path(response.json()['path']).read_text(encoding='utf-8')
-        expected = 'A part of the frame fell.'
-        self.assertEqual(expected, saved.split('\n\n')[0])
-        self.assertEqual(expected, get_prepared_generation_text(saved, True)[0].split('\n\n')[0])
+            for index, rest in enumerate(('part of the frame fell.', 'part from the old frame fell.')):
+                with self.subTest(rest=rest):
+                    raw = _book(f'<p><span class="initial">A </span>{rest}</p>' + support)
+                    response = await client.post('/api/upload?select_active=false&include_extraction_report=true',
+                                                 files={'file': (f'book{index}.epub', raw)})
+                    self.assertEqual(200, response.status_code)
+                    saved = Path(response.json()['path']).read_text(encoding='utf-8')
+                    expected = 'A ' + rest
+                    self.assertEqual(expected, saved.split('\n\n')[0])
+                    self.assertEqual(expected, get_prepared_generation_text(saved, True)[0].split('\n\n')[0])
 
     async def test_upload_and_report_count_each_use_of_an_unsupported_image(self):
         body = '<p>We reached V<img src="glyph.bmp"/>rn and V<img src="glyph.bmp"/>rn.</p>'
@@ -270,7 +272,7 @@ class DropCapitalTests(unittest.TestCase):
                 raw = _book(start + evidence + votes)
                 self.assertEqual(letter + ' ' + suffix + words, _text(raw).split('\n\n')[0])
 
-    def test_only_a_matching_unspaced_styled_opening_can_confirm_the_split(self):
+    def test_a_different_unspaced_opening_does_not_override_the_gap(self):
         style = '<p><span class="initial">F</span> lint broke.</p><p>Flint and flint.</p>'
         for media_type in ('application/xhtml+xml', 'text/html'):
             for suffix, end in (('part', ' of the frame fell.'), ('PART', ' of the frame fell.')):
@@ -281,19 +283,30 @@ class DropCapitalTests(unittest.TestCase):
                     raw = _book(body + style + votes, media_type=media_type)
                     self.assertEqual('A ' + suffix + end, _text(raw).split('\n\n')[0])
 
+    @given(media_type=st.sampled_from(('application/xhtml+xml', 'text/html')), space_inside=st.booleans())
+    @example(media_type='application/xhtml+xml', space_inside=False)
+    def test_an_identical_unspaced_opening_does_not_override_the_gap(self, media_type, space_inside):
+        spaced_cap = '<span class="initial">A </span>' if space_inside else '<span class="initial">A</span> '
+        raw = _book(f'<p>{spaced_cap}way to the sea!</p>'
+                    '<p><span class="initial">A</span>way to the sea!</p>'
+                    '<p><span class="initial">F</span> lint broke.</p>'
+                    '<p>Flint, flint. Away, they cried.</p>', media_type=media_type)
+        self.assertEqual(['A way to the sea!', 'Away to the sea!'], _text(raw).split('\n\n')[:2])
+
     def test_combining_accents_vote_as_whole_words_and_keep_their_original_bytes(self):
         style = '<p><span class="initial">F</span> lint broke.</p><p>Flint, flint.</p>'
         for media_type in ('application/xhtml+xml', 'text/html'):
-            for letter, suffix, whole in (('É', 'clair', 'Éclair'), ('E', 'lève', 'Elève')):
+            cases = (('É', 'clair', 'Éclair'), ('E', 'lève', 'Elève'), ('Ọ̀', 'nà', 'Ọ̀nà'))
+            for letter, suffix, whole in cases:
                 for source_form, evidence_form in (('NFC', 'NFD'), ('NFD', 'NFC')):
                     with self.subTest(media_type=media_type, suffix=suffix, source_form=source_form):
                         first = unicodedata.normalize(source_form, letter)
                         rest = unicodedata.normalize(source_form, suffix)
                         spelling = unicodedata.normalize(evidence_form, whole)
-                        body = f'<p><span class="initial">{first} </span>{rest} tranquille.</p>'
+                        body = f'<p><span class="initial">{first} </span>{rest}.</p>'
                         votes = f'<p>{spelling}, {spelling.lower()}.</p>'
                         raw = _book(body + style + votes, media_type=media_type)
-                        self.assertEqual(first + rest + ' tranquille.', _text(raw).split('\n\n')[0])
+                        self.assertEqual((first + rest + '.').encode(), _text(raw).split('\n\n')[0].encode())
             split = '<p><span>E</span> le\u0300ve tranquille.</p>'
             raw = _book(split + '<p>Ele et ele.</p>', media_type=media_type)
             self.assertEqual('E le\u0300ve tranquille.', _text(raw).split('\n\n')[0])
@@ -350,14 +363,14 @@ class DropCapitalTests(unittest.TestCase):
         self.assertEqual('literal_replacement_character', rows[1]['reason'])
         self.assertEqual(1, rows[1]['count'])
 
-    def test_styled_one_letter_words_need_both_spelling_and_style_evidence(self):
+    def test_styled_one_letter_words_keep_spaces_before_longer_suffixes(self):
         raw = _book('<div><span class="cap">F</span> <b>lint</b> rolls.</div>'
                     '<div><span class="cap">A</span> <b>FTER</b> dark.</div>'
                     '<div><span class="other">A</span> FTER that.</div>'
                     '<div><span class="cap">A</span> way home.</div>'
                     '<p>Flint flint. After after after. A way. Away away away.</p>'
                     '<div><span class="cap">A</span><b>fter</b> dark, we left.</div>')
-        self.assertEqual(['Flint rolls.', 'AFTER dark.', 'A FTER that.', 'A way home.'],
+        self.assertEqual(['Flint rolls.', 'A FTER dark.', 'A FTER that.', 'A way home.'],
                          _text(raw).split('\n\n')[:4])
 
     def test_a_single_letter_suffix_also_used_alone_needs_strong_evidence(self):
