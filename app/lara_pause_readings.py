@@ -749,7 +749,8 @@ def _get_uncut_reading(text, before, after, leading, trailing, trailing_open, an
     context = analysis.get("chunk_quote_context", {})
     # `before_asked_her` comes with #4305. Until then no context has it.
     options = {key: context[key]
-               for key in ("mixed_siblings", "earlier_reading", "is_copy", "before_post_carry", "before_asked_her")
+               for key in ("mixed_siblings", "earlier_reading", "is_copy", "before_post_carry", "before_asked_her",
+                           "before_label_doubts")
                if key in context}
     start, end = len(leading), len(text) - len(trailing)
     if not leading:

@@ -161,16 +161,37 @@ def _is_cue_name(name):
     first = name.split()[0].casefold()
     return (first not in _SENTENCE_OPENING_WORDS
             and not _DASH_HEADING_SHAPE.match(name)
-            # "Quoth" is the one reporting verb that always stands before its speaker.
-            and first not in {"translation", "again", "privately", "seriously", "quoth"}
+            and first not in {"translation", "again", "privately", "seriously"}
             and not re.fullmatch(_AUTO_CLAUSE_PREPS, first)
             and not _SIBLING_TAG_VERB_RE.match(name))
+
+
+def _is_quoth_clause(name):
+    """Is it `Quoth Tomas:`? "Quoth" is the one reporting verb that always stands before its speaker."""
+    return name.split()[0].casefold() == "quoth"
 
 
 def _is_lead_in_word(name):
     """Is the whole cue a word that starts a sentence (`So:`)? A pronoun can name a speaker."""
     word = name.strip()
     return word.capitalize() in _SENTENCE_STARTERS and not re.fullmatch(_PERSONAL_PRONOUN_SUBJECT, word)
+
+
+# The adverbs that link a sentence to the one before it. No list for the start of a sentence holds them, and nobody has
+# one as a name.
+_LINKING_ADVERBS = frozenset({
+    "accordingly", "additionally", "basically", "besides", "consequently", "finally", "furthermore", "hence", "indeed",
+    "instead", "likewise", "moreover", "namely", "similarly", "specifically",
+})
+_SECOND_LABEL = lazy_compile(r"[:：]\s+\S")
+
+
+def _is_no_single_name(name):
+    """Is it a linking word (`Moreover—`), or a label with a second one behind its colon (`Q: Tomas:`)? (#4696)
+
+    A colon without a space can stand inside a name (`Re:Tomas:`).
+    """
+    return name.split()[0].casefold().rstrip("—–―-") in _LINKING_ADVERBS or bool(_SECOND_LABEL.search(name))
 
 
 def _holds_printed_thought(name):
@@ -182,27 +203,35 @@ _CUE_LINE_REACH = 160  # how much of the line behind a quotation is read
 _CUE_TURN_REACH = 600  # how far away the cue of another turn can stand
 _CUE_LINE_WORD = lazy_compile(r"[^\s,;:—–-]")
 _PRINTED_CUE = lazy_compile(
-    r"^[ \t]*([^\s:：\"“”「」『』][^\r\n:：\"“”「」『』]{0,59}[:：])\s{0,8}([\"“「『])([^\"“”「」『』\r\n]{1,80})", re.MULTILINE)
+    r"^[^\S\r\n]*([^\s:：\"“”「」『』][^\r\n:：\"“”「」『』]{0,59}[:：])\s{0,8}([\"“「『])([^\"“”「」『』\r\n]{1,80})", re.MULTILINE)
 
 
 def _has_neighbouring_cue(text, opener, close):
     """Is the line of another turn printed near the quotation, as in a script?
 
     Only the text of the chunk counts, so a resume that reads the chunk alone gets the same answer. A list of
-    contents repeats its labels too, but its quotations are titles.
+    contents repeats its labels too, but its quotations are titles. A long speech can reach into the text that is read
+    here, and then its cue stands further back.
     """
+    mark, start = text[opener], max(0, opener - _CUE_TURN_REACH)
+    before = text.rfind(mark, 0, start)
+    if (before >= 0 and not text[max(0, before - 1):before].strip()
+            and text.find(text[close:close + 1] or mark, before + 1) >= start):
+        start = max(0, before - _CUE_LINE_REACH)
     return any(
         cue.start(2) != opener and not _is_title_case_phrase(cue[3])
         and (found := _get_source_label_candidate("\n\n" + cue[1], cue[2]))
-        and _is_cue_name(found[0]) and not _is_lead_in_word(found[0])
-        for cue in _PRINTED_CUE.finditer(text, max(0, opener - _CUE_TURN_REACH), close + _CUE_TURN_REACH))
+        and _is_cue_name(found[0]) and not _is_lead_in_word(found[0]) and not _is_quoth_clause(found[0])
+        and not _is_no_single_name(found[0])
+        for cue in _PRINTED_CUE.finditer(text, start, close + _CUE_TURN_REACH))
 
 
 def _is_spoken_cue_line(text, opener, close, name, speech, *, own_line):
     """Is the quotation behind a name and a colon a spoken line, and not a title, a list entry or a quoted phrase? (#4696)
 
     A spoken line is whole: its sentence does not go on behind the quotation. A title, a lead-in word and words on a
-    line of their own (`own_line`) leave a doubt, which the cue of another turn settles. Capitals print a cue, too.
+    line of their own (`own_line`) leave a doubt, which the cue of another turn settles. Capitals print a cue, too, and
+    so does a line that starts with an article (`The Judge:`).
     """
     rest = text[close + 1:close + 1 + _CUE_LINE_REACH]
     word = _CUE_LINE_WORD.search(rest)
@@ -222,8 +251,11 @@ def _is_spoken_cue_line(text, opener, close, name, speech, *, own_line):
     return not in_doubt or _has_neighbouring_cue(text, opener, close)
 
 
-def _is_source_label(text, opener, close, name, raw, speech, previous_tail, next_head):
-    """Check the actual outer quote before removing its printed cue (#2771)."""
+def _is_source_label(text, opener, close, name, raw, speech, previous_tail, next_head, *, before_label_doubts=False):
+    """Check the actual outer quote before removing its printed cue (#2771).
+
+    `before_label_doubts` gives the answer from before #4693 and #4696, which saved rows can have.
+    """
     before = raw.rstrip()
     if previous_tail and opener == len(raw) and not _BLANK_LINE.search(before):
         # A cut can separate a reporting clause from its last name, even
@@ -233,14 +265,18 @@ def _is_source_label(text, opener, close, name, raw, speech, previous_tail, next
                 and (prior[-1] not in _SENTENCE_END
                      or prior.endswith(".") and not _is_auto_sentence_dot(prior, len(prior) - 1))):
             return False
+    if not before_label_doubts and _is_no_single_name(name):
+        return False
     if before.endswith((":", "：")):
-        return _is_cue_name(name) and _is_spoken_cue_line(
-            text, opener, close, name, speech, own_line=bool(_SINGLE_LINE_BREAK.search(raw, len(before))))
+        return _is_cue_name(name) and (before_label_doubts or not _is_quoth_clause(name) and _is_spoken_cue_line(
+            text, opener, close, name, speech, own_line=bool(_SINGLE_LINE_BREAK.search(raw, len(before)))))
     if _SINGLE_LINE_BREAK.search(raw, len(before)):
         return False
     if text[opener] in "「『":
         return True
-    if (_holds_printed_thought(name) or speech[:1].islower() or close >= len(text) or text[close].isspace()
+    if not before_label_doubts and _holds_printed_thought(name):
+        return False
+    if (speech[:1].islower() or close >= len(text) or text[close].isspace()
             or not speech.endswith((".", "!", "?", "…", "—", "–", "--"))
             or not any(char.isalnum() for char in speech)):
         return False

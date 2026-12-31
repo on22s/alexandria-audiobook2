@@ -142,6 +142,8 @@ _WORD = lazy_compile(r"\S+")
 # Two older readings that `earlier_reading` can name: the one without the rules of #3091, #3198 to #3200, #4536 and #4541,
 # and the one without the rules of #3194, #4413, #4597 and #4603. The first one has none of the second group either.
 BEFORE_LATER_MARKS, BEFORE_DAMAGED_MARKS = "before_later_marks", "before_damaged_marks"
+# The same for `before_label_doubts`, alone or behind one of these two, so that `iter_chunk_quote_analyses` can read a plan with it.
+BEFORE_LABEL_DOUBTS = "before_label_doubts"
 _SPACED_ELLIPSIS = lazy_compile(rf"\.[{_HORIZONTAL_SPACE}]+\.[{_HORIZONTAL_SPACE}]+\.")
 
 
@@ -176,8 +178,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                                 auto_quote_roles=True, previous_tail="", next_head="", enclosing_speech=None,
                                 carried_cut_word_roles=False, single_turns=None, closes_later=True,
                                 earlier_reading=True, is_copy=False, before_post_carry=False,
-                                before_asked_her=False, straight_close_ahead=False, lexical_dash_singles=None,
-                                line_width=None):
+                                before_asked_her=False, before_label_doubts=False, straight_close_ahead=False,
+                                lexical_dash_singles=None, line_width=None):
     """Split source into narrator/spoken regions using outer quote boundaries.
 
     Curly quotes may be nested. Some source dialogue also uses an inner opening
@@ -189,10 +191,13 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
 
     `earlier_reading` gives the reading from before #2928, #3784 and #3803. Only the Step 1 gate asks for the later
     one. Every other reader of the marks, a saved cut and a saved row keep the earlier one. `before_post_carry` gives
-    the later reading as it was before #3787 and #3215, and `before_asked_her` as it was before #4305 and #4289. Only a
-    saved row asks for them, and for the two readings that `earlier_reading` can name instead (`BEFORE_LATER_MARKS`,
-    `BEFORE_DAMAGED_MARKS`). `line_width` is the wrap width of the whole chunk, for a caller that reads one part of it.
+    the later reading as it was before #3787 and #3215, `before_asked_her` as it was before #4305 and #4289, and
+    `before_label_doubts` as it was before #4693 and #4696. Only a saved row asks for them, and for the two readings that
+    `earlier_reading` can name instead (`BEFORE_LATER_MARKS`, `BEFORE_DAMAGED_MARKS`). `line_width` is the wrap width of
+    the whole chunk, for a caller that reads one part of it.
     """
+    if isinstance(earlier_reading, str) and earlier_reading.endswith(BEFORE_LABEL_DOUBTS):
+        earlier_reading, before_label_doubts = earlier_reading.removesuffix(BEFORE_LABEL_DOUBTS) or False, True
     context = dict(initial_depth=initial_depth, initial_outer_opener=initial_outer_opener,
                    allow_open_end=allow_open_end, unverified_continuation=unverified_continuation,
                    mixed_siblings=mixed_siblings, previous_tail=previous_tail, next_head=next_head,
@@ -204,6 +209,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         context["before_post_carry"] = True
     if before_asked_her:
         context["before_asked_her"] = True
+    if before_label_doubts:
+        context["before_label_doubts"] = True
     if line_width is not None:
         context["line_width"] = line_width
     older_marks = earlier_reading if isinstance(earlier_reading, str) else None
@@ -1039,7 +1046,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     open_single_close = None
     opened_single_spans = []  # only spans the analysis actually adopted
 
-    label_hints = set()
+    label_hints, once_names = set(), {}  # opener: did the name take a region of its own away?
 
     def flush(*, opening=None):
         nonlocal pending_source_label
@@ -1051,12 +1058,16 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                 entry["dash_single"] = True
             if depth and pending_source_label:
                 opener, name, prefix, lead = pending_source_label
-                if _is_source_label(text, opener, index, name, lead, part, previous_tail, next_head):
+                cue = text, opener, index, name, lead, part, previous_tail, next_head
+                if _is_source_label(*cue, before_label_doubts=before_label_doubts):
                     entry["source_label"] = name
                     if prefix:
                         regions[-1]["text"] = prefix
                     else:
                         regions.pop()
+                elif earlier_reading and _is_source_label(*cue, before_label_doubts=True):
+                    # The cuts have the earlier reading. It took such words for a name, so the marks still settle them there.
+                    once_names[opener] = not prefix
                 elif index < len(text):
                     label_hints.add(opener)
             regions.append(entry)
@@ -1849,6 +1860,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         paired = _paired_quote_intervals(text, 0, len(text), [])
         if repairs or paired is None or ("„" in text and _has_ambiguous_low_high_pair(text, paired, german_closes)):
             result["unverified_quote_split"] = True
+    if len(regions) - sum(once_names.values()) == 1 and not depth:
+        label_hints.update(once_names)  # a name and its speech were one region, and Auto asks about a chunk with only one
     if label_hints and auto_quote_roles is True:
         # Auto still checks independent speech tags. Only a guessed role
         # at one of these openers becomes the model's choice.
@@ -1875,7 +1888,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                 result["auto_quote_unverified"] = True
             if dash_quote_marks:
                 hint_options.setdefault("content_marks", set()).update(dash_quote_marks)
-            if '"' in text and any(row.get("source_label") for row in regions):
+            if '"' in text and (once_names or any(row.get("source_label") for row in regions)):
                 # A printed cue is removed from the spoken row (#2981).
                 # The positional Auto gate cannot consume it as narration.
                 hint_options["straight_roles"] = False
@@ -2064,7 +2077,8 @@ def _analyze_quote_remainder(text, boundary, analysis, auto_quote_roles):
     """Read the rest of a cut chunk without letting the carried words supply a speech tag."""
     context = analysis.get("chunk_quote_context", {})
     options = {key: context[key] for key in ("allow_open_end", "mixed_siblings", "next_head", "earlier_reading",
-                                              "is_copy", "before_asked_her", "line_width") if key in context}
+                                              "is_copy", "before_asked_her", "before_label_doubts",
+                                              "line_width") if key in context}
     if boundary and "line_width" not in options:
         options["line_width"] = _get_line_layout(text)[1]
     return analyze_outer_quote_regions(text[boundary:], auto_quote_roles=auto_quote_roles, **options)
@@ -2220,7 +2234,7 @@ def _get_single_turn_analysis(text, turns, context, opens=None, cut=0):
         # The filler keeps the offsets and holds no mark, except for the closer before the rest.
         read = "x" * (end - 1) + text[end - 1:] if sure else text
         options = {key: context[key] for key in ("allow_open_end", "mixed_siblings", "next_head", "earlier_reading",
-                                                  "before_asked_her") if key in context}
+                                                  "before_asked_her", "before_label_doubts") if key in context}
         half = len(_get_pause_across_cut(read, context["next_head"])[0]) if sure else 0
         if half:
             # Auto cannot pair a pause that the chunk's end cuts. Main still carries its opener into the next chunk.
@@ -2231,7 +2245,8 @@ def _get_single_turn_analysis(text, turns, context, opens=None, cut=0):
         first = next(first for start, first, _, _ in turns if start == opens)
         start, end, last, sure = opens, len(text), len(text), True
         read = " " * cut + text[cut:opens]
-        options = {key: context[key] for key in ("mixed_siblings", "earlier_reading", "before_asked_her") if key in context}
+        options = {key: context[key] for key in (
+            "mixed_siblings", "earlier_reading", "before_asked_her", "before_label_doubts") if key in context}
     result = dict(_get_original_analysis(analyze_outer_quote_regions(read, auto_quote_roles=True, **options)))
     result.update(runs_on)
     regions, adopted = result["regions"], result["adopted_single_quote_spans"]

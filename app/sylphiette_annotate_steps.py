@@ -132,7 +132,7 @@ def get_deterministic_named_entry(entry, cast=None):
         return {"speaker": "NARRATOR", "text": entry["text"]}
     if entry.get("source_label"):
         # `Tomas—` and `Tomas:` are one speaker (#4695).
-        label = str(entry["source_label"]).strip().rstrip(":—–―-")
+        label = str(entry["source_label"]).strip().rstrip(":：—–―-")
         return {"speaker": get_cast_speaker(label.upper() if label.strip("?") else "UNKNOWN", cast),
                 "text": entry["text"]}
     return None

@@ -38,7 +38,12 @@ PROSE = [("Side Story:", "The Lamp That Wept!", ""),
          ("So :", "The lamps go out at ten.", ""), ("Across Varrowmere:", "The lamps go out at ten.", ""),
          ("Nevertheless:", "The lamps go out at ten.", ""), ("Said Tomas:", "Nobody leaves this room.", ""),
          ("Regardless:\n\n", "The lamps go out at ten.", ""),
-         ("Quoth Tomas:", "Nobody leaves this room.", "")]
+         ("Quoth Tomas:", "Nobody leaves this room.", ""),
+         ("Moreover—", "Nobody leaves this room.", ""), ("Moreover--", "Nobody leaves this room.", ""),
+         ("Finally:", "Nobody leaves this room.", ""), ("FURTHERMORE:", "Nobody leaves this room.", ""),
+         ("Moreover Tomas:", "Nobody leaves this room.", ""), ("Besides", "Nobody leaves this room.", ""),
+         ("Q: Tomas:", "Nobody leaves this room.", ""), ("Q: Tomas—", "Nobody leaves this room.", ""),
+         ("Q： Tomas：", "Nobody leaves this room.", "")]
 CUES = [("Coroner:", "Nobody leaves this room.", ""), ("The Judge:\n\n", "Nobody leaves this room.", ""),
         ("CORONER:\n\n", "Nobody leaves this room.", ""), ("???:\n", "Nobody leaves this room.", ""),
         ("She:", "Nobody leaves this room.", ""), ("???", "Nobody leaves this room.", ""),
@@ -50,7 +55,9 @@ CUES = [("Coroner:", "Nobody leaves this room.", ""), ("The Judge:\n\n", "Nobody
         ("Coroner:", "I thought that you—", " Nelora coughed"), ("Coroner:", "Yes", "\n\nand then the lamps went out."),
         ("Coroner:", "Yes", "\nThe lamps went out"), ("Coroner:", "Yes", " (He sat down.)"),
         ("Coroner:", "I am sure of it", ". Then the lamps of\nVarrowmere went out."),
-        ("Coroner:", "Yes", " Nelora nodded and went\nto the gate."), ("Coroner :", "Yes", ""), ("She :", "Yes", "")]
+        ("Coroner:", "Yes", " Nelora nodded and went\nto the gate."), ("Coroner :", "Yes", ""), ("She :", "Yes", ""),
+        ("Q:", "Nobody leaves this room.", ""), ("Finley:", "Nobody leaves this room.", ""),
+        ("Old Moreover:", "Nobody leaves this room.", ""), ("Re:Tomas:", "Nobody leaves this room.", "")]
 
 
 def _get_source(lead, speech, rest, marks="“”"):
@@ -155,12 +162,32 @@ class PrintedCueTests(unittest.TestCase):
                 ("a heading", "Chapter Two: “The lamps go out at ten.”", []),
                 ("a reporting clause", "Quoth Tomas: “The lamps go out at ten.”", []),
                 ("a list of words", "One, two and three: “The lamps go out at ten.”", []),
+                ("a linking adverb", "Finally: “The lamps go out at ten.”", []),
                 ("a name within a line", "He read “Vell,” Coroner: “Nobody leaves this room.”", ["Coroner"])):
             with self.subTest(name):
                 self.assertEqual(labels, _get_labels(f"{BEFORE}\n\n{title}\n\n{other}"))
                 self.assertEqual(labels, _get_labels(f"{other}\n\n{title}\n\n{AFTER}"))
         self.assertEqual(["Coroner"], _get_labels(f"{title}\n\n{far}\n\n{cue}"))
         self.assertEqual(["Coroner"], _get_labels(f"{cue}\n\n{far}\n\n{title}"))
+        # The mark that closes the far speech starts no speech that reaches as far as the title.
+        for text in (f"{cue}\n\n{far}\n\nHe read “Vell” again.\n\n{title}", f"{cue}\n\n{far}\n\n{title}"):
+            self.assertEqual(["Coroner"], _get_labels(re.sub("[“”]", '"', text)))
+
+    def test_the_cue_of_a_long_turn_settles_the_next_one(self):
+        # Its speech stands right before the name, however far back it starts.
+        for length in (9, 12, 40):
+            speech = ("The watch went on past the gate and the lamps burned low. " * length).strip()
+            for marks in ("“”", '""', "「」"):
+                for gap in (" ", "\n"):
+                    with self.subTest(length=length, marks=marks, gap=gap):
+                        self.assertEqual(["Tomas", "Nelora"], _get_labels(
+                            f"Tomas:{gap}{marks[0]}{speech}{marks[1]}\n\nNelora:\n{marks[0]}I know they do.{marks[1]}"))
+
+    def test_an_indented_script_keeps_its_names(self):
+        for indent in ("  ", "\t", "\u3000"):
+            with self.subTest(indent=indent):
+                self.assertEqual(["Tomas", "Nelora"], _get_labels(
+                    f"{indent}Tomas:\n“The lamps go out at ten.”\n\n{indent}Nelora:\n“I know they do.”"))
 
     def test_a_long_script_of_doubtful_cues_is_read_in_linear_time(self):
         # Counts the searched characters, so a slow machine cannot fail it.
@@ -176,12 +203,13 @@ class PrintedCueTests(unittest.TestCase):
         with mock.patch.object(marks, "_PRINTED_CUE", Spy()):
             self.assertEqual([], _get_labels(source))
         self.assertEqual(300, len(searched))
-        self.assertLess(max(searched), 1300)
+        # 600 characters on each side, the quotation, and the line and speech that reach into the first 600.
+        self.assertLess(max(searched), 1500)
 
 
 class DashNameTests(unittest.TestCase):
     def test_the_dash_behind_a_printed_name_is_no_part_of_the_speaker(self):
-        for dash in ("—", "–", "―", "-", "--", "---", "——", "—:", ":—"):
+        for dash in ("—", "–", "―", "-", "--", "---", "——", "—:", ":—", "：—"):
             for name, speaker in (("Tomas", "TOMAS"), ("Mary-Ann", "MARY-ANN"), ("The Old Guard", "THE OLD GUARD")):
                 for marks in ("“”", '""', "「」"):
                     with self.subTest(dash=dash, name=name, marks=marks):
@@ -227,7 +255,8 @@ def _get_resume_checks(chunks, mode, rows, counts, labels):
         "exact": options,
         "counted": dict(gate, resolutions=labels, segment_chunk_counts=counts),
         "recovery": dict(gate, resolutions=labels),
-        "without labels": dict(gate, resolutions=tp.get_missing_resolutions(now), segment_chunk_counts=counts)}
+        "without labels": dict(gate, resolutions=tp.get_missing_resolutions(now), segment_chunk_counts=counts),
+        "without labels or counts": dict(gate, resolutions=tp.get_missing_resolutions(now))}
     return {name: pq.is_completed_prefix_matching(rows, chunks, len(chunks), **check) for name, check in checks.items()}
 
 
@@ -243,9 +272,6 @@ class ResumeTests(unittest.TestCase):
                         rows, counts, labels = [*rows, *part], [*counts, len(part)], [*labels, label or "clean"]
                     with self.subTest(lead=lead, plan=plan, mode=mode):
                         checks = _get_resume_checks(chunks, mode, rows, counts, labels)
-                        if plan == "own" and any(row.get("source_label") for row in rows):
-                            # An exact check without run controls has always refused a labelled row alone in its chunk.
-                            self.assertFalse(checks.pop("exact"))
                         self.assertEqual({name: True for name in checks}, checks)
 
     def test_an_older_run_with_a_printed_name_resumes(self):
