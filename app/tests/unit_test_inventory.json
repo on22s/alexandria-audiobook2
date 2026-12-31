@@ -5868,8 +5868,10 @@
     , "tests.test_collection_overview_js.CollectionOverviewJsTests.test_server_selection_limit_is_used"
   ]
   , "test_combined_reading_resume": [
-    "tests.test_combined_reading_resume.CombinedReadingResumeTests.test_a_false_name_that_only_the_earlier_marks_show_resumes"
+    "tests.test_combined_reading_resume.CombinedReadingResumeTests.test_a_false_name_inside_a_pre_join_single_quote_resumes"
+    , "tests.test_combined_reading_resume.CombinedReadingResumeTests.test_a_false_name_that_only_the_earlier_marks_show_resumes"
     , "tests.test_combined_reading_resume.CombinedReadingResumeTests.test_a_lexical_label_that_the_marks_did_not_earn_is_refused_beside_an_older_name"
+    , "tests.test_combined_reading_resume.CombinedReadingResumeTests.test_a_stale_label_quotes_save_with_an_earlier_unclosed_split_resumes"
     , "tests.test_combined_reading_resume.CombinedReadingResumeTests.test_any_run_of_the_builds_resumes_and_a_wrong_role_does_not"
     , "tests.test_combined_reading_resume.CombinedReadingResumeTests.test_each_build_goes_on_with_the_chunks_of_the_builds_before_it"
     , "tests.test_combined_reading_resume.CombinedReadingResumeTests.test_no_build_joined_the_rows_of_two_readings_in_one_chunk"

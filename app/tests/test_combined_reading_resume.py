@@ -124,6 +124,31 @@ class CombinedReadingResumeTests(unittest.TestCase):
                 with self.subTest(mode=mode, rows=rows):
                     self.assertEqual(dict.fromkeys(WAYS, expected), _get_answers(mode, [chunk], [rows], [label]))
 
+    def test_a_false_name_inside_a_pre_join_single_quote_resumes(self):
+        """Since #3191 the single-quoted speech joins the second paragraph, so only the pre-join reading sees `Huh?`."""
+        chunk = "‘He said “run” and ran.\n\nHuh? “I left it here.” Then we left,’ she said. “Fine,” Ma said."
+        saved = ("-‘He said", "+run", "-and ran.", "Huh?+I left it here.", "-Then we left,’ she said.", "+Fine,", "-Ma said.")
+        for mode in MODES:
+            label = "clean" if mode == "llm" else "quote_presegmented"
+            with self.subTest(mode=mode):
+                self.assertEqual(dict.fromkeys(WAYS, True), _get_answers(mode, [chunk], [saved], [label]))
+                self.assertEqual(dict.fromkeys(WAYS, False), _get_answers(
+                    mode, [chunk], [(*saved[:3], "Rin+I left it here.", *saved[4:])], [label]))
+                for index in range(len(saved)):
+                    flipped = (*saved[:index], _flip(saved[index]), *saved[index + 1:])
+                    self.assertEqual(dict.fromkeys(WAYS, False), _get_answers(mode, [chunk], [flipped], [label]))
+
+    def test_a_stale_label_quotes_save_with_an_earlier_unclosed_split_resumes(self):
+        """An older quotes save with an unclosed split under a stale label matches `before_settled`'s unclosed split."""
+        chunk = (
+            '“It is 6” wide Ma said.\n\n"Go on!" "Wait," said Rin. "No.\n\n'
+            'Meanwhile, "Nobody leaves this room until\n\nShe read, "The Lamp That Wept!"'
+        )
+        saved = ("+It is 6", "-wide Ma said.", "+Go on!", "+Wait,", "-said Rin.", "+No.",
+                 "-Meanwhile,", "+Nobody leaves this room until", "-She read,", "+The Lamp That Wept!")
+        self.assertEqual(dict.fromkeys(WAYS, True), _get_answers("quotes", [chunk], [saved], ["accepted"]))
+        self.assertEqual(dict.fromkeys(WAYS, False), _get_answers("quotes", [chunk], [(*saved[:2], "-Go on!", *saved[3:])], ["accepted"]))
+
     def test_a_lexical_label_that_the_marks_did_not_earn_is_refused_beside_an_older_name(self):
         """The marks settled this split before #3073, so the label `quote_presegmented` vouches for that split only."""
         chunk, tail = "— Is 서울 “big”?\n\nInez thought, ‘Never again!’", "?\n\nInez thought, ‘Never again!’"
