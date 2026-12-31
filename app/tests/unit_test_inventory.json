@@ -2013,6 +2013,15 @@
   , "test_batch_alias_registry": [
     "tests.test_batch_alias_registry.BatchAliasRegistryTests.test_corrected_and_removed_aliases_govern_single_and_bidirectional_batches"
   ]
+  , "test_batch_checkpoint_settings": [
+    "tests.test_batch_checkpoint_settings.BatchCheckpointSettingsTests.test_a_legacy_match_still_binds_the_source_scope_and_request"
+    , "tests.test_batch_checkpoint_settings.BatchCheckpointSettingsTests.test_cosmetic_endpoint_changes_keep_the_batch_and_the_checkpoint"
+    , "tests.test_batch_checkpoint_settings.BatchCheckpointSettingsTests.test_empty_bodies_keep_the_resolved_request"
+    , "tests.test_batch_checkpoint_settings.BatchCheckpointSettingsTests.test_gateway_and_ipv6_scope_keep_their_case"
+    , "tests.test_batch_checkpoint_settings.BatchCheckpointSettingsTests.test_only_voice_design_edits_leave_script_prompts_unchanged"
+    , "tests.test_batch_checkpoint_settings.BatchCheckpointSettingsTests.test_real_request_changes_do_not_reopen_a_saved_checkpoint"
+    , "tests.test_batch_checkpoint_settings.BatchCheckpointSettingsTests.test_recovery_compares_the_legacy_fingerprint_with_the_recomputed_run"
+  ]
   , "test_batch_completion_js": [
     "tests.test_batch_completion_js.BatchCompletionJsTests.test_actual_review_callback_reports_counts_and_preserves_recovery_controls"
     , "tests.test_batch_completion_js.BatchCompletionJsTests.test_batch_option_checkboxes_keep_merge_and_discovery_consistent"
@@ -14404,6 +14413,9 @@
     "tests.test_issue_3433_step1_estimate_resume.CliStep1EstimateResumeTests.test_a_batch_admitted_without_a_cast_choice_stops_when_setup_saves_one"
     , "tests.test_issue_3433_step1_estimate_resume.CliStep1EstimateResumeTests.test_a_batch_keeps_a_saved_cast_choice_that_setup_changes_or_removes"
     , "tests.test_issue_3433_step1_estimate_resume.CliStep1EstimateResumeTests.test_a_batch_keeps_going_when_a_late_save_does_not_reach_its_books"
+    , "tests.test_issue_3433_step1_estimate_resume.CliStep1EstimateResumeTests.test_a_batch_keeps_progress_across_url_spelling_and_voice_design_edits"
+    , "tests.test_issue_3433_step1_estimate_resume.CliStep1EstimateResumeTests.test_a_batch_reopens_pre_normalization_checkpoints"
+    , "tests.test_issue_3433_step1_estimate_resume.CliStep1EstimateResumeTests.test_a_batch_restart_keeps_progress_when_setup_adds_an_empty_provider_body"
     , "tests.test_issue_3433_step1_estimate_resume.CliStep1EstimateResumeTests.test_a_batch_resumes_older_progress_whose_aliases_no_longer_fit"
     , "tests.test_issue_3433_step1_estimate_resume.CliStep1EstimateResumeTests.test_a_batch_stops_when_setup_saves_another_setting_before_its_workers_are_sized"
     , "tests.test_issue_3433_step1_estimate_resume.CliStep1EstimateResumeTests.test_a_late_save_counts_unless_the_batch_has_a_copy_or_never_reads_the_setting"

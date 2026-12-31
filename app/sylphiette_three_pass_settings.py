@@ -9,6 +9,7 @@ import math
 import os
 import re
 from dataclasses import replace
+from urllib.parse import urlsplit
 from llm_provider import get_provider_extra_body, SERVING_EFFORT_LEVELS
 from llm_request_budget import get_prompt_token_estimate
 from generate_script import LLMGenParams
@@ -32,6 +33,7 @@ from lmstudio_settings import (
     get_active_llm_config,
     get_effective_max_tokens,
     get_failover_llm_config,
+    normalize_llm_endpoint,
     TokenBudgetError,
 )
 from review_startup import get_safe_file_name
@@ -117,15 +119,39 @@ def resolve_hard_max_tokens(configured_max_tokens):
     return max(LLMGenParams.hard_max_tokens, int(configured_max_tokens))
 
 
-# Saved settings that only Review and Personas read; they cannot change a script.
-_NON_GENERATION_SETTING_PREFIXES = ("review_", "persona_")
+# Settings that only Review and Personas read. Voice Design belongs to Personas.
+_NON_GENERATION_SETTING_PREFIXES = ("review_", "persona_", "voice_design_")
 
 
 # Without one of these, the worker does not use its Setup default. A save that adds it is a real change.
-# The batch start check in routers/ruijerd_script_batch.py keeps a list too; a test holds the two equal.
 _UNSHARED_DEFAULTS = frozenset((
     "max_tokens", "top_k", "min_p", "three_pass_segment_temperature", "three_pass_attribute_temperature",
-    "context_rescue_windows", "context_rescue_retries", "provider_extra_body", "cast_list_incremental"))
+    "context_rescue_windows", "context_rescue_retries", "cast_list_incremental"))
+
+
+def get_endpoint_identity(url):
+    """Ignore padding and scheme/host case. Keep path, port and gateway options exact."""
+    endpoint = normalize_llm_endpoint(url)
+    if endpoint is None:
+        return url
+    parts = urlsplit(endpoint)
+    user, separator, host_port = parts.netloc.rpartition("@")
+    # A scoped IPv6 address can have a case-sensitive interface name after '%'.
+    host, percent, scope = host_port.partition("%")
+    return parts._replace(netloc=user + separator + host.lower() + percent + scope).geturl()
+
+
+def get_provider_body_identity(body):
+    """Use the original absent value for a request with no extra options."""
+    if body == {} or (isinstance(body, str) and not body.strip()):
+        return None
+    return body
+
+
+def _get_request_profile(profile):
+    if "provider_extra_body" in profile:
+        return {**profile, "provider_extra_body": get_provider_body_identity(profile["provider_extra_body"])}
+    return profile
 
 
 def _get_settings_off_default(section, model):
@@ -151,6 +177,12 @@ def get_batch_config_digest(config):
         return {key: value for key, value in _get_settings_off_default(section, model).items()
                 if not str(key).startswith(_NON_GENERATION_SETTING_PREFIXES)}
 
+    def safe_profile(profile):
+        saved = _get_settings_off_default(profile, LLMConfig)
+        if "base_url" in saved:
+            saved["base_url"] = get_endpoint_identity(saved["base_url"])
+        return get_safe_llm_profile(saved)
+
     generation, prompts = config.get("generation") or {}, dict(config.get("prompts") or {})
     # A batch reads the active preset. Only a single-pass run reads the text that Setup shows for it.
     prompts.pop("system_prompt", None)
@@ -158,18 +190,16 @@ def get_batch_config_digest(config):
     if variant := generation.get("three_pass_attribute_prompt_variant"):
         # Without a preset name, the worker sends the prompt of this variant (resolve_attribution_preset).
         prompts.setdefault("attribution_preset", variant)
-    profile, failover = get_active_llm_config(config), get_failover_llm_config(config)
+    profile = _get_request_profile(get_active_llm_config(config))
+    failover = _get_request_profile(get_failover_llm_config(config))
     if failover:
         # Without saved retry delays, a failover profile waits less than the Setup defaults
         # (get_failover_request_policy). Its book resumes with either.
         failover = {**failover, **get_llm_retry_delay_settings(failover)}
     return spec_digest({
-        "profile": get_safe_llm_profile(_get_settings_off_default(profile, LLMConfig)),
-        "failover": get_safe_llm_profile(_get_settings_off_default(failover, LLMConfig)),
+        "profile": safe_profile(profile),
+        "failover": safe_profile(failover),
         "provider_request": get_provider_request_digest(profile, failover),
-        # The request is the same without a saved body and with an empty one, but a checkpoint tells them
-        # apart (get_three_pass_run_params), so the worker would start the book over.
-        "provider_body": get_provider_extra_body(profile) or profile.get("provider_extra_body"),
         "generation": generation_only(generation, GenerationConfig),
         "prompts": generation_only(prompts, PromptConfig),
         **_get_settings_off_default({key: config[key] for key in ("llm_mode", "llm_remote_ssh", "prompt_presets")
@@ -368,7 +398,7 @@ def get_three_pass_run_params(config, lm_status, reasoning_effort=None, generati
         quoted_must_be_spoken=generation_settings["quoted_must_be_spoken"],
         unquoted_must_be_narrator=generation_settings["unquoted_must_be_narrator"],
         reasoning_effort=reasoning_effort,
-        provider_extra_body=(get_provider_extra_body(llm) or llm.get("provider_extra_body")),
+        provider_extra_body=get_provider_extra_body(_get_request_profile(llm)) or None,
         structured_output=llm.get("structured_output", "auto"),
         api_retry_limit=llm.get("api_retry_limit"),
         **get_llm_retry_delay_settings(llm),

@@ -430,6 +430,20 @@ class Step1EstimateResumeTests(unittest.TestCase):
                                                           if key in others or key == "cast_aliases"})
 
 
+def _check_admission_defaults(test):
+    """Before #4727 only the separate admission check still counts an empty body."""
+    separate = getattr(ruijerd_script_batch, "_UNSHARED_DEFAULTS", None)
+    if separate is None:
+        return test
+
+    def check(self):
+        self.assertEqual(separate | {"cast_list_incremental"},
+                         sylphiette_three_pass_settings._UNSHARED_DEFAULTS | {"provider_extra_body"})
+        self.assertNotIn("provider_extra_body", sylphiette_three_pass_settings._UNSHARED_DEFAULTS)
+
+    return check
+
+
 class CliStep1EstimateResumeTests(unittest.TestCase):
     """A native CLI or direct worker run keeps the estimate its checkpoint was planned with."""
 
@@ -748,7 +762,8 @@ class CliStep1EstimateResumeTests(unittest.TestCase):
         digest = ruijerd_script_batch.get_batch_admission_digest
         self.assertEqual(copied | unread, {name for name in GenerationConfig.model_fields
                                            if digest({"generation": {name: "changed"}}) == digest({})})
-        unread_prompts = {"system_prompt", "user_prompt"}
+        unread_prompts = {"system_prompt", "user_prompt", "voice_design_system_prompt",
+                          "voice_design_preset", "voice_design_prompt_presets"}
         unread_prompts.update(name for name in PromptConfig.model_fields if name.startswith(("review_", "persona_")))
         self.assertEqual(unread_prompts,
                          {name for name in PromptConfig.model_fields if digest({"prompts": {name: "changed"}}) == digest({})})
@@ -864,7 +879,11 @@ class CliStep1EstimateResumeTests(unittest.TestCase):
                     continue
                 with self.subTest(section=section, name=name):
                     filled = load({**older, section: {**older[section], name: field.get_default(call_default_factory=True)}})
-                    self.assertEqual(get_worker_settings(absent) == get_worker_settings(filled), digest(absent) == digest(filled))
+                    # Before #4727 admission also compares the raw body. The worker sees one request either way.
+                    legacy_body = (section == "llm_local" and name == "provider_extra_body"
+                                   and hasattr(ruijerd_script_batch, "_UNSHARED_DEFAULTS"))
+                    self.assertEqual(not legacy_body and get_worker_settings(absent) == get_worker_settings(filled),
+                                     digest(absent) == digest(filled))
                     self.assertEqual(get_worker_settings(absent) == get_worker_settings(filled), later(absent) == later(filled))
         # A reasoning effort fills the request body, so an empty saved body adds nothing to it.
         older["llm_local"]["reasoning_effort"] = "low"
@@ -895,14 +914,11 @@ class CliStep1EstimateResumeTests(unittest.TestCase):
                     self.assertEqual(shown, {key: newer["prompts"][key] for key in shown})
 
     def test_a_sized_batch_stops_when_a_save_changes_what_its_books_use(self):
-        # The worker would start the book over and replace the saved progress. An absent request
-        # body and an empty one ask the model for the same, but a checkpoint tells them apart.
+        # A real change to the request body still stops a batch before the worker replaces saved progress.
         self.set_chunk_size(2600)
         self.set_generation(cast_list_incremental=True)
         full = self.save_setup()
-        without_body = {**full, **{section: {key: value for key, value in full[section].items()
-                                             if key != "provider_extra_body"} for section in ("llm", "llm_local")}}
-        cases = (("provider_extra_body", without_body, self.save_setup),
+        cases = (("provider_extra_body", full, {"section": "llm_local", "provider_extra_body": {"seed": 0}}),
                  ("temperature", full, {"temperature": 0.5}),
                  ("three_pass_turn_slip_recheck", full, {"three_pass_turn_slip_recheck": False}))
         for index, (moment, workers, refusal) in enumerate((
@@ -920,11 +936,61 @@ class CliStep1EstimateResumeTests(unittest.TestCase):
                     self.assertEqual([], ran[1] if ran else [])
                     self.assertEqual(files, self.get_checkpoint_files())
 
+    def test_a_batch_restart_keeps_progress_when_setup_adds_an_empty_provider_body(self):
+        self.set_chunk_size(2600)
+        self.set_generation(cast_list_incremental=True)
+        full = self.save_setup()
+        for section in ("llm", "llm_local"):
+            del full[section]["provider_extra_body"]
+        atomic_json_write(full, self.root / "config.json")
+        planned, saved = self.save_batch_progress("without-body")
+        self.assertEqual({}, self.save_setup()["llm"]["provider_extra_body"])
+        self.assert_batch_resumes(planned, saved)
+
+    def test_a_batch_keeps_progress_across_url_spelling_and_voice_design_edits(self):
+        self.set_chunk_size(2600)
+        url = "http://localhost:1234/v1"
+        for index, (moment, section, edit) in enumerate((
+                ("admitted", "prompts", {"voice_design_system_prompt": "Soft."}),
+                ("workers sized", "llm", {"base_url": " HTTP://LOCALHOST:1234/v1 "}),
+                ("worker started", "llm", {"base_url": "HTTP://localhost:1234/v1"}),
+                ("workers sized", "llm", {"provider_extra_body": {}}),
+                ("worker started", "llm", {"provider_extra_body": {}}))):
+            with self.subTest(moment=moment, edit=edit):
+                path = self.root / "config.json"
+                config = json.loads(path.read_text(encoding="utf-8"))
+                config["llm"].pop("provider_extra_body", None)
+                config["llm"]["base_url"] = url
+                atomic_json_write({**config, "prompts": {}}, path)
+                planned, saved = self.save_batch_progress(f"save-{index}")
+                self.assert_batch_resumes(planned, saved, late=(moment, {"section": section, **edit}))
+
+    def test_a_batch_reopens_pre_normalization_checkpoints(self):
+        # Recorded by save_batch_progress on 13822bc1b, before the writer normalized these settings.
+        from generation_checkpoint_deltas import GenerationCheckpointDeltas
+        self.set_chunk_size(2600)
+        for name, digest in (
+                ("absent", "c3824d99e20d5285bd8b9479384caf6b61157eb9442d32badbbc35c0a01d687e"),
+                ("empty", "8ec652895496df2f7c9bba55431cd3fdd3c5f784cb6c56a8d327480556aa355c"),
+                ("HTTP", "ff73eb1826d1462d572f78413b2216ab780d639e8dcba57dac2f1e9de3fd91b3"),
+                ("upper_host", "ef9b007e392e4af6fdb694015e7bb57f65b9a2ff67294e4b294c646c1a1ee500"),
+                ("padded", "aa14d4652e158003a63d12d40574ff65ce30b9119e51c29de1d301f25c3ea237"),
+                ("padded_upper_empty", "3cd82411b964d9e9295a12c5ee7ad768d5d2d91033886a592e752210dd5b6f9f")):
+            with self.subTest(name=name):
+                planned, saved = self.save_batch_progress(name)
+                legacy = dict(saved, fingerprint=dict(saved["fingerprint"], settings_sha256=digest))
+                GenerationCheckpointDeltas(self.checkpoint_path, reset=True).save_checkpoint(legacy, compact=True)
+                _, sent, resumed = self.run_batch()
+                self.assertEqual(planned - 1, len(sent))
+                self.assertEqual(saved["segmented"], resumed["segmented"][:len(saved["segmented"])])
+                self.assertEqual(saved["fingerprint"], resumed["fingerprint"])
+
     def test_the_later_batch_checks_count_every_change_of_a_setting_that_a_book_uses(self):
         # A setting added later counts too, until its author names it.
         digest = worker.get_batch_config_digest
         unread = {name for name in GenerationConfig.model_fields if name.startswith(("review_", "persona_"))}
-        unread_prompts = {"system_prompt", "user_prompt"}
+        unread_prompts = {"system_prompt", "user_prompt", "voice_design_system_prompt",
+                          "voice_design_preset", "voice_design_prompt_presets"}
         unread_prompts.update(name for name in PromptConfig.model_fields if name.startswith(("review_", "persona_")))
         for section, model, expected in (("generation", GenerationConfig, unread), ("prompts", PromptConfig, unread_prompts)):
             defaults = {name: field.get_default(call_default_factory=True) for name, field in model.model_fields.items()}
@@ -973,6 +1039,7 @@ class CliStep1EstimateResumeTests(unittest.TestCase):
                     self.assertEqual(name == variant,
                                      worker.resolve_attribute_prompt(older) == worker.resolve_attribute_prompt(named))
 
+    @_check_admission_defaults
     def test_the_batch_start_and_the_later_checks_leave_out_the_same_defaults(self):
         self.assertEqual(ruijerd_script_batch._UNSHARED_DEFAULTS | {"cast_list_incremental"},
                          sylphiette_three_pass_settings._UNSHARED_DEFAULTS)
