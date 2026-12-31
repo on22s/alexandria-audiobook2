@@ -1006,7 +1006,7 @@ def _get_word_start(text, start, end):
     return end
 
 
-def _is_name_period(text, start, begin, end, limit):
+def _is_name_period(text, start, begin, end, limit, *, after_quote=None):
     """Tell whether the period in front of `end` belongs to the name word at `begin`, in the tag clause at `start`.
 
     An initial or a title has its own (`M. Homais`, `Mr. Power`). Behind any other capital word, only a comma or the
@@ -1024,11 +1024,20 @@ def _is_name_period(text, start, begin, end, limit):
     behind_comma = text.endswith(",", 0, _rstrip_index(text, begin, HORIZONTAL_SPACE))
     if not goes_on or not word[:1].isupper() or behind_comma:
         return False
+    if goes_on[0].endswith(","):
+        return True
     # A tag has one verb, so a second one opens a sentence (`said Jo. says who?`).
-    return goes_on[0].endswith(",") or not _DASH_TAG_VERB.search(text, start, begin)
+    if _DASH_TAG_VERB.search(text, start, begin):
+        return False
+    # The tag reader can find a compound in the first four words. Include both
+    # the participle and the subject (`ha dicho Ana. pregunta a Luis.`).
+    # French compounds still require the quote context of the tag itself.
+    words = list(itertools.islice(_DASH_TAG_TOKEN.finditer(text, start, end - 1), 6))
+    verb = _dash_tag_verb(words, after_quote=after_quote)
+    return verb is None or verb[1] == verb[0] + 1
 
 
-def _dash_tag_clause_end(text, start, limit, *, quote=False):
+def _dash_tag_clause_end(text, start, limit, *, quote=False, after_quote=None):
     """-> (end, delimiter) for the tag clause beginning at `start`.
 
     The clause ends at the first comma, period, `!`, `?`, ellipsis, semicolon
@@ -1036,6 +1045,7 @@ def _dash_tag_clause_end(text, start, limit, *, quote=False):
     that belongs to a name (`M. Homais`, `Mr. Power`) is not a boundary.
     `quote` is for the reader of quotation tags, which handles titles itself.
     """
+    after_quote = _get_clause_quote(text, start, limit, after_quote)
     index = start
     while index < limit:
         dash_len = get_dash_mark_length(text, index)
@@ -1049,7 +1059,7 @@ def _dash_tag_clause_end(text, start, limit, *, quote=False):
                 return index + 3, "..."
             begin = _get_word_start(text, start, index)
             if (_is_initial(text[begin:index].rstrip()) if quote
-                    else _is_name_period(text, start, begin, index + 1, limit)):
+                    else _is_name_period(text, start, begin, index + 1, limit, after_quote=after_quote)):
                 index += 1
                 continue
             return index + 1, "."
@@ -1302,7 +1312,7 @@ def _dash_tag_candidate(
     pronoun + verb on a plain dash line (`—That do? he asked, turning.`) or
     directly after a closing quote mark (`“Never again…” she replied.`).
     """
-    clause_end, delimiter = _dash_tag_clause_end(text, pos, limit)
+    clause_end, delimiter = _dash_tag_clause_end(text, pos, limit, after_quote=after_quote)
     words = _dash_tag_tokens(text, pos, clause_end)
     found = _dash_tag_verb(words, after_quote=_get_clause_quote(text, pos, limit, after_quote))
     if found is None:
@@ -1552,7 +1562,7 @@ def _get_dash_tag_verdict(text, pos, limit, introducer, *, after_quote=None):
     shape is gated in `_dash_tag_candidate` alone (one decision, not two:
     #2390 review 6); this decides which side of the verb is the subject.
     """
-    clause_end, _delimiter = _dash_tag_clause_end(text, pos, limit)
+    clause_end, _delimiter = _dash_tag_clause_end(text, pos, limit, after_quote=after_quote)
     words = _dash_tag_tokens(text, pos, clause_end)
     found = _dash_tag_verb(words, after_quote=_get_clause_quote(text, pos, limit, after_quote))
     if found is None:
@@ -1690,29 +1700,29 @@ def _split_dash_line_with_break(text, start, end, *, quote_stops=(), quotes=None
         close_end = match.end()
         after_quote_close = False
         after_quote_stop = False
+        after_quote = quote_gaps.get(match.start()) if quote_gaps else None
         if sep in _DASH_TAG_INTRODUCERS or sep == "...":
             quote_end = after
             while quote_end < limit and text[quote_end] in _DASH_CLOSE_QUOTES:
                 quote_end += 1
             if quote_end > after:
                 after_quote_stop = True
-                after_quote = quote_end
-                while after_quote < limit and text[after_quote] in HORIZONTAL_SPACE:
-                    after_quote += 1
-                if after_quote < limit and get_dash_mark_length(text, after_quote):
-                    scan = after_quote
+                behind_quote = quote_end
+                while behind_quote < limit and text[behind_quote] in HORIZONTAL_SPACE:
+                    behind_quote += 1
+                if behind_quote < limit and get_dash_mark_length(text, behind_quote):
+                    scan = behind_quote
                     continue
-                if (after_quote > quote_end and after_quote < limit
-                        and text[after_quote].islower()
-                        and _dash_tag_clause_end(text, after_quote, limit)[1] != ","):
+                if (behind_quote > quote_end and behind_quote < limit
+                        and text[behind_quote].islower()
+                        and _dash_tag_clause_end(text, behind_quote, limit, after_quote=after_quote)[1] != ","):
                     close_end = quote_end
-                    after = after_quote
+                    after = behind_quote
                     after_quote_close = True
             elif match.start() in quote_stops:
                 after_quote_stop = True
-                if _dash_tag_clause_end(text, after, limit)[1] != ",":
+                if _dash_tag_clause_end(text, after, limit, after_quote=after_quote)[1] != ",":
                     after_quote_close = True
-        after_quote = quote_gaps.get(match.start()) if quote_gaps else None
         if not _dash_tag_candidate(
                 text, after, limit, sep, after_quote_close=after_quote_close,
                 after_quote_stop=after_quote_stop, after_quote=after_quote):
@@ -1766,7 +1776,7 @@ def _split_dash_line_with_break(text, start, end, *, quote_stops=(), quotes=None
         split_any = True
         pending_unverified = False
         parts.append(("SPOKEN", speech_start, speech_end))
-        clause_end, delimiter = _dash_tag_clause_end(text, after, limit)
+        clause_end, delimiter = _dash_tag_clause_end(text, after, limit, after_quote=after_quote)
         if delimiter == "," and sep in _DASH_SEPS:
             # A comma inside a dash-opened tag can introduce more narration.
             # Only another dash on this line resumes speech.

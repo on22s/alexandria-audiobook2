@@ -6530,6 +6530,7 @@
   ]
   , "test_dash_tag_tails": [
     "tests.test_dash_tag_tails.DashTagTailTests.test_a_bracket_in_front_of_the_stop_keeps_the_reply_range"
+    , "tests.test_dash_tag_tails.DashTagTailTests.test_a_compound_tag_leaves_the_next_verb_to_the_reply"
     , "tests.test_dash_tag_tails.DashTagTailTests.test_a_credit_range_names_only_a_narrated_row_with_its_whole_quotation"
     , "tests.test_dash_tag_tails.DashTagTailTests.test_a_dash_behind_more_stops_leaves_the_words_to_the_narrator"
     , "tests.test_dash_tag_tails.DashTagTailTests.test_a_french_tag_with_a_quotation_and_an_initial_keeps_the_later_tag_narrated"
@@ -14200,6 +14201,7 @@
     , "tests.test_issue_3271_divider_rewrites.DividerRestoreTests.test_speech_keeps_both_symbol_names_and_one_pause"
     , "tests.test_issue_3271_divider_rewrites.DividerRestoreTests.test_step1_distinguishes_a_literal_symbol_from_its_adjacent_divider"
     , "tests.test_issue_3271_divider_rewrites.DividerRestoreTests.test_the_last_or_first_word_must_match_to_restore_a_divider_at_that_edge"
+    , "tests.test_issue_3271_divider_rewrites.DividerRestoreTests.test_two_edited_frames_cannot_both_rely_on_the_same_moved_pause"
     , "tests.test_issue_3271_divider_rewrites.DividerRestoreTests.test_white_space_beside_one_divider_does_not_move_the_next"
     , "tests.test_issue_3271_divider_rewrites.DividerSymbolRewriteTests.test_asterisk_divider_dropped_passes_in_all_modes"
     , "tests.test_issue_3271_divider_rewrites.DividerSymbolRewriteTests.test_asterisk_divider_rewritten_as_markdown_underscore_passes"
@@ -21544,6 +21546,7 @@
     , "tests.test_property_issue_3271_dividers.DividerPropertyTests.test_a_printed_ellipsis_line_never_hides_a_dropped_divider_in_a_book_that_starts_a_paragraph_on_every_line"
     , "tests.test_property_issue_3271_dividers.DividerPropertyTests.test_a_run_of_dividers_never_costs_a_letter_of_the_story"
     , "tests.test_property_issue_3271_dividers.DividerPropertyTests.test_a_standalone_pause_at_a_new_gap_blocks_another_insertion"
+    , "tests.test_property_issue_3271_dividers.DividerPropertyTests.test_adjacent_rewrites_keep_both_pauses_when_the_shared_frame_break_disappears"
     , "tests.test_property_issue_3271_dividers.DividerPropertyTests.test_any_divider_rewrite_or_drop_at_source_divider_passes_without_mutating"
     , "tests.test_property_issue_3271_dividers.DividerPropertyTests.test_censored_underscore_word_inside_quotes_is_never_treated_as_divider"
     , "tests.test_property_issue_3271_dividers.DividerPropertyTests.test_dividers_on_one_line_never_get_a_second_line_beside_a_moved_pause"

@@ -1697,6 +1697,38 @@ class DividerRestoreTests(unittest.TestCase):
         self.check_modes(source, _narrate(f"*** {first} [◆] 〇 〇 〇 {second} [◆]", "***", third),
                          _narrate(f"*** {first}\n\n[◆] 〇 〇 〇\n\n{second} [◆]", "***", third), pauses=[(9, 500)])
 
+    def test_two_edited_frames_cannot_both_rely_on_the_same_moved_pause(self):
+        first, second, third, last = _LINES
+        run = "[◆]", "〇 〇 〇"
+        inline = " ".join(run)
+        printed = "\n\n".join(run)
+        source = "\n\n".join((first, *run, second, third, *run, last))
+        for closer in ("[◆]", "[◆] [◆]"):
+            reply = _narrate(f"*** {first} {inline} {second} [◆]",
+                             f"[◆] {third} {inline} {last} {closer}")
+            self.assertEqual([(9, 1000), (18, 1000)], _get_pauses(reply))
+            self.check_modes(source, reply,
+                             _narrate(f"*** {first}\n\n{printed}\n\n{second} [◆]",
+                                      f"[◆] {third}\n\n{printed}\n\n{last} {closer}"),
+                             pauses=[(5, 1000), (15, 1000)])
+        reply = _narrate(f"*** {first} {inline} {second} [◆]", f"◆ {third} {inline} {last} [◆]")
+        self.check_modes(source, reply,
+                         _narrate(f"*** {first}\n\n{inline}\n\n{second} [◆]",
+                                  f"◆ {third}\n\n{printed}\n\n{last} [◆]"), pauses=[(9, 1000), (15, 1000)])
+        reply = _narrate(f"{first} {inline} {second}", f"[◆] {third} {inline} {last} [◆]")
+        self.check_modes(source, reply,
+                         _narrate(f"{first}\n\n{printed}\n\n{second}",
+                                  f"[◆] {third}\n\n{printed}\n\n{last} [◆]"), pauses=[(5, 1000), (15, 1000)])
+        reply = _narrate(f"{first} {inline} {second}", f"[◆] {third} {inline} {last} ◆")
+        self.check_modes(source, reply,
+                         _narrate(f"{first}\n\n{printed}\n\n{second}",
+                                  f"[◆] {third}\n\n{inline}\n\n{last} ◆"), pauses=[(5, 1000), (18, 1000)])
+        # The second divider starts behind a line break, so its rewrite silences a frame on the next line.
+        self.check_modes("\n\n".join((first, *run, second, *run, third)),
+                         _narrate(f"{first} {inline}\n\n{second}\n{inline} {third} [◆] [◆]"),
+                         _narrate(f"{first}\n\n{printed}\n\n{second}\n\n{printed}\n\n{third} [◆] [◆]"),
+                         pauses=[(5, 1000), (9, 1000)])
+
     def test_dividers_on_one_line_get_the_pause_of_the_book_where_no_pause_moved(self):
         first, second, last, _ = _LINES
         self.check_modes("\n\n".join((first, "〇 〇 〇", "[◆]", second, last)),

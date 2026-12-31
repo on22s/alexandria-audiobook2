@@ -528,7 +528,23 @@ class DashTagTailTests(unittest.TestCase):
                     for role in ("NARRATOR", "SPOKEN"):
                         self.assertTrue(passes(_rows(("SPOKEN", "Yes —"), (role, tag), ("NARRATOR", "and left the room."))))
 
-    # The next seven tests pin lines that already read right before #4682.
+    # The next eight tests pin lines that already read right before #4682.
+    def test_a_compound_tag_leaves_the_next_verb_to_the_reply(self):
+        for opening, tag, tail in (
+                ("Sí,", "ha dicho Ana.", "pregunta a Luis."),
+                ("Sí,", "había contestado Elena.", "pregunta a Luis."),
+                ("« Oui ! »", "a répondu Marc.", "demande à Luc."),
+                ("« Oui ! »,", "a répondu Marc.", "demande à Luc."),
+                ("« Oui »,", "a répondu Marc.", "demande ça !"),
+        ):
+            source = f"—{opening} {tag} {tail}"
+            for mode in ("auto", "llm", "lexical"):
+                with self.subTest(source=source, mode=mode):
+                    decision, passes = _get_decision(mode, source)
+                    self.assertEqual((None, None), decision)
+                    self.assertTrue(passes(_rows(("SPOKEN", opening), ("NARRATOR", tag), ("SPOKEN", tail))))
+                    self.assertFalse(passes(_rows(("SPOKEN", opening), ("SPOKEN", f"{tag} {tail}"))))
+
     def test_a_second_verb_behind_a_name_opens_a_sentence(self):
         # A tag has one reporting verb, so here the period does not belong to the name.
         for speech, tag, tail in (("Yes,", "said Jo.", "says who?"), ("Oui,", "dit Luc.", "demande à Ann."),

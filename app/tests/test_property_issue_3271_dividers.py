@@ -6,6 +6,7 @@ from hypothesis import assume, example, given, strategies as st
 
 import pass_quality as pq
 from tests import hypothesis_profile  # noqa: F401 - register and load the bounded CI profile
+from tests.test_issue_3271_divider_rewrites import _get_pauses, _narrate
 
 
 _SAFE_WORDS = st.sampled_from((
@@ -185,6 +186,23 @@ class DividerPropertyTests(unittest.TestCase):
         saved = pq.get_divider_reconciled_rows("\n\n".join((first, *run, second, last)), reply)
         self.assertEqual(1, sum(line in part for row in saved for part in row["text"].splitlines()))
         self.assertEqual(saved, pq.get_divider_reconciled_rows("\n\n".join((first, *run, second, last)), saved))
+
+    @given(lines=st.tuples(_SENTENCE, _SENTENCE, _SENTENCE, _SENTENCE), repeated=st.booleans(), framed=st.booleans())
+    @example(lines=("Rain fell on the pier.", "Snow covered the boats.",
+                    "The wind blew through the gate.", "Bob walked home."), repeated=False, framed=True)
+    @example(lines=("Rain fell on the pier.", "Snow covered the boats.",
+                    "The wind blew through the gate.", "Bob walked home."), repeated=False, framed=False)
+    def test_adjacent_rewrites_keep_both_pauses_when_the_shared_frame_break_disappears(self, lines, repeated, framed):
+        first, second, third, last = lines
+        source = "\n\n".join((first, "[◆]", "〇 〇 〇", second, third, "[◆]", "〇 〇 〇", last))
+        ending = "[◆] [◆]" if repeated else "[◆]"
+        opened, closed = ("*** ", " [◆]") if framed else ("", "")
+        reply = _narrate(f"{opened}{first} [◆] 〇 〇 〇 {second}{closed}", f"[◆] {third} [◆] 〇 〇 〇 {last} {ending}")
+        saved = pq.get_divider_reconciled_rows(source, reply)
+        first_pause = len(first.split())
+        next_pause = first_pause + len(second.split()) + len(third.split())
+        self.assertEqual([(first_pause, 1000), (next_pause, 1000)], _get_pauses(saved))
+        self.assertEqual(saved, pq.get_divider_reconciled_rows(source, saved))
 
     @given(lines=st.lists(_SENTENCE, min_size=3, max_size=6), divider=_SOURCE_DIVIDERS, places=st.tuples(
         st.integers(0, 6), st.integers(1, 5)), blank=st.integers(0, 6))
