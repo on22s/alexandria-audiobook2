@@ -1310,8 +1310,14 @@ _DISPUTED_REASON = "more than one character claims it"
 
 
 def _get_name_rows(cast):
-    """-> for each row of a cast {key of a name: the name}, the main name first."""
-    return [{get_speaker_identity_key(label): label for label in group} for group in get_cast_from_data(cast)["alias_groups"]]
+    """For each cast row, map identity keys to their spellings, with the main name first."""
+    rows = []
+    for group in get_cast_from_data(cast)["alias_groups"]:
+        row = {}
+        for label in group:
+            row.setdefault(get_speaker_identity_key(label), []).append(label)
+        rows.append(row)
+    return rows
 
 
 def _is_description(label):
@@ -1330,13 +1336,19 @@ def _get_labels_with_a_new_owner(rows, built_cast, descriptions, unclear, speaki
         built_rows = _get_name_rows(built_cast)
     except (TypeError, ValueError):
         return set()
-    built, now = {}, {key for row in rows for key in row}
-    unnamed = unclear | {key for row in built_rows for key, label in row.items() if _is_description(label)}
-    for row in built_rows:
+    built, built_keys = {}, []
+    now, split_names = set(), set()
+    for row in rows:
+        split_names.update(now.intersection(row))
+        now.update(row)
+    split_spellings = {label for row in rows for key in split_names.intersection(row) for label in row[key]}
+    unnamed = unclear | {key for row in built_rows for key, labels in row.items() if _is_description(labels[-1])}
+    for index, row in enumerate(built_rows):
         keys = frozenset(row)
+        built_keys.append(keys)
         for key in keys:
-            built.setdefault(key, []).append(keys)
-    main_names = {next(iter(row)) for row in built_rows}
+            built.setdefault(key, []).append(index)
+    ambiguous = split_names | {key for key in built if len(built[key]) > 1}
     has_new_row = any(built.keys().isdisjoint(row) for row in rows)  # MABEL can be there with a new name.
 
     def is_as_built(old, new):
@@ -1345,24 +1357,33 @@ def _get_labels_with_a_new_owner(rows, built_cast, descriptions, unclear, speaki
         if still_there - unnamed:  # The label is still with HARRY.
             return True
 
-        def is_here(row):
+        def is_here(index):
             """If the character with this row in the build came to the label. A name of hers with lines is enough, and so is a
             clear name beside another name with lines. Without lines, THE COOK can go to OLD MAN without MABEL. So her main name
             must come, or each name that is left of her, if no row can be hers with a new name. If only descriptions of her
             came, both must be true, or one of them must also be the main name now."""
-            came = row & new.keys()
-            main, clear = came & main_names, came - unnamed
-            whole = row & now <= new.keys() and (main or not has_new_row)
-            return (speaking and (clear or came & speaking)) or (main and whole) or ((main or whole) and (clear or main_name in came))
-        is_known = any(map(is_here, {row for name in added for row in built.get(name, ())}))
+            saved, keys = built_rows[index], built_keys[index]
+            came = keys & new.keys()
+            canonical, clear = next(iter(saved)), came - unnamed
+            main = canonical in came and (canonical not in ambiguous or saved[canonical][0] in new[canonical])
+            # When a key is split across rows, only the same spelling can show where a saved name went.
+            whole = keys & now <= new.keys() and (main or not has_new_row) and all(
+                (remaining := split_spellings.intersection(saved[key])) and remaining.issubset(new[key])
+                for key in came & split_names)
+            return ((speaking and (clear or came & speaking)) or (canonical in came and whole)
+                    or ((main or whole) and (clear or main_name in came)))
+        is_known = any(map(is_here, {index for name in added for index in built.get(name, ())}))
         # OTTO has lines, but alone he can be the name of OLD MAN, or of THE BAKER in the same row.
         if not is_known and (still_there or not speaking):
             return True
         # OTTO can also be the new name of HARRY. If he has no lines, he is one more alias of MABEL when she has lines or her name
         # is the main name of the row.
         return not people <= now and any(name not in built for name in speaking or added & {main_name} or added)
+    def get_built_rows(key):
+        return (built_keys[index] for index in built[key]) if key in built else ({key},)
+
     return {key for new in rows for key in new if key in descriptions | unclear
-            and not any(is_as_built(old, new) for old in built.get(key, [{key}]))}
+            and not any(is_as_built(old, new) for old in get_built_rows(key))}
 
 
 def _get_connected_names(document, speaking_keys):

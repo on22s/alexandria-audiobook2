@@ -526,6 +526,50 @@ class OfferTests(OfferCase):
                 self.write_book({YARD: OLD}, ["TOM"])
                 self.assertEqual([], self.names())
 
+    def test_a_silent_alias_with_a_shared_key_does_not_move_the_canonical_owner(self):
+        for reason, (canonical, alias) in itertools.product(
+                (_DESCRIPTION_JOIN_REASON, _SHARED_DESCRIPTION_REASON), (("MR. SMITH", "MR SMITH"), ("RENÉ", "RENE"))):
+            with self.subTest(reason=reason, canonical=canonical):
+                tom, other = row("TOM"), row(canonical, "ALEX SMITH")
+                record = ("TOM", YARD) if reason == _DESCRIPTION_JOIN_REASON else (YARD, "TOM")
+                self.write_cast(tom, row(YARD), row("ROBERT SMITH", alias), other,
+                                dropped_aliases=[dropped(*record, reason=reason)])
+                self.write_book({YARD: OLD}, ["TOM"])
+                self.assertEqual([(YARD, ["TOM"])], self.names())
+                self.edit_cast(tom, row("ROBERT SMITH"), other, row(YARD, alias))
+                self.assertEqual([(YARD, ["TOM"])], self.names())
+                self.assertEqual(200, self.give(YARD, "TOM").status_code)
+                self.write_book({YARD: OLD}, ["TOM"])
+                self.edit_cast(tom, row("ROBERT SMITH", alias), row(canonical, YARD))
+                self.assertEqual([], self.names())
+                self.assertEqual(409, self.give(YARD, "TOM").status_code)
+
+    def test_a_new_silent_alias_does_not_move_an_existing_canonical_with_the_same_key(self):
+        tom, anna = row("TOM"), row("ANNA BELL", "ANNA")
+        self.write_cast(tom, row(YARD), anna, dropped_aliases=[dropped("TOM", YARD, _DESCRIPTION_JOIN_REASON)])
+        self.write_book({YARD: OLD}, ["TOM"])
+        self.edit_cast(tom, anna, row(YARD, "ANN ABELL"))
+        self.assertEqual([(YARD, ["TOM"])], self.names())
+        self.assertEqual(200, self.give(YARD, "TOM").status_code)
+
+    def test_a_remaining_alias_has_to_move_when_the_old_canonical_is_gone(self):
+        tom, june = row("TOM"), row("JUNE")
+        records = [dropped("TOM", YARD, _DESCRIPTION_JOIN_REASON)]
+        self.write_cast(tom, row(YARD), row("MABEL", "MAY", "MABEL REED"), june, dropped_aliases=records)
+        self.write_book({YARD: OLD}, ["TOM"])
+        self.edit_cast(tom, row("JUNE", "MAY"), row(YARD, "MÁY"))
+        self.assertEqual([(YARD, ["TOM"])], self.names())
+        self.assertEqual(200, self.give(YARD, "TOM").status_code)
+
+    def test_a_whole_row_can_move_when_another_row_keeps_a_different_spelling(self):
+        tom, other = row("TOM"), row("THE FIANCÉE", "THE LADY")
+        self.write_cast(tom, row(YARD), row("THE FIANCEE", "THE COOK"), other,
+                        dropped_aliases=[dropped("TOM", YARD, _DESCRIPTION_JOIN_REASON)])
+        self.write_book({YARD: OLD}, ["TOM"])
+        self.edit_cast(tom, row(YARD, "THE FIANCEE", "THE COOK"), other)
+        self.assertEqual([], self.names())
+        self.assertEqual(409, self.give(YARD, "TOM").status_code)
+
     def test_a_new_name_with_lines_does_not_hide_a_character_of_the_build(self):
         """THE BAKER still has the description, and OTTO alone can be his name. If a name of MABEL comes too, OTTO is a new owner."""
         both = ["TOM", "OTTO"]
