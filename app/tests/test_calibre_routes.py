@@ -209,6 +209,42 @@ class FlowRouteTests(RouteMixin):
         self.assertEqual(resp.status_code, 409)
         self.assertEqual(list(self.uploads.iterdir()), [])
 
+    def test_signed_redirect_masks_status_and_approval_but_replays_exact_url(self):
+        other = start_server()
+        self.addCleanup(stop_server, other)
+        path_secret = "sk-Synthetic0123456789"
+        signature = "DummySignedValue%2Ftest%3D"
+        target = f"/{path_secret}/book.epub?sv=2025-01-05&sr=b&sp=r&sig={signature}&format=epub"
+        destination = other.origin + target
+        self.server.route("/1.epub", b"", status=302, headers={"Location": destination})
+        other.route(target, EPUB_BIG, headers=dict(EPUB_HEADERS))
+        self.configure()
+        preview = self.browse_preview()
+
+        capture = self.client.post("/api/calibre/capture", json={"token": preview})
+        self.assertEqual(capture.status_code, 200, capture.text)
+        status = self.poll_captured(capture.json()["job_token"])
+        self.assertEqual(status["status"], "review_required")
+        self.assertEqual(other.seen_paths, [])
+
+        approval = self.client.post("/api/calibre/review/approve", json={"token": status["review_token"]})
+        self.assertEqual(approval.status_code, 200, approval.text)
+        self.assertTrue(approval.json()["approved"])
+        self.assertEqual(self.catalog.get_capture_binding(preview)["approved_urls"], {destination})
+
+        replay = self.client.post("/api/calibre/capture", json={"token": preview})
+        self.assertEqual(replay.status_code, 200, replay.text)
+        ready = self.poll_captured(replay.json()["job_token"])
+        self.assertEqual(ready["status"], "captured")
+        self.assertEqual(other.seen_auth, [(target, None)])
+        for shown in (status["error"], status["review_destination_url"], approval.json()["destination_url"],
+                      ready["source_identity"]["final_url"]):
+            with self.subTest(shown=shown):
+                self.assertNotIn("DummySignedValue", shown)
+                self.assertNotIn(path_secret, shown)
+                self.assertIn("book.epub", shown)
+                self.assertIn("format=epub", shown)
+
     def test_cross_origin_review_via_routes_credentials_a_only(self):
         other = start_server()
         self.addCleanup(stop_server, other)

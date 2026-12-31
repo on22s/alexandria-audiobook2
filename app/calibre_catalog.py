@@ -48,9 +48,6 @@ import uuid
 import calibre_opds
 from calibre_opds import CrossOriginReviewRequired, OpdsError
 
-_SECRET_QUERY_KEYS = ("token", "key", "secret", "password", "passwd", "auth",
-                      "session", "credential", "api_key", "apikey")
-
 # OPDS 1.x entry navigation is an entry link pointing AT an Atom feed.
 # Allow-listed relations: explicit ``subsection`` (OPDS category/subsection
 # links), Atom-default ``alternate`` and no-relation (Atom default), all
@@ -88,23 +85,8 @@ def _is_navigation_link(link):
 
 
 def _display_url(url):
-    """Safe/redacted URL for returned dicts; unlike calibre_opds.safe_url
-    this preserves the port (Calibre commonly runs on :8080). Secret-like
-    query values are redacted and userinfo is dropped."""
-    from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
-    try:
-        parts = urlsplit(url)
-        host = parts.hostname or ""
-        if ":" in host and not host.startswith("["):
-            host = f"[{host}]"
-        netloc = host
-        if parts.port:
-            netloc += f":{parts.port}"
-        safe_q = urlencode([(k, "<redacted>" if any(s in k.lower() for s in _SECRET_QUERY_KEYS) else v)
-                            for k, v in parse_qsl(parts.query, keep_blank_values=True)])
-        return urlunsplit((parts.scheme, netloc, parts.path, safe_q, ""))
-    except Exception:
-        return "<unparseable-url>"
+    """Format a URL for a returned dict, preserving the catalog's port."""
+    return calibre_opds.safe_url(url, keep_port=True)
 
 CONFIG_NAME = "calibre_catalog_config.json"
 CREDENTIAL_SERVICE = "alexandria-calibre-opds"

@@ -263,7 +263,9 @@ class RouterFailureTextTests(unittest.TestCase):
         for raw, shown in (
                 (f'{speaker} lost /srv/audio/voice.wav. {LEAK}', f'{speaker} lost voice.wav. {SAFE}'),
                 (f'{speaker} Authorization: Basic {VALUE} {advice}', f'{speaker} Authorization: {HIDDEN} {advice}'),
-                (f'Bearer {speaker}', f'Bearer {HIDDEN}')):
+                (f'Bearer {speaker}', f'Bearer {HIDDEN}'),
+                (f'Voice \ue000 failed for {speaker}: {LEAK}', f'Voice \ue000 failed for {speaker}: {SAFE}'),
+                (f'Voice \ue000 failed for api_key=first/{speaker}', f'Voice \ue000 failed for api_key={HIDDEN}')):
             with self.subTest(raw=raw):
                 row = dict(speaker=speaker, error=raw)
                 self.assertEqual(dict(speaker=speaker, error=shown), render._get_path_free_row(row))

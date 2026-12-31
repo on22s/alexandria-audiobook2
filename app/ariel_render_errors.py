@@ -1,6 +1,7 @@
 """Render failure classification and export task state helpers for the Editor."""
 import functools
 import re
+import uuid
 from audio_generation_owner import AUDIO_GENERATION_CANCELLED, AudioGenerationCancelled
 from diagnostics import get_redacted_credentials, get_shareable_text, get_task_failure_text
 from review_startup import get_path_free_text
@@ -67,8 +68,11 @@ def _get_render_error(message, *, speaker=""):
     if "/" not in speaker and "\\" not in speaker:
         return get_shareable_text(message) + advice
     # Mask credentials before protecting a name like Guard/Soldier from path shortening.
+    clean = get_redacted_credentials(message)
     mask = "\ue000"
-    masked = re.sub(rf"(?<![\w/\\]){re.escape(speaker)}(?![\w/\\])", mask, get_redacted_credentials(message))
+    while mask in clean:
+        mask = f"\ue000{uuid.uuid4().hex}\ue001"
+    masked = re.sub(rf"(?<![\w/\\]){re.escape(speaker)}(?![\w/\\])", mask, clean)
     return get_path_free_text(masked).replace(mask, speaker) + advice
 
 

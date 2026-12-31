@@ -3834,6 +3834,7 @@
     , "tests.test_calibre_opds.UrlPropertyTests.test_properties_use_shared_profile"
     , "tests.test_calibre_opds.UrlPropertyTests.test_property_url_helpers_never_leak_value_error_and_preserve_ipv6"
     , "tests.test_calibre_opds.UrlPropertyTests.test_property_valid_hosts_and_ports_round_trip"
+    , "tests.test_calibre_opds.UrlPropertyTests.test_signed_query_values_are_hidden_only_for_display"
   ]
   , "test_calibre_opds_mime_case": [
     "tests.test_calibre_opds_mime_case.CalibreOpdsMimeCaseTests.test_allowed_mime_variants_preserve_normalized_mime_type"
@@ -3850,6 +3851,7 @@
     , "tests.test_calibre_routes.FlowRouteTests.test_cross_origin_review_via_routes_credentials_a_only"
     , "tests.test_calibre_routes.FlowRouteTests.test_full_flow_to_existing_source_preview"
     , "tests.test_calibre_routes.FlowRouteTests.test_redirect_review_via_routes_approve_and_replay"
+    , "tests.test_calibre_routes.FlowRouteTests.test_signed_redirect_masks_status_and_approval_but_replays_exact_url"
     , "tests.test_calibre_routes.FlowRouteTests.test_tampered_sha_refused_at_import"
   ]
   , "test_campaign_reporting": [

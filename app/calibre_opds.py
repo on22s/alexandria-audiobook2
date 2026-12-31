@@ -30,6 +30,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 import requests
+from diagnostics import get_redacted_credentials
 
 import xml_namespace_limits
 from xml_namespace_limits import check_xml_names
@@ -280,19 +281,31 @@ def _validate_url(url):
     if not parts.hostname:
         raise OpdsError("URL is missing a host")
     for key, _value in parse_qsl(parts.query, keep_blank_values=True):
-        if any(s in key.lower() for s in _SECRET_QUERY_KEYS):
+        if _is_secret_query_key(key):
             raise OpdsError(f"secret-like query parameter is not allowed: {key}")
     return urlunsplit((parts.scheme, parts.netloc, parts.path or "/", parts.query, ""))
 
 
-def safe_url(url):
-    """URL for diagnostics: query values of secret-like keys redacted, no userinfo."""
+def _is_secret_query_key(key, *, for_display=False):
+    name = key.lower()
+    # Signed downloads still need the original query for exact approval and replay.
+    if for_display and (name == "sig" or "signature" in name):
+        return True
+    return any(part in name for part in _SECRET_QUERY_KEYS)
+
+
+def safe_url(url, *, keep_port=False):
+    """Format a display URL with credential values and userinfo masked."""
     try:
         parts = urlsplit(url)
         host = _format_host(parts.hostname or "")
-        safe_q = urlencode([(k, "<redacted>" if any(s in k.lower() for s in _SECRET_QUERY_KEYS) else v)
-                            for k, v in parse_qsl(parts.query, keep_blank_values=True)])
-        return urlunsplit((parts.scheme, host, parts.path, safe_q, ""))
+        if keep_port and parts.port:
+            host += f":{parts.port}"
+        safe_query = urlencode([
+            (key, "<redacted>" if _is_secret_query_key(key, for_display=True) else value)
+            for key, value in parse_qsl(parts.query, keep_blank_values=True)
+        ])
+        return urlunsplit((parts.scheme, host, get_redacted_credentials(parts.path), safe_query, ""))
     except Exception:
         return "<unparseable-url>"
 

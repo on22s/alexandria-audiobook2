@@ -902,6 +902,18 @@ _VALID_HOSTS = st.one_of(
 
 
 class UrlPropertyTests(unittest.TestCase):
+    @given(value=st.text(alphabet="abcXYZ0123456789-_=+/", min_size=1, max_size=40))
+    @example(value="DummySignedValue%2Ftest%3D")
+    def test_signed_query_values_are_hidden_only_for_display(self, value):
+        from calibre_catalog import _display_url
+        for key in ("sig", "SiG", "Signature", "X-Amz-Signature", "X-Goog-Signature"):
+            path = "/book.epub?design=cover&assign=2&blank="
+            url = f"https://[::1]:8080{path}&{key}={value}&{key}=DummySecond"
+            self.assertEqual(url, opds._validate_url(url))
+            shown = f"{path}&{key}=%3Credacted%3E&{key}=%3Credacted%3E"
+            self.assertEqual("https://[::1]" + shown, opds.safe_url(url))
+            self.assertEqual("https://[::1]:8080" + shown, _display_url(url))
+
     def test_properties_use_shared_profile(self):
         found = hypothesis_profile.given_test_settings(sys.modules[__name__])
         self.assertTrue(found)
