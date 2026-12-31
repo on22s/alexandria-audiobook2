@@ -15993,6 +15993,14 @@
     , "tests.test_issue_4705_cast_older_reading.OlderReadingRuleTests.test_the_hash_uses_the_front_matter_choice_of_the_build"
     , "tests.test_issue_4705_cast_older_reading.OlderReadingRuleTests.test_the_name_check_leaves_no_book_in_memory"
   ]
+  , "test_issue_4748_4724_4742_4809_cast_uidocs": [
+    "tests.test_issue_4748_4724_4742_4809_cast_uidocs.CastListCommaAliasRoundTripTests.test_aliases_with_commas_and_quotes_round_trip_through_editor_and_save"
+    , "tests.test_issue_4748_4724_4742_4809_cast_uidocs.CastUiAndWorkerFollowUpTests.test_reload_conflict_changed_rows_notice_refers_to_reloading_not_switching_books"
+    , "tests.test_issue_4748_4724_4742_4809_cast_uidocs.CastUiAndWorkerFollowUpTests.test_roster_refresh_does_not_cancel_inflight_edit_cast_list_click"
+    , "tests.test_issue_4748_4724_4742_4809_cast_uidocs.CastUiAndWorkerFollowUpTests.test_single_book_worker_logs_older_source_decoding_warning_end_to_end"
+    , "tests.test_issue_4748_4724_4742_4809_cast_uidocs.IncrementalCastDocAccuracyTests.test_four_statements_match_live_implementation"
+    , "tests.test_issue_4748_4724_4742_4809_cast_uidocs.SetupIncrementalHelpWordingTests.test_help_text_in_html_and_all_four_locales_explains_dropped_disputed_aliases"
+  ]
   , "test_issue_4771_4789_4790_cast_ui": [
     "tests.test_issue_4771_4789_4790_cast_ui.CastEditorUiStateRegressionTests.test_conflict_banner_offers_reload_and_overwrite_without_silent_clobber"
     , "tests.test_issue_4771_4789_4790_cast_ui.CastEditorUiStateRegressionTests.test_failed_cast_refresh_preserves_draft_and_base_digest_for_conflict_detection"
