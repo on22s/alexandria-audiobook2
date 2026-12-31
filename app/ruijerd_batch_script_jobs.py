@@ -29,7 +29,7 @@ from cast_list_settings import has_cast_build_choice
 from default_prompts import load_segment_prompts, load_attribute_prompts, load_instruct_prompts
 from core import CONFIG_PATH, DATA_DIR, SCRIPTS_DIR, UPLOADS_DIR
 from json_depth import SCRIPT_MAX_JSON_DEPTH
-from sylphiette_cast_context import is_cast_from_older_reading
+from sylphiette_cast_context import get_older_reading_verdict
 from utils import safe_load_json, secure_filename
 
 from ruijerd_upload_store import SELECTABLE_SOURCE_EXTENSIONS, _is_single_link_regular_file
@@ -428,11 +428,14 @@ def is_batch_cast_from_older_reading(job, source_sha256):
     if document is None:
         return False
     proof, raw = _capture_raw_source(job["input_path"])
-    return proof.get("sha256") == source_sha256 and is_cast_from_older_reading(document, raw)
+    return proof.get("sha256") == source_sha256 and get_older_reading_verdict(document, raw, source_sha256)
 
 
-def build_batch_script_preflight(jobs, *, config=None, include_cast_notices=False):
-    """Build the shared read-only sizing report used by the UI and dispatcher."""
+def build_batch_script_preflight(jobs, *, config=None, include_cast_notices=False, include_text_audit=True):
+    """Build the shared read-only sizing report used by the UI and dispatcher.
+
+    Only the UI shows the cast notices and the text audit (``scripts`` and ``is_nfc``), and both read the whole book.
+    """
     config = load_app_config(CONFIG_PATH) if config is None else config
     planned = get_planned_request_context(config)
     parallel, context = planned["parallel"], planned["context"]
@@ -444,15 +447,14 @@ def build_batch_script_preflight(jobs, *, config=None, include_cast_notices=Fals
         text, normalization_count, identity = _get_validated_batch_source_capture(job)
         report = get_batch_script_source_preflight(
             job, text, settings, context, context_windows, get_cast_list_path_for_digest(identity[0], DATA_DIR))
-        unicode_report = audit_unicode_text(text)
+        unicode_report = audit_unicode_text(text) if include_text_audit else None
         books.append({
             "filename": job["filename"],
             "chunk_count": report["chunk_count"],
             "worst_predicted_tokens": report["worst_predicted_tokens"],
             "p95_predicted_tokens": report["p95_predicted_tokens"],
             "average_predicted_tokens": report["average_predicted_tokens"],
-            "scripts": unicode_report["scripts"],
-            "is_nfc": unicode_report["is_nfc"],
+            **({"scripts": unicode_report["scripts"], "is_nfc": unicode_report["is_nfc"]} if unicode_report else {}),
             "known_normalizations": normalization_count,
             "largest_predicted_completion": report.get("largest_predicted_completion", 0),
             "output_ceiling": report.get("output_ceiling", 0),
@@ -556,5 +558,5 @@ def output_ceiling_refusal(settings, reports):
 
 
 def _get_batch_script_workers(jobs, *, config=None):
-    report = build_batch_script_preflight(jobs, config=config)
+    report = build_batch_script_preflight(jobs, config=config, include_text_audit=False)
     return report["workers"], report["worst_request_tokens"], report["context_length"]

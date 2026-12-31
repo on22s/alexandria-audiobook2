@@ -5,6 +5,8 @@ Layer 1 of the cast list split (#4261). Depends only on
 """
 
 import collections
+import contextlib
+import contextvars
 import functools
 import re
 import threading
@@ -55,17 +57,57 @@ _ATTESTATION_TOKEN_LOCK = threading.Lock()
 _WORD_AFTER_LOWERCASE_RE = re.compile(r"(?<=[^\W\d_A-Z])\s+([^\W\d_]+)")
 
 
-def _drop_attestation_tokens(source_text):
-    with _ATTESTATION_TOKEN_LOCK:
-        _ATTESTATION_TOKEN_CACHE.pop(id(source_text), None)
+# The caches of the current scope, or None for the ones of the process.
+_BOOK_TEXT_CACHES: contextvars.ContextVar[dict | None] = contextvars.ContextVar("book_text_caches", default=None)
+
+
+@contextlib.contextmanager
+def book_text_cache_scope():
+    """Give every helper here that caches by a whole book a cache of its own, and release the books at the end (#4782).
+
+    A cast build is a process of its own, so its caches end with it. The server has to ask inside a scope, or it keeps
+    the books. Two requests have two scopes, so neither one clears what the other one still reads.
+    """
+    if _BOOK_TEXT_CACHES.get() is not None:
+        yield
+        return
+    token = _BOOK_TEXT_CACHES.set({"tokens": {}})
+    try:
+        yield
+    finally:
+        _BOOK_TEXT_CACHES.reset(token)
+
+
+class _BookTextHelper:
+    """functools.lru_cache for a helper with a whole book in its key. A scope has a separate one, which ends with the scope."""
+
+    def __init__(self, helper, maxsize):
+        functools.update_wrapper(self, helper)
+        self._helper, self._maxsize = helper, maxsize
+        self._shared = functools.lru_cache(maxsize=maxsize)(helper)
+        self.cache_clear, self.cache_info = self._shared.cache_clear, self._shared.cache_info
+
+    def __call__(self, *args, **options):
+        scope = _BOOK_TEXT_CACHES.get()
+        if scope is None:
+            return self._shared(*args, **options)
+        if self not in scope:
+            scope[self] = functools.lru_cache(maxsize=self._maxsize)(self._helper)
+        return scope[self](*args, **options)
+
+
+def _cache_by_book_text(maxsize):
+    return lambda helper: _BookTextHelper(helper, maxsize)
 
 
 def _get_attestation_tokens(source_text):
     """Return (cleaned_text, [(key, start, end)], {key: [indices]}) for whole-word lookup."""
+    scope = _BOOK_TEXT_CACHES.get()
+    cache = _ATTESTATION_TOKEN_CACHE if scope is None else scope["tokens"]
     with _ATTESTATION_TOKEN_LOCK:
-        hit = _ATTESTATION_TOKEN_CACHE.pop(id(source_text), None)
+        hit = cache.pop(id(source_text), None)
         if hit is not None and hit[0] is source_text:
-            _ATTESTATION_TOKEN_CACHE[id(source_text)] = hit
+            cache[id(source_text)] = hit
             return hit[1], hit[2], hit[3]
     cleaned_text = remove_silent_word_characters(source_text)
     tokens = []
@@ -76,9 +118,9 @@ def _get_attestation_tokens(source_text):
             index.setdefault(key, []).append(len(tokens))
             tokens.append((key, match.start(), match.end()))
     with _ATTESTATION_TOKEN_LOCK:
-        _ATTESTATION_TOKEN_CACHE[id(source_text)] = (source_text, cleaned_text, tokens, index)
-        while len(_ATTESTATION_TOKEN_CACHE) > 2:    # An incremental build needs the window and the whole book.
-            _ATTESTATION_TOKEN_CACHE.pop(next(iter(_ATTESTATION_TOKEN_CACHE)))
+        cache[id(source_text)] = (source_text, cleaned_text, tokens, index)
+        while len(cache) > 2:    # An incremental build needs the window and the whole book.
+            cache.pop(next(iter(cache)))
     return cleaned_text, tokens, index
 
 
@@ -282,7 +324,7 @@ def _is_cast_group_alias(alias):
     return is_cast_alias_allowed(alias, "CHARACTER") and _is_cast_group_or_plural_label(alias)
 
 
-@functools.lru_cache(maxsize=8192)
+@_cache_by_book_text(maxsize=8192)
 def _is_part_of_fuller_name_in_text(label, text, *, other_than=(), min_others=1):
     """True when a cased single-word name appears in enough fuller names outside the given forms."""
     from pass_quality import _has_cased_letter
@@ -658,7 +700,7 @@ def _is_kanji_name_part(char, full):
     return full.startswith(char) and not _ZH_PERSON_NOUN_RE.fullmatch(full) and bool(_ZH_FULL_NAME_RE.fullmatch(full))
 
 
-@functools.lru_cache(maxsize=2)
+@_cache_by_book_text(maxsize=2)
 def _get_text_with_normalized_dashes(text):
     return _normalize_group_dashes(text)
 
@@ -780,7 +822,7 @@ def _is_name_in_both(key, row, person, text, *, is_refused=False):
     return not _is_family_name_of_two(row[key], here, there) and not _is_family_name_of_two(row[key], there, here)
 
 
-@functools.lru_cache(maxsize=2)
+@_cache_by_book_text(maxsize=2)
 def _is_noun_capital_book(text):
     """True if the book writes every noun with a capital, as German does. A capital inside a label then proves nothing.
 
@@ -791,7 +833,7 @@ def _is_noun_capital_book(text):
     return len(words) >= 300 and sum(word[0].isupper() for word in words) > 0.2 * len(words)
 
 
-@functools.lru_cache(maxsize=8192)
+@_cache_by_book_text(maxsize=8192)
 def _get_label_style(label, text, *, for_link=False):
     """How the book writes a label: "name" like Anna, "words" like a man in the yard, or None if that is not clear.
 
@@ -874,7 +916,7 @@ def _is_closed_cast_label(label):
     return _is_cast_group_or_plural_label(label) or not is_cast_alias_allowed(label, "CHARACTER")
 
 
-@functools.lru_cache(maxsize=8192)
+@_cache_by_book_text(maxsize=8192)
 def _get_label_kind(label, text):
     """What a build in parts may do with a label: "name", "words", "closed", or None if that is not clear.
 

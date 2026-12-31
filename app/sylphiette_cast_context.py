@@ -4,8 +4,11 @@ Layer 2 of the three_pass_generate split (#4261); depends on sylphiette_three_pa
 """
 
 from json_depth import SCRIPT_MAX_JSON_DEPTH, loads_bounded
+from collections import OrderedDict
 import hashlib
+import json
 import re
+import threading
 import unicodedata
 from bracket_roles import is_bracket_system_row
 from speaker_identity import (
@@ -465,7 +468,7 @@ def is_cast_from_older_reading(document, raw):
         key = get_speaker_identity_key(word)
         return not word.isalpha() or key not in words_in_cast and (key not in new[1] or get_cast_label_attestation(word, text))
 
-    try:
+    with paul_cast_names.book_text_cache_scope():  # The server must not keep a whole book.
         if any(is_missing(part) for label, _ in left_out for word in get_misread_words(label) for part in re.split("[-'.]", word) if part):
             return True
         # The builder gets the rows that the old build left out, now with the new text. It decides which names a new build would add.
@@ -479,9 +482,40 @@ def is_cast_from_older_reading(document, raw):
         rebuilt = _finalize_whole_book_cast([{"name": name, "aliases": aliases} for name, aliases in rows.items()], text)[0]
         return any(get_speaker_identity_key(label) not in in_cast and not get_cast_label_attestation(label, before)
                    for row in rebuilt for label in (row["name"], *row["aliases"]))
-    finally:
-        for helper in vars(paul_cast_names).values():  # The server must not keep a whole book.
-            if hasattr(helper, "cache_clear"):
-                helper.cache_clear()
-        for reading in (text, before):
-            paul_cast_names._drop_attestation_tokens(reading)
+
+
+class DigestCache:
+    """The last few small results by the digests of everything that they depend on. Never keep a book in it.
+
+    The lock guards only the entries. Two threads that miss the same key both compute, and no thread waits for a book.
+    """
+
+    def __init__(self, maxsize):
+        self._maxsize = maxsize
+        self._entries = OrderedDict()
+        self._lock = threading.Lock()
+
+    def get(self, key, compute):
+        with self._lock:
+            if key in self._entries:
+                self._entries.move_to_end(key)
+                return self._entries[key]
+        result = compute()      # An error is no result, so the next caller tries again.
+        with self._lock:
+            self._entries[key] = result
+            self._entries.move_to_end(key)
+            while len(self._entries) > self._maxsize:
+                self._entries.popitem(last=False)
+        return result
+
+
+_OLDER_READING_VERDICTS = DigestCache(64)
+
+
+def get_older_reading_verdict(document, raw, source_sha256):
+    """is_cast_from_older_reading, asked once for the same book and cast (#4783). ``source_sha256`` is the hash of ``raw``.
+
+    The hash of the whole document covers the names, the refused rows and the strip_front_matter choice of the build.
+    """
+    cast_sha256 = hashlib.sha256(json.dumps(document, sort_keys=True).encode()).hexdigest()
+    return _OLDER_READING_VERDICTS.get((source_sha256, cast_sha256), lambda: is_cast_from_older_reading(document, raw))
