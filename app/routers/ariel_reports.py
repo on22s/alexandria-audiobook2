@@ -1,7 +1,7 @@
 """Report viewing, explanation, and review checkpoint routes for the Editor."""
 import asyncio
 import os
-from file_access import get_task_failure_text
+from diagnostics import get_task_failure_text
 from review_report import get_review_report_info, apply_review_report_explanation
 from completed_review_receipt import get_review_progress_paths
 from book_state_transaction import ensure_book_state

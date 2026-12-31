@@ -31,6 +31,7 @@ from roxy_quote_marks import (
     _is_possessive_shaped_mark,
     _is_single_quote_apostrophe,
     _is_single_quote_opener,
+    _iter_single_quote_paragraph_ends,
     _record_single_quote_closer,
     _single_quote_span_limit,
 )
@@ -42,12 +43,20 @@ from lara_single_quote_marks import (
     _NEXT_SINGLE_MARK,
     _SPEECH_SPAN_FINAL,
     _is_paragraph_continuation_opener,
+    _is_reporting_tag_after,
 )
 from lara_paired_quotes import (
     _get_mixed_sibling_evidence,
     _paired_quote_intervals,
     _paired_quote_ranges,
 )
+from silent_word_characters import remove_silent_word_characters
+
+
+def _has_reporting_tag_behind(text, at, stop):
+    """Does a reporting tag follow the mark at `at`, also when a silent character splits its verb (#3245)?"""
+    tail = remove_silent_word_characters(text[at:min(at + 1 + _ATTRIBUTION_WINDOW, stop)])
+    return _is_reporting_tag_after(tail, 0, len(tail))
 
 
 def _has_only_nested_single_quotes_in_paired(text, start, end, memo=None):
@@ -75,12 +84,19 @@ def _has_only_nested_single_quotes_in_paired(text, start, end, memo=None):
     return not _gap_has_unscoped_single(cursor, end)
 
 
-def _get_scene_continuation_span(text, opener, boundary, spans, memo=None):
-    """Join a failed opener to its own close before an independently closed sibling."""
+def _get_scene_continuation_span(text, opener, boundary, spans, memo=None, *, outside_pair=False):
+    """Look for the missing closer in the next paragraph, within the original span limit."""
     from bisect import bisect_left
 
     limit = min(len(text), opener + _SINGLE_QUOTE_MAX_SPAN + 1)
-    marker = _SCENE_BREAK_RE.match(text, boundary, limit)
+    scene = _SCENE_BREAK_RE.match(text, boundary, limit)
+    marker = scene
+    if not scene and outside_pair:
+        # A separate double-quoted turn can make an inner quote look like
+        # the first speech. Check the same outer reading as for U+2029
+        # (#3191). Without that competing pair the failed range already
+        # defers, and the paragraph boundary stands (#2331).
+        marker = _BLANK_LINE.match(text, boundary, limit)
     if not marker:
         return None
     if not _has_only_nested_single_quotes_in_paired(text, opener + 1, boundary, memo):
@@ -150,7 +166,8 @@ def _get_scene_continuation_span(text, opener, boundary, spans, memo=None):
                 bool(following and following.isalnum())
                 or (previous.lower() == "n" and pos >= 2
                     and text[pos - 2] in "\u2018\u2019'")
-                or (_is_possessive_shaped_mark(text, pos) and has_paired)
+                or (_is_possessive_shaped_mark(text, pos) and has_paired
+                    and (scene or not _has_reporting_tag_behind(text, pos, search_limit)))
             )
             if not is_apostrophe:
                 end = pos
@@ -160,7 +177,15 @@ def _get_scene_continuation_span(text, opener, boundary, spans, memo=None):
         if (char in ("\u2019", "'") and char != closer
                 and not _is_single_quote_apostrophe(text, pos, marker.end(), search_limit)):
             return None
-    if end <= marker.end() or dq_stack or sentence_end != end - 1:
+    if end <= marker.end() or dq_stack:
+        return None
+    if not scene:
+        span = opener, opener + 1, end, end
+        # The mark that closes `“in 1984”` is no inch mark, so ask the reader that pairs the marks.
+        if _paired_quote_intervals(text, opener + 1, end) and is_speech_shaped_single_span(text, span):
+            return span
+        return None
+    if sentence_end != end - 1:
         return None
     adjacent = _NEXT_SINGLE_MARK.match(text, end + 1)
     if not adjacent:
@@ -189,7 +214,7 @@ def _exclude_enclosed_spans(spans, ranges):
     return result
 
 
-def _scan_single_quoted_speech_spans(text, *, mixed_siblings=True, pieces=None):
+def _scan_single_quoted_speech_spans(text, *, mixed_siblings=True, pieces=None, joins_paragraphs=False, follows_pair=False):
     """-> (spans, failed_ranges, ambiguous_marks, elision_spans,
     settled_levels); the one scan (#2331).
 
@@ -202,9 +227,15 @@ def _scan_single_quoted_speech_spans(text, *, mixed_siblings=True, pieces=None):
     `pieces` maps an opener to `(end, closes)`, as `_get_single_speeches`
     reads it, and its end stands (#3784). With `pieces`, a mark right behind
     a word opens nothing here either, and no other quotation reaches into a piece.
+    With `joins_paragraphs`, a speech that quotes someone can go on behind a blank
+    line (#3191). Step 1, speaker tags and the dialogue map share that reading.
+    Cuts and saved rows need the scan that they were made with.
+    With `follows_pair`, `text` is the rest of a chunk behind a double-quoted speech.
     """
     spans, failed_ranges, ambiguous, index, length = [], [], [], 0, len(text)
     elision_spans = []
+    # Rule 17: the walkers share this scan's private cache. They fill it
+    # in place and replay the same ambiguity marks on a hit (#2445).
     memo = {}
     starts = sorted(pieces or ())
 
@@ -289,9 +320,12 @@ def _scan_single_quoted_speech_spans(text, *, mixed_siblings=True, pieces=None):
             index = limit
             continue
     # Recovery needs the raw closed siblings before any enclosing failure is applied.
-    if mixed_siblings and spans and failed_ranges:
+    if mixed_siblings and failed_ranges:
+        outside_pair = joins_paragraphs and (follows_pair or _has_paired_quote_outside(
+            text, [*failed_ranges, *((span[0], span[3] + 1) for span in spans)]))
         recovered = [span for start, end in failed_ranges
-                     if (span := _get_scene_continuation_span(text, start, end, spans, memo))]
+                     if (span := _get_scene_continuation_span(
+                         text, start, end, spans, memo, outside_pair=outside_pair))]
         if recovered:
             opened = {span[0] for span in recovered}
             failed_ranges = [(start, end) for start, end in failed_ranges if start not in opened]
@@ -301,14 +335,16 @@ def _scan_single_quoted_speech_spans(text, *, mixed_siblings=True, pieces=None):
             elision_spans, memo.get("settled_levels", []))
 
 
-def get_single_quoted_speech_spans(text, *, mixed_siblings=True):
+def get_single_quoted_speech_spans(text, *, mixed_siblings=True, joins_paragraphs=False):
     """-> [(opener, content_start, content_end, closer)] for single-quoted speech.
 
     ONE function decides what a single-quoted speech span is, so the quote
     decision and the segment gate cannot disagree (#2331). A span opens only on
-    a real opener and normally closes in its paragraph. A standalone scene
-    ornament may intervene before a sentence-final close and a closed sibling
-    of the other convention. The same character limit applies to both.
+    a real opener and normally closes in its paragraph. With `joins_paragraphs`,
+    a speech that quotes someone can go on in the next paragraph, beside an
+    independent paired quotation (#3191). A standalone scene ornament may
+    intervene before a sentence-final close and a closed sibling of the other
+    convention. The same character limit applies.
 
     A span may itself quote with single quotes (`‘He said “run” to ‘Bob’ then
     left,’`): an inner real opener raises the single-quote depth and its closer
@@ -316,10 +352,11 @@ def get_single_quoted_speech_spans(text, *, mixed_siblings=True):
     the nesting cannot be resolved within the bound, no outer span is returned
     (abstain) instead of closing at the inner mark.
     """
-    return _scan_single_quoted_speech_spans(text, mixed_siblings=mixed_siblings)[0]
+    return _scan_single_quoted_speech_spans(
+        text, mixed_siblings=mixed_siblings, joins_paragraphs=joins_paragraphs)[0]
 
 
-def get_unambiguous_single_quoted_speech_spans(text, *, paired_openers=()):
+def get_unambiguous_single_quoted_speech_spans(text, *, paired_openers=(), joins_paragraphs=False):
     """-> the `get_single_quoted_speech_spans` spans that cannot be apostrophes.
 
     The duplicate gate reads these spans as quotation bodies, and a body cut
@@ -341,7 +378,8 @@ def get_unambiguous_single_quoted_speech_spans(text, *, paired_openers=()):
     duplicate gate supplies the openers of its trusted paired quotes,
     so the next speech can use either convention.
     """
-    spans, _failed, ambiguous, elisions, _settled = _scan_single_quoted_speech_spans(text)
+    spans, _failed, ambiguous, elisions, _settled = _scan_single_quoted_speech_spans(
+        text, joins_paragraphs=joins_paragraphs)
     marks = sorted(ambiguous)
     bodies = [span for span in spans
               if bisect.bisect_left(marks, span[0]) == bisect.bisect_right(marks, span[3])
@@ -407,6 +445,8 @@ def is_speech_shaped_single_span(text, span):
     dash or a bracket and ends on that punctuation (`His motto, ‘never say
     “never”,’ was gone.`) from speech, so such a quotation is adopted. No
     rule binds its role when the quotation sits in narration (#2861).
+    For a speech over a printed blank line, a reporting tag after the closer
+    can stand in for the final comma (#3191).
     """
     opener, start, end, _closer = span
     before = opener
@@ -420,7 +460,9 @@ def is_speech_shaped_single_span(text, span):
             if (not lead or _BLANK_LINE.search(lead[0])
                     or not _is_auto_reporting_subject(lead, attached=True)):
                 return False
-    return _ends_on_speech_punctuation(text, start, end)
+    return (_ends_on_speech_punctuation(text, start, end)
+            or (next(_iter_single_quote_paragraph_ends(text, start, end), None) is not None
+                and _has_reporting_tag_behind(text, end, len(text))))
 
 
 def _get_adopted_single_quote_spans(text, spans, failed_ranges=(), confirmed=()):
@@ -459,7 +501,8 @@ def get_adopted_single_quote_spans(text):
     someone. There only a span that `is_speech_shaped_single_span` accepts is
     adopted, and a confirmed sibling is not (#2568). The same list is
     the gate's only source of allowed nested marks, so decision and gate cannot
-    disagree.
+    disagree. Only the current reading of a chunk adds a speech over a blank line
+    (#3191).
     """
     spans, failed_ranges, _ambiguous, _elision, _settled = _scan_single_quoted_speech_spans(text)
     _, confirmed = _get_mixed_sibling_evidence(text, spans)

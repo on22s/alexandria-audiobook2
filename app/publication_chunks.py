@@ -3,6 +3,7 @@ from collections import Counter
 from contextvars import Context
 from dataclasses import asdict
 from functools import lru_cache
+from itertools import pairwise
 import logging
 import os
 from pathlib import Path
@@ -195,6 +196,24 @@ def _get_saved_layout(before, rows):
     return max(layouts, key=lambda item: item[0])[1:]
 
 
+def _get_local_matches(matched, old_keys, new_keys):
+    """`matched`, and each repeated line that both scripts have once between the same two matched lines (#4647).
+
+    If two speakers say the same words there, a review that corrects speakers can swap them, so neither line is matched."""
+    found = dict(matched)
+    ends = [(-1, -1), *sorted(matched.items()), (len(old_keys), len(new_keys))]
+    for (old_start, new_start), (old_end, new_end) in pairwise(ends):
+        if old_end - old_start == 1:
+            continue
+        old, new = old_keys[old_start + 1:old_end], new_keys[new_start + 1:new_end]
+        old_count, new_count = (Counter(key[-1] for key in keys) for keys in (old, new))  # the texts
+        places = {key: index for index, key in enumerate(new, new_start + 1)}
+        for index, key in enumerate(old, old_start + 1):
+            if old_count[key[-1]] == new_count[key[-1]] == 1 and key in places:
+                found[index] = places[key]
+    return found
+
+
 def _get_new_places(count, matched, end):
     """The index in the new script of every saved row. An unmatched one counts on from the row before it."""
     places, place = [], 0
@@ -341,7 +360,8 @@ def get_publication_plan(manager, rows, before, after, token, new_voices, *, spe
     # be matched has already lost its UID, so its fallback index applies,
     # except where a review keeps the changes of one card apart (#4230, #4435).
     def follow(cards):
-        return _get_followed_changes(cards, rows, result, matched)
+        places = _get_local_matches(matched, [get_joined_key(row) for row in rows], [_key(row) for row in result])
+        return _get_followed_changes(cards, rows, result, places)
 
     if stage_review_voices is not None:
         new_voices = stage_review_voices(result, follow)

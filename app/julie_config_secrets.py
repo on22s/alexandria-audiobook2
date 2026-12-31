@@ -2,10 +2,10 @@
 
 import copy
 from fastapi import HTTPException
-from config_settings import AppConfig, GenerationConfig, LLMConfig, load_app_config
+from config_settings import AppConfig, GenerationConfig, LLMConfig, PromptConfig, load_app_config
 from llm_provider import is_api_key_reference
-from lmstudio_settings import get_active_llm_config, get_saved_llm_profile
-from core import CONFIG_PATH, _validate_local_llm_base_url
+from lmstudio_settings import get_active_llm_config, get_profile_neutral_values, get_saved_llm_profile
+from core import AppError, CONFIG_PATH, _validate_local_llm_base_url
 
 
 def _normalize_openai_base_url(base_url: str) -> str:
@@ -293,12 +293,25 @@ def keep_unsent_fields(config: AppConfig, existing: dict) -> AppConfig:
     here as a pydantic default and was written over the saved value on every
     save. `model_fields_set` says which keys the client actually sent, so
     the merge is decided by the request, not by whether a value happens to
-    equal its default."""
-    merged = config
+    equal its default. A section that the client left out is one with no
+    field sent (#4636). An explicit null still resets it."""
+    existing = existing or {}
+    omitted = {key: existing[key] for key in ("llm_mode", "llm_remote_ssh", "llm_failover")
+               if key not in config.model_fields_set and key in existing}
+    # Restore only the named slot. The mirror can belong to the other mode.
+    # Older profiles can lack required strings. Leave those blank so a stored
+    # key never acquires a different endpoint.
+    for section in ("llm_local", "llm_remote"):
+        profile = existing.get(section)
+        if section not in config.model_fields_set and isinstance(profile, dict):
+            omitted[section] = LLMConfig.model_validate({**get_profile_neutral_values(), **profile})
+    merged = config.model_copy(update=omitted)
+    left_out = {"generation": GenerationConfig, "prompts": PromptConfig}
     for section in ("tts", "generation", "prompts", "llm_local", "llm_remote"):
         sent = getattr(config, section)
-        saved = (get_config_local_profile(existing or {}) if section == "llm_local"
-                 else (existing or {}).get(section))
+        if section in left_out and section not in config.model_fields_set:
+            sent = left_out[section]()
+        saved = get_config_local_profile(existing) if section == "llm_local" else existing.get(section)
         if sent is None or not isinstance(saved, dict):
             continue
         # This hidden response-format option is absent from the Setup form.
@@ -311,10 +324,59 @@ def keep_unsent_fields(config: AppConfig, existing: dict) -> AppConfig:
         if keep:
             merged = merged.model_copy(update={section: sent.model_copy(update=keep)}, deep=False)
     if "prompt_presets" not in config.model_fields_set:
-        saved_presets = (existing or {}).get("prompt_presets")
+        saved_presets = existing.get("prompt_presets")
         if isinstance(saved_presets, list):
             merged = merged.model_copy(update={"prompt_presets": saved_presets}, deep=False)
     return merged
+
+
+def _get_attribution_selection(merged: AppConfig, sent: AppConfig):
+    """-> (variant, texts, preset name) that a save has to store.
+
+    Settings from before presets name only the variant (#581), so a preset that
+    is not set stays out of the lookup. A client that sends another variant and
+    no preset asks for that variant, so the saved preset gives way (#4636)."""
+    from attribution_prompt_variants import resolve_attribution_preset
+    settings = merged.model_dump(exclude_unset=True)
+    variant, texts, name = resolve_attribution_preset(settings)
+    sent_generation = sent.generation.model_dump(exclude_unset=True) if sent.generation else {}
+    sends_preset = sent.prompts is not None and "attribution_preset" in sent.prompts.model_fields_set
+    if not sends_preset and sent_generation.get("three_pass_attribute_prompt_variant", variant) != variant:
+        return resolve_attribution_preset({**settings, "prompts": None})
+    return variant, texts, (settings.get("prompts") or {}).get("attribution_preset") or name
+
+
+def validate_submitted_prompt_templates(config: AppConfig, existing: dict) -> None:
+    """Validate submitted text against the same saved settings as the proposal."""
+    if not config.model_fields_set.intersection(("prompts", "prompt_presets")):
+        return
+    from experimental_prompts import (
+        PromptTemplateBraceError, PromptTemplateEvidenceError, validate_user_prompt_templates)
+
+    submitted = config.model_dump(include={"prompts", "prompt_presets"}, exclude_unset=True)
+    try:
+        validate_user_prompt_templates(
+            submitted.get("prompts") or {}, prompt_presets=submitted.get("prompt_presets"),
+            saved_config=existing)
+    except PromptTemplateBraceError as error:
+        step, preset, allowed = error.step, error.preset, error.allowed
+        raise AppError(
+            422,
+            f'{step} prompt preset "{preset}" has single curly braces ({{ and }}) '
+            f"that are not a supported placeholder ({allowed}). If you included a "
+            f"JSON example, double every brace like {{{{ and }}}}, then save again.",
+            key="error.prompts.unescaped_braces",
+            values={"step": step, "preset": preset, "allowed": allowed},
+        ) from error
+    except PromptTemplateEvidenceError as error:
+        step, preset, needed = error.step, error.preset, error.needed
+        raise AppError(
+            400,  # the published 422 body has a list in detail, not a sentence
+            f'{step} prompt preset "{preset}" has no placeholder for the character\'s text. '
+            f"Add at least one of these, then save again: {needed}.",
+            key="error.prompts.missing_evidence",
+            values={"step": step, "preset": preset, "needed": needed},
+        ) from error
 
 
 def get_config_to_save(config: AppConfig, existing: dict) -> AppConfig:
@@ -322,6 +384,7 @@ def get_config_to_save(config: AppConfig, existing: dict) -> AppConfig:
 
     Callers hold the config lock while reading and using existing settings.
     """
+    validate_submitted_prompt_templates(config, existing)
     # Preserve hidden settings in each named profile before deriving the active
     # mirror. The old `llm` mirror may belong to the other mode after a switch.
     normalized_config = keep_unsent_fields(config.model_copy(deep=True), existing)
@@ -329,19 +392,20 @@ def get_config_to_save(config: AppConfig, existing: dict) -> AppConfig:
         raise HTTPException(status_code=400, detail=(
             "Voice Design text length: the minimum is larger than the maximum."))
 
-    # Normalize/validate whichever profiles were sent. The local/remote profiles
-    # are persisted side-by-side so toggling never loses the other one's settings.
-    if (normalized_config.llm_local is not None and normalized_config.llm_local.base_url.strip()
-            and normalized_config.llm_local.transport != "manual"):
-        normalized_config.llm_local = _normalize_and_validate_llm(normalized_config.llm_local)
-    if (normalized_config.llm_remote is not None and normalized_config.llm_remote.base_url.strip()
-            and normalized_config.llm_remote.transport != "manual"):
-        normalized_config.llm_remote = _normalize_and_validate_llm(normalized_config.llm_remote)
+    # An omitted dormant profile may hold a retired URL. Validate it when
+    # submitted, selected, or eligible for failover.
+    active_section = "llm_" + normalized_config.llm_mode
+    for section in ("llm_local", "llm_remote"):
+        if (section not in config.model_fields_set and section != active_section
+                and not normalized_config.llm_failover):
+            continue
+        profile = getattr(normalized_config, section)
+        if profile is not None and profile.base_url.strip() and profile.transport != "manual":
+            setattr(normalized_config, section, _normalize_and_validate_llm(profile))
 
     # Pick the active profile from the toggle, then mirror it into `llm` - the
     # section every consumer (review/generate/personas/nicknames) reads.
-    active = (normalized_config.llm_remote if normalized_config.llm_mode == "remote"
-              else normalized_config.llm_local)
+    active = getattr(normalized_config, active_section)
     if active is None:
         raise HTTPException(status_code=400, detail=(
             f"llm_mode is '{normalized_config.llm_mode}' but no llm_{normalized_config.llm_mode} "
@@ -353,8 +417,7 @@ def get_config_to_save(config: AppConfig, existing: dict) -> AppConfig:
     # shared resolver when the mirror itself points somewhere else.
     normalized_config.llm = active.model_copy(deep=True)
     normalized_config = _restore_redacted_secrets(normalized_config, existing)
-    active = (normalized_config.llm_remote if normalized_config.llm_mode == "remote"
-              else normalized_config.llm_local)
+    active = getattr(normalized_config, active_section)
     # Manual transport has no endpoint to normalize or validate: every request
     # is handed to the operator instead of sent over HTTP, and a URL-less
     # profile is a deliberate, round-trippable configuration.
@@ -364,9 +427,9 @@ def get_config_to_save(config: AppConfig, existing: dict) -> AppConfig:
     # derive the generation key from it (after the merge, so a preset the
     # client did not resend is still found) so the CLI agrees with Setup,
     # and refuse a preset whose template lost its placeholders.
-    from attribution_prompt_variants import resolve_attribution_preset, validate_preset_texts
+    from attribution_prompt_variants import validate_preset_texts
     try:
-        variant, texts, _ = resolve_attribution_preset(normalized_config.model_dump())
+        variant, texts, preset_name = _get_attribution_selection(normalized_config, config)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     problem = validate_preset_texts(variant, texts, check_braces=False)
@@ -377,9 +440,12 @@ def get_config_to_save(config: AppConfig, existing: dict) -> AppConfig:
     from elinalise_persona_llm import VOICE_DESIGN_SYSTEM_PROMPT
     from language_prompt_packs import is_default
     prompts = normalized_config.prompts
-    if (prompts is not None and prompts.voice_design_preset == "default"
-            and is_default(prompts.voice_design_system_prompt, (VOICE_DESIGN_SYSTEM_PROMPT,))):
-        normalized_config.prompts = prompts.model_copy(update={"voice_design_system_prompt": None})
+    if prompts is not None:
+        updates = {"attribution_preset": preset_name}
+        if (prompts.voice_design_preset == "default"
+                and is_default(prompts.voice_design_system_prompt, (VOICE_DESIGN_SYSTEM_PROMPT,))):
+            updates["voice_design_system_prompt"] = None
+        normalized_config.prompts = prompts.model_copy(update=updates)
     generation = normalized_config.generation or GenerationConfig()
     normalized_config.generation = generation.model_copy(
         update={"three_pass_attribute_prompt_variant": variant})

@@ -461,6 +461,20 @@ class RouteTraceTests(unittest.TestCase):
         self.assertEqual([False], fallback_flags)
         self.assertEqual(3, vc.get_candidate_events(self.config.parent)[-1]["count_after"])
 
+    def test_a_saved_voice_never_makes_the_voice_file_too_large_to_read(self):
+        """#4663: each voice that the user keeps to choose from makes voice_config.json larger."""
+        import voice_config_store
+        self.config.write_text(json.dumps({"ALICE": fixtures.OLD}))
+        self.assertEqual(200, self.add(fixtures.DESIGNED, "first").status_code)
+        saved = json.loads(self.config.read_text())
+        compact = json.dumps(saved, ensure_ascii=False, separators=(",", ":"))
+        for limit, status in ((len(compact) - 1, 400), (len(compact), 200)):
+            self.config.write_text(before := json.dumps({"ALICE": fixtures.OLD}))
+            with self.subTest(status=status), patch.object(voice_config_store, "MAX_VOICE_CONFIG_BYTES", limit, create=True):
+                response = self.add(fixtures.DESIGNED, "first")
+                self.assertEqual(status, response.status_code, response.text)
+                self.assertEqual(before if status == 400 else compact, self.config.read_text())
+
     def test_contended_trace_lock_does_not_block_unrelated_voice_save(self):
         root = self.config.parent
         main = {"type": "clone", "ref_audio": "one.wav", "description": "Synthetic",

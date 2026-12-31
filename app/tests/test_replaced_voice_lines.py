@@ -498,6 +498,23 @@ class PersonaSaveTests(FinishedBookCase):
                     self.save_run()
                 self.assertEqual((DESIGNED, reset), (self.get_card(), self.get_reset_speakers()))
 
+    def test_a_persona_run_never_makes_the_voice_file_too_large_to_read(self):
+        """#4663: the refusal comes before the run clears a recording."""
+        self.save_run()
+        path = self.root / "voice_config.json"
+        updated = json.dumps(json.loads(path.read_text()), ensure_ascii=False, separators=(",", ":"))
+        for limit, is_saved in ((len(updated) - 1, False), (len(updated), True)):
+            self.open_finished_book({"ALICE": DESIGNED, "BOB": PRESET})
+            path.write_text(before := json.dumps({"ALICE": DESIGNED, "BOB": PRESET}, separators=(",", ":")))
+            with self.subTest(is_saved=is_saved), patch("voice_config_store.MAX_VOICE_CONFIG_BYTES", limit, create=True):
+                if is_saved:
+                    self.save_run()
+                else:
+                    with self.assertRaisesRegex(ValueError, "The voices were not saved"):
+                        self.save_run()
+                self.assertEqual((updated, {"ALICE"}) if is_saved else (before, set()),
+                                 (path.read_text(), self.get_reset_speakers()))
+
     def test_a_line_that_is_rendering_does_not_finish_in_the_old_voice(self):
         def render(text, instruct, speaker, config, output):
             self.assertEqual(DESIGNED["ref_audio"], config[speaker]["ref_audio"])
@@ -656,6 +673,25 @@ class RepairToolTests(FinishedBookCase):
                 self.assertRaises(OSError):
             self.repair()
         self.assertEqual((PRESET, set()), (self.get_card("Alice"), self.get_reset_speakers()))
+
+    def test_a_merge_never_makes_the_voice_file_too_large_to_read(self):
+        """#4663: the winning card is written once more for each spelling, and the tool added indents."""
+        cards = {"Alice": PRESET, "ALICE": DESIGNED}
+        self.open_finished_book(cards)
+        self.repair()
+        merged = json.dumps(json.loads((self.root / "voice_config.json").read_text()), ensure_ascii=False, separators=(",", ":"))
+        for limit, is_saved in ((len(merged) - 1, False), (len(merged), True)):
+            self.open_finished_book(cards)
+            path = self.root / "voice_config.json"
+            path.write_text(before := json.dumps(cards, separators=(",", ":")))
+            with self.subTest(is_saved=is_saved), patch("voice_config_store.MAX_VOICE_CONFIG_BYTES", limit, create=True):
+                if is_saved:
+                    self.repair()
+                else:
+                    with self.assertRaisesRegex(ValueError, "The voices were not saved"):
+                        self.repair()
+                self.assertEqual((merged, {"Alice"}) if is_saved else (before, set()),
+                                 (path.read_text(), self.get_reset_speakers()))
 
     def test_an_interrupted_merge_never_leaves_a_new_voice_with_old_lines(self):
         self.open_finished_book({"Alice": PRESET, "ALICE": DESIGNED})

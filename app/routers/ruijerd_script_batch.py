@@ -29,20 +29,12 @@ from core import (
     ensure_saved_book_destination_available,
     process_state,
 )
-from diagnostics import get_redacted_credentials
+from diagnostics import (get_redacted_credentials, get_safe_load_error, get_shareable_text,
+                         get_task_failure_text)
 from fastapi import APIRouter, BackgroundTasks, HTTPException
-from file_access import get_task_failure_text
-from review_startup import get_path_free_text, get_safe_load_error
 from pydantic import BaseModel, Field, StrictBool
-from llm_provider import get_effective_authorization, get_provider_extra_body
-from config_settings import (
-    AppConfig,
-    GenerationConfig,
-    LLMConfig,
-    PromptConfig,
-    _validate_present_fields,
-    load_app_config,
-)
+from llm_provider import get_effective_authorization
+from config_settings import load_app_config
 from generate_script import validate_generation_output_path
 from lmstudio_settings import (
     ensure_ideal_settings,
@@ -55,8 +47,7 @@ from bracket_roles import (
     get_updated_bracket_metadata,
     is_model_system_allowed,
 )
-from three_pass_generate import get_batch_config_digest
-from three_pass_run_spec import spec_digest
+from sylphiette_three_pass_settings import get_batch_config_digest
 from cast_list import get_cast_list_path_for_digest
 from cast_list_settings import has_cast_build_choice
 from utils import file_lock, atomic_json_write
@@ -120,7 +111,7 @@ async def generate_script_batch_preflight(request: BatchScriptRequest):
         if active_jobs:
             _validate_saved_script_prompts(config)
         try:
-            return build_batch_script_preflight(active_jobs, config=config)
+            return build_batch_script_preflight(active_jobs, config=config, include_cast_notices=True)
         except ValueError as exc:
             _validate_saved_script_prompts_for_format_error(config, exc)
             raise
@@ -206,14 +197,14 @@ def _run_batch_script_job(job, state, log_path, total):
             # either. Keep the row and report the error for the run.
             state["logs"].append(
                 f"[{index + 1}] Cleanup failed after "
-                f"'{task.get('saved_as', job['safe_stem'])}' was saved: {error}")
+                f"'{task.get('saved_as', job['safe_stem'])}' was saved: {get_redacted_credentials(str(error))}")
         else:
             # A real exception is a failure even while a cancel is in flight:
             # the run history records the error as failed, so the row must
             # agree, and the error is always logged (#2271).
             task["status"] = "failed"
             state["logs"].append(
-                f"[{index + 1}] Failed: {job['filename']} — {error}")
+                f"[{index + 1}] Failed: {job['filename']} — {get_redacted_credentials(str(error))}")
         raise
 
 
@@ -356,7 +347,7 @@ def _run_batch_script_from_snapshot(job, state, log_path, env, source, digest, c
             save_batch_bracket_choice(job)
         except (OSError, ValueError, RecursionError) as error:
             state["logs"].append(f"[{index + 1}] '{job['safe_stem']}' was saved, but its bracket choice "
-                                 f"was not recorded: {get_path_free_text(error)}")
+                                 f"was not recorded: {get_shareable_text(error)}")
     if state.get("cancel"):
         state["tasks"][index]["status"] = "cancelled"
     elif rc == 0:
@@ -371,41 +362,11 @@ def _run_batch_script_from_snapshot(job, state, log_path, env, source, digest, c
 _ADMITTED_CAST_FIELDS = ("cast_list_incremental", "cast_list_source_chars", "cast_list_max_tokens")
 
 
-# Without one of these, the worker does not use its Setup default. A save that adds it is a real change.
-_UNSHARED_DEFAULTS = frozenset((
-    "max_tokens", "top_k", "min_p", "three_pass_segment_temperature", "three_pass_attribute_temperature",
-    "context_rescue_windows", "context_rescue_retries", "provider_extra_body"))
-
-
-def _get_shared_defaults(model):
-    """The Setup defaults the worker already uses for absent fields, with the types load_app_config gives them."""
-    return _validate_present_fields(model.__name__, {
-        name: field.get_default(call_default_factory=True) for name, field in model.model_fields.items()
-        if not field.is_required() and name not in _UNSHARED_DEFAULTS}, model, [])
-
-
-# Setup writes every field, so its first save adds the fields that a config from an older version lacks.
-_SHARED_APP_DEFAULTS = _get_shared_defaults(AppConfig)
-_SHARED_LLM_DEFAULTS = _get_shared_defaults(LLMConfig)
-_SHARED_PROMPT_DEFAULTS = _get_shared_defaults(PromptConfig)
-_SHARED_GENERATION_DEFAULTS = _get_shared_defaults(GenerationConfig)
-
-
 def get_batch_admission_digest(config):
     """Digest of the saved settings a batch reads again after its start request (#4666)."""
-    generation = {**_SHARED_GENERATION_DEFAULTS, **(config.get("generation") or {})}
-    prompts = {**_SHARED_PROMPT_DEFAULTS, **(config.get("prompts") or {})}
-    # A batch reads the active preset. Setup also saves the text it shows for it, which only a single-pass run reads.
-    prompts.pop("system_prompt", None)
-    prompts.pop("user_prompt", None)
-    profiles = {name: {**_SHARED_LLM_DEFAULTS, **config[name]}
-                for name in ("llm", "llm_local", "llm_remote") if config.get(name)}
-    digest = get_batch_config_digest({
-        **_SHARED_APP_DEFAULTS, **config, **profiles, "prompts": prompts,
-        "generation": {key: value for key, value in generation.items() if key not in _ADMITTED_CAST_FIELDS}})
-    # The batch digest reads a missing provider body and an empty one alike, but the worker starts a book over.
-    llm = get_active_llm_config(config)
-    return spec_digest([digest, get_provider_extra_body(llm) or llm.get("provider_extra_body")])
+    generation = config.get("generation") or {}
+    return get_batch_config_digest({**config, "generation": {
+        key: value for key, value in generation.items() if key not in _ADMITTED_CAST_FIELDS}})
 
 
 def get_prepared_batch_script_jobs(request):
@@ -468,8 +429,7 @@ def ensure_queued_books_fail_with_batch(state):
     try:
         yield
     except Exception as error:
-        # Shortening paths can remove the label from a credential that contains a slash.
-        reason = get_task_failure_text(error, scrub_text=get_redacted_credentials)
+        reason = get_task_failure_text(error)
         for task in state["tasks"]:
             if task["status"] == "pending":
                 task.update(status="failed", failure_message=reason)
@@ -509,7 +469,7 @@ async def generate_script_batch_start(request: BatchScriptRequest, background_ta
                 input_path = _resolve_batch_script_input(task.filename)
                 output = get_batch_script_output(input_path, i, request.collision_policy, reserved_outputs)
             except (OSError, ValueError) as exc:
-                state["logs"].append(f"[{i+1}/{len(request.tasks)}] Skipping — {exc}")
+                state["logs"].append(f"[{i+1}/{len(request.tasks)}] Skipping — {get_redacted_credentials(str(exc))}")
                 state["tasks"][i]["status"] = "failed"
                 continue
 

@@ -209,6 +209,82 @@ class FlowRouteTests(RouteMixin):
         self.assertEqual(resp.status_code, 409)
         self.assertEqual(list(self.uploads.iterdir()), [])
 
+    def _capture_signed_redirect(self, target):
+        other = start_server()
+        self.addCleanup(stop_server, other)
+        destination = other.origin + target
+        self.server.route("/1.epub", b"", status=302, headers={"Location": destination})
+        other.route(target, EPUB_BIG, headers=dict(EPUB_HEADERS))
+        self.configure()
+        preview = self.browse_preview()
+
+        capture = self.client.post("/api/calibre/capture", json={"token": preview})
+        self.assertEqual(capture.status_code, 200, capture.text)
+        status = self.poll_captured(capture.json()["job_token"])
+        self.assertEqual(status["status"], "review_required")
+        self.assertEqual(other.seen_paths, [])
+
+        approval = self.client.post("/api/calibre/review/approve", json={"token": status["review_token"]})
+        self.assertEqual(approval.status_code, 200, approval.text)
+        self.assertTrue(approval.json()["approved"])
+        self.assertEqual(self.catalog.get_capture_binding(preview)["approved_urls"], {destination})
+
+        replay = self.client.post("/api/calibre/capture", json={"token": preview})
+        self.assertEqual(replay.status_code, 200, replay.text)
+        ready = self.poll_captured(replay.json()["job_token"])
+        self.assertEqual(ready["status"], "captured")
+        self.assertEqual(other.seen_auth, [(target, None)])
+        return (status["error"], status["review_destination_url"], approval.json()["destination_url"],
+                ready["source_identity"]["final_url"])
+
+    def test_signed_redirect_masks_status_and_approval_but_replays_exact_url(self):
+        path_secret = "sk-Synthetic0123456789"
+        signature = "DummySignedValue%2Ftest%3D"
+        target = f"/{path_secret}/book.epub?sv=2025-01-05&sr=b&sp=r&sig={signature}&format=epub"
+        for shown in self._capture_signed_redirect(target):
+            with self.subTest(shown=shown):
+                self.assertNotIn("DummySignedValue", shown)
+                self.assertNotIn(path_secret, shown)
+                self.assertIn("book.epub", shown)
+                self.assertIn("format=epub", shown)
+
+    def test_redirect_masks_encoded_credentials_and_keeps_safe_query_fields(self):
+        for path in ("sk%2DSynthetic0123456789", "api_key%3DDummyFirst",
+                     "api_key%3aDummyFirst", "api_key=DummyFirst%2FDummyLast",
+                     "api_key=DummyFirst/DummyLast"):
+            with self.subTest(path=path):
+                target = f"/{path}/book.epub?design=cover&assign=2&format=epub&sig=DummySignedValue%2Ftest%3D"
+                for shown in self._capture_signed_redirect(target):
+                    with self.subTest(shown=shown):
+                        self.assertNotIn("Synthetic0123456789", shown)
+                        self.assertNotIn("Dummy", shown)
+                        self.assertIn("/book.epub?design=cover&assign=2&format=epub&sig=%3Credacted%3E", shown)
+
+    def test_review_keeps_the_query_after_an_already_masked_path(self):
+        target = "/api_key=[REDACTED]?design=cover&sig=DummySignedValue"
+        for shown in self._capture_signed_redirect(target):
+            with self.subTest(shown=shown):
+                self.assertIn("?design=cover&sig=%3Credacted%3E", shown)
+
+    def test_nested_redirect_masks_every_display_field_and_replays_the_original(self):
+        name = "book%20title%2520copy.epub"
+        for path, shown_path in (
+                ("sk%252dSynthetic0123456789/book.epub", "[REDACTED]/book.epub"),
+                ("api_key%253DDummy%252fTail/book.epub", "[REDACTED]/book.epub"),
+                ("books/sk%252dSynthetic0123456789.epub", "[REDACTED]"),
+                ("api_key=Dummy/Tail%252Fbook.epub", "[REDACTED]"),
+                ("api_key=Dummy/Tail%255cbook.epub", "[REDACTED]"),
+                (f"api_key=Dummy/{name}", f"[REDACTED]/{name}"),
+                (f"books/{name}", f"books/{name}")):
+            with self.subTest(path=path):
+                target = f"/{path}?design=cover&assign=2&format=epub&sig=DummySignature"
+                for shown in self._capture_signed_redirect(target):
+                    with self.subTest(shown=shown):
+                        self.assertNotIn("Synthetic0123456789", shown)
+                        self.assertNotIn("Dummy", shown)
+                        self.assertNotIn("Tail", shown)
+                        self.assertIn(f"/{shown_path}?design=cover&assign=2&format=epub&sig=%3Credacted%3E", shown)
+
     def test_cross_origin_review_via_routes_credentials_a_only(self):
         other = start_server()
         self.addCleanup(stop_server, other)

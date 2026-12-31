@@ -312,6 +312,31 @@ class PinokioMenuDefaultTests(PinokioMenuFixture):
         self.assertEqual("Install", interrupted_fresh[0]["text"])
         self.assertIs(True, interrupted_fresh[0].get("default"))
 
+    def test_update_stopped_between_its_two_renames_offers_to_finish(self) -> None:
+        """app/env is gone for that moment, but the old environment is still there (#4229)."""
+        for folders, label, icon in (
+            ((".env-previous", ".env-next"), "Finish the Python update", "fa-triangle-exclamation"),
+            # No update is open here: a first install that stopped, and a finished update whose app/env a user deleted.
+            ((".env-next",), "Install", "fa-plug"),
+            ((".env-previous",), "Install", "fa-plug"),
+        ):
+            for pending in (False, True):
+                with self.subTest(folders=folders, whisper_pending=pending):
+                    shutil.rmtree(self.root / "app")
+                    self._write_file(self.root / "app" / "app.py", "print('placeholder app')\n")
+                    for folder in folders:
+                        self._write_file(self.root / "app" / folder / "pyvenv.cfg", "home = x\n")
+                    if pending:
+                        self._write_file(self.root / "app" / ".whisper-install-pending", "pending\n")
+                    menu = self._run_menu()
+                    self.assertEqual(
+                        [(label, "install.js", True, f"fa-solid {icon}")],
+                        [(item["text"], item["href"], item.get("default"), item["icon"]) for item in menu],
+                    )
+        # While the installer runs, the menu shows that and nothing else.
+        self._write_file(self.root / "app" / ".env-next" / "pyvenv.cfg", "home = x\n")
+        self.assertEqual(["Installing"], [item["text"] for item in self._run_menu(running={"install.js": True})])
+
     def test_cache_reset_leaves_app_repair_first_even_with_a_pending_preparer(self) -> None:
         python = _env_python(self._make_venv())
         self._add_complete_whisper()

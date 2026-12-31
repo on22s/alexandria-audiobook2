@@ -5,7 +5,7 @@ from pathlib import Path
 import time
 
 from cpu_asr_scratch import CPUASRScratch
-from file_access import get_task_failure_text
+from diagnostics import get_task_failure_text
 from speech_verification_acoustic import get_short_acoustic_evidence, MAX_SHORT_SECONDS
 from speech_verification_compare import (get_comparison_tokens, get_speech_comparison,
     get_reading_break_positions, is_valid_reading_break_positions,

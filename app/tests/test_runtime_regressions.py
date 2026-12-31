@@ -625,6 +625,54 @@ class RuntimeTests(unittest.TestCase):
             self.assertNotEqual(v2[0], v3[0])
             self.assertIn('<meta name="app-build" content="">', r2)
 
+    def test_asset_hash_sees_a_swapped_file_with_the_same_size_and_time(self):
+        """An update can swap in a file with the old length and time (#4368)."""
+        with tempfile.TemporaryDirectory() as static_dir:
+            js_dir = Path(static_dir) / "js"
+            js_dir.mkdir()
+            script = js_dir / "app-core.js"
+            script.write_text("function a() { return 1; }\n", encoding="utf-8")
+            before = script.stat()
+            self.addCleanup(system_module._ASSET_VERSION_CACHE.update, key=None, version=None)
+            system_module._ASSET_VERSION_CACHE.update(key=None, version=None)
+            first = system_module._get_static_asset_version(static_dir)
+            self.assertEqual(first, system_module._get_static_asset_version(static_dir))
+            swapped = js_dir / "app-core.js.new"
+            swapped.write_text("function a() { return 2; }\n", encoding="utf-8")
+            os.utime(swapped, ns=(before.st_atime_ns, before.st_mtime_ns))
+            os.replace(swapped, script)
+            after = script.stat()
+            self.assertEqual((before.st_size, before.st_mtime_ns), (after.st_size, after.st_mtime_ns))
+            second = system_module._get_static_asset_version(static_dir)
+            self.assertNotEqual(first, second)
+            # A new length in the same file at the same time counts as well.
+            script.write_text("function a() { return 33; }\n", encoding="utf-8")
+            os.utime(script, ns=(before.st_atime_ns, before.st_mtime_ns))
+            self.assertNotEqual(second, system_module._get_static_asset_version(static_dir))
+
+    def test_asset_hash_sees_the_same_file_number_on_another_disk(self):
+        """File numbers repeat between disks, so the disk counts too (#4368)."""
+        with tempfile.TemporaryDirectory() as static_dir:
+            js_dir = Path(static_dir) / "js"
+            js_dir.mkdir()
+            script = js_dir / "app-core.js"
+            script.write_text("function a() { return 1; }\n", encoding="utf-8")
+            before = script.stat()
+            self.addCleanup(system_module._ASSET_VERSION_CACHE.update, key=None, version=None)
+            system_module._ASSET_VERSION_CACHE.update(key=None, version=None)
+            first = system_module._get_static_asset_version(static_dir)
+            script.write_text("function a() { return 2; }\n", encoding="utf-8")
+            os.utime(script, ns=(before.st_atime_ns, before.st_mtime_ns))
+            real_stat = os.stat
+
+            def stat_on_another_disk(path, *args, **kwargs):
+                info = real_stat(path, *args, **kwargs)
+                return SimpleNamespace(st_mode=info.st_mode, st_mtime_ns=info.st_mtime_ns, st_size=info.st_size,
+                                       st_ino=info.st_ino, st_dev=info.st_dev + 1)
+
+            with patch.object(system_module.os, "stat", stat_on_another_disk):
+                self.assertNotEqual(first, system_module._get_static_asset_version(static_dir))
+
     def test_index_html_is_cached_until_mtime_or_build_changes(self):
         from unittest.mock import mock_open
         system_module._INDEX_HTML_CACHE.update(key=None, html=None)

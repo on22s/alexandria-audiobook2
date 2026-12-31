@@ -698,6 +698,66 @@ class DeadlineTests(ServerMixin, unittest.TestCase):
 
 
 class PolicyAndUrlTests(unittest.TestCase):
+    def test_display_path_keeps_encoded_data_separate_from_url_syntax(self):
+        origin = "https://catalog.example"
+        name = "My%20Book%3Fpart%3D1%23intro.EPUB"
+        path = f"/opds/Lit%2ferature%2D1%25%0A/Part%2F2%20{name}"
+        self.assertEqual(origin + path, opds.safe_url(origin + path))
+        for secret in ("sk%2dSynthetic0123456789", "api%5Fkey%3DDummyFirst%2fDummyLast",
+                       "api_key%3ADummyFirst%20DummyLast", "api_key=DummyFirst/DummyLast"):
+            with self.subTest(secret=secret):
+                url = f"{origin}/{secret}/{name}?format=epub"
+                self.assertEqual(url, opds._validate_url(url))
+                self.assertEqual(f"{origin}/[REDACTED]/{name}?format=epub", opds.safe_url(url))
+
+    def test_display_path_never_restores_a_credential_as_the_filename(self):
+        origin = "https://catalog.example"
+        for path in ("/api_key=DummyFirst/DummyLast", "/api_key%3DDummyFirst%2Fbook.epub",
+                     "/%31sk-Synthetic0123456789", "/api_key=DummyFirst/DummyLast%2Fbook.epub",
+                     "/api_key=DummyFirst/sk%2DSynthetic0123456789.epub"):
+            with self.subTest(path=path):
+                self.assertEqual(origin + "/[REDACTED]", opds.safe_url(origin + path))
+
+    def test_display_path_checks_intermediate_escapes_and_the_epub_name(self):
+        origin = "https://catalog.example"
+        name = "book%20title%2520copy.epub"
+        for path, shown in (
+                (f"/books/{name}", f"/books/{name}"),
+                (f"/sk%252dSynthetic0123456789/{name}", f"/[REDACTED]/{name}"),
+                ("/api_key%253DDummy%252fTail/book.epub", "/[REDACTED]/book.epub"),
+                # The intermediate %31 marks a token boundary. The final '1' does not.
+                ("/%252531sk-Synthetic0123456789/book.epub", "/[REDACTED]/book.epub"),
+                ("/api_key=Dummy/book%252Eepub", "/[REDACTED]/book%252Eepub"),
+                ("/api_key=Dummy/sk%252dSynthetic0123456789.epub", "/[REDACTED]"),
+                ("/api_key=Dummy/Tail%252fbook.epub", "/[REDACTED]"),
+                ("/api_key=Dummy/Tail%255Cbook.epub", "/[REDACTED]"),
+                (r"/api_key=Dummy/Tail\book.epub", "/[REDACTED]")):
+            with self.subTest(path=path):
+                self.assertEqual(origin + shown, opds.safe_url(origin + path))
+
+    def test_display_path_stops_at_stable_text_and_hides_unresolved_escapes(self):
+        origin = "https://catalog.example"
+        ordinary = origin + "/book%25252520title.epub"
+        self.assertEqual(ordinary, opds.safe_url(ordinary))
+        nested = "%" + "25" * 100 + "2d"
+        with mock.patch.object(opds, "unquote", wraps=opds.unquote) as decode:
+            url = f"{origin}/sk{nested}Synthetic0123456789/book.epub"
+            self.assertEqual(origin + "/[REDACTED]/book.epub", opds.safe_url(url))
+            # Five passes on the path and at most one on the plain filename.
+            self.assertLessEqual(decode.call_count, 6)
+        self.assertEqual(origin + "/[REDACTED]", opds.safe_url(f"{origin}/api_key=Dummy/part{nested}book.epub"))
+
+    def test_review_formats_credentials_outside_the_path_independently(self):
+        origin = "https://sk-synthetic0123456789.example"
+        url = origin + "/book.epub?sk-Dummy012345678901=cover&q=sk-Dummy012345678901&format=epub"
+        error = opds.CrossOriginReviewRequired(origin, url)
+        self.assertEqual(url, error.destination_url)
+        self.assertEqual(origin, error.destination_origin)
+        self.assertEqual(
+            "cross-origin destination requires explicit review: https://[REDACTED].example "
+            "(https://[REDACTED].example/book.epub?%5BREDACTED%5D=cover&q=%5BREDACTED%5D&format=epub)",
+            str(error))
+
     def test_credentials_and_secret_queries_refused(self):
         for bad in ("http://user:pass@127.0.0.1/x", "http://127.0.0.1/x?token=abc",
                     "ftp://127.0.0.1/x", "http://127.0.0.1/x?api_key=abc"):
@@ -902,6 +962,37 @@ _VALID_HOSTS = st.one_of(
 
 
 class UrlPropertyTests(unittest.TestCase):
+    @given(depth=st.integers(min_value=1, max_value=12), in_filename=st.booleans())
+    @example(depth=2, in_filename=False)
+    @example(depth=2, in_filename=True)
+    def test_nested_token_stays_hidden_at_any_escape_depth(self, depth, in_filename):
+        token = "sk%" + "25" * (depth - 1) + "2dSynthetic0123456789"
+        path = f"books/{token}.epub" if in_filename else f"{token}/book.epub"
+        url = f"https://catalog.example/{path}?format=epub"
+        self.assertEqual(url, opds._validate_url(url))
+        suffix = "" if in_filename else "/book.epub"
+        self.assertEqual(f"https://catalog.example/[REDACTED]{suffix}?format=epub", opds.safe_url(url))
+
+    @given(escaped=st.sets(st.sampled_from("sk-Synthetic0123456789")))
+    @example(escaped={"-"})
+    def test_path_token_masking_does_not_depend_on_percent_encoding(self, escaped):
+        token = "".join(f"%{ord(c):02X}" if c in escaped else c for c in "sk-Synthetic0123456789")
+        url = f"https://catalog.example/{token}/book.epub?format=epub"
+        self.assertEqual(url, opds._validate_url(url))
+        self.assertEqual("https://catalog.example/[REDACTED]/book.epub?format=epub", opds.safe_url(url))
+
+    @given(value=st.text(alphabet="abcXYZ0123456789-_=+/", min_size=1, max_size=40))
+    @example(value="DummySignedValue%2Ftest%3D")
+    def test_signed_query_values_are_hidden_only_for_display(self, value):
+        from calibre_catalog import _display_url
+        for key in ("sig", "SiG", "Signature", "X-Amz-Signature", "X-Goog-Signature"):
+            path = "/book.epub?design=cover&assign=2&blank="
+            url = f"https://[::1]:8080{path}&{key}={value}&{key}=DummySecond"
+            self.assertEqual(url, opds._validate_url(url))
+            shown = f"{path}&{key}=%3Credacted%3E&{key}=%3Credacted%3E"
+            self.assertEqual("https://[::1]" + shown, opds.safe_url(url))
+            self.assertEqual("https://[::1]:8080" + shown, _display_url(url))
+
     def test_properties_use_shared_profile(self):
         found = hypothesis_profile.given_test_settings(sys.modules[__name__])
         self.assertTrue(found)

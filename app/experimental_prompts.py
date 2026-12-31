@@ -93,13 +93,14 @@ def validate_prompt_template_braces(template, allowed_fields, *, step: str = "Cu
             continue
         try:
             first, rest = _string.formatter_field_name_split(name)
+            allowed_field = first in allowed_tuple and all(
+                not is_attr and isinstance(index, int) and -100 <= index <= 100
+                for is_attr, index in rest
+            )
         except ValueError as error:
             raise PromptTemplateBraceError(allowed_text, step=step, preset=preset) from error
-        if first not in allowed_tuple:
+        if not allowed_field:
             raise PromptTemplateBraceError(allowed_text, step=step, preset=preset)
-        for is_attr, index_value in rest:
-            if is_attr or not isinstance(index_value, int) or not -100 <= index_value <= 100:
-                raise PromptTemplateBraceError(allowed_text, step=step, preset=preset)
         if spec:
             if "{" in spec or "}" in spec:
                 raise PromptTemplateBraceError(allowed_text, step=step, preset=preset)

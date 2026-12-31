@@ -17,6 +17,7 @@ Covers:
 - Light and both PC-98 themes: focus rings, status inks, unticked boxes, status icons,
   and read-only and disabled controls stay visible on cards, title bars and the navbar.
 - #4568: Cyberpunk, Bread and Leek draw a visible focus ring on the same controls.
+- #4592: PC-98 rings on the menu bar and the skip link reach 3:1, and every alert kind in Cyberpunk is dark.
 - #4010: Dataset Builder buttons keep whole words at 390 px and stay on one row at 1280 px.
 """
 import html
@@ -943,6 +944,73 @@ def _load_rendered_fixture():
             (el) => [el.dataset.alert, ringRatio(el)]));
     }
     alerts.remove();
+    // #4592: a collar (a box-shadow without blur) lies under the ring, so it is what the ring touches where it reaches.
+    const ringBands = (el) => {
+        el.focus();
+        const cs = getComputedStyle(el);
+        const drawn = el.matches(':focus-visible') && cs.outlineStyle === 'solid' ? parseFloat(cs.outlineWidth) : 0;
+        const offset = parseFloat(cs.outlineOffset);
+        const collar = cs.boxShadow.match(/(rgba?\([^)]+\)) 0px 0px 0px (\d+)px(?! inset)/);
+        const page = effectiveBg(el.parentElement);
+        const around = collar ? parseRgba(collar[1]) : page;
+        const spread = collar ? Number(collar[2]) : 0;
+        const ring = parseRgba(cs.outlineColor);
+        el.blur();
+        return {
+            width: drawn,
+            gap: offset,
+            page: contrast(ring, page),
+            inside: contrast(ring, spread > 0 ? around : page),
+            outside: contrast(ring, spread > offset + drawn ? around : page),
+            collarBeyond: spread - offset - drawn,
+            onNavbar: Math.max(contrast(ring, effectiveBg(navBgEl)), contrast(around, effectiveBg(navBgEl))),
+        };
+    };
+    const skipLink = document.getElementById('skip-main-link');
+    const navLinks = Array.from(document.querySelectorAll('#navbarNav .nav-link:not(.dropdown-item)'));
+    out.pc98Rings = {};
+    for (const theme of ['pc98', 'pc98-dark']) {
+        applyTheme(theme, false);
+        const bar = { 'theme button': ringBands(document.getElementById('theme-toggle')) };
+        for (const link of navLinks) {
+            const active = link.classList.contains('active');
+            for (const state of [false, true]) {
+                link.classList.toggle('active', state);
+                bar[`${link.id} ${state ? 'active' : 'resting'}`] = ringBands(link);
+            }
+            link.classList.toggle('active', active);
+        }
+        out.pc98Rings[theme] = { bar, skip: ringBands(skipLink) };
+    }
+    applyTheme('cyberpunk', false);
+    out.cyberAlerts = {};
+    for (const kind of ['primary', 'secondary', 'success', 'danger', 'warning', 'info', 'light', 'dark']) {
+        const alert = document.createElement('div');
+        alert.className = `alert alert-dismissible alert-${kind}`;
+        alert.innerHTML = `Text <span class="text-muted">x</span> <span class="text-warning">x</span> <span class="text-success">x</span>
+            <a href="#">x</a> <a href="#" class="alert-link">x</a>
+            <button type="button" class="btn btn-sm btn-outline-secondary">x</button><button type="button" class="btn-close"></button>`;
+        document.querySelector('#audio-tab .card-body').appendChild(alert);
+        const fill = effectiveBg(alert);
+        const closeButton = alert.querySelector('.btn-close');
+        const close = getComputedStyle(closeButton);
+        const whiteIcon = /fill=['"]%23(?:fff|ffffff)['"]/i.test(close.backgroundImage);
+        const mark = whiteIcon || close.filter.startsWith('invert(1)') ? 255 : 0;
+        const closeRatio = contrast(composite([mark, mark, mark, Number(close.opacity)], fill), fill);
+        closeButton.focus();
+        const closeFilter = close.filter;
+        closeButton.blur();
+        out.cyberAlerts[kind] = {
+            fill: fill.map(Math.round).join(','),
+            fillOnCard: contrast(fill, effectiveBg(alert.parentElement)),
+            border: fadedRatio(getComputedStyle(alert).borderTopColor, fill),
+            text: Math.min(...[alert, ...alert.querySelectorAll('span, a, .btn')].map(textRatio)),
+            close: closeRatio,
+            closeFilter,
+            ring: Math.min(...Array.from(alert.querySelectorAll('a, button'), ringRatio)),
+        };
+        alert.remove();
+    }
     polish.remove();
     out.dataset = getDatasetButtons();
     settled.remove();
@@ -1238,6 +1306,60 @@ class UiThemesContrastTests(unittest.TestCase):
             for kind, ratio in rings.items():
                 with self.subTest(theme=theme, alert=kind):
                     self.assertGreaterEqual(ratio, 3.0)
+
+    def test_pc98_menu_bar_rings_reach_3_to_1_on_both_sides(self):
+        """#4592: the ring of the active tab was 1.27:1 (Light) and 2.0:1 (Dark) on the bar, like the Dark theme button."""
+        for theme in ("pc98", "pc98-dark"):
+            bar = self.data["pc98Rings"][theme]["bar"]
+            self.assertIn("nav-link-setup active", bar)
+            self.assertGreaterEqual(len(bar), 15)
+            for control, ring in bar.items():
+                with self.subTest(theme=theme, control=control):
+                    self.assertGreaterEqual(ring["width"], 3)
+                    # Closer than this, the ring touches the navy tab instead: 1.4:1 in Light.
+                    self.assertGreaterEqual(ring["gap"], 2)
+                    for side in ("page", "inside", "outside"):
+                        self.assertGreaterEqual(ring[side], 3.0, side)
+
+    def test_pc98_skip_link_ring_shows_on_the_page_and_on_the_navbar_under_it(self):
+        """#4592: it was 1.27:1 (Light) and 1:1 (Dark) on the page. The link opens on top of the navbar.
+
+        In PC-98 Dark no single colour reaches 3:1 on both the black page and the cyan bar. Two colours that differ by
+        9:1 or more, each at least 2 px wide, leave one that reaches 3:1 on any solid colour (WCAG technique C40).
+        """
+        for theme in ("pc98", "pc98-dark"):
+            ring = self.data["pc98Rings"][theme]["skip"]
+            with self.subTest(theme=theme):
+                self.assertGreaterEqual(ring["width"], 3)
+                self.assertGreaterEqual(ring["page"], 3.0)
+                self.assertGreaterEqual(ring["inside"], 9.0)
+                self.assertGreaterEqual(ring["outside"], 9.0)
+                self.assertGreaterEqual(ring["collarBeyond"], 2)
+                self.assertGreaterEqual(ring["onNavbar"], 3.0)
+
+    def test_cyberpunk_alert_close_mark_is_the_bootstrap_mark_in_white(self):
+        """A broken icon address would draw no mark at all, and its color would still look right (#4592)."""
+        icon = re.compile(r"--bs-btn-close-bg:\s*(url\([^)]*\))")
+        black, = icon.findall((STATIC / "vendor/bootstrap-5.3.0/bootstrap.min.css").read_text(encoding="utf-8"))
+        white, = icon.findall((STATIC / "index.html").read_text(encoding="utf-8"))
+        self.assertEqual(black.replace("fill='%23000'", "fill='%23fff'"), white)
+        self.assertNotEqual(black, white)
+
+    def test_cyberpunk_alerts_are_dark_and_readable(self):
+        """#4592: seven of the eight kinds kept Bootstrap's pale fill, where muted text was about 2:1."""
+        alerts = self.data["cyberAlerts"]
+        self.assertEqual(8, len(alerts))
+        for kind, row in alerts.items():
+            with self.subTest(alert=kind):
+                self.assertLess(row["fillOnCard"], 1.5, row["fill"])
+                self.assertLess(row["border"], 3.0, "a pale border around a dark alert")
+                self.assertGreaterEqual(row["text"], 4.5)
+                self.assertGreaterEqual(row["close"], 3.0)
+                # Computed outline colors do not include the filter applied when painting.
+                self.assertEqual(row["closeFilter"], "none")
+                self.assertGreaterEqual(row["ring"], 4.5)
+        # The status kinds keep a tint of their own. The others share the neutral one.
+        self.assertEqual(5, len({row["fill"] for row in alerts.values()}))
 
     def test_dataset_builder_buttons_keep_whole_words_on_a_phone(self):
         """#4010: the rows did not wrap, so 390 px squeezed Cancel to 44 px and split its word."""

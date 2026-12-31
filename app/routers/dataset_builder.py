@@ -33,9 +33,9 @@ from core import (
 )
 from dataset_metadata import get_sample_log_summary
 from dataset_publication import apply_dataset_publication
-from file_access import get_task_failure_text
+from diagnostics import get_safe_error, get_task_failure_text
 from link_check import is_link_or_junction
-from review_startup import get_exception_evidence, get_safe_error, get_safe_file_name
+from review_startup import get_exception_evidence, get_safe_file_name
 from utils import atomic_json_write
 from task_ownership import (ensure_task_resources_available, TaskAdmissionBusy, TaskOwnershipBusy,
                             TaskResourceBusy)

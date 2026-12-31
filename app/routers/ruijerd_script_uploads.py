@@ -292,6 +292,7 @@ def _get_single_narrator_source_preview(*, include_metrics=False, probe=False, e
             result.update(word_count=words, chapter_count=len(get_chapter_heading_offsets(text)),
                           estimated_minutes=round(words / 150, 1))
             result['selection_pending'] = is_script_selection_pending(state)
+            result['raw'] = raw
         return result
 
 
@@ -301,6 +302,7 @@ def _get_script_ingest_status(expected_book_token=None):
     No completed stage is inferred from a filename. A matching script is a
     source comparison, not proof that any particular model task ran.
     """
+    from sylphiette_cast_context import is_cast_from_older_reading
     from three_pass_generate import get_cast_from_data
     source = _get_single_narrator_source_preview(
         include_metrics=True, probe=True, expected_book_token=expected_book_token)
@@ -314,6 +316,8 @@ def _get_script_ingest_status(expected_book_token=None):
             document = loads_bounded(raw, max_depth=SCRIPT_MAX_JSON_DEPTH)
             get_cast_from_data(document['cast'])
             cast = {'status': 'available', 'count': len(document['cast'])}
+            if is_cast_from_older_reading(document, source['raw']):
+                cast['from_older_reading'] = True
     except FileNotFoundError:
         pass
     except (OSError, ValueError, KeyError, TypeError):
@@ -331,7 +335,7 @@ def _get_script_ingest_status(expected_book_token=None):
     if any(source[key] != after[key] for key in ('book_token', 'source_sha256')):
         raise HTTPException(409, 'Source changed while reading ingest facts; refresh.')
     return {'book_token': source['book_token'],
-            'source': {key: value for key, value in source.items() if key not in {'text_start', 'selection_pending'}},
+            'source': {key: value for key, value in source.items() if key not in {'text_start', 'selection_pending', 'raw'}},
             'cast': cast, 'script': script}
 
 

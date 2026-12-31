@@ -362,9 +362,10 @@ def main():
             sys.exit(f"Nothing was changed. --apply needs the app's Python: {get_app_python(REPO)} ({error})")
 
     def save_and_reset_lines(updated, path):
+        from voice_config_store import get_voice_config_write_options
         merged = updated["characters"] if isinstance(updated.get("characters"), dict) else updated
         reset_replaced_voice_lines_locked(lines, config, merged)
-        atomic_json_write(updated, path, allow_nonatomic_fallback=False)
+        atomic_json_write(updated, path, allow_nonatomic_fallback=False, **get_voice_config_write_options(updated, path))
 
     with lock_book_lines(folder) if is_open_book else contextlib.nullcontext() as lines:
         updated = apply_voice_config_update(args.config, apply_reported_merges,

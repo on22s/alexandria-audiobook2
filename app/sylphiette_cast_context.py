@@ -5,6 +5,8 @@ Layer 2 of the three_pass_generate split (#4261); depends on sylphiette_three_pa
 
 from json_depth import SCRIPT_MAX_JSON_DEPTH, loads_bounded
 import hashlib
+import re
+import unicodedata
 from bracket_roles import is_bracket_system_row
 from speaker_identity import (
     get_main_speaker_identity_key,
@@ -361,3 +363,125 @@ def get_cast_alias_pairs(data):
         return frozenset(get_cast_from_data(data)["alias_to_name"].items())
     except (TypeError, ValueError):
         return frozenset()
+
+
+def _get_comparable_text(text):
+    """``text`` in upper case without invisible characters. An accent stays, because a name with another accent is another spelling."""
+    text = unicodedata.normalize("NFC", remove_silent_word_characters(text)).upper()
+    return re.sub("[\u2018\u2019\u02bc\u00b4`]", "'", re.sub("[\u2010-\u2015]", "-", text))  # A model often writes the plain sign.
+
+
+def _get_name_index(text):
+    """``text`` for a name search: in upper case, and as the keys of its words."""
+    text = _get_comparable_text(text)
+    return text, {get_speaker_identity_key(word) for word in set(re.findall(r"[^\W_]+", text))}
+
+
+def _has_words(label, index):
+    """True if the text has each word of ``label``, with or without its accents. Chinese has no spaces, so 黛玉 can be a part of a word."""
+    text, words = index
+    return all(get_speaker_identity_key(word) in words
+               or word in text and any(char.isalpha() and char.lower() == char.upper() for char in word)
+               for word in re.findall(r"[^\W_]+", _get_comparable_text(label)))
+
+
+def _get_unknown_words(label, index):
+    """The words of ``label`` that the text doesn't have. ASCII letters are never misread, so a plain TOM beside は is no such word."""
+    words = [_get_comparable_text(word) for word in label.split() if not word.isascii()]
+    return [word for word in words if word not in index[0]]
+
+
+def is_cast_from_older_reading(document, raw):
+    """True if an older version of the app misread the book ``raw`` and the cast file ``document`` still shows it (#4705).
+
+    A cast is found by the hash of the book's bytes, so it stays when the app learns to read those bytes better. Another
+    hash of the prepared text alone is no reason: most updates change that text and leave the names as they are. So the
+    file must have a misread name, or the cast must lack a name that only the new reading can confirm.
+    """
+    provenance = document.get("provenance") if isinstance(document, dict) else None
+    built_from = provenance.get("prepared_source_sha256") if isinstance(provenance, dict) else None
+    if not isinstance(built_from, str):
+        return False  # The user typed or approved this cast, or the build is older than the hash.
+    from source_encoding import get_decoded_source_text, get_legacy_source_text, get_normalized_source_newlines
+    current, previous = get_decoded_source_text(raw)[0], get_legacy_source_text(raw)[0]
+    if current == previous.removeprefix("\ufeff"):
+        return False
+    import paul_cast_names
+    from paul_cast_names import get_cast_label_attestation
+    from paul_cast_parsing import _ABSENT_NAME_REASON, _is_private_dropped_alias_reason
+    from paul_cast_parts import _finalize_whole_book_cast
+    from three_pass_generate import get_prepared_generation_text
+    cast = get_cast_from_data(document)["known_names"]
+    names = [word for label in cast for word in label.split()]
+
+    def get_rows(key, *fields):
+        rows = provenance[key] if isinstance(provenance.get(key), list) else []
+        rows = [tuple(map(row.get, fields)) for row in rows if isinstance(row, dict)]
+        return [row for row in rows if all(isinstance(value, str) for value in row)]
+
+    refused = get_rows("refused_names", "name", "reason")
+    # No build adds an alias for a group, such as THE TWINS.
+    dropped = [row for row in get_rows("dropped_aliases", "alias", "reason", "name")
+               if paul_cast_names._is_build_alias_allowed(row[0], "CHARACTER")]
+    # A spelling change cannot settle a recorded ownership dispute.
+    disputed = {get_speaker_identity_key(alias) for alias, reason, _ in dropped
+                if reason in ("more than one character claims it", "contested in an earlier window")}
+    dropped = [row for row in dropped if get_speaker_identity_key(row[0]) not in disputed]
+    left_out = {row[:2] for row in refused + dropped}
+
+    # The decision needs the text that a build reads, and to prepare that text takes seconds. This look at the raw text ends
+    # most checks. Preparation can repair a misread apostrophe, but no letter.
+    new, old = _get_name_index(current), _get_name_index(previous)
+    if not any(_get_unknown_words(name, new) for name in names) and (
+            not any(_is_private_dropped_alias_reason(reason) or _get_unknown_words(label, new) for label, reason in left_out)
+            or any(name.isalpha() and not name.isascii() and _has_words(name, new) and not _has_words(name, old) for name in names)):
+        return False
+
+    def get_prepared(reading):
+        return get_prepared_generation_text(get_normalized_source_newlines(reading), provenance.get("strip_front_matter"))[0]
+
+    try:
+        text = get_prepared(current)
+        if hashlib.sha256(text.encode()).hexdigest() == built_from:
+            return False
+        before = get_prepared(previous)
+    except ValueError:
+        return False  # Generation refuses this book, or it refused the old reading, and then no cast comes from it.
+    new, old = _get_name_index(text), _get_name_index(before)
+
+    def get_misread_words(label):
+        return [word for word in _get_unknown_words(label, new) if word in old[0]]
+
+    if any(map(get_misread_words, cast)):
+        return True
+    # A build confirms a name without its accents, so WĘGRZYN can come from the misread Wêgrzyn. STANISŁAW can't.
+    if any(_has_words(name, new) and not _has_words(name, old) for name in names):
+        return False  # The build read the book as this version does, or the user corrected the names.
+    in_cast, words_in_cast = set(map(get_speaker_identity_key, cast)), _get_name_index(" ".join(cast))[1]
+
+    def is_missing(word):
+        """True if a new build could keep the misread ``word``. The refused PAN WÊGRZYN is no problem if the cast has WĘGRZYN.
+        NÕVÉR is none if the book has only a nővér with a small letter, because a new build refuses that word too."""
+        key = get_speaker_identity_key(word)
+        return not word.isalpha() or key not in words_in_cast and (key not in new[1] or get_cast_label_attestation(word, text))
+
+    try:
+        if any(is_missing(part) for label, _ in left_out for word in get_misread_words(label) for part in re.split("[-'.]", word) if part):
+            return True
+        # The builder gets the rows that the old build left out, now with the new text. It decides which names a new build would add.
+        rows = {name: [] for name, reason in refused if reason == _ABSENT_NAME_REASON}
+        for alias, reason, name in dropped:
+            if reason == _ABSENT_NAME_REASON and get_speaker_identity_key(name) in in_cast:
+                rows.setdefault(name, []).append(alias)
+            # Without a saved owner, a description alone is weak evidence for adding a character.
+            elif _is_private_dropped_alias_reason(reason) and paul_cast_names._get_label_kind(alias, text) == "name":
+                rows.setdefault(name, []).append(alias)
+        rebuilt = _finalize_whole_book_cast([{"name": name, "aliases": aliases} for name, aliases in rows.items()], text)[0]
+        return any(get_speaker_identity_key(label) not in in_cast and not get_cast_label_attestation(label, before)
+                   for row in rebuilt for label in (row["name"], *row["aliases"]))
+    finally:
+        for helper in vars(paul_cast_names).values():  # The server must not keep a whole book.
+            if hasattr(helper, "cache_clear"):
+                helper.cache_clear()
+        for reading in (text, before):
+            paul_cast_names._drop_attestation_tokens(reading)

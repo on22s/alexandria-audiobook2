@@ -35,7 +35,7 @@ from audio_generation_owner import (AUDIO_GENERATION_CANCELLED, AudioGenerationC
                                     ensure_audio_generation_owner, get_audio_generation_owner)
 from project import ProjectManager
 from config_settings import load_app_config
-from diagnostics import redact_text
+from diagnostics import get_redacted_credentials, redact_text
 from json_metadata import safe_load_json
 from utils import get_app_config_path, get_app_storage_path, get_runtime_data_dir, is_path_inside, secure_filename
 from lmstudio_settings import (get_active_llm_config, get_current_status, get_effective_max_tokens,
@@ -46,9 +46,9 @@ from experiments.gpu_guard import acquire_gpu_lock, release_gpu_lock
 from task_ownership import (acquire_task_lease, ensure_startup_recovery, get_task_resource_path,
                             ensure_task_resources_available, TaskAdmissionBusy, TaskOwnershipBusy,
                             TaskResourceBusy)
-from file_access import get_file_refusal, get_task_failure_text
-from review_startup import (get_exception_evidence, get_safe_command_line, get_safe_error,
-                            get_safe_file_name, record_failure)
+from file_access import get_file_refusal, get_task_failure_text as get_unmasked_failure_text
+from review_startup import (get_exception_evidence, get_safe_command_line, get_safe_file_name,
+                            get_safe_error as get_unmasked_safe_error, record_failure)
 from windows_subprocess_owner import WindowsOwnerCleanupError
 
 
@@ -176,6 +176,35 @@ __all__ = (
 
 
 logger = logging.getLogger("AlexandriaUI")
+
+
+def get_safe_error(error):
+    """`review_startup.get_safe_error` without credentials, for the errors that this module logs (#4697)."""
+    return get_unmasked_safe_error(error, scrub_text=get_redacted_credentials)
+
+
+def get_task_failure_text(error):
+    """`file_access.get_task_failure_text` without credentials, for the run history."""
+    return get_unmasked_failure_text(error, scrub_text=get_redacted_credentials)
+
+
+def _get_credential_free_log_line(line):
+    """-> a line that a worker printed, with its credentials masked for the task log (#4718).
+
+    `_extract_review_failure` reads the reason of a failed review back from the
+    log. Masking that line as plain text can also remove the quote and the brace
+    that end its JSON. So mask the decoded reason.
+    """
+    match = _REVIEW_FAILURE_RE.search(line)
+    if match:
+        try:
+            payload = loads_bounded(match.group(1), max_depth=SCRIPT_MAX_JSON_DEPTH)
+        except ValueError:
+            return get_redacted_credentials(line)
+        masked = {key: get_redacted_credentials(value) if isinstance(value, str) else value
+                  for key, value in payload.items()}
+        return line if masked == payload else line[:match.start(1)] + json.dumps(masked)
+    return get_redacted_credentials(line)
 
 
 def _warn_corrupted_json(kind: str, path: str, action: str, e: Exception) -> None:
@@ -1893,10 +1922,12 @@ def _stream_subprocess_to_logs(command: List[str], cwd: str, state: dict, log_pr
     state['logs'] is a capped in-memory tail (last `max_logs` lines) for the live
     UI; when `log_file` is given the *complete* output is also appended there so
     long single runs and multi-book batches never lose earlier lines.
+    Both have their credentials masked, because users post these logs (#4718).
 
     Returns (exit code, lines this call appended). The returned lines are this
     call's own output regardless of any cap-driven truncation of state['logs'],
     so callers can safely scan them for per-run markers (stats, diffs, aliases).
+    They are not masked: scan them, and never write them to a log.
     """
     retained = _get_retained_windows_controls(state)
     if retained:
@@ -2093,6 +2124,7 @@ def _stream_subprocess_to_logs(command: List[str], cwd: str, state: dict, log_pr
                         # Parsed from the returned lines; it quotes book
                         # text, so it stays out of the posted log (#2744).
                         continue
+                    entry = _get_credential_free_log_line(entry)
                     log_entries.append(entry)
                     # The child froze itself (generate_script.pause_for_operator) after
                     # exhausting API retries. Mirror that here so the UI shows Paused

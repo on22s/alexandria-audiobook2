@@ -1796,6 +1796,26 @@ fs.promises.rename = async (from, to) => { if (to.endsWith('/env')) { throw new 
         self.assertTrue(self.select()['value']['fallback'])
         self.assertEqual({'env': '3.10'}, self.versions())
 
+    def test_menu_offers_to_finish_a_move_that_stopped_between_its_two_renames(self):
+        """The folders that activate() really leaves, not a copy of their names (#4229)."""
+        self.environment('env', '3.10')
+        self.environment('.env-next', '3.14')
+        self.assertIn('in use', self.activate(RESTART + '''
+const rename = fs.promises.rename;
+fs.promises.rename = async (from, to) => { if (to.endsWith('/env')) { throw new Error('in use') } await rename(from, to) };
+''')['error'])
+        shutil.copyfile(ROOT / 'pinokio.js', self.root / 'pinokio.js')
+        menu = json.loads(subprocess.run(['node', '-e', '''
+const path = require('path'), root = process.argv[1];
+const info = {exists: name => require('fs').existsSync(path.join(root, name)), running: () => false, local: () => null};
+require(path.join(root, 'pinokio.js')).menu({}, info).then(menu => console.log(JSON.stringify(menu)));
+''', str(self.root)], capture_output=True, text=True, timeout=30, check=True).stdout)
+        self.assertEqual([('Finish the Python update', 'install.js', True)],
+                         [(item['text'], item['href'], item['default']) for item in menu])
+        # What the label promises: install.js starts with the old environment back in its place.
+        self.assertEqual('.env-next', self.select()['value']['venv'])
+        self.assertEqual({'env': '3.10'}, self.versions())
+
     def test_short_lock_on_a_folder_does_not_stop_the_move(self):
         self.environment('env', '3.10')
         self.environment('.env-next', '3.14')
