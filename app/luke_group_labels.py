@@ -145,7 +145,21 @@ _INDEXED_SPEAKER_RE = lazy_compile(r"[一-龯々]+(?:[A-Za-zＡ-Ｚａ-ｚ]|\d+)
 _JA_HONORIFIC_ENDINGS = ("さん", "さま", "ちゃん", "くん", "様", "君", "氏", "先輩", "せんぱい", "先生", "せんせい", "殿")
 _JA_EXPLICIT_SINGLE_COUNT_RE = lazy_compile(r"(?<![0-9一二三四五六七八九十百千])(?:ひとり|[一1][人名])$")
 _HAS_CJK_OR_KANA_RE = lazy_compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]")
+_HAS_HANGUL_RE = lazy_compile(r"[\uac00-\ud7a3]")
+_HAS_CJK_KANA_OR_HANGUL_RE = lazy_compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7a3]")
 _HAS_LATIN_OR_CYRILLIC_RE = lazy_compile(r"[A-Za-z\u00c0-\u024f\u0400-\u04ff]")
+_CJK_COMMA_RE = lazy_compile(r"[,，]")
+_CJK_EPITHET_PREFIX_RE = lazy_compile(r"^(?:外号|绰号|昵称|别名|通称|別名|あだ名)")
+_KO_PAREN_TAG_RE = lazy_compile(
+    r"(?:\(\s*(?:합창|전원|모두|함께|다함께|같이|군중)\s*\)"
+    r"|\uff08\s*(?:합창|전원|모두|함께|다함께|같이|군중)\s*\uff09)"
+)
+_KO_GROUP_WORDS = frozenset((
+    "모두 전원 여러분 군중 관중 청중 무리 쌍둥이 부부 부모 부모님 남매 형제 자매 모녀 "
+    "가족 일행 기사단 경비대 군대 합창 합창단 함께 일동 그들 우리들 너희들 저희들 다들 모두들"
+).split())
+# Singular Korean words/names ending in 들 (plus *아들 = son handled structurally so 아들들 stays plural).
+_KO_SINGULAR_DEUL_WORDS = frozenset("버들 산들 한들 바들 구들 반들 보들 오들 가들".split())
 _MULTILINGUAL_PAREN_TAG_RE = lazy_compile(
     r"(?:\(\s*(?:合唱|齐声|齊聲|合声|合聲|斉唱|全員|全员|众人|眾人|みんな|二人|两人|兩人|一起|共同|"
     r"双人|雙人|多人|複数|群衆|群众|CHŒUR|CHOEUR|CHOR|CORO|ХОР|ХОРОМ|TOUS|TOUTES|ENSEMBLE|UNISSON|"
@@ -198,6 +212,18 @@ _CJK_DOT_ROLES = _CJK_PAIR_ATOMS | frozenset((
 ).split())
 # Pair bare jobs with jobs only. 王 is a king in 王・王妃 but a surname in 课长・王.
 _CJK_DOT_JOBS = frozenset("部長 課長 社長 医者 看護師 店長 课长 部长 局长 处长".split())
+# Bare titles/roles/occupations that can follow a single person's name after a comma (太郎、隊長, 张三，队长, 김철수, 대장).
+_CJK_APPOSITIVE_TITLES = _CJK_DOT_JOBS | frozenset((
+    "隊長 副隊長 団長 副団長 船長 校長 班長 組長 村長 町長 市長 院長 会長 副会長 係長 所長 署長 館長 園長 議長 総長 "
+    "長官 大臣 首相 大統領 知事 将軍 大佐 中佐 少佐 大尉 中尉 少尉 曹長 軍曹 伍長 騎士 剣士 魔導師 魔法使い 探偵 刑事 巡査 警部 "
+    "医師 博士 教授 准教授 講師 教師 先生 師匠 大師 国王 王 女王 皇帝 皇后 王子 王女 姫 公爵 侯爵 伯爵 子爵 男爵 領主 当主 家老 "
+    "司祭 神父 牧師 僧侶 住職 巫女 執事 メイド 侍女 護衛 番人 門番 店主 主人 女将 大将 親方 作家 画家 詩人 歌手 俳優 弁護士 検事 "
+    "記者 編集長 監督 コーチ キャプテン リーダー マスター オーナー ボス "
+    "队长 副队长 团长 船长 校长 班长 村长 镇长 市长 院长 会长 经理 总经理 主管 主任 老板 掌柜 大人 将军 上校 中校 少校 上尉 "
+    "警官 警长 侦探 医生 大夫 教授 博士 老师 师父 师傅 国王 皇帝 皇后 王子 公主 公爵 侯爵 伯爵 男爵 领主 骑士 管家 神父 牧师 "
+    "长老 首领 头领 领袖 指挥官 司令 大将 中将 少将 作家 诗人 画家 "
+    "대장 선장 단장 교장 교수 박사 선생 선생님 사장 부장 과장 팀장 반장 촌장 시장 원장 회장 왕 여왕 황제 왕자 공주 기사 탐정 형사 의사 장군 집사 주인 스승"
+).split())
 _JA_SPOKEN_ROLES = _CJK_DOT_ROLES | _CJK_DOT_JOBS | frozenset("嬢 奥 神 客 旦那 運転手 隊長 校長 船長 刑事 巡査".split())
 # と also ties a clause to one noun: 花子と話していた男, 原田と呼ばれた男. A verb stands right before the last noun then.
 # 美つ子 is a name.
@@ -213,7 +239,8 @@ _JA_HIRAGANA_RA_PLURALS = frozenset(
 )
 _JA_PLURAL_STEMS = tuple(
     "私 僕 俺 彼 彼女 君 人 男 女 子供 子ども 村人 兵士 衛兵 兵 市民 町民 住民 魔物 生徒 学生 仲間 友人 家族 兄弟 姉妹 "
-    "老人 若者 少年 少女 騎士 盗賊 使用人 侍女 客 警官 娘 息子 弟子 男子 女子 王子 親 者 奴 我".split()
+    "老人 若者 少年 少女 騎士 盗賊 使用人 侍女 客 警官 娘 息子 弟子 男子 女子 王子 親 者 奴 我 "
+    "悪党 野郎 海賊 敵 賊 鬼 妖怪 獣".split()
 )
 # Match whole labels here. 藤原親子 and 金子達 are names.
 _CJK_EXACT_GROUP_WORDS = frozenset((
@@ -314,7 +341,9 @@ _EU_ATTRIBUTE_PREPOSITIONS = frozenset("mit in im ohne fur en avec sans a au aux
 _EU_RELATION_NOUNS = frozenset((
     "sohn tochter mutter vater bruder schwester enkel enkelin neffe nichte onkel tante witwe freund freundin huter "
     "fils fille mere pere frere soeur oncle tante cousin cousine epouse neveu niece veuve ami amie "
-    "hijo hija madre padre hermano hermana tio tia abuelo abuela primo prima nieto nieta sobrino sobrina viuda amigo amiga"
+    "hijo hija madre padre hermano hermana tio tia abuelo abuela primo prima nieto nieta sobrino sobrina viuda amigo amiga "
+    "figlio figlia fratello sorella nonno nonna zio zia cugino cugina nipote moglie marito amico amica "
+    "filho filha mae pai irmao irma avo sobrinho sobrinha esposa esposo viuva"
 ).split())
 _DE_KIN_ENDINGS = ("sohn", "tochter", "mutter", "vater", "bruder", "schwester", "enkel", "enkelin", "neffe", "nichte", "onkel", "tante")
 _DE_FAMILY_NAMES = frozenset("muller meyer meier schmidt schmitt schneider schulz schultz fischer weber wagner becker hoffmann".split())
@@ -328,9 +357,32 @@ _EU_CONTRASTING_STEMS = (("старш", "младш"), ("стар", "молод"
                          ("bon", "mechant"), ("gentil", "mechant"))
 _DE_NOBLE_TITLES = frozenset("furst furstin graf grafin herzog herzogin konig konigin prinz prinzessin".split())
 _EU_PERSONAL_TITLES = frozenset((
-    "mr mrs miss ms dr sir lady lord prof rev capt col gen sgt lt monsieur mme madame mlle mademoiselle herr frau fraulein fraeulein "
-    "senor senora senorita don dona signor signora senhor senhora "
+    "mr mrs miss ms dr sir lady lord prof rev capt col gen sgt lt monsieur mme madame mlle mademoiselle madam herr frau fraulein fraeulein "
+    "senor senora senorita sr sra srta don dona signor signora signorina senhor senhora senhorita "
     "господин госпожа мистер миссис доктор профессор"
+).split())
+# Italian/Portuguese/Spanish "e" pairs: require an IT/PT/ES article, title, or given name (avoiding English surnames
+# and Spanish compound family names like "Eduardo Dato e Iradier" or "Robert E Lee").
+_IT_PT_ES_E_PERSON_STARTS = frozenset((
+    "il lo la i gli le un uno una o a os as um uma el los las "
+    "suo sua suoi sue mio mia meu minha seu sua mi su "
+    "signor signora signorina senhor senhora senhorita senor senora senorita sr sra srta don dona dom "
+    "dottor dottore dottoressa doutor doutora padre madre frate suor fra sor fray "
+    "marco lucia paolo francesca giuseppe giovanni antonio luigi pietro francesco matteo lorenzo alessandro "
+    "andrea stefano davide federico riccardo roberto michele nicola simone filippo carlo enrico sergio "
+    "paola elena sara giulia chiara anna maria laura silvia alessia valentina federica beatrice martina "
+    "sofia aurora alice greta bianca elettra caterina margherita elisabetta teresa claudia "
+    "joao pedro jose carlos paulo rafael miguel tiago diogo bruno gustavo felipe henrique eduardo "
+    "guilherme rodrigo fernando marcelo andre bernardo gabriel manuel afonso "
+    "ana ines mariana carolina matilde leonor catarina clara rita joana "
+    "helena isabel luisa luiza juliana camila amanda gabriela fernanda patricia leticia vitoria "
+    "irene ignacio ivan isidro ismael imelda irma ildefonso inigo isidora hipolito hilario"
+).split())
+_IT_PT_ES_E_SINGLE_ARTICLES = frozenset({"a", "o", "i"})
+_IT_PT_ES_E_PAIR_NOUNS = _EU_RELATION_NOUNS | frozenset((
+    "uomo donna ragazzo ragazza bambino bambina re regina principe principessa "
+    "homem mulher rapaz moca menino menina rei rainha "
+    "hombre mujer chico chica nino nina rey reina"
 ).split())
 # Y joins two family names of one person too: ORTEGA Y GASSET. So an article, a title or a first name must follow.
 _ES_PERSON_STARTS = frozenset((
@@ -363,7 +415,8 @@ _EU_PARTITIVE_QUANTIFIERS = frozenset((
 ).split())
 _EU_EXACT_PHRASES = frozenset({
     ("tout", "le", "monde"), ("la", "police"), ("le", "couple"), ("le", "jury"),
-    ("la", "policia"), ("das", "paar"), ("ein", "paar"), ("das", "team"), ("die", "jury"),
+    ("la", "policia"), ("a", "policia"), ("la", "polizia"),
+    ("das", "paar"), ("ein", "paar"), ("das", "team"), ("die", "jury"),
 })
 _EU_COLLECTIVE_OR_PLURAL_HEADS = frozenset((
     # French
@@ -387,8 +440,17 @@ _EU_COLLECTIVE_OR_PLURAL_HEADS = frozenset((
     "clero soldados guardias hombres mujeres ninos ninas chicos chicas padres hermanos hermanas hijos hijas "
     "amigos amigas vecinos vecinas aldeanos aldeanas ciudadanos sirvientes criados criadas marineros "
     "estudiantes prisioneros testigos invitados visitantes bandidos sacerdotes oficiales voces ancianos jovenes "
-    "otros otras folla gruppo gemelli gemelle guardie soldati uomini donne bambini tutti tutte insieme "
-    "multidao guardas homens mulheres criancas gemeos gemeas "
+    "otros otras folla gruppo gemelli gemelle guardie soldati uomini donne bambini bambine tutti tutte insieme "
+    "entrambi entrambe abitanti cittadini paesani villici contadini ragazzi ragazze giovani anziani vecchi "
+    "signori signore fratelli sorelle genitori figli figlie amici amiche vicini vicine servi serve domestici domestiche "
+    "marinai studenti studentesse prigionieri testimoni ospiti visitatori banditi ladri sacerdoti preti monaci "
+    "ufficiali cavalieri voci altri altre compagni compagne operai mercanti viaggiatori passeggeri spettatori "
+    "ascoltatori popolani famiglia coppia squadra esercito giuria assemblea consiglio equipaggio "
+    "multidao guardas homens mulheres criancas gemeos gemeas aldeoes aldeas habitantes cidadaos vizinhos vizinhas "
+    "irmaos irmas filhos filhas servos servas camponeses camponesas marinheiros marinheiras prisioneiros prisioneiras "
+    "testemunhas convidados convidadas ladroes oficiais vozes outros outras viajantes rapazes mocas meninos meninas "
+    "jovens velhos anciaos senhores senhoras turba casal equipa equipe tripulacao bando gangue juri "
+    "conselho assembleia exercito "
     # Russian (Cyrillic, ё folded to е)
     "толпа толпы хор группа группы семья семейство пара парочка дуэт трио квартет близнецы двойняшки тройняшки "
     "все оба обе вместе хором унисон народ люди публика аудитория зрители слушатели банда шайка отряд команда "
@@ -431,11 +493,21 @@ _ES_PLURAL_DETERMINERS = frozenset((
 _ES_NAME_TAILS = frozenset("santos passos reis anjos ramos casas vegas palmas heras angeles rios arcos".split())   # DOS PASSOS
 _FR_PLURAL_ENDINGS = ("eurs", "iers", "iens", "istes", "euses", "ieres", "iennes")     # LES and DIX are first names too: LES ROBERTS.
 _ES_EXTRA_PLURAL_HEADS = frozenset("dos tres cuatro cinco seis siete ocho nueve diez".split())
+# Omit "le" here because French "Le Comte" is singular; Italian "le <plural>" uses _EU_COLLECTIVE_OR_PLURAL_HEADS.
+_IT_PLURAL_DETERMINERS = frozenset((
+    "i gli questi queste quei quegli quelle alcuni alcune molti molte parecchi parecchie vari varie "
+    "pochi poche tutti tutte entrambi entrambe due tre quattro cinque sei sette otto nove dieci"
+).split())
+_PT_PLURAL_DETERMINERS = frozenset((
+    "os as estes estas esses essas aqueles aquelas varios varias alguns algumas muitos muitas "
+    "poucos poucas todos todas ambos ambas dois duas tres quatro cinco seis sete oito nove dez"
+).split())
 _RU_PLURAL_DETERMINERS = frozenset(
     "два две три четыре пять шесть семь восемь девять десять двое трое четверо пятеро оба обе все несколько многие эти те".split()
 )
 _EU_GROUP_STARTS = (_EU_LEADING_WORDS | _DE_PLURAL_DETERMINERS | _FR_PLURAL_DETERMINERS
-                    | _ES_PLURAL_DETERMINERS | _RU_PLURAL_DETERMINERS)
+                    | _ES_PLURAL_DETERMINERS | _IT_PLURAL_DETERMINERS | _PT_PLURAL_DETERMINERS
+                    | _RU_PLURAL_DETERMINERS)
 
 
 def _get_ja_honorific_ending(text, end=None, start=0):
@@ -503,18 +575,56 @@ def _is_cjk_modifier_list(text):
             and bool(re.fullmatch("[一-龯々ぁ-んァ-ヺー]+[いたなのるう][一-龯々ァ-ヺー]+[ぁ-ん]*", parts[-1])))
 
 
+def _is_cjk_name_and_title_pair(parts):
+    """True for a single person followed (or preceded) by a bare appositive title, such as 太郎、隊長 or 张三，队长 (#4219)."""
+    if len(parts) != 2:
+        return False
+    left, right = parts
+    if _CJK_EPITHET_PREFIX_RE.match(right):
+        return True
+    left_is_title = left in _CJK_APPOSITIVE_TITLES
+    right_is_title = right in _CJK_APPOSITIVE_TITLES
+    if left_is_title == right_is_title:
+        return False
+    other = right if left_is_title else left
+    # Keep role + title pairs (e.g. 老師、校長) as two people; only single-person names stay unblocked.
+    kind = _get_dot_speaker_kind(other)
+    if kind in ("name", "surname", "marked"):
+        return True
+    # Hangul personal names (2-4 syllables) or rare CJK 2-4 char names not listed as roles.
+    if _HAS_HANGUL_RE.search(other) and not _is_korean_group_speaker_label(other):
+        return True
+    return bool(re.fullmatch(r"[\u4e00-\u9fff]{2,4}", other) and other not in _JA_SPOKEN_ROLES
+                and not _ZH_PERSON_NOUN_RE.fullmatch(other) and not _ZH_LISTED_PERSON_RE.search(other))
+
+
 def has_group_speaker_separator(name):
-    """True if ``name`` contains an explicit multi-speaker separator (#3588).
+    """True if ``name`` contains an explicit multi-speaker separator (#3588, #4219).
 
     Recognizes ASCII (``/``, ``&``, ``+``), fullwidth (``／``, ``＆``, ``＋``),
-    and CJK enumeration separators (``、``, ``・``, ``･``). Keeps foreign names joined
-    with ``・`` (``ノラ・ベルク``, ``ジョン・H・ワトソン``) unblocked.
+    and CJK enumeration/comma separators (``、``, ``，``, ``,``, ``・``, ``･``).
+    Keeps foreign names joined with ``・`` (``ノラ・ベルク``, ``ジョン・H・ワトソン``),
+    Latin comma formats (``Smith, Jr.``, ``Puriņa, Sintija``), and CJK name+title
+    appositives (``太郎、隊長``, ``张三，队长``) unblocked.
     """
     text = unicodedata.normalize("NFC", remove_silent_word_characters(str(name or ""))).strip()
     if not text:
         return False
-    if any(sep in text for sep in _GROUP_ALWAYS_SEPARATORS) or ("、" in text and not _is_cjk_modifier_list(text)):
+    if any(sep in text for sep in _GROUP_ALWAYS_SEPARATORS):
         return True
+    if "、" in text:
+        parts = [part.strip() for part in text.split("、")]
+        if all(parts) and _is_cjk_name_and_title_pair(parts):
+            return False
+        if not _is_cjk_modifier_list(text):
+            return True
+    if _CJK_COMMA_RE.search(text):
+        parts = [part.strip() for part in _CJK_COMMA_RE.split(text)]
+        if (len(parts) >= 2 and all(parts)
+                and all(_HAS_CJK_KANA_OR_HANGUL_RE.search(part) for part in parts)
+                and not _is_cjk_modifier_list("、".join(parts))
+                and not _is_cjk_name_and_title_pair(parts)):
+            return True
     parts = [part.strip() for part in _MIDDLE_DOT_RE.split(text)]
     if len(parts) < 2:
         return False
@@ -687,6 +797,36 @@ def _is_cjk_group_speaker_label(text):
     return False
 
 
+def _is_korean_group_speaker_label(text):
+    """True when a Hangul speaker label denotes a plural or collective group (#4219).
+
+    Handles Korean plural ``-들`` (``사람들``, ``병사들``, ``마을 사람들``, ``아들들``) and
+    collective nouns while keeping singular ``-들`` words (``아들``, ``큰아들``, ``버들``)
+    and singular possessive heads (``병사들의 대장``, ``왕의 아들``) unblocked.
+    """
+    text = text.rstrip("。．.!！?？")
+    if _KO_PAREN_TAG_RE.search(text):
+        return True
+    head = text
+    if "의" in head:
+        _, right = head.rsplit("의", 1)
+        right = right.strip()
+        if right:
+            head = right
+    words = head.split()
+    if not words:
+        return False
+    last_word = words[-1]
+    if head in _KO_GROUP_WORDS or last_word in _KO_GROUP_WORDS:
+        return True
+    if (len(last_word) >= 2 and last_word.endswith("들")
+            and 0xAC00 <= ord(last_word[-2]) <= 0xD7A3
+            and not last_word.endswith("아들")
+            and last_word not in _KO_SINGULAR_DEUL_WORDS):
+        return True
+    return False
+
+
 def _fold_eu_word(word):
     folded = word.lower().replace("ё", "е").replace("œ", "oe")
     return "".join(
@@ -709,8 +849,8 @@ def _belongs_to_one_person(words, folded, index, prep_index):
     if (prep == "de" and index == len(words) - 2 and folded[index - 1] in _FR_PERSON_NAMES and following in _FR_PERSON_NAMES
             and folded[0] in _FR_SINGULAR_DETERMINERS):
         return True  # LE CHIEN DE JEAN ET MARIE
-    if (prep in ("de", "von", "des") and (head in _EU_RELATION_NOUNS or prep != "de" and head.endswith(_DE_KIN_ENDINGS))
-            and folded[0] not in _FR_PLURAL_DETERMINERS):  # LES FILS DE JEAN ET MARIE
+    if (prep in ("de", "di", "von", "des") and (head in _EU_RELATION_NOUNS or prep != "de" and head.endswith(_DE_KIN_ENDINGS))
+            and folded[0] not in (_FR_PLURAL_DETERMINERS | _ES_PLURAL_DETERMINERS | _IT_PLURAL_DETERMINERS | _PT_PLURAL_DETERMINERS)):  # LES FILS DE JEAN ET MARIE
         if index == len(words) - 2:
             return following not in _EU_GROUP_STARTS
         # DER SOHN DES GRAFEN UND DER GRÄFIN, but DER SOHN DES GRAFEN UND DER WIRT.
@@ -850,7 +990,7 @@ def _is_european_group_speaker_label(text):
                 listed = 0
             # Compare the word as written: й folds to и, and 1-й гость is one guest.
             word = raw_words[i]
-            if word not in _EU_CONJUNCTIONS and word != "y":
+            if word not in _EU_CONJUNCTIONS and word not in ("y", "e"):
                 continue
             if (text.startswith((".", "．"), matches[i].end()) or _has_coordinated_adjectives(raw_words, folded_words, i, listed)
                     or _belongs_to_one_person(raw_words, folded_words, i, prep_index)):
@@ -879,6 +1019,14 @@ def _is_european_group_speaker_label(text):
                 return True
             if word == "y" and folded_words[i + 1] in _ES_PERSON_STARTS:
                 return True
+            if word == "e":
+                next_word = folded_words[i + 1]
+                prev_word = folded_words[i - 1]
+                if next_word in _IT_PT_ES_E_PERSON_STARTS and (
+                        next_word not in _IT_PT_ES_E_SINGLE_ARTICLES or i + 2 < len(folded_words)):
+                    return True
+                if prev_word in _IT_PT_ES_E_PAIR_NOUNS and next_word in _IT_PT_ES_E_PAIR_NOUNS:
+                    return True
     if prep_index < len(folded_words) and folded_words[prep_index] in _EU_PARTITIVE_PREPOSITIONS:
         if head_folded[-1] in _EU_PARTITIVE_QUANTIFIERS:
             return True
@@ -914,6 +1062,15 @@ def _is_european_group_speaker_label(text):
                 return True
         if first_folded in _ES_PLURAL_DETERMINERS:
             if last_folded in _ES_EXTRA_PLURAL_HEADS:
+                return True
+            if (len(last_folded) >= 4 and last_folded.endswith("s")
+                    and last_folded not in _FR_EXCLUDED_S_WORDS | _ES_NAME_TAILS
+                    and not last_folded.endswith(("ss", "us", "is"))):
+                return True
+        if first_folded == "gli" and len(last_folded) >= 4 and last_folded.endswith("i"):
+            return True
+        if first_folded in _PT_PLURAL_DETERMINERS:
+            if last_raw == "pais":
                 return True
             if (len(last_folded) >= 4 and last_folded.endswith("s")
                     and last_folded not in _FR_EXCLUDED_S_WORDS | _ES_NAME_TAILS
@@ -963,6 +1120,8 @@ def is_group_speaker_head(name):
     if _has_english_group_words(cleaned):
         return True
     if _HAS_CJK_OR_KANA_RE.search(cleaned) and _is_cjk_group_speaker_label(cleaned):
+        return True
+    if _HAS_HANGUL_RE.search(cleaned) and _is_korean_group_speaker_label(cleaned):
         return True
     return bool(_HAS_LATIN_OR_CYRILLIC_RE.search(cleaned)) and _is_european_group_speaker_label(cleaned)
 

@@ -320,7 +320,10 @@ def _request_cast_window(client, model, text, max_tokens, max_attempts=MAX_ATTEM
             # an unhandled IndexError/AttributeError instead of the refuse-and-
             # keep-the-previous-cast path both callers already implement (#2276).
             raise _CastReplyMissing("cast list call returned no choices or no message")
-        if require_stop and finish_reason != "stop":
+        from generate_script import get_display_finish_reason
+        shown_finish = get_display_finish_reason(finish_reason)
+        is_documented_interruption = shown_finish not in (None, "stop", "length", "unrecognized")
+        if (require_stop and finish_reason != "stop") or is_documented_interruption:
             log_malformed_cast_reply(finish_reason, window_label, attempt, max_attempts, "unexpected finish reason")
             raise _CastReplyInterrupted(f"{window_label} did not complete: {_get_unfinished_reply_text(finish_reason)}")
         content = getattr(message, "content", None)
