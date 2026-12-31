@@ -239,6 +239,15 @@ class RemovedPagesTests(unittest.TestCase):
                 self.assertEqual(_get_spoken(_book()), texts)
                 self.assert_exports(raw, texts, [('back0.xhtml', WHOLE), ('back1.xhtml', WHOLE)])
 
+    def test_dash_introduced_notice_keeps_its_highlights(self):
+        ending = ('<p>Mara read the notice —</p><p>Harbor Newsletter</p>'
+                  '<p>Sign up for our newsletter!</p><p>https://example.org/join</p>')
+        raw = _book(after=[ending, RIGHTS])
+        texts = _get_spoken(raw)
+        self.assertIn('Sign up for our newsletter!', ' '.join(texts))
+        highlights = self.assert_exports(raw, texts, [('back1.xhtml', WHOLE)], pages=(*CHAPTERS, 'back0.xhtml'))
+        self.assertIn('Sign up for our newsletter!', ' '.join(highlights['back0.xhtml']))
+
     def test_story_text_on_the_same_page_keeps_its_highlight(self):
         for name, front, back, page, kept in (
                 ('front', [RIGHTS + '<p>For Ines, who kept the light burning.</p>'], [], 'front0.xhtml',

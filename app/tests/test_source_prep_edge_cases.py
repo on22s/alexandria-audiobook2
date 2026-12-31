@@ -142,6 +142,38 @@ class PublisherPageTests(unittest.TestCase):
                          "You carried the books down the stairs and paused:"):
             self.check([], "\n\n".join([BODY, *ending[:3], sentence, ending[-1]]), [])
 
+    def test_closing_printed_text_keeps_its_invitation(self):
+        invitation = ["Sign up for our newsletter!", "https://example.org/join"]
+        link_labels = ["About Gull Press", "Sign up for our mailing list at Gull Press to hear about new releases!",
+                       "Newsletter", "She carried the books you could see through the window:", "Gull Press Books"]
+        for ending in (["Afterword The Lantern", "The old bell is still there.", *invitation],
+                       ["She read the notice —", "Harbor Newsletter", *invitation], link_labels):
+            for option in (True, False):
+                with self.subTest(ending=ending, option=option):
+                    self.check([], "\n\n".join([BODY, *ending]), RIGHTS, option)
+
+    def test_contact_bridges_keep_prose_at_both_ends(self):
+        page = [RIGHTS[0], *CONTACTS[:2], "Title: The Lantern"]
+        for option in (True, False):
+            self.check(page, BODY, list(reversed(page)), option)
+        for prose, contacts in (("Illustrated by the lighthouse she drew that first map", CONTACTS),
+                                ("She read the addresses:", CONTACTS[:2])):
+            ending = [RIGHTS[-1], prose, *contacts]
+            for option in (True, False):
+                with self.subTest(prose=prose, option=option):
+                    self.check([], "\n\n".join([BODY, *ending]), RIGHTS, option)
+                    self.check(RIGHTS, "\n\n".join([*reversed(ending), BODY]), [], option)
+
+    def test_joined_contact_pages_require_complete_metadata_lines(self):
+        contacts = [f"https://example.org/reference/reading-room/{n}" for n in range(12)]
+        for lines in (contacts[:3], contacts):
+            clean = "\n".join([RIGHTS[0], "Cover art by Mira Moss", *lines, RIGHTS[-1]])
+            mixed = "\n".join([RIGHTS[0], "Copyright 2025 was what she read on the slip.", *lines, RIGHTS[-1]])
+            for option in (True, False):
+                with self.subTest(contacts=len(lines), option=option):
+                    self.check([clean], BODY, [clean], option)
+                    self.check([], "\n\n".join([mixed, BODY, mixed]), [], option)
+
     def test_contact_lines_do_not_bridge_ordinary_prose(self):
         for count in (5, 7, 12):
             links = [f"https://example.org/office/{n}" for n in range(count)]

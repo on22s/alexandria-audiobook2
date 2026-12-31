@@ -831,12 +831,6 @@ _CONTACT_LINE = re.compile(
     r"(?:,? (?:(?:suite|ste\.?|unit|floor|#) ?[\w-]{1,10}|\d{1,3}(?:st|nd|rd|th) floor))?", re.IGNORECASE)
 
 
-def _is_joined_contact_page(lines):
-    """Recognize a whole rights page whose soft breaks keep it in one paragraph."""
-    return (all(_RIGHTS_LINE.match(line) and not _CONTACT_LINE.fullmatch(line) for line in (lines[0], lines[-1]))
-            and all(_CONTACT_LINE.fullmatch(line) or _RIGHTS_LINE.match(line) for line in lines[1:-1]))
-
-
 # Read a closing advert from the link or button back to the invitation. A
 # title, a link, or a thank-you alone says nothing about who wrote the page.
 _NEWS_PITCH = r"(?:to )?get (?:the latest )?news (?:about|on|from) [\w ,’'&-]{1,180}"
@@ -852,14 +846,15 @@ _NEWSLETTER_INTRO = re.compile(
     r"our (?:small )?press hopes [\w ,’'&-]{1,100}[.!]?", re.IGNORECASE)
 _NEWSLETTER_TITLE = re.compile(r"(?:[A-Z][\w'’-]{0,23} ){0,4}(?:Newsletter|NEWSLETTER|Letter|LETTER)")
 _NEWSLETTER_AUTHOR_SECTION = re.compile(
-    r"(?:afterword|epilogue|author(?:['’]s|s['’]?)? notes?)(?:\.| {0,8}[:\u2013\u2014-].{0,160})?", re.IGNORECASE)
+    r"(?:afterword|epilogue|author(?:['’]s|s['’]?)? notes?)"
+    r"(?:\.| {0,8}[:\u2013\u2014-].{0,160}| (?-i:[A-Z])[^.!?\n]{0,159})?", re.IGNORECASE)
 # Some EPUBs keep only link labels. The heading, invitation and last link
 # must name the same publisher before we can drop the intervening text.
 _NEWSLETTER_LINKS = re.compile(
     r"about (?P<press>[\w ’'&-]{1,60})\n"
     rf"{_SIGN_UP} at (?P=press) to [\w ’'-]{{1,100}}[.!]?\nnewsletter\n"
-    r"(?=[^\n]{0,288}\byou (?:can|may|might|will|could|should)\b|"
-    r"(?:please )?(?:read|find|see|browse|discover|check|visit)\b)"
+    r"(?=(?:(?:to|for|if) [\w ,()’'&-]{1,140}, |(?:and|or) )?"
+    r"(?:you (?:can|may|might|will|could|should)|(?:please )?(?:read|find|see|browse|discover|check|visit))\b)"
     r"[\w ,()!.’'&-]{0,140}\b(?:books|series|chapters|titles)\b[\w ,()!.’'&-]{0,140}:\n"
     r"(?P=press)(?: [\w'-]{1,24})?", re.IGNORECASE)
 
@@ -871,8 +866,11 @@ def _get_newsletter_length(paragraphs, limit):
     if not run:
         return 0
     before = paragraphs[:-run]
-    if before and before[-1].rstrip().endswith(":"):
-        return 0
+    if before:
+        preceding_line = before[-1].rstrip().rsplit("\n", 1)[-1]
+        if preceding_line.endswith(":") or (
+                preceding_line.endswith(("—", "–")) and any(char.isalnum() for char in preceding_line)):
+            return 0
     if not has_page_cue and _continues_closing_text(before):
         return 0
     return run
@@ -930,8 +928,10 @@ def _continues_closing_text(paragraphs):
 _PUBLICATION_LINE = re.compile(
     r"(?:published|printed|distributed) (?:in|by|as) (?:the )?(?-i:[A-Z])[\w &’'-]{0,79}\.?", re.IGNORECASE)
 _IMPRINT_NAME = re.compile(r"[A-Z][\w’&-]{0,30}(?: [A-Z][\w’&-]{0,30}){0,2}")
+_CREDIT_NAME = r"(?-i:[A-Z])[\w’'-]{0,30}\.?(?:(?: &)? (?-i:[A-Z])[\w’'-]{0,30}\.?){0,5}"
 _COLOPHON_CREDIT = re.compile(
-    r"(?:printed on [\w -]{0,60}paper|(?:edited|designed|illustrated|translated) by [\w .’'-]{1,80}|"
+    rf"(?:printed on [\w -]{{0,60}}paper|"
+    rf"(?:edited|designed|illustrated|translated|cover art|translation|illustration) by {_CREDIT_NAME}|"
     r"(?:the )?publisher is not responsible for [^.!?\n]{1,160}|"
     r"(?:[\w-]{1,24} ){0,3}(?:edition|printing|version|e-?book): [\w ,-]{0,50}\d{4}|"
     r"[\w'-]{1,24} (?:map|drawings|artist|edition)|"
@@ -953,6 +953,24 @@ def _is_credit_gap(gap):
         else:
             return False
     return not has_name or has_publication
+
+
+_JOINED_COPYRIGHT = re.compile(
+    rf"(?:english translation )?(?:copyright(?: ©)?|©|\(c\))\s*"
+    rf"(?:\d{{4}}(?: (?:by )?{_CREDIT_NAME})?|{_CREDIT_NAME} \d{{4}})\.?", re.IGNORECASE)
+
+
+def _is_joined_rights_line(line):
+    return (not _CONTACT_LINE.fullmatch(line)
+            and bool(_RIGHTS_LINE.fullmatch(line) or _JOINED_COPYRIGHT.fullmatch(line)))
+
+
+def _is_joined_contact_page(lines):
+    """Recognize a whole rights page whose soft breaks keep it in one paragraph."""
+    if not _is_joined_rights_line(lines[0]) or not _is_joined_rights_line(lines[-1]):
+        return False
+    gap = [line for line in lines[1:-1] if not _CONTACT_LINE.fullmatch(line) and not _is_joined_rights_line(line)]
+    return _is_credit_gap(gap)
 
 
 def _colophon_run(paragraphs, limit, reverse=False, *, keep_contents=False):
@@ -983,6 +1001,7 @@ def _colophon_run(paragraphs, limit, reverse=False, *, keep_contents=False):
     run = 0
     gap = []
     seen_rights = False
+    has_contact = False
     after_sentence = after_volume = False         # since the last signature line
     for step, index in enumerate(order):
         if step >= limit:
@@ -1014,17 +1033,18 @@ def _colophon_run(paragraphs, limit, reverse=False, *, keep_contents=False):
         # Beyond the usual gap, require rights evidence on both sides of
         # the contacts. Neither ordinary prose nor a bare link can close it.
         near_signature = step - run <= _MAX_COLOPHON_GAP
-        closes_short_gap = near_signature and (rights or not after_sentence)
+        closes_short_gap = near_signature and (not has_contact or not gap) and (rights or not after_sentence)
         if signature and (closes_short_gap or rights and _is_credit_gap(gap)):
             seen_rights = seen_rights or rights
             gap.clear()
             run = step + 1
-            after_sentence = after_volume = False
+            after_sentence = after_volume = has_contact = False
             continue
         if (reserved and not signature or len(paragraph) > _MAX_COLOPHON_PARAGRAPH_CHARS
                 or any(mark in paragraph for mark in ('"', "“", "”", "「", "」"))):
             break                      # real prose: stop here
         if seen_rights and contact:
+            has_contact = True
             continue
         after_volume = after_volume or bool(headings)
         if paragraph.rstrip(
