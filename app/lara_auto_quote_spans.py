@@ -135,6 +135,13 @@ def _get_auto_quoted_lead(text, spans, index):
     return (text[max(floor, 0):max(pos, 0)] + "".join(reversed(parts)))[-_AUTO_LEAD_WINDOW:]
 
 
+class EarlierText(str):
+    """A text that Auto reads as before #3245, when a silent character split the verb of a reporting tag.
+
+    Saved rows and the American copy of a book were made with that reading.
+    """
+
+
 def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, after, *, abstention_sink=None,
                           default_sink=None, label_hints=(), continuations=(), soft_hint_sink=None, open_ranges=(),
                           spoken_openers=(), keeps_defaults=False, is_copy=False, earlier_reading=False,
@@ -195,8 +202,9 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
                 suffix = suffix[:following.start()]
                 suffix_truncated = False
             # Match the tag as one word, but keep all span offsets in the
-            # original text. Saved readings predate this check (#3245).
-            if single and auto_quote_roles is True and not earlier_reading:
+            # original text. Saved readings predate this check (#3245). In the
+            # American copy of a book, its single marks are double ones.
+            if (single or is_copy) and auto_quote_roles is True and not (earlier_reading or isinstance(text, EarlierText)):
                 prefix = remove_silent_word_characters(prefix)
                 suffix = remove_silent_word_characters(suffix)
             attached = auto_quote_roles != GROUNDED_AUTO_QUOTE_ROLES
