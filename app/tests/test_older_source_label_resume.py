@@ -40,12 +40,27 @@ MARKS, CARRIED, FORCED, SKIPPED = "quote_presegmented", "quote_presegmented_cont
 # Saves that each need one rule: the chunks, the rows of each chunk, the labels and the checks. A "+" starts a speech, behind
 # its name if it has one, and a "-" starts narration.
 SAVES = [
+    # Reading the single marks as letters predates retaining both lead-ins. No one split gives these rows.
+    ("quotes", ["So: “Nobody leaves this room until the bell rings.\n\nTOMAS—“Go on, then.”\n\n"
+                "Quoth Tomas: “Nobody leaves this room.”\n\nShe said, ‘Don’t wait,’ and left.",
+                "Huh? “What do you mean by that?”\n\nSaid Tomas: “Nobody leaves.”", "Side Story: “The Lamp That Wept!”"],
+     [["-So:", "+Nobody leaves this room until the bell rings.", "+TOMAS—Go on, then.", "-Quoth Tomas:",
+       "+Nobody leaves this room.", "-She said, ‘Don’t wait,’ and left."],
+      ["Huh?+What do you mean by that?", "-Said Tomas:", "+Nobody leaves."], ["-Side Story:", "+The Lamp That Wept!"]],
+     [MARKS, MARKS, MARKS], NONE),
     # An older chunk beside one with the split from before #2928, and the split of this version there.
     ("quotes", [HUH, "He read, “Go home, all of you,” and left."],
      [["Huh?+I left it here.", "+She sat down."], ["+He read, Go home, all of you,", "-and left."]], [CARRIED, MARKS], ALL),
+    # The older double mark spoke the next paragraph only with Huh? saved as a cue.
     ("quotes", ["Moreover: “We go on,” said Rin.\n\nMoreover— “We go on.”", f"{HUH}\n\nMara left."],
      [["Moreover+We go on,", "-said Rin.", "Moreover—+We go on."],
-      ["-Huh?", "+I left it here.", "+She sat down.", "+Mara left."]], [MARKS, MARKS], ALL),
+      ["-Huh?", "+I left it here.", "+She sat down.", "+Mara left."]], [MARKS, MARKS], NONE),
+    ("quotes", ["Moreover: “We go on,” said Rin.\n\nMoreover— “We go on.”", f"{HUH}\n\nMara left."],
+     [["Moreover+We go on,", "-said Rin.", "Moreover—+We go on."],
+      ["Huh?+I left it here.", "+She sat down.", "+Mara left."]], [MARKS, FORCED], ALL),
+    ("quotes", ["Moreover: “We go on,” said Rin.\n\nMoreover— “We go on.”", f"{HUH}\n\nMara left."],
+     [["Moreover+We go on,", "-said Rin.", "Moreover—+We go on."],
+      ["-Huh?", "+I left it here.", "-She sat down.\n\nMara left."]], [MARKS, MARKS], ALL),
     # Only the reading from before #3215 has this name.
     ("auto", [UNCLOSED], [["+Go on!", "+Wait,", "-said Rin.", "+No.", "+Moreover:", "-Nobody leaves this room until",
                           "Side Story+The Lamp That Wept!"]], [MARKS], ALL),
@@ -172,6 +187,17 @@ class OlderSourceLabelResumeTests(unittest.TestCase):
                     keys = {*then, *now} - {"chunk_quote_context", "older_quote_analysis", "last_quote_analysis"}
                     self.assertEqual({key: then.get(key) for key in keys}, {key: now.get(key) for key in keys})
 
+    def test_a_cut_pause_keeps_the_saved_label_reading(self):
+        from lara_pause_readings import _get_uncut_reading
+
+        leading = "?”"
+        text = leading + "\n\nHuh? “The bridge stays open.”\n\nMara left."
+        for older, labels in ((True, ["Huh?"]), (False, [])):
+            with self.subTest(older=older):
+                analysis = {"chunk_quote_context": {"before_label_doubts": older}}
+                uncut = _get_uncut_reading(text, "“", "", leading, "", None, analysis)
+                self.assertEqual(labels, [row["source_label"] for row in uncut["regions"] if row.get("source_label")])
+
     def test_a_quotes_run_where_a_speech_lost_its_closing_mark_resumes(self):
         # Such a chunk has a second split, and the name stands in that one only.
         for line, name in FALSE_NAMES:
@@ -214,7 +240,7 @@ class OlderSourceLabelResumeTests(unittest.TestCase):
         def get_answers(saves):
             return [_get_resume_checks(chunks, mode, rows, counts, labels) for chunks, mode, rows, counts, labels in saves]
 
-        pick, saves, damaged = random.Random(4693), [], []
+        pick, saves, damaged, dropped = random.Random(4693), [], [], set()
         for number in range(72):
             mode = ("auto", "lexical", "quotes", "llm")[number % 4]
             chunks = ["\n\n".join(pick.sample(LINES, pick.randint(1, 3))) for _ in range(pick.randint(1, 3))]
@@ -232,6 +258,9 @@ class OlderSourceLabelResumeTests(unittest.TestCase):
             at = pick.randrange(len(rows))
             change = pick.choice([{"source_label": "Rin"}, {"source_label": None}, {"text": rows[at]["text"] + " Rin"},
                                   {"type": "NARRATOR" if rows[at]["type"] == "SPOKEN" else "SPOKEN"}])
+            saved_as = next(label for label, end in zip(labels, itertools.accumulate(counts), strict=True) if at < end)
+            if change == {"source_label": None} and rows[at].get("source_label") and saved_as in (MARKS, SKIPPED):
+                dropped.add(number)
             damaged.append((chunks, mode, [dict(row, **change) if i == at else row for i, row in enumerate(rows)], counts, labels))
         with _older_labels():
             older_answers, older_damaged = get_answers(saves), get_answers(damaged)
@@ -239,10 +268,14 @@ class OlderSourceLabelResumeTests(unittest.TestCase):
             now_answers, now_damaged = get_answers(saves), get_answers(damaged)
         helped = 0
         for kind, cases, older, now in (("genuine", saves, older_answers, now_answers), ("damaged", damaged, older_damaged, now_damaged)):
-            for case, answers, before, alone in zip(cases, get_answers(cases), older, now, strict=True):
+            for number, (case, answers, before, alone) in enumerate(zip(cases, get_answers(cases), older, now, strict=True)):
                 with self.subTest(kind=kind, case=case):
-                    # Neither version refuses what it took, and the two together take nothing that both refuse.
-                    self.assertEqual({name: before[name] or alone[name] for name in before}, answers)
+                    # A counted marks split or skip must keep the name. A model reply can omit it.
+                    expected = {name: before[name] or alone[name] for name in before}
+                    if kind == "damaged" and number in dropped:
+                        for name in ("counted", "without labels"):
+                            expected[name] = alone[name]
+                    self.assertEqual(expected, answers)
                 helped += sum(before[name] and not alone[name] for name in before)
         self.assertGreater(helped, 60)
 
@@ -286,6 +319,40 @@ class OlderSourceLabelResumeTests(unittest.TestCase):
         self.assertEqual([("NARRATOR", "Mara left.\n\nSide Story:", None), ("SPOKEN", "The Lamp That Wept!", None)], [
             (row["type"], row["text"], row.get("source_label"))
             for row in _get_unasked_marks_split(chunk, asked, replace(TIGHT, max_input_tokens=300))])
+
+    def test_lexical_planner_reuses_the_older_budget_cut(self):
+        speech = ("that I can see from my house " * 45).strip()
+        source = f"Huh? “There is only one hill {speech}.”"
+        params = replace(_get_params("lexical"), context_length=16384, hard_max_tokens=4096, max_tokens=4096,
+                         max_input_tokens=1200)
+        records = tp.get_segment_chunk_records(source, 3000, params, relocate_source_cuts=True)
+        self.assertEqual(3, len(records))
+        self.assertEqual(source.split(), " ".join(record["text"] for record in records).split())
+
+    def test_a_saved_reading_is_reused_only_within_one_lexical_check(self):
+        import roxy_system_quotes as system
+
+        chunks = [f'Mara saw {i} lamps.\n\nHuh? “The bridge stays open.”\n\nThey walked on.' for i in range(3)]
+        params = _get_params("lexical")
+        with _older_labels():
+            rows, counts, labels = _get_save(chunks, "lexical")
+        self.assertEqual(["Huh?"] * 3, [row["source_label"] for row in rows if row.get("source_label")])
+        decisions = tp.get_step1_quote_resolutions(chunks, params)
+        for damage in (False, True):
+            saved = [*rows[:-1], dict(rows[-1], text="Lost.")] if damage else rows
+            with mock.patch.object(prefix, "iter_chunk_quote_analyses", wraps=tp.iter_chunk_quote_analyses) as read, \
+                    mock.patch.object(system, "iter_chunk_quote_analyses", read), \
+                    mock.patch.object(prefix, "_get_prior_resolutions", wraps=prefix._get_prior_resolutions) as resolve, \
+                    mock.patch.object(prefix, "_get_unasked_analyses", wraps=prefix._get_unasked_analyses) as prior:
+                self.assertEqual(not damage, pq.is_completed_prefix_matching(
+                    saved, chunks, len(chunks), auto_quote_roles=tp.get_segment_auto_quote_policy(params),
+                    segment_controls=params, quote_resolutions=decisions, resolutions=labels, segment_chunk_counts=counts))
+                self.assertEqual([False, regions.BEFORE_LABEL_DOUBTS],
+                                 [call.kwargs.get("earlier_reading", False) for call in read.call_args_list])
+                self.assertLessEqual(prior.call_count, 2)
+                resolved = [tuple(map(id, call.args[1])) for call in resolve.call_args_list if any(call.args[1])]
+                self.assertTrue(resolved)
+                self.assertEqual(len(resolved), len(set(resolved)))
 
     def test_a_save_goes_on_with_the_rows_of_this_version_and_a_skipped_chunk(self):
         for lead, speech, rest in (THOUGHTS[0], PROSE[0], PROSE[2], PROSE[-1]):
@@ -358,6 +425,129 @@ class OlderSourceLabelResumeTests(unittest.TestCase):
             with self.subTest(kind=kind):
                 checks = _get_resume_checks(chunks, "quotes", [*rows[:2], dict(rows[2], type=kind), rows[3]], counts, labels)
                 self.assertEqual((kind == "NARRATOR",) * 2, (checks["counted"], checks["recovery"]))
+
+    def test_an_older_label_does_not_let_auto_voice_an_unquoted_row(self):
+        # The marks cannot settle the first chunk. Its words still include a reporting clause or a lead-in.
+        repeated = '"Go on!" "Wait," said Rin. "No.'
+        for chunks, text, rest, labels in (
+                ([f'{repeated}\n\nSide Story: "The Lamp That Wept!"\n\n{repeated}',
+                  'So:\n“The lamps go out at ten.”\n\nSide Story: "The Lamp That Wept!"', '"Ready?"" said Rin.',
+                  "Finally:\n\n“The lamps go out at ten.”\n\nSide Story: “The Lamp That Wept!”"],
+                 "said Rin.", [["+So:\nThe lamps go out at ten.", "-Side Story:", "+The Lamp That Wept!"],
+                               ["+Ready?", "-said Rin."], ["Finally+The lamps go out at ten.", "Side Story+The Lamp That Wept!"]],
+                 [SKIPPED, "clean", "clean", MARKS]),
+                (['Finally:\n\n“The lamps go out at ten.”\n\nNevertheless: “The lamps go out at ten.”\n\n'
+                  'So: “Nobody leaves this room until the bell rings.\n\n"I heard him say "go" and left," said Rin.',
+                  "Q: Tomas: “Nobody leaves this room.”\n\n—Go on, said Rin."],
+                 "Finally:", [["Q: Tomas+Nobody leaves this room.", "-—Go on, said Rin."]], [SKIPPED, MARKS])):
+            reply = _get_reply(chunks[0])
+            rows = reply + _get_rows(rest)
+            counts = [len(reply), *map(len, rest)]
+            at = reply.index(_narration(text))
+            for role, expected in (("NARRATOR", True), ("SPOKEN", False)):
+                with self.subTest(text=text, role=role):
+                    changed = [*rows[:at], dict(rows[at], type=role), *rows[at + 1:]]
+                    checks = _get_resume_checks(chunks, "auto", changed, counts, labels)
+                    checks.pop("exact")
+                    self.assertEqual({name: expected for name in checks}, checks)
+
+    def test_a_new_label_reading_cannot_restore_an_older_unclosed_turn(self):
+        chunks = [
+            'Rank Nine Guard: “Iron Heron” Tomas Vell (Threat: High)\n\n—Go on, said Rin.\n\n"Go on!" "Wait," said Rin. "No.',
+            '‘Go home,’ said Rin. ‘It’s late.’\n\nHuh? “What do you mean by that?”',
+            'He asked “why',
+            '??? “Who is there?”\n\nQ: Tomas: “Nobody leaves this room.”\n\n“‘Go home,’ he told me,” said Rin.',
+        ]
+        with _older_labels():
+            old, old_counts, old_labels = _get_save(chunks, "quotes")
+        rows, counts, labels = _get_save(chunks, "quotes")
+        rows[:counts[0]] = old[:old_counts[0]]
+        counts[0], labels[0] = old_counts[0], old_labels[0]
+        # The older carry voices the question marks, but it also removes the second printed cue.
+        at = sum(counts[:-1])
+        self.assertEqual(_narration("???"), rows[at])
+        self.assertEqual(_narration("Q: Tomas:"), rows[at + 2])
+        for role, expected in (("NARRATOR", True), ("SPOKEN", False)):
+            with self.subTest(role=role):
+                changed = [*rows[:at], dict(rows[at], type=role), *rows[at + 1:]]
+                checks = _get_resume_checks(chunks, "quotes", changed, counts, labels)
+                checks.pop("exact")
+                self.assertEqual({name: expected for name in checks}, checks)
+
+    def test_an_older_continuation_can_hold_a_cue_inside_its_speech(self):
+        chunks = [
+            'Moreover— “We go on.”\n\nSide Story: "The Lamp That Wept!"\n\n—Go on, said Rin.\n\n'
+            '"I heard him say "go" and left," said Rin.',
+            "Tomas:\n\n“Nobody leaves this room until the bell rings.",
+            "Q： Tomas： “Go on.”",
+            "Finally:\n\n“The lamps go out at ten.”\n\nThe Judge: “Order!”\n\n“‘Go home,’ he told me,” said Rin.\n\n"
+            "Finally:\n\n“The lamps go out at ten.”",
+        ]
+        with _older_labels():
+            old, counts, labels = _get_save(chunks, "quotes")
+        now, lengths, current = _get_save(chunks, "quotes")
+        # Before #3244 the open speech ran on through the next cue, in one row.
+        rows = old[:sum(counts[:2])] + [_speech("Q： Tomas： Go on.")] + now[-lengths[-1]:]
+        checks = _get_resume_checks(chunks, "quotes", rows, [*counts[:2], 1, lengths[-1]], [*labels[:2], FORCED, current[-1]])
+        checks.pop("exact")
+        self.assertTrue(all(checks.values()), checks)
+
+    def test_only_the_older_printed_name_goes_with_the_older_reporting_clause(self):
+        chunks = ["The word “lamp” was on the wall.\n\nQ： Tomas： “Go on.”\n\n‘Wait here\n\n“Stay out along the road until dawn",
+                  "But… “Nobody is there.”\n\nuntil the bell rings.” She nodded.\n\nSide Story: “The Lamp That Wept!”",
+                  'Finally:\n\n“The lamps go out at ten.”\n\n"Ready?"" said Rin.\n\n"Ready?"" said Rin.']
+        with _older_labels():
+            old, counts, labels = _get_save(chunks, "quotes")
+        for keep, expected in ((False, True), (True, False)):
+            # The older marks voiced both reporting clauses, and took Finally for a name.
+            lead = ([_narration("Finally:"), _speech("The lamps go out at ten.")] if keep
+                    else [_speech("The lamps go out at ten.", "Finally")])
+            last = lead + [_speech("Ready?"), _speech("said Rin.")] * 2
+            checks = _get_resume_checks(chunks, "quotes", old[:-counts[-1]] + last,
+                                        [*counts[:-1], len(last)], [*labels[:-1], MARKS])
+            checks.pop("exact")
+            self.assertEqual({name: expected for name in checks}, checks)
+
+    def test_a_mixed_quotes_save_does_not_voice_a_removed_cue(self):
+        chunks = [
+            "[System message]\n\n“I know, said Rin. “It is late.”\n\nMoreover— “We go on.”",
+            "“‘Go home,’ he told me,” said Rin.\n\nTOMAS—“Go on, then.”\n\nThe word “lamp” was on the wall.\n\n"
+            "Tomas:\n\n“Nobody leaves this room until the bell rings.",
+            "Quoth Tomas: “Nobody leaves this room.”\n\nShe said, ‘Don’t wait,’ and left.\n\n"
+            "Mara counted the lanterns along the quay.\n\nMIRA: “Go home.”",
+        ]
+        with _older_labels():
+            old_rows, old_counts, old_labels = _get_save(chunks, "quotes")
+        rows, counts, labels = _get_save(chunks, "quotes")
+        rows = old_rows[:old_counts[0]] + rows[counts[0]:]
+        counts[0], labels[0] = old_counts[0], old_labels[0]
+        cue = next(i for i, row in enumerate(rows) if row["text"] == "Quoth Tomas:")
+        self.assertEqual("NARRATOR", rows[cue]["type"])
+        for role, expected in (("NARRATOR", True), ("SPOKEN", False)):
+            with self.subTest(role=role):
+                reply = [*rows[:cue], {**rows[cue], "type": role}, *rows[cue + 1:]]
+                checks = _get_resume_checks(chunks, "quotes", reply, counts, labels)
+                self.assertEqual((expected, expected), (checks["counted"], checks["recovery"]))
+
+    def test_legacy_labels_do_not_excuse_a_dropped_label_in_another_chunk(self):
+        chunks = [
+            "MIRA: “Go home.”\n\nMara counted the lanterns along the quay.\n\nHe asked “why\n\nSaid Tomas: “Nobody leaves.”",
+            "Finally: “The lamps go out at ten.” She sat down.",
+            "Finally: “The lamps go out at ten.” She sat down.",
+            "Finally: “The lamps go out at ten.”",
+        ]
+        rows = _get_rows([
+            ["MIRA+Go home.", "-Mara counted the lanterns along the quay.\n\nHe asked", "+why", "+Said Tomas: Nobody leaves."],
+            ["Finally+The lamps go out at ten.", "-She sat down."],
+            ["Finally+The lamps go out at ten.", "-She sat down."],
+            ["-Finally:", "+The lamps go out at ten."],
+        ])
+        labels = ["adaptive_split", "quote_presegmented", "quote_presegmented", "narrated_as_is"]
+        good = _get_resume_checks(chunks, "lexical", rows, [4, 2, 2, 2], labels)
+        self.assertTrue(good["without labels"])
+        damaged = [{"type": "SPOKEN", "text": "Go home."}, *rows[1:]]
+        checks = _get_resume_checks(chunks, "lexical", damaged, [4, 2, 2, 2], labels)
+        self.assertFalse(checks["without labels"])
 
     def test_a_chunk_with_the_names_of_this_version_is_not_an_older_one(self):
         # This version's reading names `Side Story` here, because a real cue line follows. The one before took `Tomas` too.

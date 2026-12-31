@@ -177,11 +177,11 @@ def _is_lead_in_word(name):
     return word.capitalize() in _SENTENCE_STARTERS and not re.fullmatch(_PERSONAL_PRONOUN_SUBJECT, word)
 
 
-# The adverbs that link a sentence to the one before it. No list for the start of a sentence holds them, and nobody has
-# one as a name.
+# Common English lead-ins outside the shared sentence opener lists.
 _LINKING_ADVERBS = frozenset({
-    "accordingly", "additionally", "basically", "besides", "consequently", "finally", "furthermore", "hence", "indeed",
-    "instead", "likewise", "moreover", "namely", "similarly", "specifically",
+    "accordingly", "additionally", "admittedly", "basically", "besides", "consequently", "conversely", "eventually",
+    "finally", "furthermore", "hence", "incidentally", "indeed", "instead", "likewise", "moreover", "namely",
+    "similarly", "specifically", "subsequently", "ultimately",
 })
 _SECOND_LABEL = lazy_compile(r"[:：]\s+\S")
 
@@ -195,44 +195,63 @@ def _is_no_single_name(name):
 
 
 def _holds_printed_thought(name):
-    """Do these words end or break off like a sentence (`Huh?`, `But…`)? `???` stands for an unknown speaker (#4693)."""
-    return any(set("?？…") & set(word) for word in name.split() if word != "???")
+    """A script can print the unknown-speaker mark alone or after a name (`Girl???`)."""
+    return any(set("?？…") & set(word.removesuffix("???")) for word in name.split())
 
 
 _CUE_LINE_REACH = 160  # how much of the line behind a quotation is read
 _CUE_TURN_REACH = 600  # how far away the cue of another turn can stand
+_SCRIPT_TURN_REACH = 4096  # a name on its own line can head a long interview turn
+_CUE_CLOSES = dict(_PAIRED)
 _CUE_LINE_WORD = lazy_compile(r"[^\s,;:—–-]")
+_CUE_LINE_END = lazy_compile(r'["“”「」『』\r\n]')
+_STAGE_DIRECTION = lazy_compile(r"\([^()]+\)|\[[^\[\]]+\]")
 _PRINTED_CUE = lazy_compile(
     r"^[^\S\r\n]*([^\s:：\"“”「」『』][^\r\n:：\"“”「」『』]{0,59}[:：])\s{0,8}([\"“「『])([^\"“”「」『』\r\n]{1,80})", re.MULTILINE)
 
 
-def _has_neighbouring_cue(text, opener, close):
+def _has_neighbouring_cue(text, opener, close, *, reach=_CUE_TURN_REACH):
     """Is the line of another turn printed near the quotation, as in a script?
 
     Only the text of the chunk counts, so a resume that reads the chunk alone gets the same answer. A list of
     contents repeats its labels too, but its quotations are titles. A long speech can reach into the text that is read
     here, and then its cue stands further back.
     """
-    mark, start = text[opener], max(0, opener - _CUE_TURN_REACH)
+    mark, start = text[opener], max(0, opener - reach)
     before = text.rfind(mark, 0, start)
-    if (before >= 0 and not text[max(0, before - 1):before].strip()
-            and text.find(text[close:close + 1] or mark, before + 1) >= start):
-        start = max(0, before - _CUE_LINE_REACH)
+    before_close = (text.find(_CUE_CLOSES.get(mark, mark), before + 1, opener)
+                    if before >= 0 and not text[max(0, before - 1):before].strip() else -1)
+    if before_close >= start:
+        start = before
+    end = close + reach
+
+    def ends_speech(cue):
+        cue_opener = cue.start(2)
+        if cue_opener < start or opener <= cue_opener <= close:
+            return False
+        if cue.end(3) == len(text):
+            return True  # This admitted chunk ends inside the neighbouring cue's quotation.
+        closer = _CUE_CLOSES[cue[2]]
+        cue_close = (before_close if cue_opener == before and before_close >= cue.end(3) else
+                     text.find(closer, cue.end(3), min(end, cue_opener + reach)))
+        # A turn can start nearby and run past the window. Beyond it, follow only this line.
+        if cue_close < 0:
+            stop = _CUE_LINE_END.search(text, cue.end(3))
+            if not stop or stop[0] != closer:
+                return False
+            cue_close = stop.start()
+        return _ends_spoken_cue_line(text, cue_close, text[cue_opener + 1:cue_close])
+
     return any(
-        cue.start(2) != opener and not _is_title_case_phrase(cue[3])
+        not _is_title_case_phrase(cue[3])
         and (found := _get_source_label_candidate("\n\n" + cue[1], cue[2]))
         and _is_cue_name(found[0]) and not _is_lead_in_word(found[0]) and not _is_quoth_clause(found[0])
-        and not _is_no_single_name(found[0])
-        for cue in _PRINTED_CUE.finditer(text, start, close + _CUE_TURN_REACH))
+        and not _is_no_single_name(found[0]) and ends_speech(cue)
+        for cue in _PRINTED_CUE.finditer(text, max(0, start - _CUE_LINE_REACH), end))
 
 
-def _is_spoken_cue_line(text, opener, close, name, speech, *, own_line):
-    """Is the quotation behind a name and a colon a spoken line, and not a title, a list entry or a quoted phrase? (#4696)
-
-    A spoken line is whole: its sentence does not go on behind the quotation. A title, a lead-in word and words on a
-    line of their own (`own_line`) leave a doubt, which the cue of another turn settles. Capitals print a cue, too, and
-    so does a line that starts with an article (`The Judge:`).
-    """
+def _ends_spoken_cue_line(text, close, speech):
+    """Check whether the sentence ends at the quotation or continues after it."""
     rest = text[close + 1:close + 1 + _CUE_LINE_REACH]
     word = _CUE_LINE_WORD.search(rest)
     if word and word[0].islower() and not _BLANK_LINE.search(rest, 0, word.start()):
@@ -243,12 +262,23 @@ def _is_spoken_cue_line(text, opener, close, name, speech, *, own_line):
     def is_whole(words):
         return words.rstrip(_SENTENCE_CLOSERS)[-1:] in _SENTENCE_END | set("—–-")
 
-    if (behind and not is_whole(speech) and behind[0] not in _SENTENCE_END and not is_whole(behind)
-            and len(line) < _CUE_LINE_REACH and not next_line[:1].islower()):
-        return False
-    in_doubt = (_is_title_case_phrase(speech) or _is_lead_in_word(name)
-                or own_line and name != name.upper() and not re.fullmatch(_AUTO_REPORT_DET, name.split()[0].casefold()))
-    return not in_doubt or _has_neighbouring_cue(text, opener, close)
+    return not (behind and not is_whole(speech) and behind[0] not in _SENTENCE_END and not is_whole(behind)
+                and len(line) < _CUE_LINE_REACH and not next_line[:1].islower())
+
+
+def _is_spoken_cue_line(text, opener, close, name, speech, *, own_line):
+    """Check for a whole spoken line and seek another cue when the format is ambiguous (#4696)."""
+    doubtful = _is_title_case_phrase(speech) or _is_lead_in_word(name)
+    script = own_line and name != name.upper() and not re.fullmatch(_AUTO_REPORT_DET, name.split()[0].casefold())
+    if not _ends_spoken_cue_line(text, close, speech):
+        # A tag or stage direction can follow a turn in a script. It cannot establish
+        # the script format for another speaker or make a title into a name.
+        tail = _SINGLE_LINE_BREAK.split(text[close + 1:close + 1 + _CUE_LINE_REACH], maxsplit=1)[0].strip()
+        return (not doubtful and bool(_STAGE_DIRECTION.fullmatch(tail) or _is_quote_reporting_tag(tail, inside_speech=True))
+                and _has_neighbouring_cue(text, opener, close))
+    if doubtful:
+        return _has_neighbouring_cue(text, opener, close)
+    return not script or _has_neighbouring_cue(text, opener, close, reach=_SCRIPT_TURN_REACH)
 
 
 def _is_source_label(text, opener, close, name, raw, speech, previous_tail, next_head, *, before_label_doubts=False):

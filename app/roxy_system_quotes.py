@@ -327,7 +327,7 @@ class AdmittedSpeechStart(str):
 def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=True, bracket_roles=None,
                               initial_depth=0, initial_outer_opener=None, allow_open_end=False,
                               unverified_parent=False, previous_tail="", after_pause=False, earlier_reading=False,
-                              style=None, marks=None):
+                              style=None, marks=None, before_label_doubts=False):
     """Carry quote evidence across admitted cuts and adaptive splits.
 
     `style` is the quotation style of the book (`get_book_style`), or "" for a book without one and for a run that was saved
@@ -338,7 +338,8 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
     Only such a single-quoted turn is searched across the chunks. Every other one is carried as it was before, also
     one that opens later in the chunk where the pause ends (#3368, #3803).
 
-    `earlier_reading` can also name one of the two older readings of `analyze_outer_quote_regions`.
+    `earlier_reading` can also name an older reading of `analyze_outer_quote_regions`. The cut planner asks separately
+    for `before_label_doubts` to keep the same request sizes and source cuts as older runs.
     """
     asked_reading, earlier_reading = earlier_reading, earlier_reading is True
     if auto_quote_roles is True and marks is None and not (earlier_reading or initial_depth or previous_tail):
@@ -413,6 +414,7 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
                        enclosing_speech=enclosing,
                        carried_cut_word_roles=carry_cut_roles, single_turns=chunk_turns,
                        closes_later=closes_later, earlier_reading=asked_reading, is_copy=bool(marks and marks[index]),
+                       before_label_doubts=before_label_doubts,
                        straight_close_ahead=(outer_opener in _SELF_PAIRED and outer_opener in chunk
                                              and _has_straight_closer_ahead(chunks, index + 1, outer_opener)))
         analysis = None
@@ -849,14 +851,16 @@ def _get_earlier_analyses(chunks, analyses, *, bracket_roles=None):
             for chunk, now, before in zip(chunks, analyses, earlier, strict=False)]
 
 
-def _iter_resume_readings(chunks, chunks_done, *, auto_quote_roles, bracket_roles, segmentation, marks=None):
+def _iter_resume_readings(chunks, chunks_done, *, auto_quote_roles, bracket_roles, segmentation, marks=None,
+                          read_analyses=None):
     """Yield the options of each reading that can have accepted the completed chunks, and only one that differs.
 
     Rows saved before #3787 and #3215 have to match the reading that accepted them. So do rows from before #2928, #3784
     and #3803, and from the two times after #3215 that `analyze_outer_quote_regions` can name.
     """
     yield {}
-    analyses = list(itertools.islice(iter_chunk_quote_analyses(
+    read_analyses = read_analyses or iter_chunk_quote_analyses
+    analyses = list(itertools.islice(read_analyses(
         chunks, auto_quote_roles=auto_quote_roles, bracket_roles=bracket_roles, style="", marks=marks), chunks_done))
     pre_carry = [_get_pre_carry_analysis(chunk, analysis, auto_quote_roles)
                  for chunk, analysis in zip(chunks, analyses, strict=False)]

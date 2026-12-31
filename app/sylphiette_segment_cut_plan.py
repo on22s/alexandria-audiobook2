@@ -716,11 +716,11 @@ def _get_segment_layout(source_text, chunk_size, params, *, relocate_source_cuts
                     if own_style and saved_plan in OPEN_SPEECH_CUT_PLANS and count_open_speech else None)
 
     def read_quotes(group, *, proposal=False, **context):
-        # Earlier planners omitted bracket roles on proposed cuts. Keep that for replay.
+        # Replay the quote reading that set these budgets. Earlier planners also omitted bracket roles on proposed cuts.
         return iter_chunk_quote_analyses(
             group, auto_quote_roles=get_segment_auto_quote_policy(params), mixed_siblings=mixed_siblings,
             bracket_roles=params.bracket_roles if check_short or not proposal else None,
-            earlier_reading=True, **context)
+            earlier_reading=True, before_label_doubts=True, **context)
 
     def read_layout(records, chunks):
         read = read_quotes(chunks)

@@ -41,13 +41,16 @@ PROSE = [("Side Story:", "The Lamp That Wept!", ""),
          ("Quoth Tomas:", "Nobody leaves this room.", ""),
          ("Moreover—", "Nobody leaves this room.", ""), ("Moreover--", "Nobody leaves this room.", ""),
          ("Finally:", "Nobody leaves this room.", ""), ("FURTHERMORE:", "Nobody leaves this room.", ""),
+         ("Conversely—", "Nobody leaves this room.", ""), ("Subsequently:", "Nobody leaves this room.", ""),
+         ("Admittedly—", "Nobody leaves this room.", ""), ("Ultimately:", "Nobody leaves this room.", ""),
+         ("Eventually:", "Nobody leaves this room.", ""), ("Incidentally—", "Nobody leaves this room.", ""),
          ("Moreover Tomas:", "Nobody leaves this room.", ""), ("Besides", "Nobody leaves this room.", ""),
          ("Q: Tomas:", "Nobody leaves this room.", ""), ("Q: Tomas—", "Nobody leaves this room.", ""),
          ("Q： Tomas：", "Nobody leaves this room.", "")]
 CUES = [("Coroner:", "Nobody leaves this room.", ""), ("The Judge:\n\n", "Nobody leaves this room.", ""),
         ("CORONER:\n\n", "Nobody leaves this room.", ""), ("???:\n", "Nobody leaves this room.", ""),
         ("She:", "Nobody leaves this room.", ""), ("???", "Nobody leaves this room.", ""),
-        ("Girl ???", "Nobody leaves this room.", ""), ("Tomas?:", "Nobody leaves this room.", ""),
+        ("Girl ???", "Nobody leaves this room.", ""), ("Girl???", "Where am I?", ""), ("Tomas?:", "Nobody leaves this room.", ""),
         ("Anne", "Wait!", ""), ("Coroner:", "Yes", ""), ("Coroner:", "Yes", " Nelora nodded."),
         ("Coroner:", "Nobody leaves this room.", " (He sat down.)"), ("Coroner:", "I am sure of it", "."),
         ("Coroner:", "Nobody leaves", " _this_ room, he meant"  # a line of the book that is longer than the rule reads
@@ -115,8 +118,23 @@ class WordsThatNameNobodyTests(unittest.TestCase):
            gap=st.sampled_from(["", " ", "  "]))
     @example(name="Huh", end="?", gap=" ")  # #4693
     @example(name="But", end="…", gap="")
+    @example(name="Tomas", end="???", gap=" ")
     def test_a_thought_without_a_colon_never_names_a_speaker(self, name, end, gap):
-        self.assertEqual([], _get_labels(f"{BEFORE}\n\n{name}{end}{gap}“I left it here.”"))
+        # The three printed question marks are a masked name, including when joined to it.
+        self.assertEqual([name + end] if end == "???" else [], _get_labels(f"{BEFORE}\n\n{name}{end}{gap}“I left it here.”"))
+
+    def test_auto_keeps_the_doubtful_cue_at_the_cut(self):
+        for name in ("Huh?", "Side Story:", "Q: Tomas:", "Moreover—"):
+            chunk = f"{name} “The Lantern Room"
+            chunks = [chunk, "was still dark.”"]
+            with self.subTest(name=name):
+                analysis = next(tp.iter_chunk_quote_analyses(chunks, auto_quote_roles=True))
+                self.assertEqual([chunk.index("“")], analysis.get("source_label_hints"))
+                self.assertEqual({"type": "NARRATOR", "text": name}, analysis["regions"][0])
+                self.assertEqual((None, None), tp.quote_regions_decision("auto", chunk, analysis))
+        settled = next(tp.iter_chunk_quote_analyses(["MIRA: “The lamps still", "burn.”"], auto_quote_roles=True))
+        self.assertNotIn("source_label_hints", settled)
+        self.assertEqual("MIRA", settled["regions"][0]["source_label"])
 
 
 class PrintedCueTests(unittest.TestCase):
@@ -143,6 +161,7 @@ class PrintedCueTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual([], _get_labels(f"{BEFORE}\n\n{line}\n\n{AFTER}"))
                 self.assertEqual([name, "Coroner"], _get_labels(f"{BEFORE}\n\n{line}\n\n{cue}"))
+                self.assertEqual([name, "Coroner"], _get_labels(f"{line}\n\nCoroner: “Nobody leaves this"))
                 self.assertEqual(["Coroner", name], _get_labels(f"{BEFORE}\n\n{cue}\n\n{line}"))
                 self.assertEqual(["Coroner", name], _get_labels(f"{cue}\n\n{line}\n\n{AFTER}"))
                 self.assertEqual([name, "Rin"], _get_labels(f"{line}\n\nRin 「はい。」\n\nRin: “Sit down, both of you.”")[::2])
@@ -163,6 +182,7 @@ class PrintedCueTests(unittest.TestCase):
                 ("a reporting clause", "Quoth Tomas: “The lamps go out at ten.”", []),
                 ("a list of words", "One, two and three: “The lamps go out at ten.”", []),
                 ("a linking adverb", "Finally: “The lamps go out at ten.”", []),
+                ("a quotation followed by prose", "Rin: “The name is strange,” wrote the editor.", []),
                 ("a name within a line", "He read “Vell,” Coroner: “Nobody leaves this room.”", ["Coroner"])):
             with self.subTest(name):
                 self.assertEqual(labels, _get_labels(f"{BEFORE}\n\n{title}\n\n{other}"))
@@ -172,6 +192,14 @@ class PrintedCueTests(unittest.TestCase):
         # The mark that closes the far speech starts no speech that reaches as far as the title.
         for text in (f"{cue}\n\n{far}\n\nHe read “Vell” again.\n\n{title}", f"{cue}\n\n{far}\n\n{title}"):
             self.assertEqual(["Coroner"], _get_labels(re.sub("[“”]", '"', text)))
+
+    @given(name=st.sampled_from(["Rin", "Tomas", "Beverly"]), marks=st.sampled_from(['""', "“”"]),
+           gap=st.sampled_from(["\n", "\n\n"]), first=st.booleans())
+    @example(name="Rin", marks='""', gap="\n\n", first=True)
+    def test_a_quotation_followed_by_prose_cannot_turn_a_title_into_a_name(self, name, marks, gap, first):
+        title = f"Side Story: {marks[0]}The Lantern Room{marks[1]}"
+        line = f"{name}: {marks[0]}The name is strange,{marks[1]} wrote the editor."
+        self.assertEqual([], _get_labels(gap.join([title, line] if first else [line, title])))
 
     def test_the_cue_of_a_long_turn_settles_the_next_one(self):
         # Its speech stands right before the name, however far back it starts.
@@ -188,6 +216,26 @@ class PrintedCueTests(unittest.TestCase):
             with self.subTest(indent=indent):
                 self.assertEqual(["Tomas", "Nelora"], _get_labels(
                     f"{indent}Tomas:\n“The lamps go out at ten.”\n\n{indent}Nelora:\n“I know they do.”"))
+
+    def test_a_long_interview_turn_keeps_the_name_on_its_own_line(self):
+        names = ["Tomas", "Mara"] * 2
+        for length in (588, 600, 869, 2319, 4084, 5219):
+            long = ("The watch went on past the gate and the lamps burned low. " * 100)[:length - 1] + "."
+            with self.subTest(length=length):
+                self.assertEqual(names, _get_labels("\n\n".join(f"{name}:\n“{long}”" for name in names)))
+                if length <= 2319:
+                    turns = [f"{name}:\n“Nobody leaves this room.”" for name in names]
+                    self.assertEqual(names, _get_labels("\n\n".join([turns[0], long, *turns[1:]])))
+
+    def test_an_adjacent_turn_supports_a_stage_direction_or_reporting_clause(self):
+        other = "Mara: “Thank you.”"
+        for speech, tail in (("Coming right up", "(smiles)"), ("Coming right up", "[bows]"), ("I know,", "he sighed.")):
+            with self.subTest(tail=tail):
+                turn = f"Tomas: “{speech}” {tail}"
+                self.assertEqual([], _get_labels(turn))
+                self.assertEqual(["Tomas", "Mara"], _get_labels(f"{turn}\n\n{other}"))
+                self.assertEqual(["Mara", "Tomas"], _get_labels(f"{other}\n\n{turn}"))
+                self.assertEqual([], _get_labels(f"Side Story: “The Lantern Room”\n\n{turn}"))
 
     def test_a_long_script_of_doubtful_cues_is_read_in_linear_time(self):
         # Counts the searched characters, so a slow machine cannot fail it.
@@ -210,7 +258,8 @@ class PrintedCueTests(unittest.TestCase):
 class DashNameTests(unittest.TestCase):
     def test_the_dash_behind_a_printed_name_is_no_part_of_the_speaker(self):
         for dash in ("—", "–", "―", "-", "--", "---", "——", "—:", ":—", "：—"):
-            for name, speaker in (("Tomas", "TOMAS"), ("Mary-Ann", "MARY-ANN"), ("The Old Guard", "THE OLD GUARD")):
+            for name, speaker in (("Tomas", "TOMAS"), ("Mary-Ann", "MARY-ANN"), ("The Old Guard", "THE OLD GUARD"),
+                                  ("Beverly", "BEVERLY")):
                 for marks in ("“”", '""', "「」"):
                     with self.subTest(dash=dash, name=name, marks=marks):
                         source = f"{BEFORE}\n\n{name}{dash} {marks[0]}I left it here.{marks[1]}"
