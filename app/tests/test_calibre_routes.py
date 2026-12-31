@@ -266,6 +266,25 @@ class FlowRouteTests(RouteMixin):
             with self.subTest(shown=shown):
                 self.assertIn("?design=cover&sig=%3Credacted%3E", shown)
 
+    def test_nested_redirect_masks_every_display_field_and_replays_the_original(self):
+        name = "book%20title%2520copy.epub"
+        for path, shown_path in (
+                ("sk%252dSynthetic0123456789/book.epub", "[REDACTED]/book.epub"),
+                ("api_key%253DDummy%252fTail/book.epub", "[REDACTED]/book.epub"),
+                ("books/sk%252dSynthetic0123456789.epub", "[REDACTED]"),
+                ("api_key=Dummy/Tail%252Fbook.epub", "[REDACTED]"),
+                ("api_key=Dummy/Tail%255cbook.epub", "[REDACTED]"),
+                (f"api_key=Dummy/{name}", f"[REDACTED]/{name}"),
+                (f"books/{name}", f"books/{name}")):
+            with self.subTest(path=path):
+                target = f"/{path}?design=cover&assign=2&format=epub&sig=DummySignature"
+                for shown in self._capture_signed_redirect(target):
+                    with self.subTest(shown=shown):
+                        self.assertNotIn("Synthetic0123456789", shown)
+                        self.assertNotIn("Dummy", shown)
+                        self.assertNotIn("Tail", shown)
+                        self.assertIn(f"/{shown_path}?design=cover&assign=2&format=epub&sig=%3Credacted%3E", shown)
+
     def test_cross_origin_review_via_routes_credentials_a_only(self):
         other = start_server()
         self.addCleanup(stop_server, other)

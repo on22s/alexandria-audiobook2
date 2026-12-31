@@ -718,6 +718,35 @@ class PolicyAndUrlTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(origin + "/[REDACTED]", opds.safe_url(origin + path))
 
+    def test_display_path_checks_intermediate_escapes_and_the_epub_name(self):
+        origin = "https://catalog.example"
+        name = "book%20title%2520copy.epub"
+        for path, shown in (
+                (f"/books/{name}", f"/books/{name}"),
+                (f"/sk%252dSynthetic0123456789/{name}", f"/[REDACTED]/{name}"),
+                ("/api_key%253DDummy%252fTail/book.epub", "/[REDACTED]/book.epub"),
+                # The intermediate %31 marks a token boundary. The final '1' does not.
+                ("/%252531sk-Synthetic0123456789/book.epub", "/[REDACTED]/book.epub"),
+                ("/api_key=Dummy/book%252Eepub", "/[REDACTED]/book%252Eepub"),
+                ("/api_key=Dummy/sk%252dSynthetic0123456789.epub", "/[REDACTED]"),
+                ("/api_key=Dummy/Tail%252fbook.epub", "/[REDACTED]"),
+                ("/api_key=Dummy/Tail%255Cbook.epub", "/[REDACTED]"),
+                (r"/api_key=Dummy/Tail\book.epub", "/[REDACTED]")):
+            with self.subTest(path=path):
+                self.assertEqual(origin + shown, opds.safe_url(origin + path))
+
+    def test_display_path_stops_at_stable_text_and_hides_unresolved_escapes(self):
+        origin = "https://catalog.example"
+        ordinary = origin + "/book%25252520title.epub"
+        self.assertEqual(ordinary, opds.safe_url(ordinary))
+        nested = "%" + "25" * 100 + "2d"
+        with mock.patch.object(opds, "unquote", wraps=opds.unquote) as decode:
+            url = f"{origin}/sk{nested}Synthetic0123456789/book.epub"
+            self.assertEqual(origin + "/[REDACTED]/book.epub", opds.safe_url(url))
+            # Five passes on the path and at most one on the plain filename.
+            self.assertLessEqual(decode.call_count, 6)
+        self.assertEqual(origin + "/[REDACTED]", opds.safe_url(f"{origin}/api_key=Dummy/part{nested}book.epub"))
+
     def test_review_formats_credentials_outside_the_path_independently(self):
         origin = "https://sk-synthetic0123456789.example"
         url = origin + "/book.epub?sk-Dummy012345678901=cover&q=sk-Dummy012345678901&format=epub"
@@ -933,6 +962,17 @@ _VALID_HOSTS = st.one_of(
 
 
 class UrlPropertyTests(unittest.TestCase):
+    @given(depth=st.integers(min_value=1, max_value=12), in_filename=st.booleans())
+    @example(depth=2, in_filename=False)
+    @example(depth=2, in_filename=True)
+    def test_nested_token_stays_hidden_at_any_escape_depth(self, depth, in_filename):
+        token = "sk%" + "25" * (depth - 1) + "2dSynthetic0123456789"
+        path = f"books/{token}.epub" if in_filename else f"{token}/book.epub"
+        url = f"https://catalog.example/{path}?format=epub"
+        self.assertEqual(url, opds._validate_url(url))
+        suffix = "" if in_filename else "/book.epub"
+        self.assertEqual(f"https://catalog.example/[REDACTED]{suffix}?format=epub", opds.safe_url(url))
+
     @given(escaped=st.sets(st.sampled_from("sk-Synthetic0123456789")))
     @example(escaped={"-"})
     def test_path_token_masking_does_not_depend_on_percent_encoding(self, escaped):

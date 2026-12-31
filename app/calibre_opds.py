@@ -294,21 +294,29 @@ def _is_secret_query_key(key, *, for_display=False):
     return any(part in name for part in _SECRET_QUERY_KEYS)
 
 
-def _has_path_credentials(path):
-    decoded = unquote(path)
-    return get_redacted_credentials(decoded) != decoded or (
-        decoded != path and get_redacted_credentials(path) != path)
+def _get_safe_decoded_path(path, *, filename=False):
+    """Inspect each layer for display only. Hide text still changing after five passes."""
+    for _ in range(5):
+        if get_redacted_credentials(path) != path:
+            return None
+        if filename and ("/" in path or "\\" in path):
+            return None
+        decoded = unquote(path)
+        if decoded == path:
+            return path
+        path = decoded
+    return None
 
 
 def _get_display_path(path):
     # Decode only for recognition. Keep encoded delimiters and controls as data.
-    if not _has_path_credentials(path):
+    if _get_safe_decoded_path(path) is not None:
         return path
     # A value can span slashes. Keep only a separately checked EPUB name
     # after a literal slash, never a tail split off at an encoded slash.
     name = path.rsplit("/", 1)[-1]
-    filename = unquote(name)
-    if "/" not in filename and filename.lower().endswith(".epub") and not _has_path_credentials(name):
+    filename = _get_safe_decoded_path(name, filename=True)
+    if filename is not None and filename.lower().endswith(".epub"):
         return f"/{REDACTED}/{name}"
     return f"/{REDACTED}"
 
