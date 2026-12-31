@@ -190,16 +190,44 @@ class PublisherPageTests(unittest.TestCase):
 
     @given(mark=st.sampled_from((":", " -", "–", "—")), title=st.sampled_from((
         "Harbor Newsletter", "Élan Newsletter", "The\nHarbor\nNewsletter", "2025 Newsletter")),
-        joined=st.booleans(), option=st.booleans())
-    @example(mark=" -", title="The\nHarbor\nNewsletter", joined=True, option=False)
-    @example(mark=":", title="Élan Newsletter", joined=False, option=True)
-    def test_wrapping_a_notice_does_not_change_who_introduced_it(self, mark, title, joined, option):
+        joined=st.booleans(), option=st.booleans(), split_title=st.booleans())
+    @example(mark=" -", title="The\nHarbor\nNewsletter", joined=True, option=False, split_title=True)
+    @example(mark=":", title="Élan Newsletter", joined=False, option=True, split_title=False)
+    def test_wrapping_a_notice_does_not_change_who_introduced_it(self, mark, title, joined, option, split_title):
         intro = "She turned the page\nand read the notice" + mark
         invite = "Sign up for our newsletter!\n\nhttps://example.org/join"
-        notice = title + "\n\n" + invite
+        displayed_title = title.replace("\n", "\n\n", 1) if split_title else title
+        notice = displayed_title + "\n\n" + invite
         kept = f"{BODY}\n\n{intro}" + ("\n" if joined else "\n\n") + notice
         self.check([], kept, RIGHTS, option)
         self.check([], BODY, [title, *invite.split("\n\n")], option)
+
+    def test_closing_label_must_be_a_whole_word(self):
+        invite = "Sign up for our newsletter!"
+        self.check([], f"{BODY}\n\nAfterwordPress", [invite])
+        self.check([], f"{BODY}\n\nAfterword Press\n\n{invite}", [])
+
+    def test_notice_title_across_paragraphs_keeps_its_introduction(self):
+        invitation = ["Sign up for our newsletter!", "https://example.org/join"]
+        for option in (True, False):
+            for introduced in (
+                    ["Mara read the notice:", "Harbor", "Newsletter"],
+                    ["Mara read the notice:\nHarbor", "Newsletter"],
+                    ["Mara read the notice -\nHarbor", "Newsletter!"],
+                    ["Mara read the notice:\nHarbor Newsletter: Spring Edition"]):
+                with self.subTest(introduced=introduced, option=option):
+                    self.check([], "\n\n".join([BODY, *introduced, *invitation]), RIGHTS, option)
+
+    def test_explicit_punctuated_advert_after_an_afterword_still_goes(self):
+        afterword = f"{BODY}\n\nAfterword 10 Years Later\n\nThe bell rang."
+        for option in (True, False):
+            for title in ("Harbor Newsletter", "Harbor Newsletter!", "Harbor newsletter"):
+                with self.subTest(title=title, option=option):
+                    self.check([], afterword, [title, "Sign up for our newsletter!",
+                                               "https://example.org/join", *RIGHTS], option)
+
+            self.check([], "\n\n".join([afterword, "Newsletter!", "Sign up for our newsletter!",
+                                       "https://example.org/join"]), RIGHTS, option)
 
     def test_contact_bridges_keep_prose_at_both_ends(self):
         page = [RIGHTS[0], *CONTACTS[:2], "Title: The Lantern"]
@@ -270,6 +298,37 @@ class PublisherPageTests(unittest.TestCase):
             with self.subTest(field=field):
                 page = "\n".join([RIGHTS[0], field, *CONTACTS, RIGHTS[-1]])
                 self.check([], f"{page}\n\n{BODY}\n\n{page}", [])
+
+    def test_combined_catalog_fields_and_publisher_sentence_boundary(self):
+        for option in (True, False):
+            for field in ("LCCN 2025123456 (print) | LCCN 2025123457 (ebook)",
+                          "Identifiers: LCCN 2025123456 (print) | ISBN 978-1-234-56789-0 (hardback)",
+                          "ISBN 978-1-234-56789-0 (hardback)"):
+                with self.subTest(field=field, option=option):
+                    page = "\n".join([field, *CONTACTS, RIGHTS[1]])
+                    self.check([page], BODY, [page], option)
+                    mixed = "\n".join([field + " was printed on the key.", *CONTACTS, RIGHTS[1]])
+                    self.check([], f"{mixed}\n\n{BODY}\n\n{mixed}", [], option)
+            mixed = "\n".join(["Copyright © 2024–2025 Gull Press. I WILL FIND YOU.", *CONTACTS, RIGHTS[1]])
+            self.check([], f"{mixed}\n\n{BODY}\n\n{mixed}", [], option)
+
+    def test_company_suffix_cannot_extend_the_owner_into_a_sentence(self):
+        for owner in ("Gull Press, Inc.", "Gull Press, Ltd.", "Moss & Co.", "Moss & Co., Ltd.", "Gull Press Co. Ltd."):
+            field = "Copyright © 2024–2025 " + owner
+            page = "\n".join([field, *CONTACTS, RIGHTS[1]])
+            mixed = page.replace(field, field + " I WILL FIND YOU.")
+            for option in (True, False):
+                with self.subTest(owner=owner, option=option):
+                    self.check([page], BODY, [page], option)
+                    self.check([], f"{mixed}\n\n{BODY}\n\n{mixed}", [], option)
+        initials = "\n".join(["Copyright © 2025 A.B.", *CONTACTS, RIGHTS[1]])
+        self.check([initials], BODY, [initials])
+
+    def test_standalone_identifiers_label_cannot_hide_a_sentence(self):
+        catalog = "Identifiers: LCCN 2025123456 (print) | LCCN 2025123457 (ebook)"
+        sentence = catalog + " was printed on the key."
+        self.check([catalog], BODY, [catalog])
+        self.check([], f"{sentence}\n\n{BODY}\n\n{sentence}", [])
 
     def test_contact_lines_do_not_bridge_ordinary_prose(self):
         for count in (5, 7, 12):

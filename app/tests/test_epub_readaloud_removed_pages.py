@@ -260,6 +260,19 @@ class RemovedPagesTests(unittest.TestCase):
                 self.assertEqual([('back1.xhtml', WHOLE)], _get_skipped(report))
                 self.assertIn('Sign up for our newsletter!', ' '.join(_get_highlights(output)['back0.xhtml']))
 
+    def test_wrapped_notice_title_keeps_invitation_highlights(self):
+        invitation = 'Sign up for our newsletter!'
+        ending = ('<p>Mara read the notice:<br/>Harbor</p><p>Newsletter</p>'
+                  f'<p>{invitation}</p><p>https://example.org/join</p>')
+        raw = _book(after=[ending, RIGHTS])
+        texts = _get_spoken(raw)
+        for qwen in (False, True):
+            with self.subTest(timing='aligned' if qwen else 'chunk'):
+                output, report = _build(raw, texts, qwen=qwen)
+                self.assertIn(invitation, ' '.join(texts))
+                self.assertEqual([('back1.xhtml', WHOLE)], _get_skipped(report))
+                self.assertIn(invitation, ' '.join(_get_highlights(output)['back0.xhtml']))
+
     def test_story_text_on_the_same_page_keeps_its_highlight(self):
         for name, front, back, page, kept in (
                 ('front', [RIGHTS + '<p>For Ines, who kept the light burning.</p>'], [], 'front0.xhtml',

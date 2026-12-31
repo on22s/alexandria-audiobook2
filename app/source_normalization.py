@@ -471,13 +471,14 @@ _CATALOG_NUMBER = (
     rf"ISBN(?:-10)?{_CATALOG_SEPARATOR}(?:[0-9][ -]?){{9}}[0-9X]|"
     rf"ISBN(?:-13)?{_CATALOG_SEPARATOR}(?:[0-9][ -]?){{12}}[0-9]|"
     rf"ISSN{_CATALOG_SEPARATOR}[0-9]{{4}}-?[0-9]{{3}}[0-9X])"
-    r"(?:[ \t]{0,8}\((?:print|online|e-?book|paperback|hardcover)\))?")
+    r"(?:[ \t]{0,8}\((?:print|online|e-?book|paperback|hardcover|hardback)\))?")
+_CATALOG_FIELD = rf"(?:identifiers:[ \t]{{0,8}})?{_CATALOG_NUMBER}(?:[ \t]{{0,8}}\|[ \t]{{0,8}}{_CATALOG_NUMBER}){{0,7}}"
 _RIGHTS_LINES = (
     r"©|\(c\)\s*\d{4}|copyright(?:\s*$|\s+(?:©|\d{4}))|"
     rf"{_ALL_RIGHTS_RESERVED}(?:[. ]*$|{_LEGAL_NOTICE})|"
     r"first published in[ \t]+\d{4}[. ]*$|"
     r"english translation (?:rights|©|copyright)|"
-    rf"{_CATALOG_NUMBER}[. ]*$|"
+    rf"{_CATALOG_FIELD}[. ]*$|"
     r"(?:yenpress\.com|j-novel\.club)\s*$|"
     r"(?:yen (?:on|press)|j-novel club|kadokawa|hayakawa|seven seas|vertical, inc)"
     r"(?:\s+(?:LLC|Corporation|Publishing|Entertainment))?[., ]*$|"
@@ -497,7 +498,9 @@ _PUBLISHER_SIGNATURES = re.compile(
     r"ebook edition|"
     r"printed in the united states|"
     r"translation by |cover art by |illustration by |"
-    r"(?:subjects|identifiers|classification|description|names|title)\s*:|"
+    # A numbered field must pass the whole-line check above, even with a label.
+    rf"identifiers\s*:(?![ \t]*{_CATALOG_NUMBER})|"
+    r"(?:subjects|classification|description|names|title)\s*:|"
     r"(?:table of )?contents\s*$|cover page\s*$|landmarks\s*$|"
     r"color illustrations\s*$|(?:front|back)\s*matter\s*$)",
     re.IGNORECASE)
@@ -858,7 +861,7 @@ _NEWSLETTER_FOOTER = re.compile(
 _NEWSLETTER_INTRO = re.compile(
     rf"{_NEWS_PITCH}:?|thank you for buying this e-?book\b[\w ,’'&-]{{0,80}}[.!]?|"
     r"our (?:small )?press hopes [\w ,’'&-]{1,100}[.!]?", re.IGNORECASE)
-_NEWSLETTER_TITLE = re.compile(r"(?:[^\W_][\w'’-]{0,23} ){0,4}(?:Newsletter|NEWSLETTER|Letter|LETTER)")
+_NEWSLETTER_TITLE = re.compile(r"(?:[^\W_][\w'’-]{0,23} ){0,4}(?:newsletter|letter)", re.IGNORECASE)
 _NEWSLETTER_AUTHOR_SECTION = re.compile(
     r"(?:afterword|epilogue|author(?:['’]s|s['’]?)?\s+notes?)\b", re.IGNORECASE)
 # Some EPUBs keep only link labels. The heading, invitation and last link
@@ -872,16 +875,20 @@ _NEWSLETTER_LINKS = re.compile(
     r"(?P=press)(?: [\w'-]{1,24})?", re.IGNORECASE)
 
 
-def _is_newsletter_title(lines):
+def _get_newsletter_title(lines, has_intro):
     title = " ".join(" ".join(lines).split())
-    return (bool(_NEWSLETTER_TITLE.fullmatch(title)) and not _is_newsletter_author_section(title)
-            and not any(word[0].islower() for word in title.split()))
+    if has_intro or " " in title:
+        title = title.rstrip(".!?")
+    if (_NEWSLETTER_TITLE.fullmatch(title) and (has_intro or title.lower().endswith("newsletter"))
+            and not _is_newsletter_author_section(title)
+            and not title[0].islower() and not any(word[0].islower() for word in title.split()[:-1])):
+        return title
+    return None
 
 
-def _introduces_newsletter(paragraphs):
-    # Look through one short notice title, whether its lines use soft or paragraph breaks.
+def _introduces_newsletter(paragraphs, title=""):
+    # An advert candidate may already contain the last line of a wrapped title.
     lines = (line for paragraph in reversed(paragraphs) for line in reversed(paragraph.rstrip().splitlines()))
-    title = ""
     for raw in lines:
         line = raw.rstrip()
         if line.endswith(":"):
@@ -891,7 +898,8 @@ def _introduces_newsletter(paragraphs):
             return not _NEWSLETTER_INVITATION.fullmatch(" ".join(line.split()))
         if not line or len(line) > _MAX_CONTENTS_LINE_CHARS:
             break
-        title = " ".join([*line.split(), title]).rstrip()
+        # Discard the subtitle once so repeated labels cannot grow the next join.
+        title = " ".join([*line.split(), title]).rstrip().partition(": ")[0]
         # A retained notice can use sentence case. Cutting a title requires stronger evidence.
         if not _NEWSLETTER_TITLE.fullmatch(title.rstrip(".!?")):
             break
@@ -901,11 +909,11 @@ def _introduces_newsletter(paragraphs):
 def _get_newsletter_length(paragraphs, limit):
     """Count trailing advert paragraphs after checking the preceding text."""
     start = len(paragraphs) - limit
-    run, has_page_cue = _get_newsletter_suffix(paragraphs[start:])
+    run, has_page_cue, title = _get_newsletter_suffix(paragraphs[start:])
     if not run:
         return 0
     before = paragraphs[:-run]
-    if _introduces_newsletter(before):
+    if _introduces_newsletter(before, title or ""):
         return 0
     if not has_page_cue and _continues_closing_text(before):
         return 0
@@ -913,11 +921,11 @@ def _get_newsletter_length(paragraphs, limit):
 
 
 def _get_newsletter_suffix(paragraphs):
-    """Return the length and whether the advert has its own title or introduction."""
+    """Return the length and whether the page cue, and the part of the title already consumed."""
     links = paragraphs[-5:]
     if len(links) == 5 and all(len(part) <= _MAX_COLOPHON_PARAGRAPH_CHARS for part in links):
         if _NEWSLETTER_LINKS.fullmatch("\n".join(part.strip() for part in links)):
-            return len(links), True
+            return len(links), True, None
     invited = has_intro = has_kept_intro = False
     run = 0
     for step, paragraph in enumerate(reversed(paragraphs), 1):
@@ -934,17 +942,17 @@ def _get_newsletter_suffix(paragraphs):
                 if _NEWSLETTER_INVITATION.fullmatch(line) and (has_footer or not line.endswith("-")):
                     invited = True
                 elif not _NEWSLETTER_FOOTER.fullmatch(line):
-                    return 0, False
+                    return 0, False, None
             elif _NEWSLETTER_INTRO.fullmatch(line):
                 has_intro = True
-            elif (has_intro or line.lower().endswith("newsletter")) and _is_newsletter_title(lines[:index + 1]):
-                return step, True
+            elif title := _get_newsletter_title(lines[:index + 1], has_intro):
+                return step, True, title
             else:
-                return run, has_kept_intro
+                return run, has_kept_intro, None
         if invited:
             run = step
             has_kept_intro = has_intro
-    return run, has_kept_intro
+    return run, has_kept_intro, None
 
 
 def _is_newsletter_author_section(text):
@@ -1013,14 +1021,15 @@ _JOINED_COPYRIGHT = re.compile(
     r"(?:english translation )?(?:copyright(?: ?(?:©|\(c\)))?|©|\(c\)) ?"
     rf"(?:{_COPYRIGHT_YEARS}(?: (?:by )?(?P<owner>.{{1,240}}))?|"
     rf"(?P<first>.{{1,240}}) {_COPYRIGHT_YEARS})\.?", re.IGNORECASE)
-_OWNER_WORD = re.compile(r"[^\W\d_][\w’'-]{0,30}\.?|(?:[^\W\d_]\.){2,6}")
+_OWNER_WORD = re.compile(r"[^\W\d_][\w’'-]{0,30}|(?:[^\W\d_]\.){1,6}[^\W\d_]?|(?i:St)\.")
 
 
 def _is_copyright_owner(owner):
     # Check each name independently. A sentence after a year or comma is not an owner.
-    names = re.split(r", (?:an imprint of |(?:and|&) )?| (?:and|&) ", owner)
+    # Allow a final company suffix after a period, as in "Co. Ltd.", but no sentence.
+    names = re.split(r", (?:an imprint of |(?:and|&) )?| (?:and|&) |(?<=\.) (?=(?i:Co|Corp|Inc|Ltd)\.?$)", owner)
     return all(_OWNER_WORD.fullmatch(word) and not word[0].islower()
-               for name in names for word in name.split(" "))
+               for name in names for word in name.removesuffix(".").split(" "))
 
 
 def _is_complete_rights_line(line):
