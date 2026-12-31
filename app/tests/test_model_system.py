@@ -1793,6 +1793,88 @@ class ModelSystemTests(unittest.TestCase):
                 self.assertFalse(tp.validate_segment_for_params(cross_line, short, params)["passed"])
                 self.assertFalse(tp.validate_segment_for_params(cross_line, narr_short, params)["passed"])
 
+    def test_stray_closer_before_same_line_text_stays_with_system_row(self):
+        # A detached closing mark behind the message belongs to its row, also when words follow on the line (#3248).
+        lead, said = ("NARRATOR", "Bob nodded."), ("NARRATOR", "Mara said.")
+        run = ("SPOKEN", "Run!")
+        cases = [(f"[Skill acquired] {mark} {opener}Run!{closer} Mara said.",
+                  [("SYSTEM", f"[Skill acquired] {mark}"), run, said], True)
+                 for mark, opener, closer in (("»", "«", "»"), ("”", "“", "”"), ("’", "‘", "’"), ("」", "「", "」"),
+                                              ("“", "„", "“"), ("«", "»", "«"), ("» »", "«", "»"), ("” ’", "“", "”"),
+                                              ("»”", "“", "”"))]
+        cases += [
+            ("[Skill acquired] » Mara said.", [("SYSTEM", "[Skill acquired] »"), said], True),
+            ("[Alpha] » [Beta] Mara said.", [("SYSTEM", "[Alpha] »"), ("SYSTEM", "[Beta]"), said], True),
+            ("[Alpha] » [Beta] Mara said.", [("SYSTEM", "[Alpha]"), ("SYSTEM", "» [Beta]"), said], True),
+            # Only one row can have the mark, and only as often as it is printed.
+            ("[Alpha] » [Beta] Mara said.", [("SYSTEM", "[Alpha] »"), ("SYSTEM", "» [Beta]"), said], False),
+            ("[Skill acquired] » «Run!» Mara said.", [("SYSTEM", "[Skill acquired] » »"), run, said], False),
+            ("[Skill acquired] » «Run!» Mara said.", [("SYSTEM", "[Skill acquired] ”"), run, said], False),
+            ("[Skill acquired] » «Run!» Mara said.", [("SYSTEM", "[Skill acquired] !»"), run, said], False),
+            ("[Skill acquired] » «Run!» Mara said.", [("SYSTEM", "[skill acquired] »"), run, said], False),
+            # The row cannot take the opener of the speech, paired or not.
+            ("[Skill acquired] «Run!» Mara said.", [("SYSTEM", "[Skill acquired] «"), run, said], False),
+            ("[Skill acquired] » «Run!» Mara said.", [("SYSTEM", "[Skill acquired] » «"), run, said], False),
+            ("[Skill acquired] « Run! » Mara said.", [("SYSTEM", "[Skill acquired] «"), run, said], False),
+            ("[Skill acquired] « Run! Mara said.", [("SYSTEM", "[Skill acquired] «"), run, said], False),
+            ("[Skill acquired] “Run! Mara said.", [("SYSTEM", "[Skill acquired] “"), run, said], False),
+            ("[Skill acquired] «“Run!”» Mara said.",
+             [("SYSTEM", "[Skill acquired] «"), run, said], False),
+            # A mark that has its opening mark in the text, or that touches the message, can be the message's own.
+            ("“ Level up! ” «Run!» Mara said.", [("SYSTEM", "Level up! ”"), run, said], False),
+            ("‘Level up!’ » «Run!» Mara said.", [("SYSTEM", "‘Level up!’ »"), run, said], False),
+            ("«Level up!» » «Run!» Mara said.", [("SYSTEM", "«Level up!» »"), run, said], False),
+            ("[Skill “Iron” acquired] ” “Run!” Mara said.", [("SYSTEM", "[Skill “Iron” acquired] ”"), run, said], True),
+            ("[Skill acquired] » «Run!» Mara said.", [("SYSTEM", "[Skill acquired]»"), run, said], False),
+            ("‘ Guards’ vote ’ « Mara said.", [("SYSTEM", "‘ Guards’ vote ’ «"), said], False),
+            # It can also close the speech in front of the message. An apostrophe closes nothing.
+            ("“Go now. [Skill acquired] ” Mara said.",
+             [("SPOKEN", "Go now."), ("SYSTEM", "[Skill acquired] ”"), said], False),
+            ("‘Stay by the guards’ gate. [Skill acquired] ’ Mara said.",
+             [("SPOKEN", "Stay by the guards’ gate."), ("SYSTEM", "[Skill acquired] ’"), said], False),
+            ("‘Go now,’ Bob said. [Skill acquired] ’ ‘Run!’ Mara said.",
+             [("SPOKEN", "Go now,"), ("NARRATOR", "Bob said."), ("SYSTEM", "[Skill acquired] ’"), run, said], True),
+            ("[Skill acquired] \" \"Run!\" Mara said.", [("SYSTEM", "[Skill acquired] \""), run, said], False),
+            # A dash can be the narrator's.
+            ("[Skill acquired] — Mara said.", [("SYSTEM", "[Skill acquired] —"), said], False),
+            # The other gates still apply.
+            ("[Skill acquired] » «Run!» Mara said.",
+             [("SYSTEM", "[Skill acquired] »"), ("NARRATOR", "Run!"), said], False)]
+        for mode in ("llm", "lexical", "auto"):
+            params = support.get_params(mode, model_system=True)
+            for text, rows, accepted in cases:
+                source = "Bob nodded. " + text
+                analysis = next(tp.iter_chunk_quote_analyses(
+                    [source], auto_quote_roles=tp.get_segment_auto_quote_policy(params)))
+                with self.subTest(source=source, rows=rows, mode=mode):
+                    report = tp.validate_segment_for_params(source, get_rows(lead, *rows), params, analysis)
+                    self.assertEqual(accepted, report["passed"], report["findings"])
+            # The same after speech that the chunk before this one opened.
+            chunks = ["Tom said, «Wait", "for now.»\n\n[Skill acquired] » «Run!» Mara said."]
+            analysis = list(tp.iter_chunk_quote_analyses(
+                chunks, auto_quote_roles=tp.get_segment_auto_quote_policy(params)))[1]
+            for text, accepted in (("[Skill acquired] »", True), ("[Skill acquired] » »", False)):
+                with self.subTest(text=text, mode=mode, carried=True):
+                    rows = get_rows(("SPOKEN", "for now."), ("SYSTEM", text), run, said)
+                    report = tp.validate_segment_for_params(chunks[1], rows, params, analysis)
+                    self.assertEqual(accepted, report["passed"], report["findings"])
+
+    def test_malformed_row_beside_a_stray_closer_is_reported(self):
+        # The place of a stray mark comes from the rows, so a broken row must still end in a finding (#3248).
+        source = "Bob nodded. [Skill acquired] » «…?» Mara said."
+        good = get_rows(("NARRATOR", "Bob nodded."), ("SYSTEM", "[Skill acquired] »"), ("SYSTEM", "…?"),
+                        ("NARRATOR", "Mara said."))
+        params = support.get_params("auto", model_system=True)
+        analysis = next(tp.iter_chunk_quote_analyses(
+            [source], auto_quote_roles=tp.get_segment_auto_quote_policy(params)))
+        self.assertTrue(tp.validate_segment_for_params(source, good, params, analysis)["passed"])
+        for index in range(len(good)):
+            for row in (None, "Mara", {}, {"type": "SYSTEM"}, {"type": "SYSTEM", "text": None},
+                        {"type": "SYSTEM", "text": ""}, {"type": "SYSTEM", "text": "»"}):
+                with self.subTest(index=index, row=row):
+                    rows = [*good[:index], row, *good[index + 1:]]
+                    self.assertFalse(tp.validate_segment_for_params(source, rows, params, analysis)["passed"])
+
     def test_empty_and_blank_pairs_keep_quote_region_unmasked(self):
         # Main's `_paired_quote_intervals` pairs empty and whitespace-only pairs.
         # SYSTEM pairing uses the same function, so nothing is masked and flips

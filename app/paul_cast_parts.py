@@ -50,6 +50,7 @@ from paul_cast_names import (
 )
 
 from paul_cast_identity import (
+    _get_bare_name,
     _get_cast_for_merge,
     _get_cast_with_joined_rows,
     _get_claims,
@@ -75,7 +76,8 @@ def _get_group_rows_refusal_reason(rows, source_text, prior_set, prior_persons=N
     return _preview_cast_window(rows, source_text, prior_set, prior_persons, contested)[3]
 
 
-def _preview_cast_window(rows, source_text, prior_set, prior_persons, contested, *, retry_disputes=(), book_text=None):
+def _preview_cast_window(rows, source_text, prior_set, prior_persons, contested, *, retry_disputes=(), book_text=None,
+                         is_lenient=False):
     attested, _, _ = get_cast_attested_in_source(
         rows, source_text, prior_keys=prior_set, contested=contested)
     repeated = _get_repeated_alias_leads(attested, prior_persons, book_text or source_text, contested, retry_disputes)
@@ -92,7 +94,7 @@ def _preview_cast_window(rows, source_text, prior_set, prior_persons, contested,
         spellings = [labels] if isinstance(labels, str) else labels
         name = next(label for label in spellings if get_speaker_identity_key(label) == owner)
         previous.append({"name": name, "aliases": [label for label in spellings if label != name]})
-    return _resolve_cast_window(previous, attested, contested, retry_disputes=retry_disputes)
+    return _resolve_cast_window(previous, attested, contested, retry_disputes=retry_disputes, is_lenient=is_lenient)
 
 
 def _get_rows_and_preview(rows, source_text, prior_set, prior_persons, contested, *, retry_disputes=(), book_text=None, prior_disputed=()):
@@ -104,8 +106,9 @@ def _get_rows_and_preview(rows, source_text, prior_set, prior_persons, contested
     """
     prior, text = prior_persons or {}, book_text or source_text
 
-    def get_preview(its):
-        return _preview_cast_window(its, source_text, prior_set, prior_persons, contested, retry_disputes=retry_disputes, book_text=book_text)
+    def get_preview(its, **options):
+        return _preview_cast_window(its, source_text, prior_set, prior_persons, contested, retry_disputes=retry_disputes,
+                                    book_text=book_text, **options)
 
     given = get_preview(rows)
     is_refused = given[3] is not None
@@ -119,6 +122,9 @@ def _get_rows_and_preview(rows, source_text, prior_set, prior_persons, contested
         preview = get_preview(proposed)
         if preview[3] is None:
             return proposed, preview
+    # This only admits the reply. The merge still sees both claims, so a question can say if the two are one person (#4801).
+    if is_refused and (preview := get_preview(rows, is_lenient=True))[3] is None:
+        return rows, preview
     return rows, given
 
 
@@ -159,6 +165,9 @@ def _is_restatement(rows, proposed, prior, text, source_text, contested, *, is_r
             if counts[lead] == 1 and names & leads.keys() and all(_get_label_kind(own[key], text) == "words" for key in own if key not in prior):
                 continue
         owner, = touched
+        if (owner not in owners and not prior[owner][1] and len(own.keys() & prior.keys()) == 1
+                and _get_label_kind(own[owner], text) != "name"):
+            continue
         if not names or owner in seen and (not is_refused or owner in leads):
             return False
         # The final merge can split a description's names. If the reply gives the person's
@@ -337,6 +346,7 @@ def _request_cast_window(client, model, text, max_tokens, max_attempts=MAX_ATTEM
                     if refusal_reason is not None:
                         raise ValueError(refusal_reason)
                 else:
+                    raw_parsed = parsed
                     parsed, (_, _, _, refusal_reason, disputed) = _get_rows_and_preview(
                         parsed, text, prior_set, prior_persons, contested, retry_disputes=retry_disputes,
                         book_text=book_text, prior_disputed=prior_disputed)
@@ -347,7 +357,14 @@ def _request_cast_window(client, model, text, max_tokens, max_attempts=MAX_ATTEM
                         raise ValueError(refusal_reason)
                 for row in parsed:
                     row.pop(_FROM_MAPPING_KEY, None)
-                return parsed, r, attempt, retry_disputes
+                rewritten_leads = ()
+                if not mapping_rows and parsed != raw_parsed:
+                    parsed_leads = {get_speaker_identity_key(row["name"]) for row in parsed}
+                    rewritten_leads = tuple(
+                        row["name"] for row in raw_parsed
+                        if get_speaker_identity_key(row["name"]) not in parsed_leads
+                    )
+                return parsed, r, attempt, retry_disputes, rewritten_leads
             except (ValueError, RecursionError) as exc:
                 if isinstance(exc, json.JSONDecodeError):
                     reason = "invalid JSON"
@@ -478,9 +495,16 @@ def merge_cast_window(previous, contribution, contested=frozenset(), *, retry_di
 
 def _resolve_prior_alias_disputes(prior_canonical_by_key, prior_owner_by_key, normalized_rows,
                                   has_non_self_alias, contested_in, retry_disputes, *,
-                                  allowed_only):
-    """Resolve row owners to a fixed point as prior aliases separate or become contested."""
+                                  allowed_only, is_lenient=False):
+    """Resolve row owners to a fixed point as prior aliases separate or become contested.
+
+    TOBY HART [HART, TOBY] alone takes no alias from HART [TOBY]. Next to TOBY [], or with another claim on TOBY, the
+    dispute stays, because a question can join the two. ``is_lenient`` drops it there too (#4801).
+    """
     row_keys = {key for _, key, _ in normalized_rows}
+    mentions = collections.Counter(key for _, label_key, aliases in normalized_rows for key in {label_key, *(
+        get_speaker_identity_key(remove_silent_word_characters(alias.strip().upper())) for alias in aliases)})
+    unrivaled = {key for key in prior_owner_by_key if is_lenient or mentions[key] == 1}
     # An unclaimed row stands alone when the reply names both people or
     # clarifies a prior attempt's dispute. A repeated claim still needs resolution.
     separable = {
@@ -493,6 +517,20 @@ def _resolve_prior_alias_disputes(prior_canonical_by_key, prior_owner_by_key, no
     while True:
         canonical_by_key = dict(prior_canonical_by_key)
         resolved_rows = []
+        # Prefer a row with non-self aliases when two non-group rows share a folded key with different spellings (#4764).
+        preferred_label = {}
+        protected_keys = {
+            label_key for label, label_key, _ in normalized_rows
+            if _is_cast_group_or_plural_label(label) or is_group_mention(label)
+        }
+        for label, label_key, aliases in normalized_rows:
+            if label_key not in preferred_label and label_key not in protected_keys and label_key in has_non_self_alias:
+                if any(
+                    ak and ak != label_key
+                    for raw_alias in aliases
+                    for ak in (get_speaker_identity_key(remove_silent_word_characters(raw_alias.strip().upper())),)
+                ):
+                    preferred_label[label_key] = label
         for label, label_key, aliases in normalized_rows:
             if label_key in canonical_by_key:
                 name = canonical_by_key[label_key]
@@ -501,7 +539,7 @@ def _resolve_prior_alias_disputes(prior_canonical_by_key, prior_owner_by_key, no
             elif label_key in disputed_prior_keys and label_key not in has_non_self_alias:
                 continue
             else:
-                name = label
+                name = preferred_label.get(label_key, label)
                 canonical_by_key[label_key] = name
             resolved_rows.append((name, label, label_key, aliases))
         claimed = _get_alias_claimants(
@@ -522,6 +560,7 @@ def _resolve_prior_alias_disputes(prior_canonical_by_key, prior_owner_by_key, no
              for name, raw_label, _, aliases in resolved_rows),
             contested_in,
             allowed_only=allowed_only,
+            unrivaled=unrivaled,
         )
         newly_lost = active_alias_owner.keys() & contested_claims
         if not newly_lost:
@@ -532,7 +571,7 @@ def _resolve_prior_alias_disputes(prior_canonical_by_key, prior_owner_by_key, no
     return canonical_by_key, resolved_rows, contested_claims, frozenset(disputed_prior_keys), separated
 
 
-def _resolve_cast_window(previous, contribution, contested, *, retry_disputes=()):
+def _resolve_cast_window(previous, contribution, contested, *, retry_disputes=(), is_lenient=False):
     """Reserve canonical names before alias claims and preview the exact merge for admission."""
     from three_pass_generate import is_cast_alias_allowed
     contested_in = frozenset(contested)
@@ -556,16 +595,19 @@ def _resolve_cast_window(previous, contribution, contested, *, retry_disputes=()
         aliases = row["aliases"]
         if any(
             alias_key and alias_key != label_key
+            and not (alias_key in prior_canonical_by_key
+                     and prior_canonical_by_key[alias_key] != prior_owner_by_key.get(label_key)
+                     and _get_bare_name(label) == _get_bare_name(alias))
             for raw_alias in aliases
-            for alias_key in (get_speaker_identity_key(
-                remove_silent_word_characters(raw_alias.strip().upper())),)
+            for alias in (remove_silent_word_characters(raw_alias.strip().upper()),)
+            for alias_key in (get_speaker_identity_key(alias),)
         ):
             has_non_self_alias.add(label_key)
         normalized_rows.append((label, label_key, aliases))
     canonical_by_key, resolved_rows, contested_claims, disputed_prior_keys, separated = (
         _resolve_prior_alias_disputes(
             prior_canonical_by_key, prior_owner_by_key, normalized_rows,
-            has_non_self_alias, contested_in, retry_disputes, allowed_only=False,
+            has_non_self_alias, contested_in, retry_disputes, allowed_only=False, is_lenient=is_lenient,
         )
     )
     for name, _, _, _ in resolved_rows:
@@ -622,6 +664,12 @@ def _resolve_cast_window(previous, contribution, contested, *, retry_disputes=()
                     and alias_key not in disputed_prior_keys):
                 dropped.append((alias, name, "it is another character's name"))
                 continue
+            if (alias_key in prior_owner_by_key
+                    and prior_owner_by_key[alias_key] != name
+                    and alias_key not in contested_claims
+                    and alias_key not in separated):
+                dropped.append((alias, name, "it is another character's name"))
+                continue
             if not (_is_build_alias_allowed(alias, "CHARACTER")
                     or _is_build_alias_allowed(alias, name)):
                 dropped.append((alias, name, _SEPARATE_SPEAKER_REASON))     # get_cast_with_held_aliases may add it.
@@ -662,7 +710,7 @@ def _resolve_cast_window(previous, contribution, contested, *, retry_disputes=()
     )
     _, _, _, retry_disputed_keys, _ = _resolve_prior_alias_disputes(
         prior_canonical_by_key, prior_owner_by_key, normalized_rows,
-        has_non_self_alias, contested_in, retry_disputes, allowed_only=True,
+        has_non_self_alias, contested_in, retry_disputes, allowed_only=True, is_lenient=is_lenient,
     )
     return merged, dropped, contested_in | newly_contested, refusal_reason, retry_disputed_keys
 
@@ -746,7 +794,7 @@ def _ask_name_question(client, model, text, label, names, max_tokens, **options)
     discarded, usage = [], None
     record = {"label": label, "known": names[0], "new": names[1]}
     try:
-        rows, response, attempts, _ = _request_cast_window(
+        rows, response, attempts, *_ = _request_cast_window(
             client, model, passages, max_tokens, prompt=prompt, require_stop=True,
             is_question=True, on_discard=discarded.append, **options)
         choice = response.choices[0]
@@ -846,7 +894,7 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
                     prior_persons[alias_key] = person
         prior_disputed = {key for _, row in rows if row[0] is not None for key in row if key not in prior_keys}
         try:
-            contribution, response, attempts, retry_disputes = _request_cast_window(
+            contribution, response, attempts, retry_disputes, rewritten_leads = _request_cast_window(
                 client, model, part, max_tokens, prompt=prompt, require_stop=True, limits=limits,
                 window=index, windows=count, on_discard=discarded.append, prior_keys=prior_keys,
                 prior_persons=prior_persons, contested=contested, book_text=text, prior_disputed=prior_disputed)
@@ -892,11 +940,50 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
         if refused_names_out is not None:
             refused_names_out.extend(unattested_names)
         group_claims |= _get_group_claims(replies[-1])
-        contribution, group_names = _get_rows_without_group_names(contribution, replies, _get_group_owners(group_claims))
+        group_owners = _get_group_owners(group_claims)
+        contribution, group_names = _get_rows_without_group_names(contribution, replies, group_owners)
         dropped.extend(group_names)
+        # If a reply row pairs an unspaced lead (THECROWD) with its closed group spelling (THE CROWD)
+        # and a non-name description (THE TALL MAN), treat that key as a group so an individual
+        # cannot keep THECROWD and pull in THE TALL MAN (#4767).
+        closed_desc_groups = {}
+        for r in replies[-1]:
+            lead_key = get_speaker_identity_key(r["name"])
+            if _is_cast_group_or_plural_label(r["name"]):
+                continue
+            closed_alias = next((a for a in r["aliases"] if _is_cast_group_or_plural_label(a) and get_speaker_identity_key(a) == lead_key), None)
+            if closed_alias and any(get_speaker_identity_key(a) != lead_key and _get_label_kind(a, text) != "name" for a in r["aliases"]):
+                closed_desc_groups[lead_key] = remove_silent_word_characters(closed_alias.strip().upper())
+        if closed_desc_groups:
+            new_cast, cast_group_drops = [], []
+            for item in cast:
+                kept_aliases = []
+                for alias in item["aliases"]:
+                    if get_speaker_identity_key(alias) in closed_desc_groups and not _is_cast_group_or_plural_label(alias):
+                        cast_group_drops.append((alias, item["name"], _SEPARATE_SPEAKER_REASON))
+                    else:
+                        kept_aliases.append(alias)
+                new_cast.append({**item, "aliases": kept_aliases} if len(kept_aliases) != len(item["aliases"]) else item)
+            if cast_group_drops:
+                cast = new_cast
+                dropped.extend(cast_group_drops)
+                people = [{**item, "aliases": [a for a in item["aliases"] if (a, item["name"], _SEPARATE_SPEAKER_REASON) not in cast_group_drops]}
+                          for item in people]
+            contribution = [
+                {**row, "name": closed_desc_groups[k]}
+                if (k := get_speaker_identity_key(row["name"])) in closed_desc_groups and not _is_cast_group_or_plural_label(row["name"])
+                else row
+                for row in contribution
+            ]
         accepted += contribution
+        # _get_rows_and_preview only rewrites leads already in prior_persons or attested in part (#4801).
+        accepted.extend({"name": remove_silent_word_characters(lead_name.strip().upper()), "aliases": []}
+                        for lead_name in rewritten_leads)
+        # Register leads before aliases (#4764).
         for row in contribution:
-            for label in (row["name"], *row["aliases"]):
+            labels.setdefault(get_speaker_identity_key(row["name"]), row["name"])
+        for row in contribution:
+            for label in row["aliases"]:
                 labels.setdefault(get_speaker_identity_key(label), label)
         repeated = _get_repeated_alias_leads(contribution, prior_persons, text, contested, retry_disputes)
         restated = _get_restated_labels(contribution, prior_persons, text, contested, retry_disputes)
@@ -919,7 +1006,8 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
         renamed = _get_claims(contribution) - {pair for claim in _get_claims(replies[-1]) for pair in (claim, claim[::-1])}
         dropped.extend(drop for drop in refused if drop[2] == _SEPARATE_SPEAKER_REASON or renamed.isdisjoint(_get_claims([
             {"name": drop[1], "aliases": drop[:1]}])))
-        people, doubts, near_names = _get_people(cast, rows, answers, labels, text, repeated_leads=repeated_leads, restated=restated_leads)
+        group_keys = frozenset(group_owners) | frozenset(closed_desc_groups)
+        people, doubts, near_names = _get_people(cast, rows, answers, labels, text, repeated_leads=repeated_leads, restated=restated_leads, group_keys=group_keys)
         questions = []
         while doubts:
             # An answer can change who is who, so each question waits for the last one. Without questions, all doubts stay.
@@ -951,7 +1039,7 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
                     is_theirs = not any((own - {shared}).intersection(row) for own in others for _, row in rows if shared in row)
                     cast = _get_cast_with_joined_rows(cast, keys if is_theirs else keys[:-1], [label] if is_theirs and shared in contested else [])
                     replies.append([{"name": labels[keys[0]], "aliases": [labels[key] for key in keys[1:]]}])
-            people, doubts, near_names = _get_people(cast, rows, answers, labels, text, repeated_leads=repeated_leads, restated=restated_leads)
+            people, doubts, near_names = _get_people(cast, rows, answers, labels, text, repeated_leads=repeated_leads, restated=restated_leads, group_keys=group_keys)
         usage = getattr(response, "usage", None)
         suspect = get_suspect_prompt_tokens(messages, usage)
         if suspect:

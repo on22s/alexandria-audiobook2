@@ -291,29 +291,41 @@ def _is_build_alias_allowed(alias, name):
     return is_cast_alias_allowed(alias, name) and not is_group_mention(alias) and not is_group_mention(name)
 
 
-def _get_alias_claimants(prior_owners, owner_aliases, contested=(), *, allowed_only=False):
-    """Count claims by resolved person, optionally filtering forbidden alias pairs."""
+def _get_alias_claimants(prior_owners, owner_aliases, contested=(), *, allowed_only=False, unrivaled=()):
+    """Count claims by resolved person, optionally filtering forbidden alias pairs.
+
+    A row that names the known owner next to an alias in ``unrivaled`` is no rival claim on that alias (#4801).
+    """
     claimants = {key: {owner} for key, owner in prior_owners.items()}
     for owner, owner_key, aliases, *raw_owners in owner_aliases:
         raw_owner = next(iter(raw_owners), owner)
+        normalized = []
         for raw_alias in aliases:
             alias = remove_silent_word_characters(raw_alias.strip().upper())
             key = get_speaker_identity_key(alias)
             if not key or key == owner_key or key in contested:
                 continue
+            normalized.append((alias, key))
+        row_alias_keys = {key for _, key in normalized}
+        for alias, key in normalized:
             if allowed_only and not (
                     _is_build_alias_allowed(alias, owner)
                     and _is_build_alias_allowed(alias, raw_owner)):
+                continue
+            prior_owner = prior_owners.get(key)
+            if (key in unrivaled and prior_owner and prior_owner != owner
+                    and prior_owners.get(owner_key) != prior_owner
+                    and get_speaker_identity_key(prior_owner) in row_alias_keys):
                 continue
             claimants.setdefault(key, set()).add(owner)
     return claimants
 
 
-def _get_effective_alias_claims(prior_owners, owner_aliases, contested=(), *, allowed_only=False):
+def _get_effective_alias_claims(prior_owners, owner_aliases, contested=(), *, allowed_only=False, unrivaled=()):
     """Compute newly contested and effective contested keys shared by merge and admission."""
     contested_in = frozenset(contested)
     claimants = _get_alias_claimants(
-        prior_owners, owner_aliases, contested_in, allowed_only=allowed_only)
+        prior_owners, owner_aliases, contested_in, allowed_only=allowed_only, unrivaled=unrivaled)
     newly_contested = frozenset(key for key, owners in claimants.items() if len(owners) > 1)
     return newly_contested, contested_in | newly_contested
 
