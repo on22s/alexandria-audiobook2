@@ -15364,6 +15364,7 @@
     , "tests.test_issue_4679_cast_restatements.NewNameTests.test_a_reply_that_fits_only_as_it_is_stays_as_it_is"
     , "tests.test_issue_4679_cast_restatements.NewNameTests.test_a_reply_with_a_new_name_keeps_the_part"
     , "tests.test_issue_4679_cast_restatements.NewNameTests.test_a_restatement_cannot_resolve_a_previous_dispute"
+    , "tests.test_issue_4679_cast_restatements.NewNameTests.test_a_restatement_preserves_a_title_claimed_by_other_rows"
     , "tests.test_issue_4679_cast_restatements.NewNameTests.test_a_row_without_her_name_is_about_somebody_else"
     , "tests.test_issue_4679_cast_restatements.NewNameTests.test_a_second_claim_joins_nobody"
     , "tests.test_issue_4679_cast_restatements.NewNameTests.test_a_second_claim_preserves_the_description_in_both_orders"

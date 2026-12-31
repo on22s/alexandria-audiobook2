@@ -324,6 +324,22 @@ class NewNameTests(unittest.TestCase):
                           frozenset({"MISS HART"}), frozenset({"MISS CLARA"}), frozenset({"MILES", "MILES VANE"}),
                           frozenset({"ANNE", "MRS. ANNE HART", "MRS. HART"})}, get_groups(cast))
 
+    @given(order=st.permutations(range(5)))
+    @example(order=list(range(5)))
+    @example(order=list(reversed(range(5))))
+    def test_a_restatement_preserves_a_title_claimed_by_other_rows(self, order):
+        first = read("ANNE HART [MS. HART]; MISS HART [THE GUARD, MARY ANNE HART, MARY]")
+        later = read("MS. HART [MISS ANNE HART, THE OLD WOMAN]; MARY ANNE HART [THE TALL WOMAN, THE GUARD, MARY]; "
+                     "THE GUARD [MARY ANNE, MARY ANNE HART]; ANNE HART [ANNE, THE COOK, MISS ANNE HART]; THE OLD WOMAN []")
+        people = (("Mary Anne Hart", "Mary", "Miss Hart", "Mary Anne", "the guard", "the tall woman"),
+                  ("Anne Hart", "Anne", "Ms. Hart", "Miss Anne Hart", "the cook", "the old woman"))
+        text = write_text(", ".join(itertools.chain(*people, ("Miles", "Miles Vane"))))
+        cast, _, _, report = build_parts([first, [*(later[i] for i in order), MILES]], text, people=people)
+        self.assertEqual([("completed", 1)] * 2, [(part["status"], part["attempts"]) for part in report])
+        self.assertTrue(is_one_row(cast, "MISS ANNE HART", "ANNE"), cast)
+        self.assertFalse(is_one_row(cast, "MISS ANNE HART", "MARY ANNE HART"), cast)
+        self.assertTrue(is_one_row(cast, "MILES", "MILES VANE"), cast)
+
     def test_an_accent_does_not_move_a_title_between_established_people(self):
         first = read("JOSE MORENO [EL HOMBRE VIEJO]; SEÑOR DE LEÓN [JOSÉ DE LEÓN]")
         later = read("JOSE [DON JOSE, JOSE MORENO]; JOSE [DON JOSE, JOSE MORENO, EL HOMBRE VIEJO]; "

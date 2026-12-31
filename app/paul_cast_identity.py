@@ -895,7 +895,9 @@ def _get_reply_rows(reply, cast, people, near_names, text, restated=(), *, earli
             # ORTEGA [PABLO ORTEGA] after or next to ORTEGA [LUCÍA ORTEGA]: the family name leads the row, but Pablo is not Lucía.
             same = [known.get(first), *(other for number, other in enumerate(reply) if number != row_number and row_keys[number][0] == first)]
             family = _get_bare_name(own[first])
-            here = [own[key] for key in leads if key != first and not (_is_full_name(own[first]) and _get_bare_name(own[key]) == family)]
+            # A title used by another row can still mark a separate claim, even when its bare name matches this lead.
+            here = [own[key] for key in leads if key != first and not (
+                mentions[key] == 1 and _is_full_name(own[first]) and _get_bare_name(own[key]) == family)]
             there = [label for item in filter(None, same) for label in (item["name"], *item["aliases"])
                      if _get_label_kind(label, text) == "name" and get_speaker_identity_key(label) != first]
             # LADY HART [ANNE HART] is about another woman than MRS. HART only if that one has a full name too.
