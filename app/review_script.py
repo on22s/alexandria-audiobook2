@@ -751,7 +751,7 @@ def review_batch(client, model_name, batch_entries, batch_num, total_batches, pa
         parts = [batch_entries[:middle], batch_entries[middle:]]
     elif batch_entries and not params.review_labels_only:
         from generate_script import split_failed_chunk
-        texts = split_failed_chunk(batch_entries[0].get("text", ""))
+        texts = split_failed_chunk(batch_entries[0].get("text", ""), minimum_chars=200)
         if not texts:
             return None
         parts = [[{**batch_entries[0], "text": text}] for text in texts]
