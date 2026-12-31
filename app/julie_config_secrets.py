@@ -2,7 +2,7 @@
 
 import copy
 from fastapi import HTTPException
-from config_settings import AppConfig, GenerationConfig, LLMConfig, load_app_config
+from config_settings import AppConfig, GenerationConfig, LLMConfig, PromptConfig, load_app_config
 from llm_provider import is_api_key_reference
 from lmstudio_settings import get_active_llm_config, get_saved_llm_profile
 from core import CONFIG_PATH, _validate_local_llm_base_url
@@ -293,10 +293,15 @@ def keep_unsent_fields(config: AppConfig, existing: dict) -> AppConfig:
     here as a pydantic default and was written over the saved value on every
     save. `model_fields_set` says which keys the client actually sent, so
     the merge is decided by the request, not by whether a value happens to
-    equal its default."""
+    equal its default. A section that the client left out is one with no
+    field sent (#4636). An explicit null still resets it."""
     merged = config
+    # An LLM profile is not here: it has required fields, so one that is left out is still removed.
+    left_out = {"generation": GenerationConfig, "prompts": PromptConfig}
     for section in ("tts", "generation", "prompts", "llm_local", "llm_remote"):
         sent = getattr(config, section)
+        if section in left_out and section not in config.model_fields_set:
+            sent = left_out[section]()
         saved = (get_config_local_profile(existing or {}) if section == "llm_local"
                  else (existing or {}).get(section))
         if sent is None or not isinstance(saved, dict):
@@ -315,6 +320,22 @@ def keep_unsent_fields(config: AppConfig, existing: dict) -> AppConfig:
         if isinstance(saved_presets, list):
             merged = merged.model_copy(update={"prompt_presets": saved_presets}, deep=False)
     return merged
+
+
+def _get_attribution_selection(merged: AppConfig, sent: AppConfig):
+    """-> (variant, texts, preset name) that a save has to store.
+
+    Settings from before presets name only the variant (#581), so a preset that
+    is not set stays out of the lookup. A client that sends another variant and
+    no preset asks for that variant, so the saved preset gives way (#4636)."""
+    from attribution_prompt_variants import resolve_attribution_preset
+    settings = merged.model_dump(exclude_unset=True)
+    variant, texts, name = resolve_attribution_preset(settings)
+    sent_generation = sent.generation.model_dump(exclude_unset=True) if sent.generation else {}
+    sends_preset = sent.prompts is not None and "attribution_preset" in sent.prompts.model_fields_set
+    if not sends_preset and sent_generation.get("three_pass_attribute_prompt_variant", variant) != variant:
+        return resolve_attribution_preset({**settings, "prompts": None})
+    return variant, texts, (settings.get("prompts") or {}).get("attribution_preset") or name
 
 
 def get_config_to_save(config: AppConfig, existing: dict) -> AppConfig:
@@ -364,9 +385,9 @@ def get_config_to_save(config: AppConfig, existing: dict) -> AppConfig:
     # derive the generation key from it (after the merge, so a preset the
     # client did not resend is still found) so the CLI agrees with Setup,
     # and refuse a preset whose template lost its placeholders.
-    from attribution_prompt_variants import resolve_attribution_preset, validate_preset_texts
+    from attribution_prompt_variants import validate_preset_texts
     try:
-        variant, texts, _ = resolve_attribution_preset(normalized_config.model_dump())
+        variant, texts, preset_name = _get_attribution_selection(normalized_config, config)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     problem = validate_preset_texts(variant, texts, check_braces=False)
@@ -377,9 +398,12 @@ def get_config_to_save(config: AppConfig, existing: dict) -> AppConfig:
     from elinalise_persona_llm import VOICE_DESIGN_SYSTEM_PROMPT
     from language_prompt_packs import is_default
     prompts = normalized_config.prompts
-    if (prompts is not None and prompts.voice_design_preset == "default"
-            and is_default(prompts.voice_design_system_prompt, (VOICE_DESIGN_SYSTEM_PROMPT,))):
-        normalized_config.prompts = prompts.model_copy(update={"voice_design_system_prompt": None})
+    if prompts is not None:
+        updates = {"attribution_preset": preset_name}
+        if (prompts.voice_design_preset == "default"
+                and is_default(prompts.voice_design_system_prompt, (VOICE_DESIGN_SYSTEM_PROMPT,))):
+            updates["voice_design_system_prompt"] = None
+        normalized_config.prompts = prompts.model_copy(update=updates)
     generation = normalized_config.generation or GenerationConfig()
     normalized_config.generation = generation.model_copy(
         update={"three_pass_attribute_prompt_variant": variant})

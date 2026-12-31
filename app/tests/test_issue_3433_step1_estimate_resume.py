@@ -22,6 +22,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import core
+import sylphiette_three_pass_settings
 import three_pass_run_spec
 from almanfi_failover import FailoverClient
 from attribution_prompt_variants import USER_VARIANTS, builtin_texts
@@ -850,6 +851,8 @@ class CliStep1EstimateResumeTests(unittest.TestCase):
                     worker.get_context_rescue_settings(config["generation"]), get_cast_prompt_settings(config),
                     three_pass_run_spec.get_provider_request_digest(llm, {}))
         digest = ruijerd_script_batch.get_batch_admission_digest
+        # The checks after worker sizing and at the start of a worker use this one (#4677).
+        later = worker.get_batch_config_digest
         older = {"generation": {}, "prompts": {}, "llm_failover": True,
                  "llm_local": {"base_url": "http://localhost:1234/v1", "model_name": "primary"},
                  "llm_remote": {"base_url": "http://localhost:4321/v1", "model_name": "secondary"}}
@@ -862,10 +865,117 @@ class CliStep1EstimateResumeTests(unittest.TestCase):
                 with self.subTest(section=section, name=name):
                     filled = load({**older, section: {**older[section], name: field.get_default(call_default_factory=True)}})
                     self.assertEqual(get_worker_settings(absent) == get_worker_settings(filled), digest(absent) == digest(filled))
+                    self.assertEqual(get_worker_settings(absent) == get_worker_settings(filled), later(absent) == later(filled))
         # A reasoning effort fills the request body, so an empty saved body adds nothing to it.
         older["llm_local"]["reasoning_effort"] = "low"
         absent, filled = load(older), load({**older, "llm_local": {**older["llm_local"], "provider_extra_body": {}}})
         self.assertEqual((get_worker_settings(absent), digest(absent)), (get_worker_settings(filled), digest(filled)))
+        self.assertEqual(later(absent), later(filled))
+
+    def test_a_setup_save_that_fills_in_an_older_config_keeps_a_batch_that_is_sized(self):
+        # #4677: the batch reads the settings again after it sized its workers and when a worker starts.
+        self.set_chunk_size(2600)
+        self.set_generation(cast_list_incremental=True, **{
+            name: field.get_default(call_default_factory=True) for name, field in GenerationConfig.model_fields.items()
+            if name in ruijerd_script_batch._UNSHARED_DEFAULTS})
+        self.set_generation("llm", provider_extra_body={})
+        older = json.loads((self.root / "config.json").read_text(encoding="utf-8"))
+        self.assertNotIn("three_pass_turn_slip_recheck", older["generation"])
+        texts = builtin_texts("michel2_full")
+        displayed = {"system_prompt": texts["system"], "user_prompt": texts["user"]}
+        for index, moment in enumerate(("workers sized", "worker started")):
+            for shown in ({}, displayed):
+                with self.subTest(moment=moment, shown=bool(shown)):
+                    atomic_json_write(older, self.root / "config.json")
+                    planned, saved = self.save_batch_progress(f"{index}_{len(shown)}")
+                    self.assert_batch_resumes(planned, saved, late=(
+                        moment, lambda shown=shown: self.save_setup(displayed_prompts=shown)))
+                    newer = load_app_config(str(self.root / "config.json"))
+                    self.assertEqual(set(GenerationConfig.model_fields), set(newer["generation"]))
+                    self.assertEqual(shown, {key: newer["prompts"][key] for key in shown})
+
+    def test_a_sized_batch_stops_when_a_save_changes_what_its_books_use(self):
+        # The worker would start the book over and replace the saved progress. An absent request
+        # body and an empty one ask the model for the same, but a checkpoint tells them apart.
+        self.set_chunk_size(2600)
+        self.set_generation(cast_list_incremental=True)
+        full = self.save_setup()
+        without_body = {**full, **{section: {key: value for key, value in full[section].items()
+                                             if key != "provider_extra_body"} for section in ("llm", "llm_local")}}
+        cases = (("provider_extra_body", without_body, self.save_setup),
+                 ("temperature", full, {"temperature": 0.5}),
+                 ("three_pass_turn_slip_recheck", full, {"three_pass_turn_slip_recheck": False}))
+        for index, (moment, workers, refusal) in enumerate((
+                ("workers sized", 0, "Batch generation settings changed after pool sizing. Run preflight again."),
+                ("worker started", 1, "Batch generation settings changed after sizing. Run preflight again."))):
+            for name, config, late in cases:
+                with self.subTest(moment=moment, name=name):
+                    atomic_json_write(config, self.root / "config.json")
+                    self.save_batch_progress(f"{index}_{name}")
+                    files = self.get_checkpoint_files()
+                    errors = io.StringIO()
+                    with contextlib.redirect_stderr(errors):
+                        ran = self.run_batch(late=(moment, late), workers=workers, stops=(SystemExit, _CancelRun))
+                    self.assertIn(refusal, errors.getvalue() if workers else self.batch_log)
+                    self.assertEqual([], ran[1] if ran else [])
+                    self.assertEqual(files, self.get_checkpoint_files())
+
+    def test_the_later_batch_checks_count_every_change_of_a_setting_that_a_book_uses(self):
+        # A setting added later counts too, until its author names it.
+        digest = worker.get_batch_config_digest
+        unread = {name for name in GenerationConfig.model_fields if name.startswith(("review_", "persona_"))}
+        unread_prompts = {"system_prompt", "user_prompt"}
+        unread_prompts.update(name for name in PromptConfig.model_fields if name.startswith(("review_", "persona_")))
+        for section, model, expected in (("generation", GenerationConfig, unread), ("prompts", PromptConfig, unread_prompts)):
+            defaults = {name: field.get_default(call_default_factory=True) for name, field in model.model_fields.items()}
+            for saved in ({}, defaults):
+                with self.subTest(section=section, saved=bool(saved)):
+                    self.assertEqual(expected, {name for name in defaults if digest(
+                        {section: {**saved, name: "changed"}}) == digest({section: saved})})
+        profile = {"base_url": "http://localhost:1234/v1", "model_name": "synthetic"}
+        changes = {"base_url": "http://localhost:4321/v1", "model_name": "other", "context_length": 8192,
+                   "max_input_tokens": 4096, "max_output_tokens": 2048, "provider_headers": {"X-Route": "b"},
+                   "provider_extra_body": {"seed": 7}, "transport": "manual", "reasoning_effort": "low",
+                   "request_timeout_seconds": 90.0, "connect_timeout_seconds": 9.0, "request_interval_seconds": 1.0,
+                   "api_retry_limit": 3, "on_api_exhaustion": "pause", "structured_output": "off",
+                   "retry_initial_delay_seconds": 2.0, "retry_multiplier": 3.0, "retry_max_delay_seconds": 60.0,
+                   "retry_jitter": 0.5}
+        # The key is a credential, and the GPU switch decides only which tasks may run beside each other.
+        self.assertEqual({"api_key", "on_this_gpu"}, set(LLMConfig.model_fields) - set(changes))
+        for section in ("llm_local", "llm_remote"):
+            saved = {"llm_failover": True, "llm_local": profile, "llm_remote": profile}
+            for name, value in changes.items():
+                with self.subTest(section=section, name=name):
+                    self.assertNotEqual(digest(saved), digest({**saved, section: {**profile, name: value}}))
+        filled = {"llm_mode": "local", "llm_remote_ssh": None, "prompt_presets": []}
+        self.assertEqual(digest({}), digest(filled))
+        for late in ({"llm_mode": "remote"}, {"llm_remote_ssh": "changed"}, {"prompt_presets": ["changed"]}):
+            with self.subTest(late=late):
+                self.assertNotEqual(digest({}), digest(late))
+
+    def test_a_save_of_the_cast_choice_counts_but_its_default_sizes_do_not(self):
+        digest = worker.get_batch_config_digest
+        for name, counts in (("cast_list_incremental", True), ("cast_list_source_chars", False), ("cast_list_max_tokens", False)):
+            with self.subTest(name=name):
+                filled = {"generation": {name: GenerationConfig.model_fields[name].default}}
+                self.assertEqual(script.resolve_cast_build_settings(config={}), script.resolve_cast_build_settings(config=filled))
+                self.assertEqual(counts, digest({}) != digest(filled))
+
+    def test_the_later_batch_checks_read_the_prompt_variant_of_a_config_without_a_preset_name(self):
+        # Such a config is older than the presets. Its variant names the Step 2 prompt of the worker.
+        digest = worker.get_batch_config_digest
+        for variant in ("default", "michel2_full"):
+            older = {"generation": {"three_pass_attribute_prompt_variant": variant}}
+            for name in ("default", "michel2_full"):
+                with self.subTest(variant=variant, name=name):
+                    named = {**older, "prompts": {"attribution_preset": name}}
+                    self.assertEqual(name == variant, digest(older) == digest(named))
+                    self.assertEqual(name == variant,
+                                     worker.resolve_attribute_prompt(older) == worker.resolve_attribute_prompt(named))
+
+    def test_the_batch_start_and_the_later_checks_leave_out_the_same_defaults(self):
+        self.assertEqual(ruijerd_script_batch._UNSHARED_DEFAULTS | {"cast_list_incremental"},
+                         sylphiette_three_pass_settings._UNSHARED_DEFAULTS)
 
     def test_only_the_cast_option_a_book_started_with_resumes_it(self):
         # docs/features/incremental-cast.md: Setup saved the option as on while
