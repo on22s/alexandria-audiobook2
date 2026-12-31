@@ -2,7 +2,9 @@
 
 import itertools
 import math
+import re
 import unicodedata
+from typing import NamedTuple
 from lazy_regex import lazy_compile
 from recall_core import tokens
 from quotation_style import (
@@ -25,6 +27,7 @@ from source_normalization import iter_source_paragraph_ranges
 from bracket_roles import is_model_system_row
 from dialogue_spans import (
     BLANK_LINE as _BLANK_LINE,
+    HORIZONTAL_SPACE as _HORIZONTAL_SPACE,
     PAIRED as _PAIRED,
     _PAIRED_MARK_RE,
     has_strong_dash_line,
@@ -33,8 +36,13 @@ from dialogue_spans import (
     is_number_char as _is_number_char,
     is_quote_reporting_tag as _is_quote_reporting_tag,
     is_speech_opener_shaped as _is_straight_opener_shaped,
+    iter_dash_lines as _iter_dash_lines,
+    split_dash_line as _split_dash_line,
 )
 
+from lucy_inch_marks import _MEASURE_UNITS
+from lucy_quote_marks import _closer_marks
+from lucy_quote_shapes import _is_closer_shaped
 from roxy_quote_vocabulary import (
     QUOTE_MARKS,
     STEP1_QUOTE_MARK_RESOLUTIONS,
@@ -51,11 +59,30 @@ from roxy_quote_vocabulary import (
     _SENTENCE_END,
     _SINGLE_QUOTE_MARKS,
     _SINGLE_QUOTE_OPEN_CLOSE,
+    _STRAIGHT_SINGLE_ELISION,
     _SYSTEM_WORDS,
     _TRAILING_PAUSE_HALF,
 )
 from roxy_quote_marks import _is_single_quote_opener, _iter_single_quote_paragraph_ends
+from lara_single_quote_marks import OpenSpeech
+from lara_single_turns import _is_speech_running_into
 from roxy_auto_quote_roles import classify_lexical_quote_regions
+from roxy_quote_source_evidence import _is_mixed_sibling_reporting_tag
+from lara_dash_credits import (
+    _CREDIT_AUTHOR_LEAD,
+    _CREDIT_LEAD,
+    _get_masked_inner_quotes,
+    _has_clause_word,
+    _is_credit_line,
+    _is_credit_part,
+    _is_wrapped_narration_dash,
+)
+from lara_quoted_labels import (
+    _CJK_TOUCHES_QUOTE,
+    _CJK_TOUCHES_WORD,
+    _is_mostly_cjk_letters,
+    _text_outside_nested_quotes,
+)
 from roxy_single_quote_spans import (
     LEGACY_AUTO_QUOTE_ROLES,
     _AUTO_HINT_SPEECH_VERB,
@@ -324,10 +351,14 @@ class AdmittedSpeechStart(str):
     following: tuple[str, ...] = ()
 
 
+# The `marks` of a live reading. Each check of saved rows passes the `marks` of the run, which can be None.
+_NEW_ROWS = object()
+
+
 def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=True, bracket_roles=None,
                               initial_depth=0, initial_outer_opener=None, allow_open_end=False,
                               unverified_parent=False, previous_tail="", after_pause=False, earlier_reading=False,
-                              style=None, marks=None):
+                              style=None, marks=_NEW_ROWS):
     """Carry quote evidence across admitted cuts and adaptive splits.
 
     `style` is the quotation style of the book (`get_book_style`), or "" for a book without one and for a run that was saved
@@ -338,9 +369,11 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
     Only such a single-quoted turn is searched across the chunks. Every other one is carried as it was before, also
     one that opens later in the chunk where the pause ends (#3368, #3803).
 
-    `earlier_reading` can also name one of the two older readings of `analyze_outer_quote_regions`.
+    `earlier_reading` can also name one of the two older readings of `analyze_outer_quote_regions`, or `BEFORE_SETTLED_MARKS`.
     """
-    asked_reading, earlier_reading = earlier_reading, earlier_reading is True
+    is_saved, marks = marks is not _NEW_ROWS, None if marks is _NEW_ROWS else marks
+    is_unsettled = earlier_reading == BEFORE_SETTLED_MARKS
+    asked_reading, earlier_reading = not is_unsettled and earlier_reading, earlier_reading is True
     if auto_quote_roles is True and marks is None and not (earlier_reading or initial_depth or previous_tail):
         chunks = list(chunks)
         style = get_book_style("\n\n".join(chunks)) if style is None else style
@@ -361,8 +394,9 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
     prev_depth, prev_opener, prev_turns = 0, None, ()
     carry_cut_roles = False
     unclosed = (initial_depth, initial_outer_opener), (-1, 0)  # what `_get_unclosed_reading` carries
-    older = None  # the same state before #3091 and #3200, where it differs: (depth, opener, unverified), unclosed
-    last = None  # what `BEFORE_DAMAGED_MARKS` carries, where it differs
+    unsettled = None  # the same state for `BEFORE_SETTLED_MARKS`, where it differs: (depth, opener, unverified), unclosed
+    older = None  # the same state before #3091 and #3200, where it differs from that one
+    last = None  # what `BEFORE_DAMAGED_MARKS` carries, where it differs from that one
     speech_end = -1
 
     def get_carry(analysis):
@@ -415,6 +449,8 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
                        closes_later=closes_later, earlier_reading=asked_reading, is_copy=bool(marks and marks[index]),
                        straight_close_ahead=(outer_opener in _SELF_PAIRED and outer_opener in chunk
                                              and _has_straight_closer_ahead(chunks, index + 1, outer_opener)))
+        if is_unsettled:
+            context[BEFORE_SETTLED_MARKS] = True
         analysis = None
         if unverified_parent and not unverified and auto_quote_roles is True and not earlier_reading:
             # The model decides each part of a split chunk, but single-quoted speech still needs the check of every
@@ -431,23 +467,44 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
             analysis["marks"] = marks[index]
             if marks[index].doubts:
                 analysis["auto_quote_unverified"] = True
-        older_carry, older_unclosed = older or ((depth, outer_opener, unverified), unclosed)
-        differs = _is_read_differently(analysis)
+        unsettled_carry, unsettled_unclosed = unsettled or ((depth, outer_opener, unverified), unclosed)
+        older_carry, older_unclosed = older or (unsettled_carry, unsettled_unclosed)
+        differs, is_settled = _is_read_differently(analysis), analysis.get("reads_settled_marks")
         if auto_quote_roles is False and not earlier_reading:
             regions = None
             if html is None:
-                regions, part_differs, *unclosed = _get_unclosed_reading(chunks, index, analysis, *unclosed)
-                differs = differs or part_differs
+                regions, part_differs, is_part_settled, *unclosed = _get_unclosed_reading(chunks, index, analysis, *unclosed)
+                differs, is_settled = differs or part_differs, is_settled or is_part_settled
             analysis[UNCLOSED_REGIONS_KEY] = regions
+        unsettled_analysis = None
+        if unsettled or is_settled:
+            # Rows that were saved right before these rules, in this chunk and in those behind it.
+            unsettled_analysis = _get_analysis_before(BEFORE_SETTLED_MARKS, chunk, {
+                **analysis, "chunk_quote_context": get_context_before(context, index, unsettled_carry)}, auto_quote_roles)
+            differs = _is_read_differently(unsettled_analysis)
+            if UNCLOSED_REGIONS_KEY in analysis:
+                regions = None
+                if html is None:
+                    regions, part_differs, _, *unsettled_unclosed = _get_unclosed_reading(
+                        chunks, index, unsettled_analysis, *unsettled_unclosed)
+                    differs = differs or part_differs
+                unsettled_analysis[UNCLOSED_REGIONS_KEY] = regions
+                if regions and not analysis[UNCLOSED_REGIONS_KEY]:
+                    # The check of a saved quotes chunk asks a reading from before #3244 only where this key has a split.
+                    analysis[UNCLOSED_REGIONS_KEY] = _get_marks_rows(chunk, analysis)
+            unsettled = get_carry(unsettled_analysis), unsettled_unclosed
+            if unsettled == (get_carry(analysis), unclosed):
+                unsettled = None
         last_analysis = None
-        if auto_quote_roles is False and not asked_reading and (last or analysis.get("reads_damaged_marks")):
+        if auto_quote_roles is False and not asked_reading and (
+                last or (unsettled_analysis or analysis).get("reads_damaged_marks")):
             # A lexical run that asked about one chunk checks a save chunk by chunk, so each needs the last reading too.
             last_analysis = _analyze_chunk_quotes(
-                chunk, {**get_context_before(context, index, last or (depth, outer_opener, unverified)), "earlier_reading": BEFORE_DAMAGED_MARKS},
+                chunk, {**get_context_before(context, index, last or unsettled_carry), "earlier_reading": BEFORE_DAMAGED_MARKS},
                 False, html[index] if html else None, bracket_roles)
             last_analysis[UNCLOSED_REGIONS_KEY] = None  # it asks what a lexical run asks
             analysis[LAST_READING_KEY] = last_analysis
-            last = get_carry(last_analysis) if get_carry(last_analysis) != get_carry(analysis) else None
+            last = get_carry(last_analysis) if get_carry(last_analysis) != get_carry(unsettled_analysis or analysis) else None
         if older or differs:
             # Rows that were saved before still have to match the reading that accepted them, also in the chunks behind.
             older_analysis = _get_analysis_before("before_post_carry", chunk, {
@@ -457,7 +514,7 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
             if UNCLOSED_REGIONS_KEY in analysis:
                 regions = None
                 if html is None:
-                    regions, _, *older_unclosed = _get_unclosed_reading(chunks, index, older_analysis, *older_unclosed)
+                    regions, _, _, *older_unclosed = _get_unclosed_reading(chunks, index, older_analysis, *older_unclosed)
                     if nested := regions and older_analysis.get(UNCLOSED_REGIONS_KEY):
                         older_analysis["older_nested_regions"] = nested  # what a run from before #3244 saved
                 older_analysis[UNCLOSED_REGIONS_KEY] = regions or older_analysis.get(UNCLOSED_REGIONS_KEY)
@@ -465,10 +522,29 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
                     _add_later_split(chunk, older_analysis)
             analysis["older_quote_analysis"] = older_analysis
             older = get_carry(older_analysis), older_unclosed
-            if older == (get_carry(analysis), unclosed):
+            if older == (unsettled or (get_carry(analysis), unclosed)):
                 older = None
+        if unsettled_analysis:
+            # This is the whole analysis of the release right before these rules, with the older readings that it had.
+            unsettled_analysis.update((key, analysis[key]) for key in ("older_quote_analysis", LAST_READING_KEY) if key in analysis)
+            analysis[UNSETTLED_READING_KEY] = unsettled_analysis
+            if auto_quote_roles is False and (before := _get_pre_carry_analysis(chunk, unsettled_analysis, False)):
+                analysis[LAST_READING_KEY] = before  # The check of a lexical chunk has one more place for a reading.
+            if auto_quote_roles is False:
+                from roxy_checkpoint_prefix import _has_settled_single_quote_roles
+                if _has_settled_single_quote_roles(analysis) and (
+                        is_saved or not _has_settled_single_quote_roles(unsettled_analysis)):
+                    # Where a tag settles a single-quoted speech, the check of saved LLM-only rows asks no older reading.
+                    # So these roles have another name there. They also have it where no tag settled one before these
+                    # rules, because a run that stopped then has to start again without that check.
+                    analysis[SETTLED_SINGLE_ROLES_KEY] = analysis.pop("single_quote_roles", ())
+                    if analysis.pop("tagged_single_speech", None):
+                        analysis["tagged_single_regions"] = analysis["regions"]
         if analysis.get("unverified_quote_split") or analysis.get("auto_quote_unverified") or analysis["repairs"]:
             speech_end = -1
+        if analysis.get("reads_settled_marks") and not analysis["initial_depth"]:
+            # The book has no marks of its own. Skip reads a chunk without this key again, and that reading has no such rules.
+            analysis.setdefault("marks", None)
         yield analysis
         prev_depth, prev_opener, prev_turns = depth, outer_opener, chunk_turns
         depth, outer_opener, unverified = get_carry(analysis)
@@ -476,15 +552,28 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
         offset += len(chunk) + 1
 
 
+# The single-quoted roles of a reading that the check of saved LLM-only rows has to compare with `UNSETTLED_READING_KEY` too.
+SETTLED_SINGLE_ROLES_KEY = "settled_single_roles"
 # The split of a run without a model where a speech lost its closer, or None. Only a reading of #3244 or later has this key.
 UNCLOSED_REGIONS_KEY = "unclosed_quote_regions"
+# The reading from right before #3073, #4275, #4292 and #4605, as `earlier_reading` and in a `chunk_quote_context`.
+BEFORE_SETTLED_MARKS = "before_settled_marks"
+_CJK_WORD = lazy_compile(rf"{_CJK_LETTER.pattern}+")
+_CJK_SIGN = lazy_compile(r"[\u3000-\u3004\u3006-\u303f\uff01-\uff60]")  # their brackets, stops and full-width signs
+_LATIN_WORD_BEFORE_QUOTE = lazy_compile(r"[^“‘«\"]*(?<![^\W_])[a-zß-öø-ÿ][^\W\d_]+ (?=[“‘«\"])")
+_UTTERANCE_END = _SENTENCE_END | {","}
+_SINGLE_MARK_AT_WORD_EDGE = lazy_compile(r"(?<![^\W_])[‘’']|[‘’'](?![^\W_])")
+# In the Auto reading that judges the reply to a lexical question.
+LEXICAL_QUESTION_KEY = "is_lexical_question"
+# The reading `BEFORE_SETTLED_MARKS` of a chunk, where it can differ.
+UNSETTLED_READING_KEY = "unsettled_quote_analysis"
 # The reading of a chunk of a quotes or lexical run from right before #3194, #4413, #4597 and #4603, where it can differ.
 LAST_READING_KEY = "last_quote_analysis"
 
 
 def get_unasked_analysis(analysis):
     """-> the reading of a chunk of a quotes or lexical run from before #3244, so also from before #3091 and #3200."""
-    analysis = analysis.get("older_quote_analysis") or analysis
+    analysis = analysis.get("older_quote_analysis") or analysis.get(UNSETTLED_READING_KEY) or analysis
     before = {key: value for key, value in analysis.items() if key != UNCLOSED_REGIONS_KEY}
     if nested := before.pop("older_nested_regions", None):
         before[UNCLOSED_REGIONS_KEY] = nested  # only a quotes run reads this key, and it saved that split (#4608)
@@ -497,26 +586,39 @@ def _is_read_differently(analysis):
                 or analysis.get("nested_single_quoted_speech") and analysis.get("tagged_single_speech"))
 
 
+def _get_marks_rows(text, reading):
+    """-> the rows that the marks give `text` in a run without a model."""
+    return reading["regions"] or reading.get("tagged_single_regions") or [
+        {"type": "SPOKEN" if reading["initial_depth"] else "NARRATOR", "text": text.strip()}]
+
+
 def _get_unclosed_reading(chunks, index, analysis, carried, closer_at):
-    """-> (regions, differs, carried, closer_at): the split of a chunk where each speech that lost its closer ends at its paragraph (#3244).
+    """-> (regions, differs, is_settled, carried, closer_at): the split of a chunk where each speech that lost its closer
+    ends at its paragraph (#3244).
 
     `regions` is None where the split of the marks stands. The analysis goes on with the open speech, because the cuts
-    and the saved rows were made with it. `differs` says that a part of the split `_is_read_differently`. `carried` is the
-    (depth, opener) that this reading takes into the chunk, and `closer_at` the (chunk, offset) of the mark that closes
-    the open speech.
+    and the saved rows were made with it. `differs` says that a part of the split `_is_read_differently`, and `is_settled`
+    that `BEFORE_SETTLED_MARKS` can read a paragraph otherwise. `carried` is the (depth, opener) that this reading takes
+    into the chunk, and `closer_at` the (chunk, offset) of the mark that closes the open speech.
 
     It reads one paragraph at a time, so a chunk with many lost closers is not read again to its end for each of them.
     A reading holds the text around it, so only one is kept.
     """
-    chunk, context, differs = chunks[index], analysis["chunk_quote_context"], False
+    chunk, context, differs, settled = chunks[index], analysis["chunk_quote_context"], False, []
+    settled_lines = ((), ()) if is_before_settled_marks(analysis) else _get_settled_lines(chunk, False)
+    copy = (_get_settled_text(chunk, *settled_lines) or (chunk,))[0]  # Here the marks of a credit close no speech.
 
     def read(start, stop, depth, opener, **options):
         opts = {
             **context, "initial_depth": depth, "initial_outer_opener": opener, "unverified_continuation": False,
             "previous_tail": chunk[:start] or context["previous_tail"], "next_head": chunk[stop:] or context["next_head"],
-            "allow_open_end": stop < len(chunk) or context["allow_open_end"], "line_width": line_width, **options,
+            "allow_open_end": stop < len(chunk) or context["allow_open_end"], "line_width": line_width,
+            "settled_lines": [[(first - start, last - start) for first, last in ranges if start <= first and last <= stop]
+                              for ranges in settled_lines], **options,
         }
-        return _analyze_chunk_quotes(chunk[start:stop], opts, False, None, None)
+        reading = _analyze_chunk_quotes(chunk[start:stop], opts, False, None, None)
+        settled.append(reading.get("reads_settled_marks"))
+        return reading
 
     def get_regions(reading, start, stop, depth, opener):
         if reading.get("older_nested_regions"):
@@ -525,15 +627,14 @@ def _get_unclosed_reading(chunks, index, analysis, carried, closer_at):
             # #3244 came after #3215, so a run that ended the speech here also voiced the tagged turns of this part.
             # It came before #3091, so the marks of this part have the reading of that time.
             reading = read(start, stop, depth, opener, before_post_carry=False, earlier_reading=BEFORE_LATER_MARKS)
-        return reading["regions"] or reading.get("tagged_single_regions") or [
-            {"type": "SPOKEN" if reading["initial_depth"] else "NARRATOR", "text": chunk[start:stop].strip()}]
+        return _get_marks_rows(chunk[start:stop], reading)
 
     def get_open_speech(reading):
         return (reading["final_depth"], reading["final_outer_opener"]) if reading["final_depth"] else (0, None)
 
     agrees = carried == (analysis["initial_depth"], analysis.get("initial_outer_opener"))
     if agrees and not analysis.get("unverified_carried_ranges"):
-        return None, False, get_open_speech(analysis), closer_at
+        return None, False, False, get_open_speech(analysis), closer_at
     line_width = context.get("line_width")
     if line_width is None:
         line_width = _get_line_layout(chunk)[1]
@@ -541,7 +642,7 @@ def _get_unclosed_reading(chunks, index, analysis, carried, closer_at):
     for start, stop in iter_source_paragraph_ranges(chunk):
         reading = read(start, stop, *carried)
         if reading.get("unverified_carried_ranges") and carried[1] in _PAIR_OPENERS and closer_at < (index, start):
-            following = (chunk[start:] if number == index else chunks[number] for number in range(index, len(chunks)))
+            following = (copy[start:] if number == index else chunks[number] for number in range(index, len(chunks)))
             opened = (chunk[:start].strip() or context["previous_tail"]).rstrip(" \n_*")
             closer = find_speech_closer(following, carried[1], is_lead_in=opened.endswith((",", ":", "—", "–")))
             if closer is None:
@@ -559,10 +660,10 @@ def _get_unclosed_reading(chunks, index, analysis, carried, closer_at):
                 reading.get("older_nested_regions") or reading["regions"])):
             closer_at = -1, 0  # that speech is over
     if agrees:
-        return None, False, get_open_speech(analysis), closer_at
+        return None, False, any(settled), get_open_speech(analysis), closer_at
     reading = read(first, len(chunk), *before)
     regions += get_regions(reading, first, len(chunk), *before)
-    return regions, differs or _is_read_differently(reading), get_open_speech(reading), closer_at
+    return regions, differs or _is_read_differently(reading), any(settled), get_open_speech(reading), closer_at
 
 
 def _add_later_split(chunk, older_analysis):
@@ -623,9 +724,20 @@ def _has_straight_closer_ahead(chunks, start, opener):
     return False
 
 
-def _analyze_chunk_quotes(chunk, context, auto_quote_roles, lines, bracket_roles, same_speech=False):
-    """Apply the same admitted cut and markup rules before and after a model reply."""
+def _analyze_chunk_quotes(chunk, context, auto_quote_roles, lines, bracket_roles, same_speech=False, *, settles_singles=True):
+    """Apply the same admitted cut and markup rules before and after a model reply.
+
+    `settles_singles` is for Auto only: the question of a lexical run has no `_get_settled_single_reading`, because the
+    check of a saved lexical chunk has no place for the reading without it. A part or a copy of a chunk has the
+    `settled_lines` of the chunk in its `context`, because only the whole chunk shows them.
+    """
     context = dict(context)
+    settled_lines = context.pop("settled_lines", None)
+    # A saved row can have the reading without the rules since #3073, #4275, #4292 and #4605. Each older reading and each
+    # older Auto policy is without them.
+    is_older = context.pop(BEFORE_SETTLED_MARKS, False) or any(
+        context.get(key) for key in ("earlier_reading", "before_post_carry", "before_asked_her"))
+    is_settling = not is_older and auto_quote_roles in (True, False)
     if context.get("previous_tail"):
         context["unmarked_start"] = bool(
             context["initial_depth"] and _DEFER_UNMARKED_QUOTE_PARAGRAPHS and not same_speech
@@ -636,19 +748,328 @@ def _analyze_chunk_quotes(chunk, context, auto_quote_roles, lines, bracket_roles
     if lines and ('"' in chunk or "'" in chunk):
         from bracket_html import get_masked_attributes
         masked, restore = get_masked_attributes(chunk, lines)
+    settled = _get_settled_text(
+        masked, *(settled_lines or _get_settled_lines(masked, auto_quote_roles))) if is_settling else None
+    if settled:
+        masked, letters, credit_marks = settled
     analysis = analyze_outer_quote_regions(masked, auto_quote_roles=auto_quote_roles, **context)
+    if is_settling:
+        analysis = _get_mended_reading(masked, analysis, auto_quote_roles, context)
+        if auto_quote_roles is True and settles_singles:
+            analysis = _get_settled_single_reading(masked, analysis, context)
+    if settled:
+        analysis = {key: value if key == "chunk_quote_context" else _restore_text(value, letters) for key, value in analysis.items()}
+        if credit_marks:
+            analysis["dash_quote_marks"] = sorted({*analysis.get("dash_quote_marks", ()), *credit_marks})
+        analysis["reads_settled_marks"] = True
+    if is_older:
+        analysis["chunk_quote_context"] = {**analysis["chunk_quote_context"], BEFORE_SETTLED_MARKS: True}
     if lines is not None and "<" in chunk:
         analysis["html_lines"] = lines
     if lines:
         from bracket_roles import get_html_hint_lines
         if restore:
             analysis["html_attributes"] = True
-            analysis["regions"] = [{**r, "text": r["text"].translate(restore)} for r in analysis["regions"]]
+            for key in {"regions", "checkpoint_regions"}.intersection(analysis):
+                analysis[key] = [{**r, "text": r["text"].translate(restore)} for r in analysis[key]]
         if not analysis["regions"] and not analysis.get("initial_depth") and not analysis.get("final_depth"):
             analysis["regions"] = [{"type": "NARRATOR", "text": chunk.strip()}]
         analysis["html_hints"] = get_html_hint_lines(chunk, analysis, bracket_roles)
         analysis["html_roles"] = bracket_roles
     return analysis
+
+
+def _restore_text(value, letters):
+    """-> `value`, a part of an analysis, with the signs of the source again in each text."""
+    if isinstance(value, str):
+        return value.translate(letters)
+    if type(value) in (list, tuple):
+        return type(value)(_restore_text(part, letters) for part in value)
+    return {key: _restore_text(part, letters) for key, part in value.items()} if isinstance(value, dict) else value
+
+
+def _get_western_line_names(chunk):
+    """-> the (start, end) of each Chinese, Japanese or Korean word in a Western dash line that has few other words (#4292).
+
+    The marks reader counts the words of both scripts, so it takes `— 渋谷 was “big.”` for a pause in Chinese or Japanese
+    prose. A clause word, or a word right before the quotation, shows a Western sentence. In prose of those scripts the
+    signs touch a foreign word or a quotation mark, they have stops of their own, or the lines around it have no other letters.
+    """
+    if not _CJK_LETTER.search(chunk):
+        return []
+    names, rest, done = [], [], 0
+    for line in _iter_dash_lines(chunk):
+        start, end = line.span(1)
+        body = chunk[start:end]
+        outside = _text_outside_nested_quotes(body)
+        words = re.findall(r"[^\W\d_]+", _CJK_LETTER.sub(" ", outside))
+        runs = _CJK_WORD.findall(outside)
+        if (not runs or not words or len(runs) < len(words) and not _is_mostly_cjk_letters(outside)
+                or _CJK_SIGN.search(body) or _CJK_TOUCHES_WORD.search(outside) or _CJK_TOUCHES_QUOTE.search(body)):
+            continue
+        lead = _LATIN_WORD_BEFORE_QUOTE.match(body)
+        if _has_clause_word(" ".join(words)) or lead and not _CJK_LETTER.search(body, lead.end()):
+            names += [(start + name.start(), start + name.end()) for name in _CJK_WORD.finditer(body)]
+            rest.append(chunk[done:start])
+            done = end
+    return [] if _is_mostly_cjk_letters("".join((*rest, chunk[done:]))) else names
+
+
+def _iter_unused_signs(text, first, last, is_kind=bool):
+    """-> the signs of the range that `text` does not hold and that every normal form keeps."""
+    used = set(text)
+    return (sign for sign in map(chr, range(first, last)) if is_kind(sign) and sign not in used
+            and unicodedata.normalize("NFKC", sign) == sign)
+
+
+def _is_reporting_clause(tail):
+    return _is_mixed_sibling_reporting_tag(tail) or _is_quote_reporting_tag(tail)
+
+
+_UNIT_WORD = lazy_compile(r"\s+(?P<end>(?P<unit>[^\W\d_]+)[.,!?…]*)\s+")
+
+
+class _DamagedSpeech(NamedTuple):
+    """A speech in which a mark lost its partner (#3073): `text[opener + 1:closer]`, and the narration on both sides of it."""
+
+    start: int  # of the words before it
+    opener: int
+    closer: int  # the place behind the unit of a measurement, if the speech lost its closer
+    end: int  # of the words behind it
+    inside: list  # its other marks, which are content
+    inch: int | None  # the inch mark that else looks like the lost closer
+
+
+def _get_damaged_speeches(text, start, end):
+    """-> a `_DamagedSpeech` for each speech of one paragraph in which a mark lost its partner (#3073).
+
+    The paragraph is `text[start:end]`. The list is empty if every speech has its marks. It is None if the marks do not
+    show where one of them ends. A damaged speech ends at the first mark that can only close it, if its reporting clause is
+    behind that mark. It can also have lost that mark. Then it ends behind a measurement (`6” wide`), if its reporting
+    clause is there.
+    """
+    marks = [found.start() for found in _PAIRED_MARK_RE.finditer(text, start, end)]
+    speeches, number = [], 0
+    while number < len(marks):
+        opener, closer, inside, inches = marks[number], None, [], []
+        closers = _closer_marks(text[opener])
+        if not closers or not _is_straight_opener_shaped(text, opener):
+            return None
+        number += 1
+        while number < len(marks) and closer is None:
+            mark = marks[number]
+            closes = _is_closer_shaped(text, mark)
+            if not closes and not _is_straight_opener_shaped(text, mark):
+                return None
+            if text[mark] == text[opener] and not closes:
+                break  # the next speech
+            if closes and _is_number_char(text[mark - 1]):
+                inches.append(mark)
+            elif closes and text[mark] in closers:
+                closer = mark
+            inside.append(mark)
+            number += 1
+        behind = marks[number] if number < len(marks) else end
+        if closer is None:
+            unit = _UNIT_WORD.match(text, inches[-1] + 1, behind) if inches and inches[-1] == inside[-1] else None
+            if not unit or unit["unit"].casefold() not in _MEASURE_UNITS or not _is_reporting_clause(text[unit.end():behind]):
+                return None
+            speeches.append(_DamagedSpeech(start, opener, unit.end("end"), behind, inside, inches[-1]))
+            start = unit.end("end")
+            continue
+        inside.pop()
+        if behind < end and _is_closer_shaped(text, behind):
+            return None  # Which of the two marks ends the speech is not certain.
+        opened = []
+        for mark in inside:
+            if mark in inches:
+                continue
+            if opened and text[mark] in _closer_marks(text[opened[-1]]) and _is_closer_shaped(text, mark):
+                opened.pop()
+            else:
+                opened.append(mark)
+        if opened:
+            if not _is_reporting_clause(text[closer + 1:behind]):
+                return None
+            speeches.append(_DamagedSpeech(start, opener, closer, behind, inside, None))
+        start = closer + 1
+    return speeches
+
+
+def _get_damaged_speech_regions(text, speeches):
+    """-> the regions of `text` that the exact rows of a saved chunk have to match, although the model split the chunk.
+
+    They are its damaged speeches and the narration beside them. All other words have the type None, also beside a single
+    quote mark or a dash, which can show another speech there.
+    """
+    regions, done = [], 0
+    for speech in speeches:
+        for role, first, last in ((None, done, speech.start), ("NARRATOR", max(done, speech.start), speech.opener),
+                                  ("SPOKEN", speech.opener + 1, speech.closer), ("NARRATOR", speech.closer + 1, speech.end)):
+            part = text[first:last]
+            is_plain = role == "SPOKEN" or not (_SINGLE_MARK_AT_WORD_EDGE.search(part) or re.search("[—–]", part))
+            regions.append({"type": role if is_plain else None, "text": part})
+        done = speech.end
+    return [*regions, {"type": None, "text": text[done:]}]
+
+
+def _get_mended_reading(text, analysis, auto_quote_roles, context):
+    """-> `analysis`, or for a chunk with damaged speeches the reading that takes their inner marks as content (#3073).
+
+    A mark that lost its partner can take the closer of the speech around it, and then the split voices a reporting clause.
+    Where the marks of a paragraph and the clause show the ends of its speeches, the regions follow them. The model still
+    splits the chunk. With text behind the chunk, such a speech seems to run out of it, and would hide those of the next one.
+    """
+    if not (analysis.get("unverified_quote_split") or analysis["initial_depth"] or analysis["final_depth"]):
+        return analysis
+    speeches = [speech for start, end in iter_source_paragraph_ranges(text)
+                for speech in _get_damaged_speeches(text, start, end) or ()]
+    if not speeches:
+        return analysis
+    signs, letters, unused = list(text), {}, _iter_unused_signs(text, 0xE000, 0xF900)
+    moved = {}
+    for _, opener, closer, _, inside, inch in speeches:
+        for at in inside:
+            signs[at] = next(unused)
+            letters[ord(signs[at])] = text[at]
+        if inch is not None:
+            # The mark that is missing takes a place that the inch mark frees, so that the marks behind it keep theirs.
+            signs[inch:closer] = [*signs[inch + 1:closer], next(mark for first, mark in _PAIRED if first == text[opener])]
+            moved[closer - 1] = opener, closer
+    cursor, copy = 0, "".join(signs)
+    mended = analyze_outer_quote_regions(copy, auto_quote_roles=auto_quote_roles, **context)
+    # A paragraph can go on with the speech of the one before it, which can also begin before the chunk.
+    openers = {end: (start, *conts) for start, end, conts in mended["outer_quote_pairs"]}
+    ends = {speech.closer - (speech.inch is not None): speech.opener for speech in speeches}
+    closers = mended.get("outer_quote_closers", ())
+    if not all(end in closers and opener in openers.get(end, (opener,)) for end, opener in ends.items()):
+        return analysis
+    for region in mended["regions"]:
+        if (at := copy.find(region["text"], cursor)) >= 0:
+            cursor = at + len(region["text"])
+        opener, closer = moved.get(cursor, (None, None))
+        region["text"] = text[opener + 1:closer].strip() if closer else _restore_text(region["text"], letters)
+    return {**{key: value for key, value in mended.items() if not key.startswith(("auto_quote_", "post_carry_start"))},
+            "outer_quote_pairs": [(start, moved.get(end, (0, end))[1], conts) for start, end, conts in mended["outer_quote_pairs"]],
+            "outer_quote_closers": [moved.get(at, (0, at))[1] for at in mended["outer_quote_closers"]],
+            "inner_quote_terms": sorted((at, at + 1) for speech in speeches for at in speech.inside),
+            "checkpoint_regions": _get_damaged_speech_regions(text, speeches),
+            "unverified_quote_split": True, "reads_settled_marks": True,
+            **({"auto_quote_unverified": True} if any(reading.get("auto_quote_unverified") for reading in (analysis, mended)) else {})}
+
+
+def is_finished_dash_sentence(text, at, end):
+    """Is this dash line a sentence of its own, and not a credit, a heading or a wrapped line (#4311)?"""
+    body = text[at:end].strip(_HORIZONTAL_SPACE + "\r—–")
+    name = body.rstrip(".")
+    parts = [part for part in map(str.strip, re.split("[,;()]+", name)) if part]  # `—Alexander Pope, 1815.`
+    is_credit = _is_credit_part(name) or parts and all(
+        _is_credit_part(_CREDIT_AUTHOR_LEAD.sub("", part)) for part in parts)
+    return bool(body[-1:] in _SENTENCE_END and not body[0].islower() and not is_credit
+                and not _is_wrapped_narration_dash(text, at, end, any_case=True))
+
+
+def is_certain_dash_turn(text, start, body_start, end):
+    """Is this dash line a speech with a reporting clause, or a finished sentence that no credit or wrapped line can be (#4311)?"""
+    return (any(role == "NARRATOR" for role, _, _ in _split_dash_line(text, body_start, end)[0])
+            or is_finished_dash_sentence(text, start, end))
+
+
+def get_settled_credit_lines(text, *, reads_single_quotes=False):
+    """-> [(dash, end)] of the dash lines that can only name the source of the words above them, or [] (#4605).
+
+    A turn of dialogue can hold the same words (`— From “Emma”.`), so three things have to agree. The line calls itself a
+    quotation (`Excerpt from`) and says nothing behind the title. Quotation marks outside it show how the book marks its
+    speech. And the chunk has no other dash line, which could be a turn. Only Auto (`reads_single_quotes`) gives each
+    single-quoted speech a role, so only there a curly single mark is enough. No apostrophe has its opening form.
+    """
+    lines, rest, done = [], [], 0
+    for line in _iter_dash_lines(text):
+        body, end = line.span(1)
+        nested = [(body + first, body + last) for first, last in _get_masked_inner_quotes(text[body:end])[1] or ()]
+        lead = nested and _CREDIT_LEAD.fullmatch(text[body:nested[0][0]].strip(_HORIZONTAL_SPACE + "—–"))
+        if (not lead or " " not in lead.string[:lead.start("work")] or re.search(r"\w", text[nested[-1][1]:end])
+                or not _is_credit_line(text, body, end, nested)):
+            return []
+        start = line.end() - len(line.group().lstrip(_HORIZONTAL_SPACE))
+        lines.append((start, end))
+        rest.append(text[done:start])
+        done = end
+    outside = "".join((*rest, text[done:]))
+    return lines if not _PAIRED_QUOTE_CHARS.isdisjoint(outside) or reads_single_quotes and "\u2018" in outside else []
+
+
+def _get_settled_lines(chunk, is_auto):
+    """-> (the credits of `chunk`, the names in its Western dash lines), each as [(start, end)]."""
+    if "—" not in chunk and "–" not in chunk:
+        return (), ()
+    return get_settled_credit_lines(chunk, reads_single_quotes=is_auto), _get_western_line_names(chunk)
+
+
+def _get_settled_text(chunk, credit_lines, names):
+    """-> (`chunk` with other signs where the marks reader takes a dash line for what it cannot be, {sign: its source},
+    the offsets of the quotation marks of its credits), or None without such a line.
+
+    Every sign keeps its place. A credit (#4605) loses its dash and its marks there, so it is narration. A name in Chinese,
+    Japanese or Korean letters in a Western line (#4292) has Latin letters there.
+    """
+    marks = [at for start, end in credit_lines for at in range(start, end)
+             if chunk[at] in _PAIRED_QUOTE_CHARS or chunk[at] in _SINGLE_QUOTE_MARKS or chunk[at] in "—–"]
+    if not marks and not names:
+        return None
+    signs, copies = list(chunk), {}
+    for places, unused in ((marks, _iter_unused_signs(chunk, 0xE000, 0xF900)),
+                           ((start for start, _ in names), _iter_unused_signs(chunk, 0x100, 0x250, str.isupper)),
+                           ((at for start, end in names for at in range(start + 1, end)),
+                            _iter_unused_signs(chunk, 0x100, 0x250, str.islower))):
+        found = {}
+        for at in places:
+            if chunk[at] not in found:
+                found[chunk[at]] = next(unused, None)
+            if found[chunk[at]] is None:
+                return None
+            signs[at] = found[chunk[at]]
+            copies[ord(signs[at])] = chunk[at]
+    return "".join(signs), copies, [at for at in marks if chunk[at] in _PAIRED_QUOTE_CHARS]
+
+
+def _get_settled_single_reading(text, analysis, context):
+    """-> an Auto `analysis` that also knows the single-quoted speeches that a cut hides from it (#4605).
+
+    A chunk edge can cut a double-quoted speech, and then Auto gives no quotation a role. The tag of a single-quoted
+    speech between two such edges still shows a speech, as it does outside Auto. A single-quoted speech can also run out
+    of the chunk itself, behind another one in the same marks.
+    """
+    single = [text[start] for start, _, _ in analysis.get("outer_quote_pairs", ()) if text[start] in _SINGLE_QUOTE_OPEN_CLOSE]
+    if not single:
+        return analysis
+    spans = analysis.get("auto_quote_spans")
+    if not spans:
+        # The start and the end of a book are edges too: a speech that they cut has a repair. No tag settles the doubt that
+        # other marks leave, unless `_get_mended_reading` has settled them.
+        is_cut = analysis["initial_depth"] or analysis["final_depth"] or analysis["repairs"]
+        if not analysis.get("auto_quote_unverified") or not (is_cut or analysis.get("reads_settled_marks")):
+            return analysis
+        plain = _get_mended_reading(text, analyze_outer_quote_regions(text, auto_quote_roles=False, **context), False, context)
+        if not plain.get("tagged_single_speech"):
+            return analysis
+        return {**analysis, "regions": plain["regions"], "tagged_single_speech": True, "reads_settled_marks": True}
+    last = spans[-1]
+    start = len(text) - len(_BLANK_LINE.split(text)[-1].lstrip())
+    stop = len(text.rstrip())
+    is_known = isinstance(last[2], OpenSpeech) and last[0] == start
+    if (text[start:start + 1] not in {text[first] for first, _, role in spans if role == "SPOKEN" and first >= 0}.intersection(single)
+            or not _is_single_quote_opener(text, start) or _STRAIGHT_SINGLE_ELISION.match(text, start + 1)
+            or not is_known and last[1] > start
+            or _PAIRED_MARK_RE.search(text, start) or _SINGLE_MARK_AT_WORD_EDGE.search(text, start + 1)
+            or _AUTO_HINT_SPEECH_VERB.search(text, start)
+            or context.get("next_head") and not _is_speech_running_into(context["next_head"], text[start])):
+        return analysis
+    role = last[2]._replace(may_narrate=False) if is_known else OpenSpeech((), bool(context.get("next_head")), is_lost=True)
+    if is_known and role == last[2]:
+        return analysis
+    return {**analysis, "auto_quote_spans": [*(spans[:-1] if is_known else spans), (start, stop - 1, role)],
+            "reads_settled_marks": True}
 
 
 def _is_resolution_consistent(resolution, expected_resolution):
@@ -666,9 +1087,9 @@ def _is_resolution_consistent(resolution, expected_resolution):
 
 
 def _has_model_owned_marks(analysis):
-    """Did #3067 or #3069 change how the quote marks of this chunk are read?"""
+    """Did #3067 or #3069 change how the quote marks of this chunk are read, or do single quotes have `SETTLED_SINGLE_ROLES_KEY`?"""
     return bool(analysis.get("dash_quote_marks") or analysis.get("unverified_quote_ranges")
-                or analysis.get("reply_ranges"))
+                or analysis.get("reply_ranges") or SETTLED_SINGLE_ROLES_KEY in analysis)
 
 
 def _get_expected_resolutions(quote_resolutions, chunks_done):
@@ -756,22 +1177,30 @@ def get_lexical_question(chunk, analysis):
     narrates is no question, and a reading from before #3244 asks nothing. A chunk that no double quote mark splits went
     to the model before too, and it keeps the prompt and the gate that it had.
 
-    A chunk with dash dialogue asks nothing. Auto's gate refuses the right reply for a quoted term there, so the question
-    could only stop the book. Beside a closer that nothing opened, that gate refuses the same reply. The marks pair without
-    such a closer, so `reading` is then of the text without it, which it holds as `paired_text`.
+    A chunk with a certain dash turn asks nothing. Auto's gate also takes a reply that narrates such a turn beside a
+    quoted term, and lexical does not. A chunk with any other dash line asks only about terms (#4605), because beside
+    quoted speech that gate can refuse the reply that voices the line. Beside a closer that nothing opened, the gate
+    refuses the right reply too. The marks pair without such a closer, so `reading` is then of the text without it, which
+    it holds as `paired_text`.
     """
     if (last := analysis.get(LAST_READING_KEY)) and analysis["chunk_quote_context"].get("before_post_carry"):
         if UNCLOSED_REGIONS_KEY not in analysis:
             return None
         return _get_shared_question(chunk, last, {key: value for key, value in analysis.items() if key != LAST_READING_KEY})
-    if UNCLOSED_REGIONS_KEY not in analysis or not analysis["regions"] or has_strong_dash_line(chunk):
+    is_older = is_before_settled_marks(analysis)
+    has_dash_line = has_strong_dash_line(chunk) and (is_older or not get_settled_credit_lines(chunk))
+    if UNCLOSED_REGIONS_KEY not in analysis or not analysis["regions"] or has_dash_line and (
+            is_older or any(is_certain_dash_turn(chunk, line.end() - len(line.group().lstrip(_HORIZONTAL_SPACE)), *line.span(1))
+                            for line in _iter_dash_lines(chunk))):
         return None
     reading = _analyze_chunk_quotes(chunk, analysis["chunk_quote_context"], True,
-                                    analysis.get("html_lines"), analysis.get("html_roles"))
+                                    analysis.get("html_lines"), analysis.get("html_roles"), settles_singles=False)
     spans, reason = get_auto_role_question(chunk, reading, True)
+    if has_dash_line and not (spans and all(is_narrated_term(chunk[start:end], role) for start, end, role in spans)):
+        return None
     if paired := _get_paired_text(chunk, analysis):
         rest = _analyze_chunk_quotes(paired, {**analysis["chunk_quote_context"], "initial_depth": 0, "initial_outer_opener": None},
-                                     True, analysis.get("html_lines"), analysis.get("html_roles"))
+                                     True, analysis.get("html_lines"), analysis.get("html_roles"), settles_singles=False)
         roles, doubt = get_auto_role_question(paired, rest, True)
         if not doubt or (roles and not rest.get("source_label_hints") and not rest.get("dash_title_hint")
                          and all(role == "SPOKEN" or paired[first] in _SINGLE_QUOTE_OPEN_CLOSE for first, _, role in roles)):
@@ -782,15 +1211,38 @@ def get_lexical_question(chunk, analysis):
     if not reason or _is_narrated_by_lexical_rules(
             _get_text_without_marks(chunk, analysis.get("doubled_quote_closers", ())), analysis, reading, spans):
         return None
-    return reading, spans, reason
+    return {**reading, LEXICAL_QUESTION_KEY: True}, spans, reason
+
+
+def is_narrated_term(quote, role):
+    """An undecided quotation can be speech if it is a sentence (`The “Go home!” was loud.`) or in single quotes."""
+    return quote[0] not in _SINGLE_QUOTE_OPEN_CLOSE and (
+        role == "NARRATOR" or role is None and "," not in quote and _SENTENCE_END.isdisjoint(quote))
+
+
+def is_before_settled_marks(analysis):
+    """Is this a reading without the rules since `BEFORE_SETTLED_MARKS`: a saved one, or one of an older Auto policy?"""
+    is_auto = "auto_quote_spans" in analysis or "auto_quote_unverified" in analysis
+    return bool((analysis.get("chunk_quote_context") or {}).get(BEFORE_SETTLED_MARKS)
+                or is_auto and "later_quote_reading" not in analysis)
+
+
+def is_utterance_shaped(text, start, end):
+    """Has the quotation from `start` to `end` a stop or a comma at its end, or an introduction with a comma or a colon?"""
+    return text[start + 1:end].rstrip()[-1:] in _UTTERANCE_END or text[:start].rstrip()[-1:] in (",", ":")
 
 
 def _is_narrated_by_lexical_rules(chunk, analysis, reading, spans):
     """Do the lexical rules narrate each quotation that Auto narrates or asks about, and keep every speech?
 
     They narrated `asked her “Ready?”` before #4305 and voice it now. Both are an answer of these rules, so nothing is left to ask.
+    No rule of theirs is about an utterance in single quotes beside double marks. It can be a thought, so they ask (#4275).
     """
     if not spans or reading.get("source_label_hints") or reading.get("dash_title_hint"):
+        return False
+    if not is_before_settled_marks(analysis) and any(
+            role is None and chunk[start] in _SINGLE_QUOTE_OPEN_CLOSE and is_utterance_shaped(chunk, start, end)
+            for start, end, role in spans):
         return False
     roles = [(start, end, role or "NARRATOR") for start, end, role in spans]
     return (all(role in ("SPOKEN", "NARRATOR") for _, _, role in roles)
@@ -815,8 +1267,11 @@ def _get_paired_text(chunk, analysis):
 def _get_pre_carry_analysis(chunk, analysis, auto_quote_roles):
     """-> the reading of one chunk from before #3787 and #3215, or None where this chunk still has it.
 
-    Where that one settles the chunk as today and the last reading does not, that is the last one.
+    Where that one settles the chunk as today and the last reading does not, that is the last one. A chunk that
+    `BEFORE_SETTLED_MARKS` reads otherwise has that reading, which most of the saved books have.
     """
+    if unsettled := analysis.get(UNSETTLED_READING_KEY):
+        return unsettled
     older, last = analysis.get("older_quote_analysis"), analysis.get(LAST_READING_KEY)
     if last and (not older or all(older[key] == analysis[key] for key in ("initial_depth", "regions"))):
         return last
@@ -826,10 +1281,14 @@ def _get_pre_carry_analysis(chunk, analysis, auto_quote_roles):
 
 
 def _get_analysis_before(change, chunk, analysis, auto_quote_roles):
-    """-> the reading of one chunk with the option `change` of `analyze_outer_quote_regions`, in its current context."""
-    before = _analyze_chunk_quotes(chunk, {**analysis["chunk_quote_context"], change: True}, auto_quote_roles,
+    """-> the reading of one chunk with the option `change` of `analyze_outer_quote_regions`, in its current context.
+
+    An older reading did not carry what `BEFORE_SETTLED_MARKS` carries otherwise, so it has the context of that one.
+    """
+    context = analysis.get(UNSETTLED_READING_KEY, analysis)["chunk_quote_context"]
+    before = _analyze_chunk_quotes(chunk, {**context, change: True}, auto_quote_roles,
                                    analysis.get("html_lines"), analysis.get("html_roles"))
-    if "marks" in analysis:
+    if analysis.get("marks"):
         before["marks"] = analysis["marks"]
         if analysis["marks"].doubts:
             before["auto_quote_unverified"] = True
@@ -842,10 +1301,12 @@ def _get_earlier_analyses(chunks, analyses, *, bracket_roles=None):
     """-> per chunk of `analyses`, its Auto reading from before #2928, #3784 and #3803, or None where the two agree.
 
     A book that stopped half way keeps the rows that were accepted with the earlier reading. Each of its chunks is
-    then checked with the reading that accepted it.
+    then checked with the reading that accepted it. Where they agree with a reading `BEFORE_SETTLED_MARKS`, the one that
+    `_get_pre_carry_analysis` has from before that takes the place.
     """
     earlier = iter_chunk_quote_analyses(chunks, auto_quote_roles=True, bracket_roles=bracket_roles, earlier_reading=True)
-    return [None if is_same_quote_reading(chunk, before, now) else before
+    return [_get_pre_carry_analysis(chunk, now, True) if is_same_quote_reading(
+                chunk, before, {key: value for key, value in now.items() if key != "older_quote_analysis"}) else before
             for chunk, now, before in zip(chunks, analyses, earlier, strict=False)]
 
 
@@ -858,10 +1319,14 @@ def _iter_resume_readings(chunks, chunks_done, *, auto_quote_roles, bracket_role
     yield {}
     analyses = list(itertools.islice(iter_chunk_quote_analyses(
         chunks, auto_quote_roles=auto_quote_roles, bracket_roles=bracket_roles, style="", marks=marks), chunks_done))
+    before_settled_marks = {}
+    if any(UNSETTLED_READING_KEY in analysis for analysis in analyses):
+        yield (before_settled_marks := {"earlier_reading": BEFORE_SETTLED_MARKS})
+        analyses = [analysis.get(UNSETTLED_READING_KEY, analysis) for analysis in analyses]
     pre_carry = [_get_pre_carry_analysis(chunk, analysis, auto_quote_roles)
                  for chunk, analysis in zip(chunks, analyses, strict=False)]
     if any(pre_carry):
-        yield {"before_post_carry": True}
+        yield {**before_settled_marks, "before_post_carry": True}
     if any("older_quote_analysis" in analysis for analysis in analyses):
         yield {"earlier_reading": BEFORE_DAMAGED_MARKS}
         yield {"earlier_reading": BEFORE_LATER_MARKS}
@@ -955,7 +1420,7 @@ def _get_model_system_mismatch(source, source_tokens, entries, analysis, outer_r
             context = analysis.get("chunk_quote_context") or dict(
                 initial_depth=analysis.get("initial_depth", 0),
                 initial_outer_opener=analysis.get("initial_outer_opener"))
-            reading = {**analysis, **analyze_outer_quote_regions(raw_gate, auto_quote_roles=False, **context)}
+            reading = {**analysis, **_analyze_chunk_quotes(raw_gate, context, False, None, None)}
         # The same local reading the region gate takes after a restart.
         reading = _get_carried_paragraph_reading(raw_gate, reading, model_system=True)
         def fold(pos):
@@ -1502,10 +1967,32 @@ def get_system_mask_views(analysis):
     return ({key: value for key, value in analysis.items() if key != "system_mask_alternatives"}, *alternatives)
 
 
+def _get_saved_reading(source, entries, analysis):
+    """-> the reading of a saved chunk from before its `BEFORE_SETTLED_MARKS` one, `analysis`, where the rows fit it.
+
+    Otherwise -> `analysis`. The check of the chunk has one place for the two.
+    """
+    context = (analysis or {}).get("chunk_quote_context") or {}
+    if (not context.get(BEFORE_SETTLED_MARKS) or any(context.get(key) for key in ("earlier_reading", "before_post_carry", "before_asked_her"))
+            or "lexical_title_context" in analysis or LEXICAL_QUESTION_KEY in analysis or not isinstance(entries, list)):
+        return analysis
+    from roxy_checkpoint_prefix import _has_settled_single_quote_roles
+    from roxy_segment_quality import validate_segment_quality
+    is_auto = "auto_quote_spans" in analysis or "auto_quote_unverified" in analysis
+    if not is_auto and _has_settled_single_quote_roles(analysis):
+        return analysis  # Where a tag settles a single-quoted speech, the check of an LLM-only chunk asks no older reading.
+    before = _get_pre_carry_analysis(source, analysis, is_auto)
+    if before and validate_segment_quality(source, entries, before, auto_quote_roles=is_auto, check_added_runs=False,
+                                           model_system=any(is_model_system_row(row, True) for row in entries))["passed"]:
+        return before
+    return analysis
+
+
 def get_marks_reading(source, entries, analysis):
     """-> (source, entries, analysis) in the American style, where the analysis has a copy of the chunk in it."""
     if analysis is None and (style := get_book_style(source)):
         analysis = next(iter_chunk_quote_analyses([source], style=style))
+    analysis = _get_saved_reading(source, entries, analysis)
     marks = (analysis or {}).get("marks")
     if marks is None:
         return source, entries, analysis
