@@ -446,6 +446,105 @@ class OfferTests(OfferCase):
                     self.write_book({"OLD MAN": OLD}, ["TOM", owner])
                     self.assertEqual([("OLD MAN", offered)], self.names())
 
+    def test_a_new_owner_without_lines_can_lose_an_alias(self):
+        """MABEL keeps her main name, so she is still the character of the build. One save and two saves give the same offers."""
+        text = ("Tom spoke. Harry nodded. I saw a man in the yard. Later I saw a man in the yard. "
+                "Mabel came inside. I thanked Mabel Reed. Mabel answered.")
+        tom, harry, mabel = row("TOM"), row("HARRY"), row("MABEL", "MABEL REED")
+        builds = {_DESCRIPTION_JOIN_REASON: [[row(YARD, "TOM"), mabel], [row(YARD, "HARRY"), mabel]],
+                  _SHARED_DESCRIPTION_REASON: [[row("TOM", YARD), mabel], [tom, harry, row(YARD), mabel],
+                                               [row("HARRY", YARD), mabel]]}
+        for reason, speakers, saves in itertools.product(builds, ([], ["MABEL"]), (
+                [row("MABEL", YARD)], [row("MABEL", "MABEL REED", YARD), row("MABEL", YARD)])):
+            with self.subTest(reason, speakers=speakers, saves=len(saves)):
+                built = self.build_cast(text, *builds[reason])
+                self.assertEqual({reason}, {item["reason"] for item in built["provenance"]["dropped_aliases"]})
+                self.assertIn(mabel, built["cast"])
+                self.write_book({YARD: OLD}, ["TOM", "HARRY", *speakers])
+                self.assertEqual([(YARD, ["TOM", "HARRY"])], self.names())
+                for saved in saves:
+                    self.edit_cast(tom, harry, saved)
+                    self.assertEqual([(YARD, speakers)] if speakers else [], self.names())
+                    self.assertEqual([409, 409], [self.give(YARD, name).status_code for name in ("TOM", "HARRY")])
+                if speakers:
+                    self.assertEqual(200, self.give(YARD, "MABEL").status_code)
+                # If only her alias goes to the description, that says nothing about MABEL.
+                self.write_book({YARD: OLD}, ["TOM", "HARRY", *speakers])
+                self.edit_cast(tom, harry, row("MABEL"), row(YARD, "MABEL REED"))
+                self.assertEqual([(YARD, ["TOM", "HARRY"])], self.names())
+                self.assertEqual(200, self.give(YARD, "TOM").status_code)
+
+    def test_a_character_without_lines_came_with_its_main_name_or_all_other_names(self):
+        """MAY alone is not MABEL if she can still be somewhere else. THE COOK alone is MABEL only if that is the main name now, and
+        nothing else is left of her. Only TOM and another man have lines."""
+        cook, tall = row("MABEL", "MAY", "THE COOK"), row("THE TALL MAN", "THE LODGER")
+        for name, others in itertools.product((YARD, "OLD MAN"), ([], ["THE BAKER"])):
+            him = [name, *others]
+            for offered, edits in (([], (
+                    [row("MABEL", *him), tall], [row("MABEL", *him), row("MAY"), row("THE COOK"), tall],
+                    [row("MABEL", "MABEL REED", *him), tall], [row("MABEL", *him), row("OTTO"), tall],
+                    [row(*him, "MABEL"), tall], [row(*him, "MABEL"), row("MAY", "THE COOK"), tall],
+                    [row("MAY", *him), tall], [row("MABEL REED", "MAY", *him), tall], [row(*him, "MAY"), tall], [row("THE COOK", *him), tall],
+                    [cook, row("THE TALL MAN", *him)], [cook, row("THE TALL MAN", *him), row("THE LODGER")],
+                    [cook, row(*him, "THE TALL MAN")], [cook, row(*him, "THE TALL MAN"), row("OTTO")], [cook, row("THE LODGER", *him)])),
+                                   (["TOM"], (
+                    [row("MABEL", "MAY"), row(*him, "THE COOK"), tall], [row("MABEL", "MAY"), row("THE COOK", *him), tall],
+                    [row("MABEL", "THE COOK"), row(*him, "MAY"), tall], [row("MABEL", "THE COOK"), row("MAY", *him), tall],
+                    [row("MISS MABEL"), row(*him, "MAY"), tall], [row("MISS MABEL"), row("THE COOK", *him), tall], [row(*him, "THE COOK"), tall],
+                    [cook, row("THE TALL MAN"), row(*him, "THE LODGER")], [cook, row(*him, "THE TALL MAN"), row("THE LODGER")],
+                    [cook, row(*him, "MABEL REED"), tall], [row("MABEL REED", *him), tall]))):
+                for rows in edits:
+                    with self.subTest(name, rows=rows):
+                        self.write_cast(row("TOM"), cook, tall, row(*him),
+                                        dropped_aliases=[dropped("TOM", name, _DESCRIPTION_JOIN_REASON)])
+                        self.edit_cast(row("TOM"), *rows)
+                        self.write_book({name: OLD}, ["TOM", "THE BUTLER"])
+                        self.assertEqual([(name, offered)] if offered else [], self.names())
+
+    def test_the_main_name_of_the_row_tells_a_new_owner_from_a_new_name(self):
+        """HARRY is gone, and MABEL has no lines. HARRY REED can be his new name. If he has no lines, the main name decides."""
+        both = ["TOM", "HARRY REED"]
+        for name, (new_rows, silent, speaking) in itertools.product((YARD, "OLD MAN"), (
+                ([["MABEL", 0, "HARRY REED"]], [], both), ([["HARRY REED", 0, "MABEL"]], ["TOM"], both),
+                ([[0, "HARRY REED", "MABEL"]], ["TOM"], both), ([["MABEL", 0], ["HARRY REED"]], [], []))):
+            rows = [row(*(name if label == 0 else label for label in labels)) for labels in new_rows]
+            for (speakers, offered), harry in itertools.product(((["TOM"], silent), (both, speaking)), (["HARRY", name], [name, "HARRY"])):
+                with self.subTest(harry=harry, rows=rows, speakers=speakers):
+                    self.write_cast(row("TOM"), row(*harry), row("MABEL", "MAY"),
+                                    dropped_aliases=[dropped("TOM", name, _DESCRIPTION_JOIN_REASON)])
+                    self.edit_cast(row("TOM"), *rows)
+                    self.write_book({name: OLD}, speakers)
+                    self.assertEqual([(name, offered)] if offered else [], self.names())
+
+    def test_one_name_with_two_spellings_does_not_hide_a_new_owner(self):
+        """The two rows of the build have the same key for their main name. The whole second row came to the description."""
+        for after in (["THE FIANCEE", "THE COOK", YARD], ["THE FIANC\u00c9E", YARD, "THE COOK"]):
+            with self.subTest(after=after):
+                self.write_cast(row("TOM"), row("THE FIANC\u00c9E", YARD), row("THE FIANCEE", "THE COOK"),
+                                dropped_aliases=[dropped("TOM", YARD, _DESCRIPTION_JOIN_REASON)])
+                self.edit_cast(row("TOM"), row(*after))
+                self.write_book({YARD: OLD}, ["TOM"])
+                self.assertEqual([], self.names())
+
+    def test_a_new_name_with_lines_does_not_hide_a_character_of_the_build(self):
+        """THE BAKER still has the description, and OTTO alone can be his name. If a name of MABEL comes too, OTTO is a new owner."""
+        both = ["TOM", "OTTO"]
+        for rows, silent, speaking in (
+                ([row("THE BAKER", YARD, "OTTO")], ["TOM"], both), ([row("OTTO", "THE BAKER", YARD)], ["TOM"], both),
+                ([row("THE BAKER", YARD, "OTTO", "THE LODGER"), row("THE TALL MAN")], ["TOM"], both),
+                ([row("OTTO", "MAY", "THE BAKER", YARD), row("MABEL", "MISS MABEL")], ["TOM"], ["OTTO"]),
+                ([row("OTTO", "MABEL", "THE BAKER", YARD), row("MAY")], [], ["OTTO"]),
+                ([row("OTTO", "THE LODGER", "THE BAKER", YARD)], ["TOM"], both),
+                ([row("OTTO", "THE TALL MAN", "THE BAKER", YARD), row("THE LODGER")], ["TOM"], both),
+                ([row("THE TALL MAN", "OTTO", "THE BAKER", YARD), row("THE LODGER")], [], ["OTTO"])):
+            for speakers, offered in ((["TOM"], silent), (both, speaking)):
+                with self.subTest(rows=rows, speakers=speakers):
+                    self.write_cast(row("TOM"), row("THE BAKER", YARD), row("MABEL", "MAY", "MISS MABEL"), row("THE TALL MAN", "THE LODGER"),
+                                    dropped_aliases=[dropped("TOM", YARD, _DESCRIPTION_JOIN_REASON)])
+                    self.edit_cast(row("TOM"), *rows)
+                    self.write_book({YARD: OLD}, speakers)
+                    self.assertEqual([(YARD, offered)] if offered else [], self.names())
+
     def test_a_character_with_a_new_name_keeps_its_offers(self):
         """A new name for a row is no new place for the other names of the row, also if the old name is gone."""
         new_names = (["HARRY REED", "HARRY", YARD], ["HARRY REED", YARD], [YARD, "HARRY REED"])
