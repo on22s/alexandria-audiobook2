@@ -7,6 +7,7 @@ Layer 1 of the cast list split (#4261). Depends only on
 import collections
 import functools
 import re
+import threading
 import unicodedata
 from english_noun_heads import HUMAN_ROLE_NOUNS
 from luke_group_labels import (
@@ -49,16 +50,23 @@ from paul_cast_parsing import (
 
 
 _ATTESTATION_TOKEN_CACHE = {}
+_ATTESTATION_TOKEN_LOCK = threading.Lock()
 
 _WORD_AFTER_LOWERCASE_RE = re.compile(r"(?<=[^\W\d_A-Z])\s+([^\W\d_]+)")
 
 
+def _drop_attestation_tokens(source_text):
+    with _ATTESTATION_TOKEN_LOCK:
+        _ATTESTATION_TOKEN_CACHE.pop(id(source_text), None)
+
+
 def _get_attestation_tokens(source_text):
     """Return (cleaned_text, [(key, start, end)], {key: [indices]}) for whole-word lookup."""
-    hit = _ATTESTATION_TOKEN_CACHE.pop(id(source_text), None)
-    if hit is not None and hit[0] is source_text:
-        _ATTESTATION_TOKEN_CACHE[id(source_text)] = hit
-        return hit[1], hit[2], hit[3]
+    with _ATTESTATION_TOKEN_LOCK:
+        hit = _ATTESTATION_TOKEN_CACHE.pop(id(source_text), None)
+        if hit is not None and hit[0] is source_text:
+            _ATTESTATION_TOKEN_CACHE[id(source_text)] = hit
+            return hit[1], hit[2], hit[3]
     cleaned_text = remove_silent_word_characters(source_text)
     tokens = []
     index = {}
@@ -67,9 +75,10 @@ def _get_attestation_tokens(source_text):
         if key:
             index.setdefault(key, []).append(len(tokens))
             tokens.append((key, match.start(), match.end()))
-    while len(_ATTESTATION_TOKEN_CACHE) > 1:    # An incremental build needs the window and the whole book.
-        _ATTESTATION_TOKEN_CACHE.pop(next(iter(_ATTESTATION_TOKEN_CACHE)))
-    _ATTESTATION_TOKEN_CACHE[id(source_text)] = (source_text, cleaned_text, tokens, index)
+    with _ATTESTATION_TOKEN_LOCK:
+        _ATTESTATION_TOKEN_CACHE[id(source_text)] = (source_text, cleaned_text, tokens, index)
+        while len(_ATTESTATION_TOKEN_CACHE) > 2:    # An incremental build needs the window and the whole book.
+            _ATTESTATION_TOKEN_CACHE.pop(next(iter(_ATTESTATION_TOKEN_CACHE)))
     return cleaned_text, tokens, index
 
 

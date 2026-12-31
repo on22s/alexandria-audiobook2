@@ -57,9 +57,7 @@
     function reloadSavedCast() {
         window.dropScriptIngestCheck?.();
         window.refreshScriptIngestFacts?.();
-        const showEditor = document.getElementById('cast-list-panel')?.style.display === 'block'
-            && !window.hasUnsavedCastListEdits?.() && !castListMutationPending;
-        window.loadCastList?.(showEditor);
+        window.refreshCastListAfterRoster?.();
     }
     async function load({keepDraft = null} = {}) {
         if (s.pending || writes || window._existingUploadSelectionPending) { return; }

@@ -38,6 +38,7 @@
         let castListRequest = 0;
         let castListEditorSnapshot = null;
         let castListMutationPending = false;
+        let castListRefreshAfterMutation = false;
 
         function applyCastListMutationState(pending, message = '') {
             castListMutationPending = pending;
@@ -45,6 +46,10 @@
             if (fields) { fields.disabled = pending; fields.ariaBusy = String(pending); }
             const status = document.getElementById('cast-list-editor-status');
             if (status) { status.textContent = message; }
+            if (!pending && castListRefreshAfterMutation) {
+                castListRefreshAfterMutation = false;
+                refreshCastListAfterRoster();
+            }
         }
 
         function getCastListEditorSnapshot() {
@@ -58,12 +63,25 @@
             castListRequest++;
             castListLoaded = false;
             castListEditorSnapshot = null;
+            castListRefreshAfterMutation = false;
             document.getElementById('cast-list-panel').innerHTML = '';
         }
 
+        function isCastListEditorOpen() {
+            return castListEditorSnapshot !== null && document.getElementById('cast-list-panel').style.display !== 'none';
+        }
+
         function hasUnsavedCastListEdits() {
-            return castListEditorSnapshot !== null && document.getElementById('cast-list-panel').style.display !== 'none'
-                && getCastListEditorSnapshot() !== castListEditorSnapshot;
+            return isCastListEditorOpen() && getCastListEditorSnapshot() !== castListEditorSnapshot;
+        }
+
+        function refreshCastListAfterRoster() {
+            if (castListMutationPending) {
+                // Read the saved cast after both the roster and cast writes finish.
+                castListRefreshAfterMutation = true;
+                return;
+            }
+            void loadCastList(isCastListEditorOpen() && !hasUnsavedCastListEdits());
         }
 
         async function ensureCastListEditsDiscardable() {
@@ -206,10 +224,14 @@
             document.getElementById('cast-list-status').removeAttribute('data-i18n');
             const panel = document.getElementById('cast-list-panel');
             const editorSnapshot = getCastListEditorSnapshot();
-            if (show && (castListMutationPending || (castListEditorSnapshot !== null && panel.style.display !== 'none' && editorSnapshot !== castListEditorSnapshot))) {
+            const hasDraft = show && castListEditorSnapshot !== null && panel.style.display !== 'none'
+                && editorSnapshot !== castListEditorSnapshot;
+            if (show && (castListMutationPending || (hasDraft && castListLoaded))) {
                 showToast(t('safety.script.cast_list.edits-kept', 'Your cast-list edits are still here. Save them before refreshing the editor.'), 'warning');
                 return;
             }
+            // After a failed read, Load can confirm the saved cast without replacing the draft.
+            const refreshEditor = show && !hasDraft;
             const book = currentBookFilename;
             const request = ++castListRequest;
             castListLoaded = false;
@@ -235,7 +257,7 @@
             // The last check was about the list from before. A new language must not draw its notice again.
             if (typeof scriptIngestFacts !== 'undefined' && scriptIngestFacts) { scriptIngestFacts.cast.from_older_reading = false; }
             if (typeof refreshScriptIngestFacts === 'function' && currentTabName === 'script') { void refreshScriptIngestFacts(); }
-            if (!show) { return; }
+            if (!refreshEditor) { return; }
             if (castListMutationPending || editorSnapshot !== getCastListEditorSnapshot()) {
                 showToast(t('safety.script.cast_list.edits_changed', 'Your cast-list edits changed while loading. They have been kept.'), 'warning');
                 return;
@@ -320,6 +342,7 @@
                 applyCastListMutationState(true, t('script.cast_list.deleting', 'Deleting cast list…'));
                 await API.del('/api/cast_list');
                 document.getElementById('cast-list-panel').style.display = 'none';
+                castListRefreshAfterMutation = false;
                 await loadCastList(false);
                 showToast(t('script.cast_list.deleted', 'Cast list deleted.'), 'success');
             } catch (e) {

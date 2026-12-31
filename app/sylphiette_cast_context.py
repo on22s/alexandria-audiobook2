@@ -423,6 +423,10 @@ def is_cast_from_older_reading(document, raw):
     # No build adds an alias for a group, such as THE TWINS.
     dropped = [row for row in get_rows("dropped_aliases", "alias", "reason", "name")
                if paul_cast_names._is_build_alias_allowed(row[0], "CHARACTER")]
+    # A spelling change cannot settle a recorded ownership dispute.
+    disputed = {get_speaker_identity_key(alias) for alias, reason, _ in dropped
+                if reason in ("more than one character claims it", "contested in an earlier window")}
+    dropped = [row for row in dropped if get_speaker_identity_key(row[0]) not in disputed]
     left_out = {row[:2] for row in refused + dropped}
 
     # The decision needs the text that a build reads, and to prepare that text takes seconds. This look at the raw text ends
@@ -466,12 +470,7 @@ def is_cast_from_older_reading(document, raw):
             return True
         # The builder gets the rows that the old build left out, now with the new text. It decides which names a new build would add.
         rows = {name: [] for name, reason in refused if reason == _ABSENT_NAME_REASON}
-        disputed = {get_speaker_identity_key(alias) for alias, reason, _ in dropped
-                    if reason in ("more than one character claims it", "contested in an earlier window")}
         for alias, reason, name in dropped:
-            # A recorded dispute prevents a partial replay from assigning the alias to its only visible claimant.
-            if get_speaker_identity_key(alias) in disputed:
-                continue
             if reason == _ABSENT_NAME_REASON and get_speaker_identity_key(name) in in_cast:
                 rows.setdefault(name, []).append(alias)
             # Without a saved owner, a description alone is weak evidence for adding a character.
@@ -485,4 +484,4 @@ def is_cast_from_older_reading(document, raw):
             if hasattr(helper, "cache_clear"):
                 helper.cache_clear()
         for reading in (text, before):
-            paul_cast_names._ATTESTATION_TOKEN_CACHE.pop(id(reading), None)
+            paul_cast_names._drop_attestation_tokens(reading)

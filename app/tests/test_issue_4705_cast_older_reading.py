@@ -214,6 +214,27 @@ class OlderReadingRuleTests(unittest.TestCase):
                 self.assertFalse(is_cast_from_older_reading(
                     build_document(raw, "MAREK", "ANNA", dropped_aliases=[private, *disputed], **history), raw))
 
+    def test_a_misread_alias_that_both_readings_dispute_is_not_missing(self):
+        from paul_cast_parts import _finalize_whole_book_cast
+
+        raw = (POLISH + "Marek i Anna dobrze znali Węgrzyna. Węgrzyn usiadł obok nich. " * 20).encode("cp1250")
+        misread = get_misread("Węgrzyn")
+        claims = [{"name": owner, "aliases": [misread]} for owner in ("MAREK", "ANNA")]
+        saved, old_drops, _, _ = _finalize_whole_book_cast(claims, get_legacy_source_text(raw)[0])
+        current, new_drops, _, _ = _finalize_whole_book_cast(claims, raw.decode("cp1250"))
+        self.assertEqual(saved, current)
+        self.assertEqual([(misread, owner, "more than one character claims it")
+                          for owner in ("MAREK", "ANNA")], old_drops)
+        self.assertEqual(old_drops, new_drops)
+        with patch_reading("cp1250"):
+            for reason in ("more than one character claims it", "contested in an earlier window"):
+                with self.subTest(reason=reason):
+                    disputes = [{"alias": alias, "name": owner, "reason": reason}
+                                for alias, owner, _ in old_drops]
+                    self.assertFalse(is_cast_from_older_reading(build_document(raw, *saved, dropped_aliases=disputes), raw))
+            retained = build_document(raw, {"name": "MAREK", "aliases": [misread]}, "ANNA")
+            self.assertTrue(is_cast_from_older_reading(retained, raw))
+
     def test_a_refused_word_that_is_no_name_in_this_text_either(self):
         """In Hungarian, a misread letter keeps its plain form, so no name of the cast shows which text the build had."""
         raw = ("Este Erdős Anna kinyitotta az ajtót, és Béla hallgatott. Aztán a nővér kérdezte, hol van Béla. "
@@ -368,6 +389,35 @@ class OlderReadingRuleTests(unittest.TestCase):
             self.assertTrue(is_cast_from_older_reading(build_document(raw, "TOM HART", refused_names=get_refused("—REBAK")), raw))
             self.assertFalse(is_cast_from_older_reading(
                 build_document(raw, "TOM HART", "ANNA BELL", refused_names=get_refused("“MAREK”")), raw))
+
+    def test_concurrent_cast_checks_keep_separate_word_indexes(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        import time
+
+        import paul_cast_names
+
+        class YieldBeforeEviction(dict):
+            def __iter__(self):
+                for key in super().__iter__():
+                    time.sleep(0.001)  # Let another check try to evict the same book.
+                    yield key
+
+        start = Barrier(2, timeout=10)
+        cache = YieldBeforeEviction()
+
+        def check(name):
+            start.wait()
+            for number in range(32):
+                text = f"{name} spoke in chapter {number}."
+                cleaned, tokens, index = paul_cast_names._get_attestation_tokens(text)
+                self.assertEqual(text, cleaned)
+                self.assertEqual([0], index[paul_cast_names.get_speaker_identity_key(name)])
+                self.assertEqual((0, len(name)), tokens[0][1:])
+
+        with patch.object(paul_cast_names, "_ATTESTATION_TOKEN_CACHE", cache), ThreadPoolExecutor(max_workers=2) as pool:
+            list(pool.map(check, ("Anna", "Tom")))
+        self.assertEqual(2, len(cache))
 
     def test_the_name_check_leaves_no_book_in_memory(self):
         """Several helpers of the builder keep the last text that they saw. A server must not hold on to whole books."""
@@ -635,8 +685,8 @@ const CAST={cast:[{name:'STANIS³AW',aliases:[]}],count:1,edited:false};
 // The real cast list, check and book code of the page. Requests wait until the test replies.
 function open(tab){
  const elements={},el=id=>elements[id]||(elements[id]={style:{display:'none'},dataset:{},innerHTML:'',textContent:'',value:'',setAttribute(){},getAttribute(){return null;},removeAttribute(){}});
- let node=null;       // A new status line has a new notice, as in the page.
- Object.defineProperty(el('cast-list-status'),'innerHTML',{set(html){const m=/<div [^>]*id="cast-list-older-version"([^>]*)>/.exec(html);
+ let node=null,statusHtml='';       // A new status line has a new notice, as in the page.
+ Object.defineProperty(el('cast-list-status'),'innerHTML',{get:()=>statusHtml,set(html){statusHtml=html;const m=/<div [^>]*id="cast-list-older-version"([^>]*)>/.exec(html);
   node=m&&{hidden:/ hidden$/.test(m[1]),dataset:/ data-older-builder="true"/.test(m[1])?{olderBuilder:'true'}:{}};}});
  Object.defineProperty(el('cast-list-status'),'textContent',{set(){node=null;}});
  const waiting=[],asked=[],ask=(url,prefix='')=>new Promise(resolve=>{asked.push(prefix+url);waiting.push({url:prefix+url,resolve});});
@@ -757,6 +807,77 @@ await p.reply('/api/character_roster/undo',Promise.reject(Error('offline')));
 await reloading;assert.strictEqual(p.waiting.length,0,'an incomplete readback must not refresh the cast editor');
 p.c.document.querySelectorAll=()=>[{querySelector:s=>({value:s==='.cast-list-name'?'ANNA':''})}];
 const saving=p.c.saveCastList();await p.reply('POST /api/cast_list',{status:'saved',count:1});await saving;
+""")
+
+    def test_retry_after_failed_cast_refresh_keeps_the_open_draft_savable(self):
+        self.run_js(ROSTER + r"""
+let completed = false;
+process.on('beforeExit', () => assert(completed, 'the reload and save must finish'));
+const p = openWithRoster(true);
+await p.reply('/api/cast_list', CAST);
+await p.facts(FLAGGED);
+p.c.document.querySelectorAll = () => [{querySelector: selector => ({
+    value: selector === '.cast-list-name' ? 'ANNA' : ''
+})}];
+const panel = p.c.document.getElementById('cast-list-panel');
+const before = panel.innerHTML;
+const checking = p.c.refreshScriptIngestFacts();
+assert.strictEqual(p.state(), 'checking');
+await p.press('apply', {});
+await p.reply('/api/cast_list', Promise.reject(Error('temporary read failure')));
+await p.facts(FLAGGED);
+await checking;
+assert.strictEqual(p.state(), 'checking', 'the check from before approval is stale');
+await p.facts({});
+assert.strictEqual(p.state(), 'snapshot', 'the new check must finish even when the cast read fails');
+await p.c.saveCastList();
+assert(!p.waiting.some(request => request.url === 'POST /api/cast_list'));
+const reload = p.c.loadCastList(true);
+await p.reply('/api/cast_list', {count: 2, cast: [{name: 'STANISŁAW'}, {name: 'TOM'}]});
+await p.facts({});
+await reload;
+assert.strictEqual(panel.innerHTML, before);
+assert(p.c.hasUnsavedCastListEdits());
+const save = p.c.saveCastList();
+await p.reply('POST /api/cast_list', {status: 'saved', count: 1});
+await p.facts({});
+await save;
+assert(!p.c.hasUnsavedCastListEdits());
+completed = true;
+""")
+
+    def test_roster_approval_refresh_waits_for_an_inflight_cast_save(self):
+        self.run_js(ROSTER + r"""
+let completed = false;
+process.on('beforeExit', () => assert(completed, 'the saved summary checks must finish'));
+const finalCasts = [
+    {count: 1, edited: true, cast: [{name: 'ANNA'}], expected: '1 people, edited'},
+    {count: 2, cast: [{name: 'STANISŁAW'}, {name: 'TOM'}], expected: '2 people'},
+];
+for (const cast of finalCasts) {
+    const p = openWithRoster(true);
+    await p.reply('/api/cast_list', CAST);
+    await p.facts(FLAGGED);
+    p.c.document.querySelectorAll = () => [{querySelector: selector => ({
+        value: selector === '.cast-list-name' ? 'ANNA' : ''
+    })}];
+    const saving = p.c.saveCastList();
+    await p.press('apply', {});
+    assert(!p.waiting.some(request => request.url === '/api/cast_list'));
+    await p.facts({});
+    await p.reply('POST /api/cast_list', {status: 'saved', count: 1});
+    await saving;
+    await p.reply('/api/cast_list', cast);
+    await p.facts({});
+    assert(p.c.document.getElementById('cast-list-status').innerHTML.includes(cast.expected));
+    if (cast.count === 2) {
+        const panel = p.c.document.getElementById('cast-list-panel').innerHTML;
+        assert(panel.includes('STANISŁAW') && panel.includes('TOM') && !panel.includes('STANIS³AW'),
+            'the next save must not restore the old cast from a clean editor');
+    }
+    assert.strictEqual(p.waiting.length, 0);
+}
+completed = true;
 """)
 
     def test_a_check_from_before_the_end_of_a_rebuild_says_nothing_about_the_new_cast(self):
