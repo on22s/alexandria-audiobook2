@@ -209,6 +209,16 @@ class RemovedPagesTests(unittest.TestCase):
         self.assertNotIn('2019', ' '.join(texts))
         self.assert_exports(raw, texts, [('front0.xhtml', WHOLE), ('back0.xhtml', WHOLE), ('back1.xhtml', WHOLE)])
 
+    def test_contact_lines_and_a_closing_newsletter_leave_only_the_chapters(self):
+        contacts = ('<p>12 Bay Street</p><p>Port Gray, NY 10001</p><p>Visit us at example.org</p>'
+                    '<p>example.org/books</p><p>example.org/news</p>')
+        front = RIGHTS.replace('<p>ISBN', contacts + '<p>ISBN')
+        advert = '<p>Sign up for our newsletter!</p><p>https://example.org/join</p>'
+        raw = _book([front], [RIGHTS, advert])
+        texts = _get_spoken(raw)
+        self.assertEqual(_get_spoken(_book()), texts)
+        self.assert_exports(raw, texts, [('front0.xhtml', WHOLE), ('back0.xhtml', WHOLE), ('back1.xhtml', WHOLE)])
+
     def test_story_text_on_the_same_page_keeps_its_highlight(self):
         for name, front, back, page, kept in (
                 ('front', [RIGHTS + '<p>For Ines, who kept the light burning.</p>'], [], 'front0.xhtml',
