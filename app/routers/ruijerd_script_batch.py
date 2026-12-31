@@ -120,7 +120,7 @@ async def generate_script_batch_preflight(request: BatchScriptRequest):
         if active_jobs:
             _validate_saved_script_prompts(config)
         try:
-            return build_batch_script_preflight(active_jobs, config=config)
+            return build_batch_script_preflight(active_jobs, config=config, include_cast_notices=True)
         except ValueError as exc:
             _validate_saved_script_prompts_for_format_error(config, exc)
             raise

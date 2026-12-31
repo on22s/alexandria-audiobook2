@@ -466,9 +466,16 @@ def is_cast_from_older_reading(document, raw):
             return True
         # The builder gets the rows that the old build left out, now with the new text. It decides which names a new build would add.
         rows = {name: [] for name, reason in refused if reason == _ABSENT_NAME_REASON}
+        disputed = {get_speaker_identity_key(alias) for alias, reason, _ in dropped
+                    if reason in ("more than one character claims it", "contested in an earlier window")}
         for alias, reason, name in dropped:
-            # A build also leaves out a description because its row had a name too, and the file doesn't say so.
-            if _is_private_dropped_alias_reason(reason) and paul_cast_names._get_label_kind(alias, text) == "name":
+            # A recorded dispute prevents a partial replay from assigning the alias to its only visible claimant.
+            if get_speaker_identity_key(alias) in disputed:
+                continue
+            if reason == _ABSENT_NAME_REASON and get_speaker_identity_key(name) in in_cast:
+                rows.setdefault(name, []).append(alias)
+            # Without a saved owner, a description alone is weak evidence for adding a character.
+            elif _is_private_dropped_alias_reason(reason) and paul_cast_names._get_label_kind(alias, text) == "name":
                 rows.setdefault(name, []).append(alias)
         rebuilt = _finalize_whole_book_cast([{"name": name, "aliases": aliases} for name, aliases in rows.items()], text)[0]
         return any(get_speaker_identity_key(label) not in in_cast and not get_cast_label_attestation(label, before)

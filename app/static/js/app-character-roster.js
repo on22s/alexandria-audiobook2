@@ -53,12 +53,13 @@
         for (const row of s.rows) { s.origins[row.id] = base?.entries.some(e => e.id === row.id) ? [row.id] : []; }
         s.selected.clear(); s.page = 0;
     }
-    // An approval saves another cast. An open cast editor gets it too, but it keeps unsaved edits and says so.
-    // The check holds the book for a moment, and the server then refuses to load the review. So the review loads first.
+    // Refresh saved cast facts after the review loads. An open editor with a draft keeps its rows.
     function reloadSavedCast() {
         window.dropScriptIngestCheck?.();
         window.refreshScriptIngestFacts?.();
-        window.loadCastList?.(document.getElementById('cast-list-panel')?.style.display === 'block');
+        const showEditor = document.getElementById('cast-list-panel')?.style.display === 'block'
+            && !window.hasUnsavedCastListEdits?.() && !castListMutationPending;
+        window.loadCastList?.(showEditor);
     }
     async function load({keepDraft = null} = {}) {
         if (s.pending || writes || window._existingUploadSelectionPending) { return; }
@@ -97,7 +98,7 @@
             }
             if (s.pending === token) { s.pending = null; } sync();
         }
-        if (unresolved && current(o, false)) { reloadSavedCast(); }
+        if (unresolved && !s.uncertain && current(o, false)) { reloadSavedCast(); }
     }
     function addCharacter() {
         if (s.rows.length >= 200) { throw new Error(t('roster.error.max-characters', 'A review supports at most 200 characters.')); }

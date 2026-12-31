@@ -431,7 +431,7 @@ def is_batch_cast_from_older_reading(job, source_sha256):
     return proof.get("sha256") == source_sha256 and is_cast_from_older_reading(document, raw)
 
 
-def build_batch_script_preflight(jobs, *, config=None):
+def build_batch_script_preflight(jobs, *, config=None, include_cast_notices=False):
     """Build the shared read-only sizing report used by the UI and dispatcher."""
     config = load_app_config(CONFIG_PATH) if config is None else config
     planned = get_planned_request_context(config)
@@ -458,7 +458,8 @@ def build_batch_script_preflight(jobs, *, config=None):
             "output_ceiling": report.get("output_ceiling", 0),
             "exceeds_output_ceiling": bool(report.get("exceeds_output_ceiling")),
             "suggested_chunk_size": report.get("suggested_chunk_size"),
-            **({"cast_from_older_reading": True} if is_batch_cast_from_older_reading(job, identity[0]) else {}),
+            **({"cast_from_older_reading": True}
+               if include_cast_notices and is_batch_cast_from_older_reading(job, identity[0]) else {}),
         })
     worst = max((book["worst_predicted_tokens"] for book in books), default=0)
     safe = min(parallel, len(jobs))

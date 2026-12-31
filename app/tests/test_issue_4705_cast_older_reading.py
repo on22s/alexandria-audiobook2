@@ -180,6 +180,40 @@ class OlderReadingRuleTests(unittest.TestCase):
                 raw, "TOM HART", refused_names=get_refused("THE HERO"),
                 dropped_aliases=[{"alias": alias, "name": "THE HERO", "reason": "its character's name is not attested"}]), raw), alias)
 
+    def test_a_title_dropped_from_a_saved_character_is_old(self):
+        from paul_cast_names import _get_label_kind
+        from paul_cast_parts import _finalize_whole_book_cast
+
+        text = RUSSIAN + "Tom, ваш доктор уже подошёл. Ваш доктор ждёт у окна, Tom. " * 20
+        raw = text.encode("cp1251")
+        current, encoding = get_decoded_source_text(raw)
+        self.assertEqual("cp1251", encoding)
+        old = get_legacy_source_text(raw)[0]
+        reply = [{"name": "TOM", "aliases": ["ВАШ ДОКТОР"]}]
+        self.assertNotEqual("name", _get_label_kind("ВАШ ДОКТОР", current))
+        saved, dropped, _, _ = _finalize_whole_book_cast(reply, old)
+        self.assertEqual([{"name": "TOM", "aliases": []}], saved)
+        self.assertEqual([("ВАШ ДОКТОР", "TOM", ABSENT)], dropped)
+        self.assertEqual(reply, _finalize_whole_book_cast(reply, current)[0])
+        provenance = {"dropped_aliases": [{"alias": label, "name": owner, "reason": reason}
+                                           for label, owner, reason in dropped]}
+        self.assertTrue(is_cast_from_older_reading(build_document(raw, *saved, **provenance), raw))
+        self.assertFalse(is_cast_from_older_reading(build_document(raw, *reply, **provenance), raw))
+
+    def test_a_disputed_alias_does_not_promote_a_refused_character(self):
+        raw = (POLISH + "Marek i Anna patrzyli, jak Włodarczyk usiadł przy oknie. " * 20).encode("cp1250")
+        for reason in ("more than one character claims it", "contested in an earlier window"):
+            with patch_reading("cp1250"), self.subTest(reason=reason):
+                private = {"alias": "WŁODARCZYK", "name": "INVENTED",
+                           "reason": "its character's name is not attested"}
+                disputed = [{"alias": "WŁODARCZYK", "name": owner, "reason": reason}
+                            for owner in ("MAREK", "ANNA")]
+                history = {"refused_names": get_refused("INVENTED"), "prepared_source_sha256": "0" * 64}
+                self.assertTrue(is_cast_from_older_reading(
+                    build_document(raw, "MAREK", "ANNA", dropped_aliases=[private], **history), raw))
+                self.assertFalse(is_cast_from_older_reading(
+                    build_document(raw, "MAREK", "ANNA", dropped_aliases=[private, *disputed], **history), raw))
+
     def test_a_refused_word_that_is_no_name_in_this_text_either(self):
         """In Hungarian, a misread letter keeps its plain form, so no name of the cast shows which text the build had."""
         raw = ("Este Erdős Anna kinyitotta az ajtót, és Béla hallgatott. Aztán a nővér kérdezte, hol van Béla. "
@@ -482,6 +516,22 @@ class OlderReadingRuleTests(unittest.TestCase):
             self.assertTrue(old)
 
 
+class OlderReadingDispatchTests(unittest.TestCase):
+    def test_worker_sizing_does_not_repeat_the_advisory_cast_check(self):
+        job = {"filename": "book.txt"}
+        report = {"chunk_count": 1, "worst_predicted_tokens": 9, "p95_predicted_tokens": 9,
+                  "average_predicted_tokens": 9}
+        with (
+            patch.object(script_batch_jobs, "get_planned_request_context", return_value={"parallel": 1, "context": 100}),
+            patch.object(script_batch_jobs, "get_script_sizing_settings", return_value={"chunk_size": 0}),
+            patch.object(script_batch_jobs, "_get_validated_batch_source_capture", return_value=("Tom.", 0, ("0" * 64,))),
+            patch.object(script_batch_jobs, "get_batch_script_source_preflight", return_value=report),
+            patch.object(script_batch_jobs, "is_batch_cast_from_older_reading", return_value=True) as advisory,
+        ):
+            self.assertEqual((1, 9, 100), script_batch_jobs._get_batch_script_workers([job], config={}))
+            advisory.assert_not_called()
+
+
 class OlderReadingNoticeTests(unittest.TestCase):
     """The Script tab and the batch question, through the real routes."""
 
@@ -610,6 +660,7 @@ function openWithRoster(edit=false){
  const p=open('script');Object.assign(p.c,{showConfirm:async()=>true,formatUiSafetyText:(key,text)=>text,getActionErrorMessage:text=>text,resetCharacterRosterBook(){}});
  vm.runInContext(`(()=>{let writes=0;const endpoint='/api/character_roster',s={},el=()=>({checked:true}),same=()=>1,nothing=()=>{};
 const owner=same,current=same,fingerprint=same,remember=nothing,status=nothing,sync=nothing,setRows=nothing,render=nothing,request=()=>({});
+window.resetCharacterRosterBook=()=>{s.meta=null;s.undo=null;};
 window.loadRoster=()=>load();
 window.pressRoster=kind=>{Object.assign(s,{dirty:false,preview:{review:{can_approve:true}},undo:{available:kind!=='apply',can_undo:true,revision:1},meta:{undo_revision:1}});return mutate(kind);};
 `+part('function reloadSavedCast()','function addCharacter()')+part('async function mutate(kind) {','function safe(action)')+'})()',p.c);
@@ -683,14 +734,30 @@ assert.strictEqual(p.c.document.getElementById('cast-list-panel').style.display,
         self.run_js(ROSTER + r'''
 const panel=p=>p.c.document.getElementById('cast-list-panel').innerHTML;
 for(const edited of [false,true]){
- const p=openWithRoster(true);await p.reply('/api/cast_list',CAST);await p.facts(FLAGGED);assert(panel(p).includes('STANIS³AW'));
+ const p=openWithRoster(true),messages=[];p.c.showToast=message=>messages.push(message);await p.reply('/api/cast_list',CAST);await p.facts(FLAGGED);assert(panel(p).includes('STANIS³AW'));
  if(edited){p.c.document.querySelectorAll=()=>[{querySelector:s=>({value:s==='.cast-list-name'?'ANNA':''})}];}
  await p.press('apply',{});
- if(!edited){await p.reply('/api/cast_list',{...CAST,cast:[{name:'STANISŁAW',aliases:[]}]});assert(panel(p).includes('STANISŁAW')&&!panel(p).includes('STANIS³AW'),'a save must not bring the old name back');}
+ await p.reply('/api/cast_list',{...CAST,count:2,cast:[{name:'STANISŁAW',aliases:[]},{name:'TOM',aliases:[]}]});
+ if(edited){
+   assert(panel(p).includes('STANIS³AW'),'the draft editor was not replaced');
+   assert(!messages.some(message=>message.includes('Save them')),'approval must not advise overwriting the new cast');
+ }else{assert(panel(p).includes('STANISŁAW')&&!panel(p).includes('STANIS³AW'),'a save must not bring the old name back');}
  await p.facts({});assert.strictEqual(p.waiting.length,0);assert.strictEqual(p.notice(),false,'edited: '+edited);
  const saving=p.c.saveCastList();await p.reply('POST /api/cast_list',{status:'saved',count:1});await saving;
 }
 ''')
+
+    def test_incomplete_approval_readback_leaves_an_open_cast_savable(self):
+        self.run_js(ROSTER + r"""
+const p=openWithRoster(true);await p.reply('/api/cast_list',CAST);await p.facts(FLAGGED);
+await p.press('apply',Promise.reject(Error('offline')));
+const reloading=p.c.loadRoster();
+await p.reply('/api/character_roster',Promise.reject(Error('offline')));
+await p.reply('/api/character_roster/undo',Promise.reject(Error('offline')));
+await reloading;assert.strictEqual(p.waiting.length,0,'an incomplete readback must not refresh the cast editor');
+p.c.document.querySelectorAll=()=>[{querySelector:s=>({value:s==='.cast-list-name'?'ANNA':''})}];
+const saving=p.c.saveCastList();await p.reply('POST /api/cast_list',{status:'saved',count:1});await saving;
+""")
 
     def test_a_check_from_before_the_end_of_a_rebuild_says_nothing_about_the_new_cast(self):
         self.run_js(r'''
