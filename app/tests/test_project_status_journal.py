@@ -135,6 +135,51 @@ class ProjectStatusJournalTests(unittest.TestCase):
         audio, rate = sf.read(self.root / final[0]["audio_path"])
         self.assertEqual((len(audio), rate), (2400, 24000))
 
+    def test_missing_or_corrupt_counter_between_journals_preserves_finished_chunk(self):
+        """A lost or damaged counter starts a fresh epoch so an older gen-2 journal cannot overwrite chunk 1."""
+        for damage in ("missing", "corrupt"):
+            with self.subTest(damage=damage):
+                self.manager.save_chunks(self.rows)
+                self.journal.unlink(missing_ok=True)
+                gen_path = self.root / ".chunks.json.status.jsonl.generation"
+                gen_path.unlink(missing_ok=True)
+
+                pm1 = ProjectManager(str(self.root))
+                def start_journal(pm):
+                    with pm._chunks_lock, file_lock(pm.chunks_path):
+                        pm._get_status_journal_locked().ensure_writable()
+
+                start_journal(pm1)
+                pm1._update_chunk_fields_by_uid("0", status="generating")
+                pm1._update_chunk_fields_by_uid("0", status="pending")
+                pm1.save_chunks(pm1.load_chunks())
+
+                start_journal(pm1)
+                pm1._update_chunk_fields_by_uid("0", status="generating")
+                old_snap = Path(pm1.chunks_path).read_bytes()
+                old_j2 = self.journal.read_bytes()
+                pm1._update_chunk_fields_by_uid("0", status="pending")
+                pm1.save_chunks(pm1.load_chunks())
+                self.assertFalse(self.journal.exists())
+
+                if damage == "missing":
+                    gen_path.unlink()
+                else:
+                    gen_path.write_bytes(b"corrupt")
+
+                pm2 = ProjectManager(str(self.root))
+                start_journal(pm2)
+                pm2._update_chunk_fields_by_uid("1", status="done", audio_path="voicelines/kept.wav")
+                self.assertEqual(Path(pm2.chunks_path).read_bytes(), old_snap)
+
+                reader = ProjectManager(str(self.root))
+                self.assertEqual(reader.load_chunks()[1]["audio_path"], "voicelines/kept.wav")
+                self.journal.write_bytes(old_j2)
+                with self.assertRaisesRegex(ValueError, "outside this journal"):
+                    reader.load_chunks()
+                with self.assertRaisesRegex(ValueError, "outside this journal"):
+                    reader._update_chunk_fields_by_uid("0", error="later")
+
     def test_completion_preserves_valid_external_journal_edits(self):
         snapshot = Path(self.manager.chunks_path)
         original = snapshot.read_bytes()

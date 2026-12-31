@@ -7,6 +7,7 @@ import itertools
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 import tempfile
@@ -501,6 +502,9 @@ class SecondManagerTests(unittest.TestCase):
     def get_generation(self, manager):
         return json.loads(manager.path.read_bytes().splitlines()[0])["journal_generation"]
 
+    def get_epoch(self, manager):
+        return json.loads(manager.path.read_bytes().splitlines()[0])["journal_epoch"]
+
     def start_legacy_journal(self, manager):
         """Write the header an older app version would create."""
         header = {"version": 1, "book_identity": self.book,
@@ -818,30 +822,45 @@ class SecondManagerTests(unittest.TestCase):
         self.assertEqual(first.get_row("two")["status"], "error")
 
     def test_a_journal_without_a_generation_refuses_a_damaged_one(self):
-        for bad_gen in (True, False, 0, -1):
-            with self.subTest(bad_legacy_upgrade=bad_gen):
+        for field, bad_value in (("journal_generation", True), ("journal_generation", False),
+                                 ("journal_generation", 0), ("journal_generation", -1),
+                                 ("journal_generation", journal._MAX_JOURNAL_GENERATION + 1),
+                                 ("journal_epoch", ""), ("journal_epoch", 123),
+                                 ("journal_epoch", None), ("journal_epoch", "\ud800")):
+            with self.subTest(field=field, bad_legacy_upgrade=bad_value):
                 self.start_book()
                 legacy_mgr = self.manager()
                 self.start_legacy_journal(legacy_mgr)
                 legacy_mgr.apply_update("one", {"status": "done"})
                 header = {"version": 1, "book_identity": self.book,
                           "snapshot_sha256": hashlib.sha256(self.path.read_bytes()).hexdigest(),
-                          "journal_id": "forged-id", "journal_generation": bad_gen}
+                          "journal_id": "forged-id", "journal_epoch": "forged-epoch",
+                          "journal_generation": 1}
+                if bad_value is None:
+                    del header[field]
+                else:
+                    header[field] = bad_value
                 legacy_mgr.path.write_bytes(json.dumps(header).encode() + b"\n")
                 with self.assertRaisesRegex(ValueError, "outside this journal"):
                     legacy_mgr.get_rows()
 
     def test_a_damaged_counter_never_blocks_a_save(self):
-        """The counter holds no saved progress. The journal still carries its own number."""
+        """The counter holds no saved progress. The journal still carries its own epoch and number."""
         get_version = journal.get_chunk_state_file_version
         damage = {"not JSON": b"not json", "empty": b"", "list": b"[7]", "no number": b"{}",
-                  "boolean": b'{"generation":true}', "zero": b'{"generation":0}', "text": b'{"generation":"7"}',
-                  "too deep": b"[" * 3000, "too long": b" " * 4096 + b'{"generation":7}', "unreadable": b'{"generation":77}'}
+                  "missing epoch": b'{"generation":7}', "empty epoch": b'{"epoch":"","generation":7}',
+                  "epoch that cannot be saved again": b'{"epoch":"\\ud800","generation":7}',
+                  "boolean": b'{"epoch":"e","generation":true}', "zero": b'{"epoch":"e","generation":0}',
+                  "text": b'{"epoch":"e","generation":"7"}',
+                  "overflow": json.dumps({"epoch": "e", "generation": journal._MAX_JOURNAL_GENERATION + 1}).encode(),
+                  "too deep": b"[" * 3000, "too long": b" " * 4096 + b'{"epoch":"e","generation":7}',
+                  "unreadable": b'{"epoch":"e","generation":77}'}
         for name, data in damage.items():
             with self.subTest(damage=name), self.assertLogs(journal.logger, "WARNING") as logs:
                 self.start_book()
                 first, second = self.manager(), self.manager()
                 first.apply_update("one", {"status": "generating"})
+                epoch = self.get_epoch(first)
                 generation = self.get_generation(first)
                 counter = first._generation_path
 
@@ -854,16 +873,151 @@ class SecondManagerTests(unittest.TestCase):
                     counter.write_bytes(data)
                     second.apply_update("one", {"status": "pending"})
                     second.save_compacted(second.get_rows())
-                    self.assertEqual(json.loads(counter.read_bytes()), {"generation": generation})
+                    self.assertEqual(json.loads(counter.read_bytes()),
+                                     {"epoch": epoch, "generation": generation})
                     third = self.manager()
                     third.apply_update("two", {"status": "done"})
+                    self.assertEqual(self.get_epoch(third), epoch)
                     self.assertEqual(self.get_generation(third), generation + 1)
                     self.assertEqual([row["status"] for row in first.get_rows()], ["pending", "done"])
                     counter.write_bytes(data)
-                    self.start_book()  # Without a journal, the count starts again.
+                    self.start_book()  # Without a journal, a fresh epoch starts at 1.
                     self.manager().apply_update("one", {"status": "done"})
                     self.assertEqual(self.get_generation(first), 1)
+                    self.assertNotEqual(self.get_epoch(first), epoch)
                 self.assertEqual(len(logs.output), 2)
+
+    def test_missing_or_corrupt_counter_between_journals_refuses_older_generation(self):
+        """A lost or damaged counter starts a fresh epoch so an older higher generation is refused."""
+        cases = (
+            "missing",
+            b"not json",
+            b"",
+            b'{"generation":1}',
+            b'{"epoch":"e","generation":0}',
+            b'{"epoch":"e","generation":true}',
+            b'{"epoch":"","generation":9}',
+            b"[" * 3000,
+            b" " * 4096 + b'{"epoch":"e","generation":9}',
+            json.dumps({"epoch": "e", "generation": journal._MAX_JOURNAL_GENERATION + 1}).encode(),
+        )
+        for case in cases:
+            with self.subTest(counter=case):
+                self.start_book()
+                writer = self.manager()
+                with file_lock(str(self.path)):
+                    writer.apply_update("one", {"status": "generating"})
+                    writer.apply_update("one", {"status": "pending"})
+                    writer.save_compacted(writer.get_rows())
+                    # Generation 2 snapshot+journal pair where chunk `two` is pending/None.
+                    writer.apply_update("one", {"status": "generating"})
+                    old_epoch = self.get_epoch(writer)
+                    old_gen2 = self.get_generation(writer)
+                    old_snap, old_j2 = self.path.read_bytes(), writer.path.read_bytes()
+                    writer.apply_update("one", {"status": "pending"})
+                    writer.save_compacted(writer.get_rows())
+                    self.assertFalse(writer.path.exists())
+                    if case == "missing":
+                        writer._generation_path.unlink()
+                    else:
+                        writer._generation_path.write_bytes(case)
+                    next_writer = self.manager()
+                    next_writer.apply_update("two", {"status": "done", "audio_path": "voicelines/kept.wav"})
+                    self.assertEqual(self.path.read_bytes(), old_snap)
+                    self.assertEqual(self.get_generation(next_writer), 1)
+                    self.assertNotEqual(self.get_epoch(next_writer), old_epoch)
+                    self.assertGreater(old_gen2, self.get_generation(next_writer))
+                    reader = self.manager()
+                    self.assertEqual(reader.get_row("two")["audio_path"], "voicelines/kept.wav")
+                    writer.path.write_bytes(old_j2)
+                    with self.assertRaisesRegex(ValueError, "outside this journal"):
+                        reader.get_rows()
+                    with self.assertRaisesRegex(ValueError, "outside this journal"):
+                        reader.apply_update("one", {"error": "later"})
+
+        # A wrong-epoch counter while a journal is active heals back to the active journal's epoch.
+        self.start_book()
+        first, second = self.manager(), self.manager()
+        first.apply_update("one", {"status": "generating"})
+        active_epoch = self.get_epoch(first)
+        active_gen = self.get_generation(first)
+        first._generation_path.write_bytes(json.dumps({"epoch": "other-epoch", "generation": 99}).encode())
+        with self.assertLogs(journal.logger, "WARNING"):
+            second.apply_update("one", {"status": "pending"})
+            second.save_compacted(second.get_rows())
+        self.assertEqual(json.loads(first._generation_path.read_bytes()),
+                         {"epoch": active_epoch, "generation": active_gen})
+        third = self.manager()
+        third.apply_update("two", {"status": "done"})
+        self.assertEqual(self.get_epoch(third), active_epoch)
+        self.assertEqual(self.get_generation(third), active_gen + 1)
+        self.assertEqual([row["status"] for row in first.get_rows()], ["pending", "done"])
+
+        # A lagging same-epoch counter while a journal is active heals up to the active generation.
+        self.start_book()
+        lag1, lag2 = self.manager(), self.manager()
+        lag1.apply_update("one", {"status": "generating"})
+        lag1.apply_update("one", {"status": "pending"})
+        lag1.save_compacted(lag1.get_rows())
+        lag1.apply_update("one", {"status": "generating"})
+        lag_epoch, lag_gen = self.get_epoch(lag1), self.get_generation(lag1)
+        self.assertGreaterEqual(lag_gen, 2)
+        lag1._generation_path.write_bytes(json.dumps({"epoch": lag_epoch, "generation": lag_gen - 1}).encode())
+        lag2.apply_update("one", {"status": "pending"})
+        lag2.save_compacted(lag2.get_rows())
+        self.assertEqual(json.loads(lag1._generation_path.read_bytes()),
+                         {"epoch": lag_epoch, "generation": lag_gen})
+        lag3 = self.manager()
+        lag3.apply_update("two", {"status": "done"})
+        self.assertEqual((self.get_epoch(lag3), self.get_generation(lag3)), (lag_epoch, lag_gen + 1))
+
+        # Reaching the generation ceiling rotates to a fresh epoch without failing saves.
+        self.start_book()
+        capped = self.manager()
+        old_epoch = "capped-epoch"
+        capped._generation_path.write_bytes(
+            json.dumps({"epoch": old_epoch, "generation": journal._MAX_JOURNAL_GENERATION}).encode())
+        self.assertEqual(capped._get_saved_generation(), (old_epoch, journal._MAX_JOURNAL_GENERATION))
+        capped.apply_update("one", {"status": "done"})
+        self.assertEqual(self.get_generation(capped), 1)
+        self.assertNotEqual(self.get_epoch(capped), old_epoch)
+
+    def test_a_counter_that_changes_while_it_is_read_is_damaged(self):
+        """Another file can take its name after the first check, or the file can grow."""
+        self.start_book()
+        manager, saved = self.manager(), b'{"epoch":"e","generation":9}'
+        manager._generation_path.write_bytes(saved)
+        real_open, real_fstat = os.open, os.fstat
+        required, opened = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0), []
+
+        def open_checked(path, flags, *args, **kwargs):
+            self.assertEqual(flags & required, required)
+            opened.append(real_open(path, flags, *args, **kwargs))
+            return opened[-1]
+
+        with patch.object(os, "open", open_checked):
+            self.assertEqual(manager._get_saved_generation(), ("e", 9))
+        self.assertEqual(len(opened), 1)
+        with self.assertRaises(OSError):
+            real_fstat(opened[0])  # The reader closed it.
+        with patch.object(os, "read", side_effect=[saved[:5], saved[5:], b""]):
+            self.assertEqual(manager._get_saved_generation(), ("e", 9))
+
+        def assert_damaged(name, **replacement):
+            with patch.object(os, name, **replacement), self.assertLogs(journal.logger, "WARNING"):
+                self.assertEqual(manager._get_saved_generation(), (None, 0))
+
+        for field, index, change in (("type", 0, stat.S_IFREG ^ stat.S_IFIFO), ("inode", 1, 1), ("device", 2, 1),
+                                     ("size", 6, journal._MAX_GENERATION_BYTES)):
+            def fstat_changed(fd, index=index, change=change):
+                info = list(real_fstat(fd))
+                info[index] = info[index] ^ change if index == 0 else info[index] + change
+                return os.stat_result(info)
+            with self.subTest(changed=field):
+                assert_damaged("fstat", new=fstat_changed)
+        with self.subTest(changed="contents"):
+            # The bytes past the limit would still parse, so only the limit refuses them.
+            assert_damaged("read", side_effect=[b" " * journal._MAX_GENERATION_BYTES, saved, b""])
 
     def test_a_counter_that_cannot_be_saved_leaves_both_files_alone(self):
         self.start_book()

@@ -25,6 +25,8 @@ FIELDS = frozenset(("status", "_prior_done", "audio_path", "audio_revision", "ta
                     "speech_verification", "speech_verification_failure", "speech_verification_recheck", "speech_retry_attempts", "take_publication", RETAINED_TAKE_KEY))
 logger = logging.getLogger(__name__)
 _MAX_CHUNK_STATE_BYTES = 512 * 1024**2
+_MAX_JOURNAL_GENERATION = (1 << 63) - 1
+_MAX_GENERATION_BYTES = 4096
 
 
 def get_chunk_status_journal_path(chunks_path):
@@ -432,16 +434,24 @@ class ChunkStatusJournal:
         return self._audio_references[get_chunk_audio_key(self.snapshot, audio_path)] > 0
 
     @staticmethod
+    def _is_token(value):
+        # The app writes hex. ASCII also proves that an epoch can be saved again.
+        return type(value) is str and bool(value) and value.isascii()
+
+    @staticmethod
     def _is_generation(value):
-        return type(value) is int and value > 0
+        return type(value) is int and 1 <= value <= _MAX_JOURNAL_GENERATION
 
     @classmethod
     def _get_journal_start(cls, header):
-        """Tell one journal from the next. Older app versions write no ID or generation."""
-        journal_id, generation = header.get("journal_id"), header.get("journal_generation")
-        if not isinstance(journal_id, str) or not journal_id or not cls._is_generation(generation):
-            journal_id = generation = None
-        return header.get("snapshot_sha256"), journal_id, generation
+        """Tell one journal from the next. Older app versions write no ID, epoch or generation."""
+        journal_id = header.get("journal_id")
+        epoch = header.get("journal_epoch")
+        generation = header.get("journal_generation")
+        if (not cls._is_token(journal_id) or not cls._is_token(epoch)
+                or not cls._is_generation(generation)):
+            journal_id = epoch = generation = None
+        return header.get("snapshot_sha256"), journal_id, epoch, generation
 
     def _is_later_journal(self, start):
         """Tell the journal that replaced ours from an older one that was restored.
@@ -449,40 +459,73 @@ class ChunkStatusJournal:
         The snapshot cannot show this. A compaction can publish the bytes it
         started from, and a restore can replace or touch that file as well.
         Times cannot show it either, because the clock can repeat or go back.
+        A different epoch means the counter was lost or replaced, so generation
+        numbers across epochs cannot be ordered.
         """
-        old_snapshot, old_id, old_generation = self._journal_start
-        snapshot, journal_id, generation = start
+        old_snapshot, old_id, old_epoch, old_generation = self._journal_start
+        snapshot, journal_id, epoch, generation = start
         if old_generation is None:
             return generation is not None or snapshot != old_snapshot
-        return generation is not None and journal_id != old_id and generation > old_generation
+        return epoch == old_epoch and journal_id != old_id and generation > old_generation
 
     def _get_saved_generation(self):
-        """Read the last journal's number, or 0 if the file is missing or damaged.
+        """Read the last journal's epoch and number, or (None, 0) if missing or damaged.
 
         This file holds no saved progress, so damage here must not block a
-        save. A journal also carries its own number while it exists.
+        save. A missing or damaged counter returns no epoch so the next journal
+        starts a fresh epoch and never reuses numbers from an older journal.
         """
         try:
-            if get_chunk_state_file_version(self._generation_path) is None:
-                return 0
-            with self._generation_path.open("rb") as handle:
-                saved = _decode_json(handle.read(4096), "journal counter")
-            if isinstance(saved, dict) and self._is_generation(saved.get("generation")):
-                return saved["generation"]
+            version = get_chunk_state_file_version(self._generation_path)
+            if version is None:
+                return None, 0
+            flags = (os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
+                     | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0))
+            fd = os.open(self._generation_path, flags)
+            try:
+                info = os.fstat(fd)
+                if (not stat.S_ISREG(info.st_mode)
+                        or (info.st_dev, info.st_ino) != version[:2]
+                        or info.st_size > _MAX_GENERATION_BYTES):
+                    raise ValueError("Chunk status journal counter is invalid")
+                parts, total = [], 0
+                while True:
+                    block = os.read(fd, _MAX_GENERATION_BYTES + 1 - total)
+                    if not block:
+                        break
+                    total += len(block)
+                    if total > _MAX_GENERATION_BYTES:
+                        raise ValueError("Chunk status journal counter is invalid")
+                    parts.append(block)
+                raw = b"".join(parts)
+            finally:
+                os.close(fd)
+            saved = _decode_json(raw, "journal counter")
+            if (isinstance(saved, dict) and self._is_token(saved.get("epoch"))
+                    and self._is_generation(saved.get("generation"))):
+                return saved["epoch"], saved["generation"]
         except (OSError, ValueError):
             pass
         logger.warning("Replacing a damaged chunk journal counter: %s", self._generation_path)
-        return 0
+        return None, 0
 
-    def _save_generation(self, generation):
+    def _save_generation(self, epoch, generation):
         save_adapter_publication_bytes(
-            str(self._generation_path), _get_json_bytes({"generation": generation}) + b"\n")
+            str(self._generation_path),
+            _get_json_bytes({"epoch": epoch, "generation": generation}) + b"\n")
 
     def _ensure_generation_saved(self):
-        """Record our journal's number before that journal is deleted."""
-        generation = self._journal_start[2]
-        if generation is not None and self._get_saved_generation() < generation:
-            self._save_generation(generation)
+        """Record our journal's epoch and number before that journal is deleted."""
+        epoch, generation = self._journal_start[2], self._journal_start[3]
+        if generation is None:
+            return
+        saved_epoch, saved_generation = self._get_saved_generation()
+        if saved_epoch != epoch or saved_generation < generation:
+            if saved_epoch is not None and saved_epoch != epoch:
+                logger.warning(
+                    "Restoring chunk journal counter epoch to match active journal: %s",
+                    self._generation_path)
+            self._save_generation(epoch, generation)
 
     def _save_journal(self, data, *, start=None):
         self._versions = None
@@ -514,11 +557,16 @@ class ChunkStatusJournal:
             # the ID and generation tell another manager this is the next
             # journal, not an edit or an older one. Save the number first, so
             # no later journal can get it again.
-            generation = self._get_saved_generation() + 1
-            self._save_generation(generation)
+            epoch, generation = self._get_saved_generation()
+            if epoch is None or generation >= _MAX_JOURNAL_GENERATION:
+                epoch, generation = uuid.uuid4().hex, 1
+            else:
+                generation += 1
+            self._save_generation(epoch, generation)
             header = {"version": 1, "book_identity": self.book_identity,
                       "snapshot_sha256": self._snapshot_sha256,
-                      "journal_id": uuid.uuid4().hex, "journal_generation": generation}
+                      "journal_id": uuid.uuid4().hex, "journal_epoch": epoch,
+                      "journal_generation": generation}
             self._save_journal(_get_json_bytes(header) + b"\n",
                                start=self._get_journal_start(header))
 
