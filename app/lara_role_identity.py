@@ -462,28 +462,236 @@ def _get_asserted_role_equation(assertion):
     return ()
 
 
-def _has_role_identity_pairs(statements, positive_pairs, denial_pairs=None, *, resolved_namings=None,
-                             possible_owner=False):
-    pos_pairs = [(a.casefold(), b.casefold()) for a, b in positive_pairs]
-    neg_pairs = [(a.casefold(), b.casefold()) for a, b in (denial_pairs or positive_pairs)]
-    equated = False
-    just_equated = False
-    named_owner = None
-    name_candidates = {}
-    namings = {} if resolved_namings is None else resolved_namings
-    current_team = next((m["team"].casefold() for sent in reversed(statements)
-                         if (m := _ROLE_CURRENT_TEAM_RE.fullmatch(sent))), None)
-    active_pair = set()
-    focus = set()
+_ROLE_NAMING_RE = lazy_compile(
+    r"(?P<owner>.+?) (?:was|is|got|became) (?:(?:now|then|later|afterwards|subsequently|eventually|"
+    r"thereafter|by then|by now) )*(?:(?P<additional>also named)|(?P<replace>renamed)|named) (?P<name>.+?)"
+    r"(?P<instead> instead)?(?: thereafter| afterwards| from then on| from now on)?$",
+)
+_ROLE_EQUATION_ALIAS_RE = lazy_compile(
+    r"(?:was|is) (?:(?:also|otherwise|now|again) )?(?:known as|called) ",
+)
+_ROLE_EXPLICIT_DENIAL_PATTERNS = (
+    lazy_compile(rf"(?P<a>.+?) (?:was|is)(?: by (?:then|now))?{_ROLE_NEGATION}(?:(?:also )?(?:known as|called|named) )?(?P<b>.+)$"),
+    lazy_compile(r"(?P<a>.+?) (?:is|was) (?:a (?:different|distinct|separate) person (?:from|to)|distinct from) (?P<b>.+)$"),
+    lazy_compile(r"(?P<a>.+?) (?:no longer (?:goes|went) by|(?:was|is) formerly known as) (?P<b>.+)$"),
+    lazy_compile(r"(?P<a>.+?) (?:never used|did(?:n['’]t| not) use) the name (?P<b>.+)$"),
+    lazy_compile(rf"(?P<a>.+?) and (?P<b>.+?) {_ROLE_PAIR_CORRECTION_RE.pattern}$"),
+)
 
-    def _qb(text):
-        esc = re.escape(text)
-        return rf"(?:{esc}|“{esc}”)"
 
-    for index, statement in enumerate(statements):
+class _PassageIdentityState:
+    """Ordered passage-level identity, alias, rename, and pronoun-owner record (#2622)."""
+
+    __slots__ = (
+        "statements",
+        "current_team",
+        "parsed",
+        "namings",
+        "naming_groups",
+        "appositive_roles_by_name",
+        "_direct_pronouns",
+        "_groups",
+        "_label_to_groups",
+        "_assigned_to_groups",
+        "_just_group_op",
+    )
+
+    def __init__(self, statements=(), *, current_team=None, direct_pronoun_history=None):
+        self.statements = []
+        self.current_team = current_team
+        self.parsed = []
+        self.namings = {}
+        self.naming_groups = {}
+        self.appositive_roles_by_name = {}
+        self._direct_pronouns = {"he": set(), "she": set(), "they": set()}
+        self._groups = []
+        self._label_to_groups = {}
+        self._assigned_to_groups = {}
+        self._just_group_op = None
+        if statements:
+            self._prescan_statements(statements)
+            for idx, stmt in enumerate(statements):
+                extra = direct_pronoun_history[idx] if direct_pronoun_history and idx < len(direct_pronoun_history) else None
+                self.advance(stmt, prior_direct_pronouns=extra)
+
+    def _prescan_statements(self, statements):
+        if self.current_team is None:
+            self.current_team = next(
+                (m["team"].casefold() for sent in reversed(statements)
+                 if (m := _ROLE_CURRENT_TEAM_RE.fullmatch(sent))),
+                None,
+            )
+        for sent in statements:
+            self._record_appositives(sent)
+
+    def _record_appositives(self, statement):
+        tokens = re.findall(r"[^\W_][\w'’-]*", statement)
+        for idx, tok in enumerate(tokens):
+            if tok.casefold() != "the":
+                continue
+            for role_len in range(1, 4):
+                role_end = idx + 1 + role_len
+                if role_end >= len(tokens):
+                    break
+                role_words = tokens[idx + 1:role_end]
+                if not (all(w.islower() for w in role_words)
+                        and _matches_noun_set(role_words[-1], _HUMAN_ROLE_NOUNS)):
+                    continue
+                name_words = []
+                cursor = role_end
+                while cursor < len(tokens) and len(name_words) < 2 and _is_evidence_upper_initial(tokens[cursor]):
+                    name_words.append(tokens[cursor])
+                    cursor += 1
+                if name_words and _is_valid_proper_name_words(name_words):
+                    name_key = " ".join(w.casefold() for w in name_words)
+                    full_key = f"the {' '.join(w.casefold() for w in role_words)} {name_key}"
+                    self.appositive_roles_by_name.setdefault(name_key, set()).add(full_key)
+                    break
+
+    def _unique_appositive_alias(self, label):
+        if label.startswith("the "):
+            words = label.split()[1:]
+            for cut in range(1, len(words)):
+                name_key = " ".join(words[cut:])
+                holders = self.appositive_roles_by_name.get(name_key, ())
+                if len(holders) == 1 and label in holders:
+                    return name_key
+            return None
+        holders = self.appositive_roles_by_name.get(label, ())
+        return next(iter(holders)) if len(holders) == 1 else None
+
+    def _new_group(self, labels):
+        gid = len(self._groups)
+        group = {"core": set(), "assigned": set(), "retired": set()}
+        self._groups.append(group)
+        for label in labels:
+            self._add_core_label(gid, label)
+        return gid
+
+    def _add_core_label(self, gid, label):
+        if not label:
+            return
+        self._groups[gid]["core"].add(label)
+        self._label_to_groups.setdefault(label, set()).add(gid)
+
+    def _add_assigned_name(self, gid, name):
+        if not name:
+            return
+        self._groups[gid]["retired"].discard(name)
+        self._groups[gid]["assigned"].add(name)
+        self._assigned_to_groups.setdefault(name, set()).add(gid)
+
+    def _retire_assigned_names(self, gid):
+        group = self._groups[gid]
+        for old_name in list(group["assigned"]):
+            group["assigned"].discard(old_name)
+            group["retired"].add(old_name)
+            holders = self._assigned_to_groups.get(old_name)
+            if holders is not None:
+                holders.discard(gid)
+
+    def _sever_pair(self, left, right):
+        """Remove an explicitly denied alias/role equivalence from shared person groups."""
+        left = left.removeprefix("“").removesuffix("”")
+        right = right.removeprefix("“").removesuffix("”")
+        shared = self._find_groups_for_label(left) & self._find_groups_for_label(right)
+        for gid in shared:
+            group = self._groups[gid]
+            if right in group["assigned"] and left in group["core"]:
+                group["assigned"].discard(right)
+                self._assigned_to_groups.get(right, set()).discard(gid)
+            elif left in group["assigned"] and right in group["core"]:
+                group["assigned"].discard(left)
+                self._assigned_to_groups.get(left, set()).discard(gid)
+            elif left in group["core"] and right in group["core"]:
+                group["core"].discard(right)
+                self._label_to_groups.get(right, set()).discard(gid)
+                self._new_group([right])
+            elif right in group["assigned"] and left in group["assigned"]:
+                group["assigned"].discard(right)
+                self._assigned_to_groups.get(right, set()).discard(gid)
+
+    def _merge_groups(self, gids):
+        ordered = sorted(set(gids))
+        keep = ordered[0]
+        for other in ordered[1:]:
+            if other == keep:
+                continue
+            src = self._groups[other]
+            for label in list(src["core"]):
+                self._add_core_label(keep, label)
+                self._label_to_groups.get(label, set()).discard(other)
+            for name in list(src["assigned"]):
+                self._add_assigned_name(keep, name)
+                self._assigned_to_groups.get(name, set()).discard(other)
+            self._groups[keep]["retired"].update(src["retired"])
+            src["core"].clear()
+            src["assigned"].clear()
+            src["retired"].clear()
+        return keep
+
+    def _find_groups_for_label(self, label):
+        if not label:
+            return set()
+        found = set(self._label_to_groups.get(label, ())) | set(self._assigned_to_groups.get(label, ()))
+        if not found:
+            alias = self._unique_appositive_alias(label)
+            if alias:
+                found = set(self._label_to_groups.get(alias, ())) | set(self._assigned_to_groups.get(alias, ()))
+        return found
+
+    def _group_active_labels(self, gid):
+        group = self._groups[gid]
+        labels = set(group["core"]) | set(group["assigned"])
+        for label in list(group["core"]):
+            alias = self._unique_appositive_alias(label)
+            if alias:
+                labels.add(alias)
+        return labels
+
+    def record_direct_pronoun(self, subject_label, pronoun):
+        """Register directly supported pronoun ownership (gesture or gendered predicate)."""
+        if pronoun in self._direct_pronouns and subject_label:
+            self._direct_pronouns[pronoun].add(subject_label.casefold())
+
+    def get_direct_pronoun_owners(self, pronoun):
+        """Return directly supported person labels for ``pronoun``."""
+        return frozenset(self._direct_pronouns.get(pronoun, ()))
+
+    def _resolve_pronoun_owner(self, pronoun, previous, prior_pronouns):
+        direct_prev = _get_role_naming_subject(pronoun, previous)
+        if direct_prev is not None:
+            return direct_prev
+        owners = set(self._direct_pronouns.get(pronoun, ()))
+        if prior_pronouns:
+            owners.update(prior_pronouns.get(pronoun, ()))
+        if not owners:
+            return None
+        # Collapse aliases known to belong to the same canonical person.
+        buckets = {}
+        for label in owners:
+            gids = self._find_groups_for_label(label)
+            if len(gids) == 1:
+                key = ("g", next(iter(gids)))
+            else:
+                alias = self._unique_appositive_alias(label)
+                key = ("a", min(label, alias)) if alias else ("l", label)
+            buckets.setdefault(key, []).append(label)
+        if len(buckets) != 1:
+            return None
+        chosen = sorted(next(iter(buckets.values())), key=lambda item: (item.startswith("the "), len(item), item))
+        return chosen[0]
+
+    def advance(self, statement, *, prior_direct_pronouns=None):
+        """Process one asserted statement in source order and update shared identity state."""
+        index = len(self.statements)
+        previous = self.statements[-1] if index else ""
+        self.statements.append(statement)
+        self._record_appositives(statement)
+        if team_match := _ROLE_CURRENT_TEAM_RE.fullmatch(statement):
+            self.current_team = team_match["team"].casefold()
+
         original = _ROLE_CORRECTION_LEAD_RE.sub("", statement)
-        # A location or attributed account can qualify a denial. Only an
-        # asserted matrix clause can establish (or restore) an equation.
         asserted_body = _ROLE_ASSERTION_TIME_RE.sub("", original)
         scope = _ROLE_FRONTED_TEAM_RE.match(asserted_body)
         if scope:
@@ -493,10 +701,8 @@ def _has_role_identity_pairs(statements, positive_pairs, denial_pairs=None, *, r
                      else _ROLE_ATTACHED_TEAM_RE.search(asserted_body))
             if scope:
                 asserted_body = asserted_body[:scope.start()]
-        foreign = scope and not _is_current_role_team(scope["team"].casefold(), current_team)
-        if foreign and not scope["only"]:
-            just_equated = False
-            continue
+        foreign = bool(scope and not _is_current_role_team(scope["team"].casefold(), self.current_team))
+        scope_only = bool(scope and scope["only"])
         assertion = asserted_body.casefold().removesuffix(" after all")
         denial_body = _ROLE_DENIAL_LOCAL_LEAD_RE.sub(
             "", _get_role_statement_body(asserted_body, identity_claim=True),
@@ -504,114 +710,280 @@ def _has_role_identity_pairs(statements, positive_pairs, denial_pairs=None, *, r
         denial_stmt = denial_body.casefold().removesuffix(" after all")
         denial_stmt = re.sub(r",\s*however,\s*", " ", denial_stmt).removesuffix(" too")
 
-        naming = re.fullmatch(
-            r"(?P<owner>.+?) (?:was|is|got|became) (?:(?:now|then|later|afterwards|subsequently|eventually|"
-            r"thereafter|by then|by now) )*(?:(?P<additional>also named)|(?:re)?named) (?P<name>.+?)"
-            r"(?: instead| thereafter| afterwards| from then on| from now on)?", assertion)
-        equation = () if naming else _get_asserted_role_equation(assertion)
-        owners = set()
+        # Record unique-person gendered predicates for downstream pronoun renames.
+        unique_person = _UNIQUE_PERSON_RE.fullmatch(statement)
+        if unique_person:
+            u_words = unique_person["subject"].split()
+            u_pron = _GENDER_NOUN_PRONOUNS[unique_person["noun"].casefold()]
+            if u_words[0].casefold() not in _SUBJECT_PRONOUNS and (
+                _is_valid_proper_name_words(u_words)
+                or (u_words[0].casefold() == "the" and _matches_noun_set(u_words[-1], _HUMAN_ROLE_NOUNS)
+                    and not _NP_BOUNDARY_WORDS.intersection(w.casefold() for w in u_words[1:]))
+            ):
+                self.record_direct_pronoun(unique_person["subject"].casefold(), u_pron)
+
+        if prior_direct_pronouns:
+            for pron, labels in prior_direct_pronouns.items():
+                for label in labels:
+                    self.record_direct_pronoun(label, pron)
+
+        explicit_denial = None
+        if not foreign:
+            for denial_re in _ROLE_EXPLICIT_DENIAL_PATTERNS:
+                d_match = denial_re.fullmatch(denial_stmt)
+                if d_match:
+                    explicit_denial = (d_match.group("a"), d_match.group("b"))
+                    break
+        naming = (
+            None if explicit_denial or (foreign and not scope_only)
+            else _ROLE_NAMING_RE.fullmatch(assertion)
+        )
+        equation = (
+            () if explicit_denial or naming or (foreign and not scope_only)
+            else _get_asserted_role_equation(assertion)
+        )
+        owners = None
+        group_ids = set()
+        subject = None
         name = None
+        is_replace_naming = False
+        is_additional = False
         if naming or equation:
             if naming:
                 owner, name = naming["owner"], naming["name"]
+                is_additional = bool(naming["additional"])
+                is_replace_naming = bool(naming["replace"] or naming["instead"])
             else:
                 owner, name = equation
                 if name.startswith("the ") and not owner.startswith("the "):
                     owner, name = name, owner
-            subject = _get_role_naming_subject(owner, statements[index - 1] if index else "")
-            name = name.removeprefix("“").removesuffix("”")
-            if resolved_namings is None:
-                # Only a name needs alias resolution. The explicit role in
-                # "the juror was renamed" already identifies its owner.
-                candidates = name_candidates.get(subject, ()) if subject and not subject.startswith("the ") else ()
-                owners = {person for person in candidates if _has_role_identity_pairs(
-                    statements[:index], [(person, subject)], resolved_namings=namings, possible_owner=True)}
-                if not owners:
-                    owners = {subject} if subject else None
-                namings[index] = owners
-                if not foreign and owners:
-                    name_candidates.setdefault(name, set()).update(owners)
+            owner_clean = owner.removeprefix("“").removesuffix("”")
+            if owner_clean in {"he", "she", "they"}:
+                subject = self._resolve_pronoun_owner(owner_clean, previous, prior_direct_pronouns)
             else:
-                owners = namings.get(index)
-            if naming and not foreign and named_owner and not naming["additional"] and (
-                    owners is None or named_owner in owners and subject in active_pair):
-                equated = just_equated = False
-                named_owner = None
-        matched_positive = False
-        for first, second in pos_pairs:
-            for left, right in ((first, second), (second, first)):
-                if (equation == (left, right) or (
-                        owners and left in owners and (possible_owner or len(owners) == 1) and name == right)):
-                    equated = not foreign
-                    named_owner = left
-                    just_equated = equated
-                    active_pair = {first, second}
-                    focus = active_pair
-                    matched_positive = True
-                    break
-            if matched_positive:
-                break
-        if matched_positive or foreign:
-            continue
+                subject = _get_role_naming_subject(owner, previous)
+            name = name.removeprefix("“").removesuffix("”")
+            if subject:
+                gids = self._find_groups_for_label(subject)
+                if not gids and not foreign:
+                    alias = self._unique_appositive_alias(subject)
+                    seed = [subject, alias] if alias else [subject]
+                    gid = self._new_group(seed)
+                    gids = {gid}
+                if len(gids) == 1:
+                    gid = next(iter(gids))
+                    owners = self._group_active_labels(gid) | {subject}
+                    group_ids = {gid}
+                    if not foreign:
+                        if naming:
+                            if not is_additional:
+                                self._retire_assigned_names(gid)
+                            self._add_assigned_name(gid, name)
+                            self._just_group_op = ("naming", gid, name)
+                        else:
+                            # Role/identity equations merge core labels; "known as / called <bare>" adds an alias.
+                            target_gids = self._find_groups_for_label(name)
+                            if _ROLE_EQUATION_ALIAS_RE.search(assertion) and not name.startswith("the "):
+                                self._add_assigned_name(gid, name)
+                                self._just_group_op = ("alias", gid, name)
+                            else:
+                                if target_gids - {gid}:
+                                    gid = self._merge_groups(target_gids | {gid})
+                                    group_ids = {gid}
+                                self._add_core_label(gid, name)
+                                alias_name = self._unique_appositive_alias(name)
+                                if alias_name:
+                                    self._add_core_label(gid, alias_name)
+                                self._just_group_op = ("core", gid, name)
+                elif len(gids) > 1:
+                    # Competing owners share this alias; keep each candidate separate so len(owners) > 1.
+                    owners = {
+                        next(iter(sorted(self._groups[g]["core"]))) if self._groups[g]["core"] else subject
+                        for g in gids
+                    }
+                    group_ids = set(gids)
+                    self._just_group_op = None
+                else:
+                    owners = {subject}
+                    self._just_group_op = None
+            else:
+                self._just_group_op = None
+            self.namings[index] = owners
+            self.naming_groups[index] = frozenset(group_ids)
+        else:
+            if self._just_group_op is not None and _is_role_scope_retracted(denial_stmt, self.current_team):
+                op_kind, op_gid, op_name = self._just_group_op
+                if op_kind in {"naming", "alias"}:
+                    self._groups[op_gid]["assigned"].discard(op_name)
+                    holders = self._assigned_to_groups.get(op_name)
+                    if holders is not None:
+                        holders.discard(op_gid)
+                elif op_kind == "core":
+                    self._groups[op_gid]["core"].discard(op_name)
+                    holders = self._label_to_groups.get(op_name)
+                    if holders is not None:
+                        holders.discard(op_gid)
+            elif explicit_denial is not None:
+                self._sever_pair(*explicit_denial)
+            self._just_group_op = None
 
-        matched_denial = False
-        for first, second in neg_pairs:
-            for left, right in ((first, second), (second, first)):
-                qa, qb = _qb(left), _qb(right)
-                relation = re.fullmatch(
-                    rf"{qa} (?:was|is) {qb}['’]s (?P<role>{_EVIDENCE_WORD_PAT}(?: {_EVIDENCE_WORD_PAT}){{0,2}})",
-                    denial_stmt,
-                )
-                if ((relation and _matches_noun_set(relation["role"].split()[-1], _HUMAN_ROLE_NOUNS))
-                        or re.fullmatch(
-                            rf"{qa} (?:was|is)(?: by (?:then|now))?{_ROLE_NEGATION}(?:(?:also )?(?:known as|called|named) )?{qb}",
-                            denial_stmt)
-                        or re.fullmatch(
-                            rf"{qa} (?:is|was) (?:a (?:different|distinct|separate) person (?:from|to)|distinct from) {qb}",
-                            denial_stmt)
-                        or re.fullmatch(rf"{qa} (?:no longer (?:goes|went) by|(?:was|is) formerly known as) {qb}", denial_stmt)
-                        or re.fullmatch(rf"{qa} (?:never used|did(?:n['’]t| not) use) the name {qb}", denial_stmt)
-                        or re.fullmatch(rf"{qa} and {qb} {_ROLE_PAIR_CORRECTION_RE.pattern}", denial_stmt)):
-                    equated = False
-                    just_equated = False
-                    matched_denial = True
-                    break
-            if matched_denial:
-                break
-        if matched_denial:
-            continue
+        self.parsed.append({
+            "index": index,
+            "original": original,
+            "foreign": foreign,
+            "scope_only": scope_only,
+            "denial_stmt": denial_stmt,
+            "naming": naming,
+            "is_additional": is_additional,
+            "is_replace_naming": is_replace_naming,
+            "equation": equation,
+            "subject": subject,
+            "name": name,
+        })
 
-        if equated:
-            if just_equated and _is_role_scope_retracted(denial_stmt, current_team):
-                equated = False
+    def has_identity_pairs(self, positive_pairs, denial_pairs=None, *, possible_owner=False):
+        """Evaluate whether ``positive_pairs`` remain equated after denials and renames."""
+        pos_pairs = [(a.casefold(), b.casefold()) for a, b in positive_pairs]
+        neg_pairs = [(a.casefold(), b.casefold()) for a, b in (denial_pairs or positive_pairs)]
+        equated = False
+        equated_by_naming = False
+        just_equated = False
+        named_owner = None
+        named_owner_groups = frozenset()
+        active_pair = set()
+        focus = set()
+
+        def _qb(text):
+            esc = re.escape(text)
+            return rf"(?:{esc}|“{esc}”)"
+
+        for entry in self.parsed:
+            index = entry["index"]
+            original = entry["original"]
+            foreign = entry["foreign"]
+            scope_only = entry["scope_only"]
+            if foreign and not scope_only:
                 just_equated = False
                 continue
-            just_equated = False
-            clause, _, continuation = original.partition(":")
-            antecedent = _get_plural_role_subject(clause, active_pair)
-            predicate = ""
-            if antecedent:
-                members, predicate = antecedent
-                if len(members) == 2:
-                    focus = set(members)
-                elif len(focus) != 2 or not _is_role_pair_description(members[0], focus):
-                    focus = active_pair if _is_role_pair_description(members[0], active_pair) else set(members)
-            elif not continuation and _has_new_plural_object(clause, active_pair):
-                focus = set()
-            if focus == active_pair:
-                # A pronoun can open either side of a colon. Preserve the
-                # correction even when an explanation follows its predicate.
-                pronoun_clause = next(
-                    (part for part in (
-                        _ROLE_DENIAL_LOCAL_LEAD_RE.sub("", _get_role_statement_body(clause)),
-                        continuation,
-                    ) if part.strip().casefold().startswith("they ")),
-                    "",
+            denial_stmt = entry["denial_stmt"]
+            naming = entry["naming"]
+            equation = entry["equation"]
+            subject = entry["subject"]
+            name = entry["name"]
+            owners = self.namings.get(index) if (naming or equation) else None
+            group_ids = self.naming_groups.get(index, frozenset()) if (naming or equation) else frozenset()
+
+            if naming and not foreign and named_owner and not entry["is_additional"]:
+                same_entity = (
+                    owners is None
+                    or bool(named_owner_groups & group_ids)
+                    or (named_owner in owners and (subject in active_pair or equated_by_naming))
                 )
-                if (_ROLE_PAIR_CORRECTION_RE.match(pronoun_clause.strip().casefold()[5:])
-                        or _ROLE_PAIR_CORRECTION_RE.match(predicate)):
+                retires_pair = equated_by_naming or (
+                    same_entity and (subject in active_pair or entry["is_replace_naming"])
+                    and any(not item.startswith("the ") for item in active_pair)
+                )
+                if same_entity and retires_pair:
+                    equated = just_equated = equated_by_naming = False
+                    named_owner = None
+                    named_owner_groups = frozenset()
+
+            matched_positive = False
+            for first, second in pos_pairs:
+                for left, right in ((first, second), (second, first)):
+                    owner_ok = bool(
+                        owners and left in owners
+                        and (possible_owner or len(group_ids) <= 1)
+                        and name == right
+                    )
+                    if equation == (left, right) or owner_ok:
+                        equated = not foreign
+                        equated_by_naming = bool(naming) and equated
+                        named_owner = left
+                        named_owner_groups = group_ids
+                        just_equated = equated
+                        active_pair = {first, second}
+                        focus = active_pair
+                        matched_positive = True
+                        break
+                if matched_positive:
+                    break
+            if matched_positive or foreign:
+                continue
+
+            matched_denial = False
+            for first, second in neg_pairs:
+                for left, right in ((first, second), (second, first)):
+                    qa, qb = _qb(left), _qb(right)
+                    relation = re.fullmatch(
+                        rf"{qa} (?:was|is) {qb}['’]s (?P<role>{_EVIDENCE_WORD_PAT}(?: {_EVIDENCE_WORD_PAT}){{0,2}})",
+                        denial_stmt,
+                    )
+                    if ((relation and _matches_noun_set(relation["role"].split()[-1], _HUMAN_ROLE_NOUNS))
+                            or re.fullmatch(
+                                rf"{qa} (?:was|is)(?: by (?:then|now))?{_ROLE_NEGATION}(?:(?:also )?(?:known as|called|named) )?{qb}",
+                                denial_stmt)
+                            or re.fullmatch(
+                                rf"{qa} (?:is|was) (?:a (?:different|distinct|separate) person (?:from|to)|distinct from) {qb}",
+                                denial_stmt)
+                            or re.fullmatch(rf"{qa} (?:no longer (?:goes|went) by|(?:was|is) formerly known as) {qb}", denial_stmt)
+                            or re.fullmatch(rf"{qa} (?:never used|did(?:n['’]t| not) use) the name {qb}", denial_stmt)
+                            or re.fullmatch(rf"{qa} and {qb} {_ROLE_PAIR_CORRECTION_RE.pattern}", denial_stmt)):
+                        equated = False
+                        equated_by_naming = False
+                        just_equated = False
+                        matched_denial = True
+                        break
+                if matched_denial:
+                    break
+            if matched_denial:
+                continue
+
+            if equated:
+                if just_equated and _is_role_scope_retracted(denial_stmt, self.current_team):
                     equated = False
-    return equated
+                    equated_by_naming = False
+                    just_equated = False
+                    continue
+                just_equated = False
+                clause, _, continuation = original.partition(":")
+                antecedent = _get_plural_role_subject(clause, active_pair)
+                predicate = ""
+                if antecedent:
+                    members, predicate = antecedent
+                    if len(members) == 2:
+                        focus = set(members)
+                    elif len(focus) != 2 or not _is_role_pair_description(members[0], focus):
+                        focus = active_pair if _is_role_pair_description(members[0], active_pair) else set(members)
+                elif not continuation and _has_new_plural_object(clause, active_pair):
+                    focus = set()
+                if focus == active_pair:
+                    pronoun_clause = next(
+                        (part for part in (
+                            _ROLE_DENIAL_LOCAL_LEAD_RE.sub("", _get_role_statement_body(clause)),
+                            continuation,
+                        ) if part.strip().casefold().startswith("they ")),
+                        "",
+                    )
+                    if (_ROLE_PAIR_CORRECTION_RE.match(pronoun_clause.strip().casefold()[5:])
+                            or _ROLE_PAIR_CORRECTION_RE.match(predicate)):
+                        equated = False
+                        equated_by_naming = False
+        return equated
+
+
+def _build_passage_identity_state(statements, *, direct_pronoun_history=None):
+    """Build a single-pass identity/naming record for ``statements`` (#2622)."""
+    return _PassageIdentityState(statements, direct_pronoun_history=direct_pronoun_history)
+
+
+def _has_role_identity_pairs(statements, positive_pairs, denial_pairs=None, *, resolved_namings=None,
+                             possible_owner=False, passage_state=None):
+    if passage_state is None:
+        passage_state = _build_passage_identity_state(statements)
+    return passage_state.has_identity_pairs(
+        positive_pairs, denial_pairs, possible_owner=possible_owner,
+    )
 
 
 def _has_role_identity(statements, subject, tag):

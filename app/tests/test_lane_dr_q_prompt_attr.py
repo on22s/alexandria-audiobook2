@@ -1,0 +1,672 @@
+"""Lane DR-Q-Prompt-Attr tests (#4260, #3463, #2622).
+
+Synthetic fixtures only. Covers:
+- #4260: non-breaking channel metadata (foreign_phrase, spell_chant, dream_void,
+  diary) in dialogue_spans mapping and Review fragment splitting.
+- #3463: compact Pass 1 prompt alignment with rule 7 (quoted thought and
+  mimicked speech are SPOKEN; only unquoted thought is NARRATOR).
+- #2622: unified passage-level attribution state across playback devices,
+  pronouns, bystanders, withdrawn speakers, and superseded names.
+"""
+import asyncio
+import json
+import sys
+import unittest
+
+from hypothesis import example, given, strategies as st
+
+from tests import hypothesis_profile
+import cliff_review_source_order as review_order
+import compact_pass1 as cp
+import dialogue_spans as ds
+from generate_script import LLMGenParams
+import pass_quality as pq
+import roxy_quote_source_evidence as rq
+import roxy_speaker_phrases as rsp
+from routers import system as system_router
+
+
+def _compact_client(content):
+    captured = []
+
+    class Msg:
+        pass
+
+    class Choice:
+        finish_reason = "stop"
+
+    class Resp:
+        usage = None
+
+    def create(**kwargs):
+        captured.append(kwargs)
+        msg = Msg()
+        msg.content = content
+        choice = Choice()
+        choice.message = msg
+        resp = Resp()
+        resp.choices = [choice]
+        return resp
+
+    client = type(
+        "C",
+        (),
+        {"chat": type("Ch", (), {"completions": type("Co", (), {"create": staticmethod(create)})()})()},
+    )()
+    return client, captured
+
+
+class Issue3463CompactPromptTests(unittest.TestCase):
+    def test_compact_system_prompt_instructs_quoted_thought_and_mimicry_as_spoken(self):
+        prompt = cp.COMPACT_SYSTEM
+        self.assertIn("quoted thought", prompt.lower())
+        self.assertIn("mimicked speech", prompt.lower())
+        self.assertIn("unquoted thought", prompt.lower())
+        self.assertNotIn("(description, action, thought,", prompt)
+        spoken_line = next(line for line in prompt.splitlines() if line.startswith("- SPOKEN:"))
+        narrator_line = next(line for line in prompt.splitlines() if line.startswith("- NARRATOR:"))
+        self.assertIn("quoted thought", spoken_line.lower())
+        self.assertIn("mimicked speech", spoken_line.lower())
+        self.assertIn("unquoted thought", narrator_line.lower())
+
+    def test_compact_prompt_reaches_requests_and_defaults_endpoint(self):
+        defaults = asyncio.run(system_router.get_default_prompts())
+        self.assertEqual(cp.COMPACT_SYSTEM, defaults["pass1_compact_system_prompt"])
+        self.assertIn("quoted thought", defaults["pass1_compact_system_prompt"].lower())
+
+        source = 'She sat down. "I should leave now," Mara thought. "Leave now," Tom mimicked.'
+        reply = json.dumps([
+            {"n": 1, "type": "NARRATOR"},
+            {"n": 2, "type": "SPOKEN"},
+            {"n": 3, "type": "SPOKEN"},
+        ])
+        client, calls = _compact_client(reply)
+        entries = cp.segment_chunk_compact(client, "m", source, LLMGenParams(segmentation="llm"))
+        self.assertEqual(1, len(calls))
+        system_sent = calls[0]["messages"][0]["content"]
+        self.assertIn("quoted thought", system_sent.lower())
+        self.assertIn("mimicked speech", system_sent.lower())
+        self.assertIn("unquoted thought", system_sent.lower())
+        self.assertEqual(
+            ["NARRATOR", "SPOKEN", "NARRATOR", "SPOKEN", "NARRATOR"],
+            [row["type"] for row in entries],
+        )
+
+        # Mislabeling quoted thought as NARRATOR in a standalone unit is rejected by the gate.
+        thought_only = 'She paused. "I must return soon."'
+        bad_client, _ = _compact_client(json.dumps([{"n": 1, "type": "NARRATOR"}, {"n": 2, "type": "NARRATOR"}]))
+        attempts = []
+        self.assertEqual(
+            [],
+            cp.segment_chunk_compact(
+                bad_client, "m", thought_only, LLMGenParams(segmentation="llm"), attempt_sink=attempts
+            ),
+        )
+        self.assertTrue(attempts and attempts[0].get("failure_codes"))
+
+
+class Issue4260NonBreakingDialogueSpansTests(unittest.TestCase):
+    ANCHORS = "\n\n".join(f'“Anchor line {i}.”' for i in range(6)) + "\n\n"
+
+    def test_detects_all_four_non_breaking_channels_and_avoids_ordinary_false_positives(self):
+        self.assertEqual(
+            ("foreign_phrase", "spell_chant", "dream_void", "diary"),
+            tuple(ds.NON_BREAKING_CHANNELS),
+        )
+
+        # 1. Foreign phrase: explicit language cue AND inline secondary script in dominant-script text.
+        cued_foreign = (
+            self.ANCHORS
+            + 'He lowered his lantern and murmured in Latin, “Memento mori.”\n\n'
+            + '“Stay close,” she whispered in French, “bonne nuit.”'
+        )
+        cued_spans = ds.get_non_breaking_spans(cued_foreign, "paired_quotes")
+        cued_texts = [(s.channel, cued_foreign[s.start:s.end]) for s in cued_spans]
+        self.assertIn(("foreign_phrase", "Memento mori."), cued_texts)
+        self.assertIn(("foreign_phrase", "bonne nuit."), cued_texts)
+
+        script_foreign = (
+            self.ANCHORS
+            + "The traveler bowed beside the timber gate and read ありがとう from the ribbon softly.\n\n"
+            + '“Remember Μολὼν λαβέ before the dawn watch,” he said quietly.'
+        )
+        script_spans = ds.get_non_breaking_spans(script_foreign, "paired_quotes")
+        script_texts = [(s.channel, script_foreign[s.start:s.end]) for s in script_spans]
+        self.assertIn(("foreign_phrase", "ありがとう"), script_texts)
+        self.assertIn(("foreign_phrase", "Μολὼν λαβέ"), script_texts)
+
+        # 2. Spell chant.
+        chant_src = (
+            self.ANCHORS
+            + 'Mira raised her oak staff and chanted, “Ignis, lumen, arde!”\n\n'
+            + '“Vaelor, bind the frost and hold the iron gate!” she incanted.'
+        )
+        chant_spans = ds.get_non_breaking_spans(chant_src, "paired_quotes")
+        chant_texts = [(s.channel, chant_src[s.start:s.end]) for s in chant_spans]
+        self.assertIn(("spell_chant", "Ignis, lumen, arde!"), chant_texts)
+        self.assertIn(("spell_chant", "Vaelor, bind the frost and hold the iron gate!"), chant_texts)
+
+        # 3. Dream-space / void exchange.
+        dream_src = (
+            self.ANCHORS
+            + 'Inside the dream-space:\n“Who walks here?”\n“Only an echo of the watch.”\n\n'
+            + 'From the dark void, a voice whispered, “Wake before the bell rings.”'
+        )
+        dream_spans = ds.get_non_breaking_spans(dream_src, "paired_quotes")
+        dream_texts = [(s.channel, dream_src[s.start:s.end]) for s in dream_spans]
+        self.assertIn(("dream_void", "Who walks here?"), dream_texts)
+        self.assertIn(("dream_void", "Only an echo of the watch."), dream_texts)
+        self.assertIn(("dream_void", "Wake before the bell rings."), dream_texts)
+
+        # 4. Quoted diary block (single-paragraph and multi-paragraph).
+        diary_src = (
+            self.ANCHORS
+            + 'The diary read: “October 4. The mist never lifted from the harbor.”\n\n'
+            + 'She opened the journal and read aloud:\n'
+            + '“Day 12. Provisions ran low.\n\nDay 13. Footsteps crossed the ridge.”'
+        )
+        diary_spans = ds.get_non_breaking_spans(diary_src, "paired_quotes")
+        diary_texts = [(s.channel, diary_src[s.start:s.end]) for s in diary_spans]
+        self.assertIn(("diary", "October 4. The mist never lifted from the harbor."), diary_texts)
+        self.assertIn(("diary", "Day 12. Provisions ran low.\n\nDay 13. Footsteps crossed the ridge."), diary_texts)
+
+        # Ordinary prose mentioning dream/diary/spell figuratively triggers zero channels.
+        ordinary = (
+            self.ANCHORS
+            + '“It was my dream to sail north,” he said.\n\n'
+            + 'She closed her diary and stood up. “Let us go,” she said.\n\n'
+            + 'He spoke of the old spell yesterday. “Good morning,” Clara replied.'
+        )
+        self.assertEqual([], ds.get_non_breaking_spans(ordinary, "paired_quotes"))
+
+        # Native non-Latin book (Japanese) with a bare Latin name does NOT false-trigger foreign_phrase.
+        native_ja = "\n\n".join(f"「今日は風が強いですね、{i}番の門へ行きましょう。」とTomが言った。" for i in range(6))
+        self.assertEqual([], ds.get_non_breaking_spans(native_ja, "paired_quotes"))
+
+    def test_mark_entries_and_apply_dialogue_map_preserve_contracts_and_channel_hints(self):
+        body = (
+            'He murmured in Latin, “Memento mori.”\n\n'
+            'Mira raised her staff and chanted, “Ignis, lumen, arde!”\n\n'
+            'Inside the dream-space:\n“Who walks here?”\n\n'
+            'She read from her diary:\n“Entry 4. Rain filled the lane.\n\nEntry 5. The lantern failed.”\n\n'
+            '“Plain speech,” Clara said.'
+        )
+        source = self.ANCHORS + body
+        entries = [
+            {"speaker": "NARRATOR", "text": "He murmured in Latin,"},
+            {"speaker": "ALDO", "text": "Memento mori."},
+            {"speaker": "NARRATOR", "text": "Mira raised her staff and chanted,"},
+            {"speaker": "MIRA", "text": "Ignis, lumen, arde!"},
+            {"speaker": "NARRATOR", "text": "Inside the dream-space:"},
+            {"speaker": "ECHO", "text": "Who walks here?"},
+            {"speaker": "NARRATOR", "text": "She read from her diary:"},
+            {"speaker": "CLARA", "text": "Entry 4. Rain filled the lane."},
+            {"speaker": "CLARA", "text": "Entry 5. The lantern failed."},
+            {"speaker": "CLARA", "text": "Plain speech,"},
+            {"speaker": "NARRATOR", "text": "Clara said."},
+            {
+                "speaker": "CLARA",
+                "text": "Missing line not in source.",
+                "dialogue_channel": "stale",
+                "non_breaking_span": [0, 1],
+            },
+        ]
+        result = ds.apply_dialogue_map(entries, source)
+        self.assertEqual(
+            {"entries", "convention", "located", "spoken", "ambiguous", "speaker_changes", "narration_changes"},
+            set(result.keys()),
+        )
+        mapped = result["entries"]
+        self.assertEqual("foreign_phrase", mapped[1]["dialogue_channel"])
+        self.assertIs(True, mapped[1]["spoken"])
+        self.assertEqual("spell_chant", mapped[3]["dialogue_channel"])
+        self.assertIs(True, mapped[3]["spoken"])
+        self.assertEqual("dream_void", mapped[5]["dialogue_channel"])
+        self.assertIs(True, mapped[5]["spoken"])
+        # Multi-paragraph quoted diary block preserves both paragraphs without clobbering CLARA to NARRATOR.
+        self.assertEqual("diary", mapped[7]["dialogue_channel"])
+        self.assertEqual("diary", mapped[8]["dialogue_channel"])
+        self.assertEqual(mapped[7]["non_breaking_span"], mapped[8]["non_breaking_span"])
+        self.assertEqual("CLARA", mapped[7]["speaker"])
+        self.assertEqual("CLARA", mapped[8]["speaker"])
+        # Plain speech and plain narration carry NO extra channel keys.
+        self.assertNotIn("dialogue_channel", mapped[9])
+        self.assertNotIn("non_breaking_span", mapped[9])
+        self.assertNotIn("dialogue_channel", mapped[10])
+        # Unlocated entry has stale channel hints stripped cleanly.
+        self.assertEqual({"speaker": "CLARA", "text": "Missing line not in source."}, mapped[11])
+
+    def test_get_source_span_fragments_and_review_refuse_splitting_inside_non_breaking_span(self):
+        source = (
+            self.ANCHORS
+            + 'Mira raised her staff and chanted, “Ignis, lumen, arde!” Then she stepped back.\n\n'
+            + 'He bowed by the oak gate. He read Μολὼν λαβέ on the bronze shield softly.'
+        )
+        chant_text = "Ignis, lumen, arde!"
+        chant_start = source.index(chant_text)
+        chant_span = [chant_start, chant_start + len(chant_text)]
+        # Single-fragment verification stays valid.
+        self.assertEqual(
+            [chant_span],
+            ds.get_source_span_fragments(source, chant_text, chant_span, [chant_text]),
+        )
+        # Splitting inside the spell chant is refused with non_breaking_span_split.
+        with self.assertRaises(ds.SourceSpanError) as ctx:
+            ds.get_source_span_fragments(source, chant_text, chant_span, ["Ignis, lumen,", "arde!"])
+        self.assertEqual("non_breaking_span_split", ctx.exception.reason_code)
+
+        # Splitting a narration entry OUTSIDE an embedded foreign phrase succeeds; cutting INSIDE fails.
+        narr_text = "He bowed by the oak gate. He read Μολὼν λαβέ on the bronze shield softly."
+        narr_start = source.index(narr_text)
+        narr_span = [narr_start, narr_start + len(narr_text)]
+        ok_spans = ds.get_source_span_fragments(
+            source,
+            narr_text,
+            narr_span,
+            ["He bowed by the oak gate.", "He read Μολὼν λαβέ on the bronze shield softly."],
+        )
+        self.assertEqual(2, len(ok_spans))
+        with self.assertRaises(ds.SourceSpanError) as ctx2:
+            ds.get_source_span_fragments(
+                source,
+                narr_text,
+                narr_span,
+                ["He bowed by the oak gate. He read Μολὼν", "λαβέ on the bronze shield softly."],
+            )
+        self.assertEqual("non_breaking_span_split", ctx2.exception.reason_code)
+
+        # Review binding rejects splitting inside the chant and preserves metadata when kept whole.
+        batch_entry = {
+            "speaker": "MIRA",
+            "text": chant_text,
+            "instruct": "steady",
+            "spoken": True,
+            "source_span": chant_span,
+            "dialogue_channel": "spell_chant",
+            "non_breaking_span": chant_span,
+        }
+        kept_reply = [{"speaker": "MIRA", "text": chant_text, "instruct": "intense"}]
+        bound_ok, rep_ok = review_order.get_review_source_binding([batch_entry], kept_reply, source_text=source)
+        self.assertTrue(rep_ok["passed"], rep_ok)
+        self.assertEqual("spell_chant", bound_ok[0]["dialogue_channel"])
+        self.assertEqual(chant_span, bound_ok[0]["non_breaking_span"])
+
+        split_reply = [
+            {"speaker": "MIRA", "text": "Ignis, lumen,", "instruct": "intense"},
+            {"speaker": "MIRA", "text": "arde!", "instruct": "intense"},
+        ]
+        bound_bad, rep_bad = review_order.get_review_source_binding([batch_entry], split_reply, source_text=source)
+        self.assertFalse(rep_bad["passed"])
+        self.assertIsNone(bound_bad)
+        self.assertEqual("review_source_span_unverified", rep_bad["findings"][0]["code"])
+        self.assertEqual("non_breaking_span_split", rep_bad["findings"][0]["reason_code"])
+
+
+class Issue2622SharedAttributionStateTests(unittest.TestCase):
+    def _assert_sibling_reading(self, context, tail, expected_kind):
+        self.assertEqual(expected_kind, rq._get_sibling_source_kind(context, tail))
+
+    def _assert_recovery_pair(self, lead_context, tail, allowed):
+        question = "Who put 「the silver compass」 under the stairs?"
+        for outer, close, sibling, end in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
+            source = f"{outer}{lead_context}{close} {sibling}{question}{end} {tail}"
+            exact = [
+                {"type": "SPOKEN", "text": lead_context},
+                {"type": "SPOKEN", "text": question},
+                {"type": "NARRATOR", "text": tail},
+            ]
+            analysis = pq.analyze_outer_quote_regions(source)
+            for supplied in (None, analysis):
+                report = pq.validate_segment_quality(source, exact, quote_analysis=supplied)
+                with self.subTest(outer=outer, tail=tail, allowed=allowed, supplied=supplied is not None):
+                    self.assertEqual("ran", report["quote_gate"])
+                    self.assertEqual(allowed, report["passed"], report)
+
+    def test_shared_record_exists_and_is_exposed_through_facades(self):
+        self.assertTrue(hasattr(rq, "_build_passage_attribution_record"))
+        self.assertTrue(hasattr(pq, "_build_passage_attribution_record"))
+        self.assertIs(rq._build_passage_attribution_record, pq._build_passage_attribution_record)
+        self.assertTrue(hasattr(rsp, "_PassageIdentityState"))
+
+    def test_withdrawn_speaker_uses_shared_pronoun_and_alias_state(self):
+        # Bystander with a proven distinct pronoun does NOT withdraw Vera.
+        bystander_withdraw = (
+            "Ira was the only man in the room. Vera was the only woman in the room. "
+            "The next question comes from the radio. Vera stepped forward to speak. "
+            "Ira hesitated. He chose silence."
+        )
+        self._assert_sibling_reading(bystander_withdraw, "Vera asked.", "live")
+        self._assert_recovery_pair(bystander_withdraw, "Vera asked.", True)
+
+        # Vera's own proven pronoun DOES withdraw Vera.
+        own_withdraw = (
+            "Ira was the only man in the room. Vera was the only woman in the room. "
+            "The next question comes from the radio. Vera stepped forward to speak. "
+            "She chose silence."
+        )
+        self._assert_sibling_reading(own_withdraw, "Vera asked.", "conflict")
+        self._assert_recovery_pair(own_withdraw, "Vera asked.", False)
+
+        # Unproven pronoun keeps safe withdrawal (unresolved -> conflict).
+        ambig_withdraw = (
+            "The porter Vera waited. The next question comes from the radio. "
+            "Vera stepped forward to speak. He chose silence."
+        )
+        self._assert_sibling_reading(ambig_withdraw, "Vera asked.", "conflict")
+
+        # Active alias withdrawal withdraws the prospective speaker.
+        alias_withdraw = (
+            "Vera is the porter. The next question comes from the radio. "
+            "The porter stepped forward to speak. Vera stayed silent."
+        )
+        self._assert_sibling_reading(alias_withdraw, "The porter asked.", "conflict")
+
+    def test_pronoun_grounded_renames_survive_intervening_sentences_and_direct_gestures(self):
+        # Unique woman survives an unrelated ambient sentence before pronoun rename.
+        intervening = (
+            "Vera was the only woman in the room. The lamp flickered. "
+            "She was renamed Finch. The next question comes from Vera."
+        )
+        self._assert_sibling_reading(intervening, "Finch asked.", "live")
+        self._assert_recovery_pair(intervening, "Finch asked.", True)
+
+        # Direct gesture grounds a unique pronoun rename.
+        direct_gesture = (
+            "Vera raised her hand. She was renamed Finch. The next question comes from Vera."
+        )
+        self._assert_sibling_reading(direct_gesture, "Finch asked.", "live")
+
+        # Two people sharing the same pronoun keep the pronoun rename unresolved.
+        competing = (
+            "Vera raised her hand. Nora raised her hand. She was renamed Finch. "
+            "The next question comes from Vera."
+        )
+        self._assert_sibling_reading(competing, "Finch asked.", "conflict")
+
+        # Superseded name is retired across an intervening ambient sentence too.
+        superseded_intervening = (
+            "The porter Vera was named Alden. Vera was the only woman in the room. "
+            "The lamp flickered. She was renamed Finch. The next question comes from the porter Vera."
+        )
+        self._assert_sibling_reading(superseded_intervening, "Alden asked.", "conflict")
+        self._assert_sibling_reading(superseded_intervening, "Finch asked.", "live")
+
+    def test_superseded_names_retire_across_role_alias_chains(self):
+        chain = (
+            "Vera is the porter. The porter was named Finch. Vera was renamed Wren. "
+            "The next question comes from the porter."
+        )
+        self._assert_sibling_reading(chain, "Finch asked.", "conflict")
+        self._assert_sibling_reading(chain, "Wren asked.", "live")
+        self._assert_recovery_pair(chain, "Finch asked.", False)
+        self._assert_recovery_pair(chain, "Wren asked.", True)
+
+        # Reverse direction: role renamed after alias established authorizes new name for original name.
+        reverse_chain = (
+            "Vera is the porter. The porter was renamed Wren. "
+            "The next question comes from Vera."
+        )
+        self._assert_sibling_reading(reverse_chain, "Wren asked.", "live")
+
+        # Direct _has_role_identity_pairs agrees with _get_sibling_source_kind.
+        stmts = [
+            "Vera is the porter",
+            "The porter was named Finch",
+            "Vera was renamed Wren",
+        ]
+        self.assertFalse(rsp._has_role_identity_pairs(stmts, [("the porter", "finch")]))
+        self.assertTrue(rsp._has_role_identity_pairs(stmts, [("the porter", "wren")]))
+        self.assertTrue(rsp._has_role_identity_pairs(stmts, [("vera", "wren")]))
+
+    def test_bystander_blocks_proximity_pronoun_while_direct_evidence_still_binds(self):
+        # Bystander Nils present before bare proximity continuation "He nodded." -> ambiguous (conflict).
+        bystander_prox = (
+            "Nils stood by the door. Soren sat. He nodded. "
+            "The next question comes from Soren."
+        )
+        self._assert_sibling_reading(bystander_prox, "he asked.", "conflict")
+        self._assert_recovery_pair(bystander_prox, "he asked.", False)
+
+        # Direct possessive gesture binds Soren despite bystander Nils.
+        bystander_direct = (
+            "Nils stood by the door. Soren raised his hand. "
+            "The next question comes from Soren."
+        )
+        self._assert_sibling_reading(bystander_direct, "he asked.", "live")
+        self._assert_recovery_pair(bystander_direct, "he asked.", True)
+
+        # Direct exclusion of bystander Nils via explicit object ("He nodded to Nils.") still binds Soren.
+        bystander_object = (
+            "Nils stood by the door. Soren sat. He nodded to Nils. "
+            "The next question comes from Soren."
+        )
+        self._assert_sibling_reading(bystander_object, "he asked.", "live")
+
+        # Bystander proven to be a different pronoun ("Nora was the only woman...") does not block "he".
+        distinct_gender_bystander = (
+            "Nora was the only woman in the room. Soren sat. He nodded. "
+            "The next question comes from Soren."
+        )
+        self._assert_sibling_reading(distinct_gender_bystander, "he asked.", "live")
+
+    def test_restarted_bound_device_vs_second_playback_device(self):
+        # A second radio introduced and starting via "It started playing." does NOT resurrect muted gallery radio.
+        second_starts = (
+            "The next question comes from the gallery radio. The gallery radio was muted. "
+            "A second radio sat in the lobby. It started playing."
+        )
+        self._assert_sibling_reading(second_starts, "Vera asked.", "cleared")
+        self._assert_recovery_pair(second_starts, "Vera asked.", True)
+
+        # Bound gallery radio explicitly starting playing DOES resurrect playback -> conflict.
+        bound_restarts = (
+            "The next question comes from the gallery radio. The gallery radio was muted. "
+            "A second radio sat in the lobby. The gallery radio started playing."
+        )
+        self._assert_sibling_reading(bound_restarts, "Vera asked.", "conflict")
+        self._assert_recovery_pair(bound_restarts, "Vera asked.", False)
+
+        # Bound gallery radio hummed then "It started playing." -> conflict.
+        bound_hum_restarts = (
+            "The next question comes from the gallery radio. The gallery radio was muted. "
+            "A second radio sat in the lobby. The gallery radio hummed. It started playing."
+        )
+        self._assert_sibling_reading(bound_hum_restarts, "Vera asked.", "conflict")
+
+        # Second radio in the lobby starting again vs gallery radio starting again.
+        rival_lobby = (
+            "The next question comes from the gallery radio. The gallery radio was muted. "
+            "A second radio stayed in the lobby. The radio in the lobby started playing again."
+        )
+        bound_gallery = (
+            "The next question comes from the gallery radio. The gallery radio was muted. "
+            "A second radio stayed in the lobby. The radio in the gallery started playing again."
+        )
+        self._assert_sibling_reading(rival_lobby, "Vera asked.", "cleared")
+        self._assert_sibling_reading(bound_gallery, "Vera asked.", "conflict")
+
+    def test_retracted_dream_rename_never_authorizes_reply(self):
+        retracted = (
+            "The porter Vera was named Finch. In a dream, Vera was renamed Wren. None of it happened. "
+            "The next question comes from the porter Vera."
+        )
+        self._assert_sibling_reading(retracted, "Finch asked.", "live")
+        self._assert_sibling_reading(retracted, "Wren asked.", "conflict")
+
+    def test_shared_state_asgi_recovery_preserves_tokens_on_refusal_and_rotates_on_save(self):
+        from pathlib import Path
+        from tests import test_recovery_validation_matrix as rvm
+
+        question = "Who put 「the silver compass」 under the stairs?"
+        cases = (
+            (
+                "superseded_refused",
+                "Vera is the porter. The porter was named Finch. Vera was renamed Wren.",
+                "The next question comes from the porter.",
+                "Finch asked.",
+                False,
+            ),
+            (
+                "current_accepted",
+                "Vera is the porter. The porter was named Finch. Vera was renamed Wren.",
+                "The next question comes from the porter.",
+                "Wren asked.",
+                True,
+            ),
+            (
+                "second_device_accepted",
+                "The next question comes from the gallery radio. The gallery radio was muted.",
+                "A second radio sat in the lobby. It started playing.",
+                "Vera asked.",
+                True,
+            ),
+            (
+                "bound_restart_refused",
+                "The next question comes from the gallery radio. The gallery radio was muted.",
+                "A second radio sat in the lobby. The gallery radio started playing.",
+                "Vera asked.",
+                False,
+            ),
+        )
+        for outer, close, sibling, end in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
+            for label, first, second, tail, allowed in cases:
+                lead = f"{first}\n\n***\n\n{second}"
+                source = f"{outer}{lead}{close} {sibling}{question}{end} {tail}"
+                exact = [
+                    {"type": "SPOKEN", "text": lead},
+                    {"type": "SPOKEN", "text": question},
+                    {"type": "NARRATOR", "text": tail},
+                ]
+                split = [
+                    {"type": "SPOKEN", "text": first},
+                    {"type": "SPOKEN", "text": "***"},
+                    {"type": "SPOKEN", "text": second},
+                    *exact[1:],
+                ]
+                for row_kind, rows in (("exact", exact), ("split", split)):
+                    with self.subTest(outer=outer, label=label, row_kind=row_kind):
+                        harness = rvm._Harness(
+                            {}, config=rvm._config(force_segment_llm=True), source_text=source
+                        )
+                        try:
+                            harness.script_path.write_text(
+                                json.dumps([{"type": "NARRATOR", "text": "Prior draft."}]),
+                                encoding="utf-8",
+                            )
+                            command, *_ = harness.admit()
+                            self.assertEqual(
+                                1,
+                                harness.worker(
+                                    command,
+                                    rvm._factory(rvm._payloads(), fail=("segment",)),
+                                    policy="fail",
+                                ),
+                            )
+                            paths = {k: Path(p) for k, p in harness.artifact_paths().items()}
+                            before_bytes = {k: p.read_bytes() for k, p in paths.items()}
+                            before_cp = json.loads(before_bytes["checkpoint"])
+                            before_token = rvm.script.get_script_recovery_token(before_cp)
+                            response = harness.api(
+                                "post",
+                                "/api/generate_script/inject",
+                                {"chunk": before_cp["failed"]["chunk"], "entries": rows},
+                            )
+                            after_bytes = {k: p.read_bytes() for k, p in paths.items()}
+                            after_cp = json.loads(after_bytes["checkpoint"])
+                            after_token = rvm.script.get_script_recovery_token(after_cp)
+                            if not allowed:
+                                self.assertEqual(422, response.status_code, response.text)
+                                self.assertEqual(before_bytes, after_bytes)
+                                self.assertEqual(before_token, after_token)
+                            else:
+                                self.assertEqual(200, response.status_code, response.text)
+                                self.assertEqual(rows, after_cp["segmented"])
+                                self.assertNotEqual(before_token, after_token)
+                                self.assertEqual(
+                                    ["checkpoint", "manifest"],
+                                    sorted(k for k in after_bytes if after_bytes[k] != before_bytes[k]),
+                                )
+                        finally:
+                            harness.close()
+
+
+class LanePropertyTests(unittest.TestCase):
+    def test_property_tests_use_the_shared_profile(self):
+        configured = hypothesis_profile.given_test_settings(sys.modules[__name__])
+        self.assertTrue(configured)
+        for name, item in configured.items():
+            self.assertEqual(hypothesis_profile.ACTIVE_SETTINGS, item, name)
+
+    @given(
+        channel=st.sampled_from(("foreign_phrase", "spell_chant", "dream_void", "diary")),
+        left_part=st.sampled_from(("Ignis lumen", "Aether wind", "Vaelor hold")),
+        right_part=st.sampled_from(("arde now!", "wake fast!", "stay still!")),
+    )
+    @example(channel="spell_chant", left_part="Ignis lumen", right_part="arde now!")
+    @example(channel="diary", left_part="Aether wind", right_part="stay still!")
+    @example(channel="dream_void", left_part="Vaelor hold", right_part="wake fast!")
+    @example(channel="foreign_phrase", left_part="Ignis lumen", right_part="arde now!")
+    def test_non_breaking_spans_preserve_metadata_and_forbid_interior_splits(self, channel, left_part, right_part):
+        anchors = "\n\n".join(f'“Anchor {i}.”' for i in range(6)) + "\n\n"
+        body = f"{left_part}, {right_part}"
+        if channel == "foreign_phrase":
+            lead = "He murmured in Latin,"
+            snippet = f"{lead} “{body}”"
+        elif channel == "spell_chant":
+            lead = "Mira chanted,"
+            snippet = f"{lead} “{body}”"
+        elif channel == "dream_void":
+            lead = "Inside the dream-space:"
+            snippet = f"{lead}\n“{body}”"
+        else:
+            lead = "The diary read:"
+            snippet = f"{lead} “{body}”"
+        source = anchors + snippet
+        found = [span for span in ds.get_non_breaking_spans(source, "paired_quotes") if span.channel == channel]
+        self.assertTrue(found, f"expected {channel} span in {snippet!r}")
+        for span in found:
+            self.assertTrue(0 <= span.start < span.end <= len(source))
+        entries = [{"speaker": "NARRATOR", "text": lead}, {"speaker": "MIRA", "text": body}]
+        mapped = ds.mark_entries(entries, source, "paired_quotes")
+        self.assertEqual(channel, mapped[1].get("dialogue_channel"))
+        self.assertIs(True, mapped[1].get("spoken"))
+        span = mapped[1]["source_span"]
+        with self.assertRaises(ds.SourceSpanError) as ctx:
+            ds.get_source_span_fragments(source, body, span, [f"{left_part},", right_part])
+        self.assertEqual("non_breaking_span_split", ctx.exception.reason_code)
+
+    @given(
+        person=st.sampled_from(("Vera", "Clara", "Mina")),
+        role=st.sampled_from(("porter", "curator", "warden")),
+        old_alias=st.sampled_from(("Finch", "Alden", "Sable")),
+        new_alias=st.sampled_from(("Wren", "Lark", "Rowan")),
+        room_a=st.sampled_from(("gallery", "vestibule", "foyer")),
+        room_b=st.sampled_from(("lobby", "cellar", "library")),
+    )
+    @example(person="Vera", role="porter", old_alias="Finch", new_alias="Wren", room_a="gallery", room_b="lobby")
+    def test_superseded_alias_always_refuses_and_second_device_never_resurrects_muted_bound(
+        self, person, role, old_alias, new_alias, room_a, room_b
+    ):
+        if room_a == room_b:
+            return
+        ctx = (
+            f"{person} is the {role}. The {role} was named {old_alias}. "
+            f"{person} was renamed {new_alias}. The next question comes from the {role}."
+        )
+        self.assertEqual("conflict", rq._get_sibling_source_kind(ctx, f"{old_alias} asked."))
+        self.assertEqual("live", rq._get_sibling_source_kind(ctx, f"{new_alias} asked."))
+
+        dev_second = (
+            f"The next question comes from the {room_a} radio. The {room_a} radio was muted. "
+            f"A second radio sat in the {room_b}. It started playing."
+        )
+        dev_bound = (
+            f"The next question comes from the {room_a} radio. The {room_a} radio was muted. "
+            f"A second radio sat in the {room_b}. The {room_a} radio started playing."
+        )
+        self.assertEqual("cleared", rq._get_sibling_source_kind(dev_second, f"{person} asked."))
+        self.assertEqual("conflict", rq._get_sibling_source_kind(dev_bound, f"{person} asked."))
+
+
+if __name__ == "__main__":
+    unittest.main()

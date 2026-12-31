@@ -29,6 +29,7 @@ from itertools import pairwise
 import logging
 import math
 import re
+from typing import NamedTuple
 import unicodedata
 
 from lazy_regex import lazy_compile
@@ -73,6 +74,8 @@ __all__ = (
     "DASH_MARKS",
     "LINE_BREAK",
     "LOCAL_ELISION_RE",
+    "NON_BREAKING_CHANNELS",
+    "NonBreakingSpan",
     "OTHER_PAIRED",
     "PAIRED",
     "SourceSpanError",
@@ -125,6 +128,7 @@ __all__ = (
     "get_interior_dash_ambiguities",
     "get_masked_inner_quotes",
     "get_nested_quote_matcher",
+    "get_non_breaking_spans",
     "get_other_speech_spans",
     "get_source_match_positions",
     "get_source_narration",
@@ -1094,7 +1098,335 @@ class SourceSpanError(ValueError):
                          f'entry={entry_number}; fragment={fragment_number}')
 
 
-def get_source_span_fragments(source_text, original_text, source_span, fragments):
+NON_BREAKING_CHANNELS = ("foreign_phrase", "spell_chant", "dream_void", "diary")
+_NON_BREAKING_CHANNEL_PRIORITY = {
+    "diary": 0,
+    "dream_void": 1,
+    "spell_chant": 2,
+    "foreign_phrase": 3,
+}
+
+
+class NonBreakingSpan(NamedTuple):
+    """Raw-source span that entry mapping and Review must keep intact (#4260)."""
+
+    start: int
+    end: int
+    channel: str
+
+
+_DIARY_LEAD_RE = lazy_compile(
+    r"(?:"
+    r"\b(?:the|his|her|their|my|a|an)\s+(?:diary|journal|logbook|daybook|chronicle)\s+"
+    r"(?:read|reads|noted|notes|recorded|records|began|begins|continued|continues|said|says|entries?)"
+    r"|\b(?:the|his|her|their|my|a|an)\s+(?:diary|journal|logbook|daybook|chronicle)\s+and\s+"
+    r"(?:read|reads|reading|began\s+reading)(?:\s+aloud)?"
+    r"|\b(?:read|reads|reading|wrote|writes|written|copied|quoted)\s+(?:aloud\s+)?(?:from|in)\s+"
+    r"(?:the|his|her|their|my|a|an)\s+(?:diary|journal|logbook|daybook|chronicle)"
+    r"|(?:^|\n)[ \t]*(?:diary|journal|logbook|daybook)\s+entry(?:\s+[^\s:]{1,20}){0,4}"
+    r")\s*[:,]?\s*$",
+    re.I,
+)
+_DIARY_TAIL_RE = lazy_compile(
+    r"^\s*[,—–-]?\s*(?:the|his|her|their|my|a|an)\s+(?:diary|journal|logbook|daybook|chronicle)\s+"
+    r"(?:read|reads|noted|notes|recorded|records|said|says)\b",
+    re.I,
+)
+_DIARY_BODY_HEADER_RE = lazy_compile(r"^(?:diary|journal|logbook|daybook)\s+entry\b", re.I)
+
+_SPELL_CHANT_LEAD_RE = lazy_compile(
+    r"(?:"
+    r"\b(?:chant|chants|chanted|chanting|incant|incants|incanted|incanting|intone|intones|intoned|intoning)\b"
+    r"(?:\s+(?:softly|quietly|loudly|aloud|slowly|firmly|urgently|again|once\s+more|"
+    r"(?:the|a|an|his|her|their|my)\s+(?:spell|chant|incantation|invocation|curse|ward|ritual|hex|charm)))?"
+    r"|\b(?:whispered|murmured|spoke|recited|uttered|breathed|sang|called\s+out|began|cast)\s+"
+    r"(?:the|a|an|his|her|their|my)\s+(?:spell|chant|incantation|invocation|curse|ward|ritual|hex|charm)"
+    r"|\b(?:spell|chant|incantation|invocation)\s*:"
+    r")\s*[:,]?\s*$",
+    re.I,
+)
+_SPELL_CHANT_TAIL_RE = lazy_compile(
+    r"^\s*[,—–-]?\s*(?:"
+    r"(?:(?:she|he|they|i|we)|(?:the\s+)?[^\W\d_][\w'’-]{1,24})\s+(?:chanted|incanted|intoned)\b"
+    r"|(?:chanted|incanted|intoned)\s+(?:(?:she|he|they|i|we)|(?:the\s+)?[^\W\d_][\w'’-]{1,24})\b"
+    r")",
+    re.I,
+)
+
+_DREAM_VOID_LEAD_RE = lazy_compile(
+    r"(?:"
+    r"\b(?:in|inside|within|across|from|through)\s+(?:the|his|her|their|my|a|an)\s+"
+    r"(?:dream[\s-]?space|dreamscape|dream[\s-]?realm|dream[\s-]?void|mindscape|"
+    r"(?:white|black|dark|empty|silent|endless)\s+void|void)\b[^.!?\n]{0,60}"
+    r"|\b(?:the|a|an)\s+(?:dream[\s-]?voice|voice\s+(?:in|from)\s+(?:the\s+)?(?:dream|void))\s+"
+    r"(?:said|spoke|whispered|answered|echoed|murmured|asked|called|replied)\b[^.!?\n]{0,30}"
+    r"|\b(?:in|within)\s+(?:the|his|her|their|my)\s+dreams?\s*,\s*(?:a|the)\s+voice\s+"
+    r"(?:said|spoke|whispered|answered|echoed|murmured|asked|called|replied)\b[^.!?\n]{0,30}"
+    r")\s*[:,]?\s*$",
+    re.I,
+)
+_DREAM_VOID_BLOCK_HEADER_RE = lazy_compile(
+    r"(?:^|\n)[ \t]*(?:in|inside|within|across|from|through)\s+(?:the|his|her|their|my|a|an)\s+"
+    r"(?:dream[\s-]?space|dreamscape|dream[\s-]?realm|dream[\s-]?void|mindscape|"
+    r"(?:white|black|dark|empty|silent|endless)\s+void|void)\s*:\s*$",
+    re.I,
+)
+
+_FOREIGN_CUE_PHRASE = (
+    r"(?:\bin\s+(?:Latin|Greek|French|German|Spanish|Italian|Portuguese|Russian|Japanese|Chinese|"
+    r"Korean|Arabic|Hebrew|Sanskrit|Elvish|Dwarvish|Draconic|Arcane|"
+    r"the\s+(?:old|ancient|foreign|native|elder)\s+(?:tongue|language|script))"
+    r"|\b(?:foreign|untranslated|ancient|old[\s-]tongue)\s+(?:phrase|words|proverb|motto|saying))"
+)
+_FOREIGN_LEAD_RE = lazy_compile(rf"{_FOREIGN_CUE_PHRASE}\s*[:,]?\s*$", re.I)
+_FOREIGN_TAIL_RE = lazy_compile(rf"^\s*[,—–-]?\s*[^.!?\n]{{0,40}}{_FOREIGN_CUE_PHRASE}\b", re.I)
+_ITALIC_FOREIGN_RE = lazy_compile(r"\*([^*\n]{2,80})\*")
+_PAIRED_CLOSER_MAP = {opener: closer for opener, closer in PAIRED}
+_PAIRED_CLOSER_MAP.update({"‘": "’", "'": "'"})
+_NON_BREAKING_BLOCK_LIMIT = 8000
+
+
+def _letter_script(ch):
+    code = ord(ch)
+    if 0x0041 <= code <= 0x024F or 0x1E00 <= code <= 0x1EFF:
+        return "LATIN" if ch.isalpha() else None
+    if 0x0370 <= code <= 0x03FF or 0x1F00 <= code <= 0x1FFF:
+        return "GREEK" if ch.isalpha() else None
+    if 0x0400 <= code <= 0x052F:
+        return "CYRILLIC" if ch.isalpha() else None
+    if 0x0590 <= code <= 0x05FF:
+        return "HEBREW" if ch.isalpha() else None
+    if 0x0600 <= code <= 0x06FF or 0x0750 <= code <= 0x077F:
+        return "ARABIC" if ch.isalpha() else None
+    if 0x0900 <= code <= 0x097F:
+        return "DEVANAGARI" if ch.isalpha() else None
+    if 0x0E00 <= code <= 0x0E7F:
+        return "THAI" if ch.isalpha() else None
+    if 0x3040 <= code <= 0x30FF or 0x4E00 <= code <= 0x9FFF or 0x3400 <= code <= 0x4DBF:
+        return "CJK" if ch.isalpha() else None
+    if 0xAC00 <= code <= 0xD7AF or 0x1100 <= code <= 0x11FF:
+        return "HANGUL" if ch.isalpha() else None
+    return None
+
+
+def _trim_span_edges(text, start, end):
+    while start < end and text[start].isspace():
+        start += 1
+    while end > start and text[end - 1].isspace():
+        end -= 1
+    return start, end
+
+
+def _get_preceding_cue_window(text, opener_pos):
+    para_start = _paragraph_start(text, opener_pos)
+    prefix = text[para_start:opener_pos]
+    if prefix.strip():
+        return prefix[-160:], para_start
+    prev_end = para_start
+    while prev_end > 0 and text[prev_end - 1] in " \t":
+        prev_end -= 1
+    if prev_end > 0 and text[prev_end - 1] in "\n\r":
+        prev_line_end = prev_end - 1
+        if prev_line_end > 0 and text[prev_line_end - 1] == "\r":
+            prev_line_end -= 1
+        prev_line_start = text.rfind("\n", 0, prev_line_end) + 1
+        return text[prev_line_start:prev_line_end][-160:], prev_line_start
+    return "", opener_pos
+
+
+def _find_multiparagraph_quoted_block(text, opener_pos):
+    opener = text[opener_pos]
+    closer = _PAIRED_CLOSER_MAP.get(opener)
+    if closer is None:
+        return None
+    limit = min(len(text), opener_pos + _NON_BREAKING_BLOCK_LIMIT)
+    pos = opener_pos + 1
+    saw_blank = False
+    while pos < limit:
+        blank = BLANK_LINE.search(text, pos, limit)
+        next_close = text.find(closer, pos, limit)
+        if next_close == -1:
+            return None
+        if blank is not None and blank.start() < next_close:
+            saw_blank = True
+        if opener != closer:
+            next_open = text.find(opener, pos, next_close)
+            if next_open != -1:
+                # A reopened paragraph mark inside a multi-paragraph block continues the block
+                # only when immediately after a blank line; otherwise stop to avoid swallowing dialogue.
+                if blank is None or next_open > blank.end() + 2:
+                    return None
+        if not saw_blank:
+            return None
+        body_start, body_end = _trim_span_edges(text, opener_pos + 1, next_close)
+        if body_start < body_end:
+            return body_start, body_end
+        return None
+    return None
+
+
+def _get_non_breaking_span_records(text, convention=None):
+    """Return ordered ``(NonBreakingSpan, quoted_block)`` records for ``text`` (#4260)."""
+    if not text:
+        return []
+    records = []
+    seen = set()
+
+    def add(start, end, channel, quoted_block=False):
+        start, end = _trim_span_edges(text, start, end)
+        if start >= end:
+            return
+        key = (start, end, channel)
+        if key not in seen:
+            seen.add(key)
+            records.append((NonBreakingSpan(start, end, channel), quoted_block))
+
+    # 1. Inspect single-paragraph paired quote spans for diary, spell_chant, dream_void, and cued foreign_phrase.
+    single_pairs = sorted(_paired_spans(text))
+    dream_block_tail = None
+    for body_start, body_end in single_pairs:
+        opener_pos = body_start - 1
+        while opener_pos > 0 and text[opener_pos].isspace():
+            opener_pos -= 1
+        closer_pos = body_end
+        while closer_pos < len(text) and text[closer_pos].isspace():
+            closer_pos += 1
+        lead, _ = _get_preceding_cue_window(text, opener_pos)
+        tail = text[closer_pos + 1:min(len(text), closer_pos + 81)]
+        tail = tail.split("\n", 1)[0]
+        body = text[body_start:body_end]
+
+        in_dream_block = False
+        if dream_block_tail is not None:
+            gap = text[dream_block_tail:opener_pos]
+            if "\n" in gap and BLANK_LINE.search(gap) is None and not gap.strip():
+                in_dream_block = True
+            else:
+                dream_block_tail = None
+
+        if _DIARY_LEAD_RE.search(lead) or _DIARY_TAIL_RE.search(tail) or _DIARY_BODY_HEADER_RE.match(body):
+            add(body_start, body_end, "diary", False)
+            continue
+        if _SPELL_CHANT_LEAD_RE.search(lead) or _SPELL_CHANT_TAIL_RE.search(tail):
+            add(body_start, body_end, "spell_chant", False)
+            continue
+        if in_dream_block or _DREAM_VOID_LEAD_RE.search(lead) or _DREAM_VOID_BLOCK_HEADER_RE.search(lead):
+            add(body_start, body_end, "dream_void", False)
+            if _DREAM_VOID_BLOCK_HEADER_RE.search(lead) or in_dream_block:
+                dream_block_tail = closer_pos + 1
+            continue
+        if (len(body) <= 80 and len(body.split()) <= 10 and BLANK_LINE.search(body) is None
+                and (_FOREIGN_LEAD_RE.search(lead) or _FOREIGN_TAIL_RE.search(tail))):
+            add(body_start, body_end, "foreign_phrase", False)
+
+    # 2. Multi-paragraph quoted diary, spell_chant, or dream_void blocks crossing blank lines.
+    single_openers = set()
+    for body_start, _ in single_pairs:
+        pos = body_start - 1
+        while pos > 0 and text[pos].isspace():
+            pos -= 1
+        single_openers.add(pos)
+    for mark in _PAIRED_MARK_RE.finditer(text):
+        pos = mark.start()
+        if pos in single_openers or text[pos] not in _PAIRED_CLOSER_MAP:
+            continue
+        lead, _ = _get_preceding_cue_window(text, pos)
+        channel = None
+        if _DIARY_LEAD_RE.search(lead):
+            channel = "diary"
+        elif _SPELL_CHANT_LEAD_RE.search(lead):
+            channel = "spell_chant"
+        elif _DREAM_VOID_LEAD_RE.search(lead) or _DREAM_VOID_BLOCK_HEADER_RE.search(lead):
+            channel = "dream_void"
+        if channel is None:
+            continue
+        block = _find_multiparagraph_quoted_block(text, pos)
+        if block is not None:
+            add(block[0], block[1], channel, True)
+
+    # 3. Explicitly cued italic foreign phrases outside quotes.
+    for match in _ITALIC_FOREIGN_RE.finditer(text):
+        body = match.group(1).strip()
+        if not body or len(body.split()) > 10:
+            continue
+        lead, _ = _get_preceding_cue_window(text, match.start())
+        tail = text[match.end():min(len(text), match.end() + 80)].split("\n", 1)[0]
+        if _FOREIGN_LEAD_RE.search(lead) or _FOREIGN_TAIL_RE.search(tail):
+            add(match.start(1), match.end(1), "foreign_phrase", False)
+
+    # 4. Inline short secondary-script phrases embedded inside a dominant-script book.
+    script_counts = Counter()
+    for ch in text:
+        script = _letter_script(ch)
+        if script is not None:
+            script_counts[script] += 1
+    total_letters = sum(script_counts.values())
+    if total_letters >= 40 and len(script_counts) >= 2:
+        dominant_script, dominant_count = script_counts.most_common(1)[0]
+        if dominant_count / total_letters >= 0.75:
+            line_start = 0
+            for raw_line in text.splitlines(keepends=True):
+                line = raw_line.rstrip("\r\n")
+                dom_in_line = sum(1 for ch in line if _letter_script(ch) == dominant_script)
+                if dom_in_line >= 2:
+                    idx = 0
+                    line_len = len(line)
+                    while idx < line_len:
+                        sc = _letter_script(line[idx])
+                        if sc is None or sc == dominant_script:
+                            idx += 1
+                            continue
+                        run_start = idx
+                        run_end = idx
+                        letters = 0
+                        tokens = 1
+                        while idx < line_len:
+                            cur = line[idx]
+                            cur_sc = _letter_script(cur)
+                            if cur_sc == sc:
+                                letters += 1
+                                run_end = idx + 1
+                                idx += 1
+                            elif cur in " -'’" and idx + 1 < line_len and _letter_script(line[idx + 1]) == sc:
+                                if cur == " ":
+                                    tokens += 1
+                                idx += 1
+                            else:
+                                break
+                        fragment = line[run_start:run_end]
+                        if letters >= 2 and tokens <= 6 and len(fragment) <= 48:
+                            with_stop = line[run_start:run_end + 1] if (
+                                run_end < line_len and line[run_end] in ".。!！?？"
+                            ) else fragment
+                            if is_quote_reporting_tag(fragment) or is_quote_reporting_tag(with_stop):
+                                continue
+                            before_text = line[:run_start].rstrip()
+                            after_text = line[run_end:].lstrip()
+                            starts_sentence = not before_text or before_text[-1] in ".!?。！？"
+                            ends_sentence = not after_text or after_text[0] in ".!?。！？"
+                            if starts_sentence and ends_sentence:
+                                continue
+                            if sc == "LATIN":
+                                before_ch = line[run_start - 1] if run_start > 0 else ""
+                                after_ch = line[run_end] if run_end < line_len else ""
+                                framed = (before_ch in QUOTE_MARKS or before_ch == "*") and (
+                                    after_ch in QUOTE_MARKS or after_ch == "*"
+                                )
+                                if tokens < 2 and not framed:
+                                    continue
+                            add(line_start + run_start, line_start + run_end, "foreign_phrase", False)
+                line_start += len(raw_line)
+
+    records.sort(key=lambda item: (item[0].start, -item[0].end, _NON_BREAKING_CHANNEL_PRIORITY[item[0].channel]))
+    return records
+
+
+def get_non_breaking_spans(text, convention=None):
+    """Return ordered ``NonBreakingSpan(start, end, channel)`` hints for ``text`` (#4260)."""
+    return [record[0] for record in _get_non_breaking_span_records(text, convention)]
+
+
+def get_source_span_fragments(source_text, original_text, source_span, fragments, *, non_breaking_spans=None):
     """Map an ordered partition within one established raw-source interval."""
     if not isinstance(source_text, str):
         raise SourceSpanError('source_unavailable', fragment_number=1)
@@ -1129,6 +1461,18 @@ def get_source_span_fragments(source_text, original_text, source_span, fragments
         spans.append([left, right])
         previous_end = right
         cursor += len(needle) + 1
+    if len(spans) > 1:
+        protected = (
+            [(item[0], item[1]) for item in non_breaking_spans]
+            if non_breaking_spans is not None
+            else [(item.start, item.end) for item in get_non_breaking_spans(source_text)]
+        )
+        for nb_start, nb_end in protected:
+            if nb_end <= start or nb_start >= end:
+                continue
+            for number, (left, right) in enumerate(spans, 1):
+                if (nb_start < right < nb_end) or (nb_start < left < nb_end):
+                    raise SourceSpanError('non_breaking_span_split', fragment_number=number)
     return spans
 
 
@@ -1224,6 +1568,7 @@ def mark_entries(entries, source_text, convention=None, speaker_names=None):
     # does not would attribute three lines from noise.
     labels = (dict(speaker_labels(source_text, speaker_names=speaker_names))
               if uses_speaker_labels(source_text, speaker_names=speaker_names) else {})
+    non_breaking = _get_non_breaking_span_records(source_text, convention)
     normalized_source, raw_offsets = _normalize_with_offsets(source_text)
     marked, cursor = [], 0
     used_positions = {}
@@ -1234,6 +1579,8 @@ def mark_entries(entries, source_text, convention=None, speaker_names=None):
         row.pop('source_span', None)
         row.pop('spoken', None)
         row.pop('dialogue_ambiguity', None)
+        row.pop('dialogue_channel', None)
+        row.pop('non_breaking_span', None)
         needle = _entry_needle(entry)
         if needle:
             if match_positions is None:
@@ -1258,6 +1605,11 @@ def mark_entries(entries, source_text, convention=None, speaker_names=None):
                 entry_end = raw_offsets[normalized_where + len(needle) - 1] + 1
                 overlap = any(span_start < entry_end and entry_start < span_stop
                               for span_start, span_stop in spans)
+                nb_match = next(
+                    ((nb, quoted_block) for nb, quoted_block in non_breaking
+                     if nb.start < entry_end and entry_start < nb.end),
+                    None,
+                )
                 if not overlap and any(span_start < entry_end and entry_start < span_stop
                                        for span_start, span_stop in unverified_tails):
                     # After a period-like tag the speaker is not established:
@@ -1290,9 +1642,17 @@ def mark_entries(entries, source_text, convention=None, speaker_names=None):
                     # instead of overwriting the model with NARRATOR
                     # (#2447 r8 BLOCKER 2).
                     row["dialogue_ambiguity"] = "other_convention"
+                elif not overlap and nb_match is not None and nb_match[1]:
+                    # Multi-paragraph quoted non-breaking block (diary, chant,
+                    # or dream exchange) crossing a blank line: keep the model's
+                    # voice rather than overwriting it as narration (#4260).
+                    row["dialogue_ambiguity"] = "other_convention"
                 else:
                     row["spoken"] = bool(overlap)
                 row["source_span"] = [entry_start, entry_end]
+                if nb_match is not None:
+                    row["dialogue_channel"] = nb_match[0].channel
+                    row["non_breaking_span"] = [nb_match[0].start, nb_match[0].end]
                 # THE AUTHOR'S OWN ANSWER, where the book prints one. Checked
                 # against the model on set7_part01: they agree on 2,909 of
                 # 2,967 lines, and every disagreement is the model misspelling
