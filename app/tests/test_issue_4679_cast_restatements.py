@@ -432,6 +432,50 @@ class NewNameTests(unittest.TestCase):
                     self.assertTrue(is_one_row(cast, "MISS ANNE HART", "ANNE HART"), cast)
                     self.assertFalse(is_one_row(cast, "MARY ANNE HART", "ANNE HART"), cast)
 
+    def test_a_single_row_for_an_earlier_disputed_title_keeps_its_cast_row(self):
+        """MISS CLARA HART was disputed in part 1, so a single later row with CLARA HART must not drop its cast row."""
+        people = (("Clara Hart", "Clara", "Miss Clara Hart", "the guard"),)
+        text = write_text(", ".join(itertools.chain(*people, ("the crowd", "Miles", "Miles Vane"))))
+        first = read("CLARA [MISS CLARA HART, THE GUARD]; CLARA HART [MISS CLARA HART]")
+        second = read("MISS CLARA HART [CLARA HART]")
+        third = read("CLARA HART [CLARA, THE GUARD]; CLARA [CLARA HART, THE GUARD]")
+        for reply in (third, third[::-1]):
+            with self.subTest(lang="en", reply=reply):
+                cast, _, _, report = build_parts([first, second, [*reply, MILES]], text, people=people)
+                self.assertEqual([("completed", 1)] * 3, [(part["status"], part["attempts"]) for part in report])
+                self.assertEqual({frozenset({FULL, "CLARA", "MISS CLARA HART", GUARD}), frozenset({"MILES", "MILES VANE"})}, get_groups(cast))
+        # Same companion path in Spanish with a shared family name and an unrelated established person.
+        es_people = (("Juan Pablo Ortega", "Juan", "Don Juan Pablo Ortega", "el hombre viejo"),
+                     ("Pablo Ortega", "Pablo", "Señor Ortega", "Don Pablo", "Don Pablo Ortega", "el guardia"))
+        es_text = write_text(", ".join(itertools.chain(*es_people, ("Miles", "Miles Vane"))))
+        es_first = read("JUAN [DON JUAN PABLO ORTEGA, EL HOMBRE VIEJO]; JUAN PABLO ORTEGA [DON JUAN PABLO ORTEGA]; "
+                        "DON PABLO ORTEGA [SEÑOR ORTEGA, PABLO ORTEGA, EL GUARDIA]")
+        es_second = read("PABLO ORTEGA []; DON JUAN PABLO ORTEGA [JUAN PABLO ORTEGA]")
+        es_third = read("DON PABLO ORTEGA [SEÑOR ORTEGA, PABLO ORTEGA, EL GUARDIA]; "
+                        "EL GUARDIA [PABLO ORTEGA, SEÑOR ORTEGA, DON PABLO ORTEGA]; "
+                        "JUAN PABLO ORTEGA [EL HOMBRE VIEJO]; JUAN PABLO ORTEGA [JUAN, EL HOMBRE VIEJO]; "
+                        "JUAN [JUAN PABLO ORTEGA, EL HOMBRE VIEJO]")
+        cast, _, _, report = build_parts([es_first, es_second, [*es_third, MILES]], es_text, people=es_people)
+        self.assertEqual([("completed", 1)] * 3, [(part["status"], part["attempts"]) for part in report])
+        self.assertIn(frozenset({"JUAN", "JUAN PABLO ORTEGA", "DON JUAN PABLO ORTEGA", "EL HOMBRE VIEJO"}), get_groups(cast))
+        # Positive guard: a crowd mention does not dispute the title.
+        crowd_cast, _, crowd_model, crowd_rep = build_parts(
+            [read("CLARA HART [THE GUARD]; THE CROWD [MISS CLARA HART]"), [*second, MILES]], text, people=people)
+        self.assertEqual([("completed", 1)] * 2, [(part["status"], part["attempts"]) for part in crowd_rep])
+        self.assertEqual([], crowd_model.questions)
+        self.assertTrue(is_one_row(crowd_cast, FULL, "MISS CLARA HART"), crowd_cast)
+
+    def test_an_earlier_dispute_counts_in_any_row_of_the_part(self):
+        """MISS CLARA HART keeps her row, and the next part can ask about her name, wherever the first part has the two claims."""
+        first = [*read("CLARA [MISS CLARA HART, THE GUARD]; CLARA HART [MISS CLARA HART]"), MILES]
+        later = read("CLARA HART [CLARA, THE GUARD]; CLARA [CLARA HART, THE GUARD]")
+        hers = frozenset({FULL, "CLARA", "MISS CLARA HART", GUARD})
+        for reply in itertools.permutations(first):
+            with self.subTest(reply=reply):
+                cast, _, _, report = build_parts([[*reply], read("MISS CLARA HART [CLARA HART]"), [*later, MILES]], TEXT, people=[hers])
+                self.assertEqual([("completed", 1)] * 3, [(part["status"], part["attempts"]) for part in report])
+                self.assertEqual({hers, frozenset({"MILES", "MILES VANE"})}, get_groups(cast))
+
     def test_an_accent_does_not_move_a_title_between_established_people(self):
         first = read("JOSE MORENO [EL HOMBRE VIEJO]; SEÑOR DE LEÓN [JOSÉ DE LEÓN]")
         later = read("JOSE [DON JOSE, JOSE MORENO]; JOSE [DON JOSE, JOSE MORENO, EL HOMBRE VIEJO]; "

@@ -810,7 +810,9 @@ def _get_reply_rows(reply, cast, people, near_names, text, restated=(), *, earli
             return None
         person = known[full]
         if not _is_part_of(own[short], names[full]):
-            # A title alone can introduce the name. Another row for the same person needs the full restatement check.
+            # A title alone can introduce the name. A previously disputed title or another row for the same person cannot.
+            if any(keys[0] is not None and short in keys for _, keys in earlier):
+                return None
             if not _is_name_of(own[short], names[full], (person["name"], *person["aliases"])):
                 return None
             if any(known.get(key) is person for key in mentions if key not in own):
