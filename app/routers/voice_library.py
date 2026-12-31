@@ -1478,7 +1478,79 @@ def _get_connected_names(document, speakers):
     def get_voice_key(name):
         return get_card_key(get_key(name))
 
-    return get_voice_key, {speaker: connected.get(key, ()) for speaker, key in speaker_keys.items()}
+    listed_voice_keys = {get_card_key(key) for key in listed}
+    row_labels = {}
+    for row in rows:
+        labels = tuple(row.values())
+        for row_key in row:
+            row_labels[row_key] = labels
+    speaker_labels = {speaker: row_labels.get(key, ()) for speaker, key in speaker_keys.items()}
+    return get_voice_key, {speaker: connected.get(key, ()) for speaker, key in speaker_keys.items()}, listed_voice_keys, speaker_labels
+
+
+_REPAIR_SOURCE_ENCODINGS = (
+    "cp1250", "iso8859_2", "cp1251", "koi8_r",
+    "utf-8", "cp932", "euc_jp", "gb18030", "big5",
+)
+_REPAIR_MISREAD_ENCODINGS = ("cp1252", "latin-1")
+
+
+def _normalize_repair_label(label):
+    """Normalize whitespace, silent characters, case, and NFC without stripping diacritics."""
+    return normalize("NFC", remove_silent_word_characters(get_normalized_speaker_label(label)).upper())
+
+
+def _get_misread_spellings(char, source_encoding, misread_encoding, is_last):
+    """How ``char`` can look in either case after the wrong decoding, longest spelling first."""
+    spellings = set()
+    for variant in (char.lower(), char.upper()):
+        try:
+            decoded = variant.encode(source_encoding).decode(misread_encoding)
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            continue
+        garbled = normalize("NFC", remove_silent_word_characters(decoded).upper()).replace("\u00a0", " ")
+        spellings.add(garbled.rstrip(" ") if is_last else garbled)
+    return tuple(sorted(spellings - {""}, key=len, reverse=True))
+
+
+def _get_misread_forms(label):
+    """Return the normalized ``label`` and, for each wrong legacy decoding, the spellings of each character (#4789).
+
+    An ASCII label has no forms, because these encodings all agree on ASCII."""
+    target = _normalize_repair_label(label)
+    forms = {}
+    if not target.isascii():
+        last = len(target) - 1
+        for source_encoding, misread_encoding in itertools.product(_REPAIR_SOURCE_ENCODINGS, _REPAIR_MISREAD_ENCODINGS):
+            form = []
+            for index, char in enumerate(target):
+                spellings = (char,) if char.isascii() else _get_misread_spellings(
+                    char, source_encoding, misread_encoding, index == last)
+                if not spellings:
+                    break
+                form.append(spellings)
+            else:
+                forms[tuple(form)] = None
+    return target, tuple(forms)
+
+
+def _is_misread_form(old_label, form):
+    pos = 0
+    for spellings in form:
+        matched = next((spelling for spelling in spellings if old_label.startswith(spelling, pos)), None)
+        if matched is None:
+            return False
+        pos += len(matched)
+    return pos == len(old_label)
+
+
+def _get_speakers_with_misread_name(name, speaker_forms):
+    """The speakers whose name or alias turns into the old ``name`` when the book is decoded wrongly."""
+    old_label = _normalize_repair_label(name)
+    if old_label.isascii():
+        return []
+    return [speaker for speaker, labels in speaker_forms.items() if any(
+        old_label != target and any(_is_misread_form(old_label, form) for form in forms) for target, forms in labels)]
 
 
 def _has_voice(name, card):
@@ -1491,16 +1563,22 @@ def get_earlier_voices(document, voices, speakers):
 
     An offer needs a character without a voice, and an old name that has a voice and no lines. If one of the
     characters has the old voice already, there is no offer: the voice belongs to one of them."""
-    get_voice_key, connected = _get_connected_names(document, speakers)
+    get_voice_key, connected, listed_voice_keys, speaker_labels = _get_connected_names(document, speakers)
     cards = {speaker: get_voice_card_entry(voices, speaker, same_person_only=True) for speaker in speakers}
     in_use = {get_voice_key(name) for speaker in speakers for name in (
         speaker, get_speaking_name(speaker, voices)) if name}
-    offers = []
+    offers, speaker_forms = [], None
     for name, card in voices.items():
         key = get_voice_key(name)
         if key in in_use or _is_damaged_voice(name, card) or not _has_voice(name, card) or get_voice_alias(card):
             continue
         related = [speaker for speaker in speakers if key in connected[speaker]]
+        if not related and key not in listed_voice_keys:
+            # A long cast has thousands of labels, so read each one once and not once for every old voice.
+            if speaker_forms is None:
+                speaker_forms = {speaker: [_get_misread_forms(label) for label in speaker_labels[speaker]]
+                                 for speaker in speakers}
+            related = _get_speakers_with_misread_name(name, speaker_forms)
         waiting = [speaker for speaker in related if not _has_voice(*cards[speaker])
                    and not _is_damaged_voice(speaker, cards[speaker][1])]
         if waiting and not any(isinstance(cards[speaker][1], dict) and is_same_voice(cards[speaker][1], card)

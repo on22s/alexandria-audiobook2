@@ -427,7 +427,7 @@
             );
         }).finally(() => { window._voiceRosterStartupPending = null; });
         // Before the book name is known, the page drops the reply as one for another book.
-        const loadStartupCastList = () => loadCastList(false);
+        const loadStartupCastList = () => loadCastList(null);
         startupConfig.then(loadStartupCastList, loadStartupCastList);
         loadSavedScripts();
         loadDesignedVoices();

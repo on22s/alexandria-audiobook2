@@ -1514,6 +1514,18 @@
             "maxItems": 2000,
             "title": "Cast",
             "type": "array"
+          },
+          "expected_cast_sha256": {
+            "anyOf": [
+              {
+                "pattern": "^([0-9a-f]{64})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Cast Sha256"
           }
         },
         "required": [
@@ -9208,7 +9220,7 @@
         "summary": "Delete Cast List"
       },
       "get": {
-        "description": "Return the selected book's cast list, or {\"cast\": null} if absent.\n\nIncludes identity_collisions when validation reports accent-fold conflicts,\nand built_by_older_version when an older version built the list.",
+        "description": "Return the selected book's cast list, or {\"cast\": null} if absent.\n\nIncludes cast_sha256 for optimistic concurrency, identity_collisions when\nvalidation reports accent-fold conflicts, and built_by_older_version when\nan older version built the list.",
         "operationId": "get_cast_list_api_cast_list_get",
         "responses": {
           "200": {
@@ -9223,7 +9235,7 @@
         "summary": "Get Cast List"
       },
       "post": {
-        "description": "Save a hand-edited cast list that passes generation validation.\n\nIncludes identity_collisions when validation reports accent-fold conflicts,\nand built_by_older_version when an older version built the edited list.",
+        "description": "Save a hand-edited cast list that passes generation validation.\n\nValidates expected_cast_sha256 when provided (returning 409 on conflict),\nand includes cast_sha256, identity_collisions when validation reports\naccent-fold conflicts, and built_by_older_version when an older version\nbuilt the edited list.",
         "operationId": "save_cast_list_endpoint_api_cast_list_post",
         "requestBody": {
           "content": {
