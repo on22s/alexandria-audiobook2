@@ -83,6 +83,32 @@ class ProjectStatusJournalTests(unittest.TestCase):
         audio, rate = sf.read(self.root / final[0]["audio_path"])
         self.assertEqual((len(audio), rate), (2400, 24000))
 
+    def test_render_finishes_after_a_second_manager_compacts_and_starts_a_new_journal(self):
+        """#4386: the finished line was refused, and its audio was lost."""
+        def edit():
+            second = ProjectManager(str(self.root))
+            second.update_chunk(1, {"text": "edited second"})
+            self.assertFalse(self.journal.exists())
+            with second._chunks_lock, file_lock(second.chunks_path):
+                second._get_status_journal_locked().ensure_writable()
+            second._update_chunk_fields_by_uid("1", status="error", error="second manager")
+            self.manager.load_chunks()  # Pin the new journal, then restart it again.
+            second.update_chunk(1, {"text": "edited twice"})
+            with second._chunks_lock, file_lock(second.chunks_path):
+                second._get_status_journal_locked().ensure_writable()
+            second._update_chunk_fields_by_uid("1", status="error", error="second manager")
+
+        result, errors = self.run_during_generation(edit)
+        self.assertEqual(errors, [])
+        self.assertEqual(result[0]["completed"], [0])
+        final = json.loads(Path(self.manager.chunks_path).read_text())
+        self.assertEqual(final[0]["status"], "done")
+        self.assertEqual((final[1]["text"], final[1]["status"], final[1]["error"]),
+                         ("edited twice", "error", "second manager"))
+        self.assertFalse(self.journal.exists())
+        audio, rate = sf.read(self.root / final[0]["audio_path"])
+        self.assertEqual((len(audio), rate), (2400, 24000))
+
     def test_completion_preserves_valid_external_journal_edits(self):
         snapshot = Path(self.manager.chunks_path)
         original = snapshot.read_bytes()

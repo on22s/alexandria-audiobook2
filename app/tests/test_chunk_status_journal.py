@@ -1,4 +1,5 @@
 """Native durable replay, interruption and identity boundaries for chunk deltas."""
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import copy
 import hashlib
@@ -8,6 +9,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import Mock, patch
@@ -18,6 +20,7 @@ import adapter_publication
 import chunk_status_journal as journal
 import project_scope_files
 from tests import hypothesis_profile  # noqa: F401 - activate the shared CI profile
+from utils import file_lock
 
 
 class ChunkStatusJournalTests(unittest.TestCase):
@@ -453,6 +456,327 @@ os.kill(os.getpid(),signal.SIGKILL)
         self.assertIsNone(manager._versions)
         # A complete record may reach disk despite an fsync failure; re-read it.
         self.assertEqual(manager.get_row("one")["status"], "done")
+
+
+class SecondManagerTests(unittest.TestCase):
+    """#4386: long-lived managers follow each other's locked changes to one book."""
+    manager = ChunkStatusJournalTests.manager
+    setUp = ChunkStatusJournalTests.setUp
+
+    def start_book(self):
+        """Restore the first snapshot, without a journal."""
+        self.path.write_bytes(json.dumps(self.rows, indent=2).encode())
+        self.manager().path.unlink(missing_ok=True)
+
+    def save_interrupted(self, manager, rows, *, stop):
+        """Compact until one step fails: before the snapshot, after it, or at the journal delete."""
+        save, unlink = journal.save_adapter_publication_bytes, Path.unlink
+        published = False
+
+        def save_bytes(path, *args, **kwargs):
+            nonlocal published
+            if path == str(self.path) and stop == "before_snapshot":
+                raise OSError("interrupted")
+            save(path, *args, **kwargs)
+            published = published or path == str(self.path)
+            if published and stop == "after_snapshot":
+                raise OSError("interrupted")
+
+        def delete(path, *args, **kwargs):
+            # An earlier delete can still finish the previous compaction.
+            if published and path == manager.path and stop == "journal_delete":
+                raise OSError("interrupted")
+            return unlink(path, *args, **kwargs)
+
+        with patch.object(journal, "save_adapter_publication_bytes", save_bytes), \
+                patch.object(Path, "unlink", delete), self.assertRaisesRegex(OSError, "interrupted"):
+            manager.save_compacted(rows)
+
+    def tear(self, manager):
+        """Leave the start of a record that no manager will ever finish."""
+        with manager.path.open("ab") as handle:
+            handle.write(b'{"unfinished')
+
+    def drop_journal_id(self, manager):
+        """Leave the header that an older app version writes."""
+        header, _, records = manager.path.read_bytes().partition(b"\n")
+        header = json.loads(header)
+        header.pop("journal_id", None)
+        manager.path.write_bytes(json.dumps(header).encode() + b"\n" + records)
+
+    def restart_changed(self, *, legacy=False):
+        first, second = self.manager(), self.manager()
+        if legacy:
+            first.ensure_writable()
+            self.drop_journal_id(first)
+        first.apply_update("one", {"status": "done"})
+        second.save_compacted(second.get_rows())
+        second.apply_update("two", {"status": "error"})
+        if legacy:
+            self.drop_journal_id(second)
+        return first
+
+    def restart_identical(self, *, legacy=False):
+        """The saved rows equal the old snapshot, so its digest cannot show the new journal."""
+        first, second = self.manager(), self.manager()
+        first.ensure_writable()
+        if legacy:
+            self.drop_journal_id(first)
+        first.apply_update("one", {"status": "generating"})
+        second.apply_update("one", {"status": "pending"})
+        before = self.path.read_bytes()
+        second.save_compacted(second.get_rows())
+        self.assertEqual(self.path.read_bytes(), before)
+        second.apply_update("two", {"status": "error"})
+        return first
+
+    def repair_torn(self, *, append=True):
+        first, second = self.manager(), self.manager()
+        second.apply_update("one", {"status": "done"})
+        self.tear(second)
+        first.get_rows()
+        if append:
+            second.apply_update("two", {"status": "error"})
+        else:
+            second.ensure_writable()
+        return first
+
+    def repair_unpublished_compaction(self):
+        first, second = self.manager(), self.manager()
+        second.apply_update("one", {"status": "done"})
+        self.save_interrupted(second, second.get_rows(), stop="before_snapshot")
+        first.get_rows()
+        second.apply_update("two", {"status": "error"})
+        return first
+
+    def repair_own_unpublished_compaction(self):
+        first, second = self.manager(), self.manager()
+        first.apply_update("one", {"status": "done"})
+        self.save_interrupted(first, first.get_rows(), stop="before_snapshot")
+        second.apply_update("two", {"status": "error"})
+        return first
+
+    def publish_and_keep_journal(self, *, reader="earlier"):
+        first, second = self.manager(), self.manager()
+        first.apply_update("one", {"status": "done"})
+        self.save_interrupted(second, second.get_rows(), stop="journal_delete")
+        return first if reader == "earlier" else second
+
+    def finish_published_compaction(self):
+        self.publish_and_keep_journal()
+        first, second = self.manager(), self.manager()
+        first.get_rows()
+        second.apply_update("two", {"status": "error"})
+        return first
+
+    def lose_own_snapshot_reply(self):
+        manager = self.manager()
+        manager.apply_update("one", {"status": "done"})
+        self.save_interrupted(manager, manager.get_rows(), stop="after_snapshot")
+        return manager
+
+    def lose_own_journal_reply(self, *, restart):
+        """The new journal reaches the disk, but its writer sees an error."""
+        if restart:
+            manager = self.publish_and_keep_journal(reader="own")
+        else:
+            manager = self.manager()
+            manager.apply_update("one", {"status": "done"})
+            self.tear(manager)
+        save = journal.save_adapter_publication_bytes
+
+        def save_bytes(path, *args, **kwargs):
+            save(path, *args, **kwargs)
+            if path == str(manager.path):
+                raise OSError("interrupted")
+
+        with patch.object(journal, "save_adapter_publication_bytes", save_bytes), \
+                self.assertRaisesRegex(OSError, "interrupted"):
+            manager.apply_update("two", {"status": "error"})
+        return manager
+
+    def test_an_earlier_manager_adopts_every_locked_change_of_the_files(self):
+        changes = {"restart, changed snapshot": self.restart_changed,
+                   "restart, identical snapshot": self.restart_identical,
+                   "restart after a journal without an ID": lambda: self.restart_identical(legacy=True),
+                   "restart, no journal has an ID": lambda: self.restart_changed(legacy=True),
+                   "torn journal repaired": lambda: self.repair_torn(append=False),
+                   "torn journal repaired and extended": self.repair_torn,
+                   "unpublished compaction repaired": self.repair_unpublished_compaction,
+                   "own unpublished compaction repaired": self.repair_own_unpublished_compaction,
+                   "published, journal not deleted": self.publish_and_keep_journal,
+                   "own journal delete failed": lambda: self.publish_and_keep_journal(reader="own"),
+                   "published, then restarted": self.finish_published_compaction,
+                   "own snapshot reply lost": self.lose_own_snapshot_reply,
+                   "own repair reply lost": lambda: self.lose_own_journal_reply(restart=False),
+                   "own restart reply lost": lambda: self.lose_own_journal_reply(restart=True)}
+        for name, change in changes.items():
+            for first_use in ("read", "update"):
+                with self.subTest(change=name, first_use=first_use), patch.object(journal.logger, "warning"):
+                    self.start_book()
+                    earlier = change()
+                    expected = self.manager().get_rows()
+                    self.assertNotEqual(expected, self.rows)
+                    if first_use == "read":
+                        self.assertEqual(earlier.get_rows(), expected)
+                    expected[1]["error"] = "kept"
+                    self.assertEqual(earlier.apply_update("two", {"error": "kept"}), expected[1])
+                    self.assertEqual(earlier.get_rows(), expected)
+                    self.assertEqual(self.manager().get_rows(), expected)
+                    earlier.save_compacted(earlier.get_rows())
+                    self.assertFalse(earlier.path.exists())
+                    self.assertEqual(json.loads(self.path.read_bytes()), expected)
+                    expected[0]["text"] = "edited"
+                    earlier.save_compacted(expected)  # Again, with no read since the last save.
+                    self.assertEqual(json.loads(self.path.read_bytes()), expected)
+
+    def test_a_published_snapshot_cannot_be_rolled_back_under_an_open_manager(self):
+        before = self.path.read_bytes()
+        manager = self.manager()
+        manager.apply_update("one", {"status": "done"})
+        rows = manager.get_rows()
+        rows[0]["text"] = "edited"
+        self.save_interrupted(manager, rows, stop="journal_delete")
+        self.assertEqual(manager.get_rows(), rows)
+        self.path.write_bytes(before)
+        with patch.object(journal.logger, "warning"):
+            self.assertEqual(self.manager().get_row("one")["text"], "first")  # A new manager cannot see the loss.
+            with self.assertRaisesRegex(ValueError, "outside this journal"):
+                manager.get_rows()
+            with self.assertRaisesRegex(ValueError, "outside this journal"):
+                manager.apply_update("two", {"status": "error"})
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_rows_read_before_another_managers_restart_cannot_be_compacted(self):
+        for change in (self.restart_changed, self.restart_identical):
+            with self.subTest(change=change.__name__):
+                self.start_book()
+                earlier = change()
+                stale = copy.deepcopy(earlier._rows)
+                files = self.path.read_bytes(), earlier.path.read_bytes()
+                expected = self.manager().get_rows()
+                self.assertNotEqual(stale, expected)
+                for _ in range(2):
+                    with self.assertRaisesRegex(ValueError, "outside"):
+                        earlier.save_compacted(stale)
+                    self.assertEqual((self.path.read_bytes(), earlier.path.read_bytes()), files)
+                self.assertEqual(earlier.get_rows(), expected)
+                earlier.save_compacted(earlier.get_rows())
+                self.assertEqual(json.loads(self.path.read_bytes()), expected)
+
+    def test_changed_committed_records_are_never_adopted_as_a_managers_work(self):
+        def edit(data):
+            changed = data.replace(b"old.wav", b"new.wav")
+            self.assertNotEqual(changed, data)
+            return changed
+
+        def respell_header(data):
+            header, _, records = data.partition(b"\n")
+            return json.dumps(json.loads(header), indent=None).encode() + b"\n" + records
+
+        def add_compaction(data):
+            # The record names the snapshot, but the update before it is not ours.
+            rows = json.dumps([dict(self.rows[0], text="other"), self.rows[1]]).encode()
+            self.path.write_bytes(rows)
+            record = {"type": "compact", "snapshot_sha256": hashlib.sha256(rows).hexdigest(), "sequence": 3}
+            return data + json.dumps(record).encode() + b"\n"
+
+        changes = {"record edited after a torn read": (True, lambda data: edit(data[:data.rfind(b"\n") + 1])),
+                   "last record removed": (False, lambda data: b"".join(data.splitlines(True)[:-1])),
+                   "last record removed after a torn read":
+                       (True, lambda data: b"".join(data.splitlines(True)[:-2])),
+                   "record edited under a respelled header": (False, lambda data: respell_header(edit(data))),
+                   "record edited before a compaction": (False, lambda data: add_compaction(edit(data)))}
+        for name, (torn, change) in changes.items():
+            for operation in ("read", "update"):
+                with self.subTest(change=name, operation=operation), patch.object(journal.logger, "warning"):
+                    self.start_book()
+                    manager = self.manager()
+                    manager.apply_update("one", {"audio_path": "voicelines/old.wav"})
+                    manager.apply_update("two", {"status": "done"})
+                    if torn:
+                        self.tear(manager)
+                        manager.get_rows()
+                    manager.path.write_bytes(change(manager.path.read_bytes()))
+                    files = self.path.read_bytes(), manager.path.read_bytes()
+                    self.manager().get_rows()  # The pair is valid. Only our earlier bytes show the change.
+                    with self.assertRaisesRegex(ValueError, "outside this journal"):
+                        if operation == "read":
+                            manager.get_rows()
+                        else:
+                            manager.apply_update("two", {"status": "error"})
+                    self.assertEqual((self.path.read_bytes(), manager.path.read_bytes()), files)
+
+    @given(steps=st.lists(st.tuples(st.integers(0, 2), st.sampled_from(
+        ("read", "one", "two", "revert", "save", "edit", "before_snapshot", "after_snapshot", "journal_delete", "tear"))),
+        max_size=14))
+    @example(steps=[(0, "one"), (1, "save"), (1, "two"), (0, "one")])
+    @example(steps=[(0, "one"), (1, "revert"), (1, "save"), (1, "two"), (0, "read")])
+    @example(steps=[(0, "one"), (0, "tear"), (1, "read"), (0, "two"), (1, "save")])
+    @example(steps=[(0, "one"), (0, "before_snapshot"), (1, "one"), (0, "read")])
+    @example(steps=[(0, "one"), (0, "after_snapshot"), (0, "journal_delete"), (1, "two")])
+    def test_interleaved_managers_keep_every_acknowledged_change(self, steps):
+        self.start_book()
+        managers = [self.manager() for _ in range(3)]
+        expected = copy.deepcopy(self.rows)
+        with patch.object(journal.logger, "warning"):
+            for number, (who, step) in enumerate(steps):
+                manager = managers[who]
+                if step == "read":
+                    self.assertEqual(manager.get_rows(), expected)
+                elif step in ("one", "two"):
+                    changes = {"status": "done", "error": f"change {number}"}
+                    manager.apply_update(step, changes)
+                    expected[step == "two"].update(changes)
+                elif step == "revert":
+                    snapshot = json.loads(self.path.read_bytes())
+                    for row, saved in zip(expected, snapshot, strict=True):
+                        changes = {key: saved.get(key) for key in ("status", "error") if row.get(key) != saved.get(key)}
+                        if changes:
+                            manager.apply_update(row["uid"], changes)
+                            row.update(changes)
+                elif step == "tear":
+                    if manager.path.exists():
+                        self.tear(manager)
+                else:
+                    rows = manager.get_rows()
+                    self.assertEqual(rows, expected)
+                    if step != "save":
+                        rows[0]["text"] = f"text {number}"
+                    if step in ("save", "edit"):
+                        manager.save_compacted(rows)
+                    elif not manager.path.exists():
+                        continue  # Without a journal, only the snapshot rename can fail.
+                    else:
+                        self.save_interrupted(manager, rows, stop=step)
+                    if step != "before_snapshot":
+                        expected = rows
+            for manager in (*managers, self.manager()):
+                self.assertEqual(manager.get_rows(), expected)
+
+    def test_managers_in_threads_share_one_book_without_losing_a_status(self):
+        self.rows = [{"uid": str(number), "text": "line", "status": "pending"} for number in range(4)]
+        self.start_book()
+        turn = threading.Barrier(4)
+
+        def write(uid):
+            manager = self.manager()
+            try:
+                for take in range(8):
+                    turn.wait(30)  # Without this, one thread can finish before the next one starts.
+                    with file_lock(str(self.path)):
+                        manager.apply_update(uid, {"status": "done", "take": take})
+                    if take % 4 == int(uid):
+                        with file_lock(str(self.path)):
+                            manager.save_compacted(manager.get_rows())
+            except ValueError:
+                turn.abort()  # Release the other threads at once.
+                raise
+
+        with ThreadPoolExecutor(4) as pool:
+            writers = [pool.submit(write, row["uid"]) for row in self.rows]
+            self.assertEqual([writer.exception(60) for writer in writers], [None] * 4)
+        self.assertEqual(self.manager().get_rows(), [dict(row, status="done", take=7) for row in self.rows])
 
 
 if __name__ == "__main__":
