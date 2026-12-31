@@ -6110,6 +6110,15 @@
     , "tests.test_config_save_keeps_unsent_fields.KeepUnsentFieldsTests.test_hand_set_three_pass_and_rescue_values_survive_a_save_that_omits_them"
     , "tests.test_config_save_keeps_unsent_fields.KeepUnsentFieldsTests.test_hidden_option_preservation_does_not_copy_headers_to_an_edited_endpoint"
     , "tests.test_config_save_keeps_unsent_fields.KeepUnsentFieldsTests.test_keep_unsent_fields_ignores_unknown_saved_keys"
+    , "tests.test_config_save_keeps_unsent_fields.SectionLeftOutTests.test_a_save_changes_the_attribution_prompt_only_on_request"
+    , "tests.test_config_save_keeps_unsent_fields.SectionLeftOutTests.test_a_save_keeps_the_variant_from_before_preset_selection"
+    , "tests.test_config_save_keeps_unsent_fields.SectionLeftOutTests.test_a_save_without_a_section_keeps_all_that_was_saved_in_it"
+    , "tests.test_config_save_keeps_unsent_fields.SectionLeftOutTests.test_a_sent_value_and_a_sent_null_still_replace_the_saved_one"
+    , "tests.test_config_save_keeps_unsent_fields.SectionLeftOutTests.test_a_variant_sent_without_a_preset_replaces_the_saved_preset"
+    , "tests.test_config_save_keeps_unsent_fields.SectionLeftOutTests.test_no_save_changes_a_value_that_the_client_did_not_send"
+    , "tests.test_config_save_keeps_unsent_fields.SectionLeftOutTests.test_the_preview_of_that_save_lists_no_change"
+    , "tests.test_config_save_keeps_unsent_fields.SectionLeftOutTests.test_uses_shared_hypothesis_profile"
+    , "tests.test_config_save_keeps_unsent_fields.SectionLeftOutTests.test_without_saved_values_the_defaults_are_written"
   ]
   , "test_config_schema_boundary": [
     "tests.test_config_schema_boundary.ConfigSchemaBoundaryTests.test_current_schema_keeps_json_native_presets_and_partial_profile_semantics"
@@ -12391,6 +12400,10 @@
     , "tests.test_incremental_cast.ExperimentalPass2AliasTests.test_every_variant_and_custom_preset_gets_explicit_alias_evidence"
     , "tests.test_incremental_cast.ExperimentalPass2AliasTests.test_opt_in_without_cast_reports_missing_alias_evidence"
     , "tests.test_incremental_cast.IncrementalCastTests.test_a_name_that_only_one_part_refused_is_not_left_out"
+    , "tests.test_incremental_cast.IncrementalCastTests.test_a_partial_cast_also_says_why_the_last_reply_was_refused"
+    , "tests.test_incremental_cast.IncrementalCastTests.test_a_reason_that_openai_documents_is_named_without_the_whole_book_advice"
+    , "tests.test_incremental_cast.IncrementalCastTests.test_a_reply_at_the_token_limit_keeps_its_own_message"
+    , "tests.test_incremental_cast.IncrementalCastTests.test_a_reply_without_stop_says_why_and_how_to_go_on"
     , "tests.test_incremental_cast.IncrementalCastTests.test_alias_sizing_requires_source_identity_when_enabled"
     , "tests.test_incremental_cast.IncrementalCastTests.test_ambiguous_casts_and_malformed_encoded_rows_are_refused"
     , "tests.test_incremental_cast.IncrementalCastTests.test_client_setup_refuses_without_disclosing_the_endpoint"
@@ -12413,6 +12426,7 @@
     , "tests.test_incremental_cast.IncrementalCastTests.test_merge_drops_alias_matching_an_established_canonical_name"
     , "tests.test_incremental_cast.IncrementalCastTests.test_merge_preserves_prior_aliases_and_is_idempotent"
     , "tests.test_incremental_cast.IncrementalCastTests.test_no_choices_reply_is_refused_without_publishing"
+    , "tests.test_incremental_cast.IncrementalCastTests.test_no_text_of_an_unknown_reason_reaches_the_message"
     , "tests.test_incremental_cast.IncrementalCastTests.test_nonstandard_json_constants_are_bare_names"
     , "tests.test_incremental_cast.IncrementalCastTests.test_nontext_sdk_replies_keep_distinct_private_evidence_and_safe_reasons"
     , "tests.test_incremental_cast.IncrementalCastTests.test_null_and_empty_alias_variants_agree"
@@ -12430,6 +12444,7 @@
     , "tests.test_incremental_cast.IncrementalCastTests.test_terminal_failure_keeps_partial_only_after_a_content_refusal"
     , "tests.test_incremental_cast.IncrementalCastTests.test_truncated_even_valid_json_is_discarded_and_empty_window_can_retry"
     , "tests.test_incremental_cast.IncrementalCastTests.test_usage_aggregates_only_observed_accepted_window_responses"
+    , "tests.test_incremental_cast.IncrementalCastTests.test_uses_shared_hypothesis_profile"
     , "tests.test_incremental_cast.IncrementalCastTests.test_windows_cover_every_character_once_and_obey_bound"
   ]
   , "test_index_added_commit_lag": [
