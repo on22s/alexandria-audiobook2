@@ -51,7 +51,7 @@ from core import (
     process_state,
 )
 from device_utils import get_cuda_device_index, normalize_device
-from review_startup import get_exception_evidence
+from review_startup import get_exception_evidence, get_path_free_text
 from training_preflight import get_training_vram_error, get_training_disk_error
 from json_metadata import safe_load_json
 from utils import atomic_json_write, file_lock
@@ -212,8 +212,9 @@ def _probe_llama_cpp(rocm_python: str) -> tuple[bool, str | None]:
         return True, None
     if result.returncode < 0:
         return False, f"crashed with signal {-result.returncode}"
-    stderr_lines = [line.strip() for line in (result.stderr or "").splitlines() if line.strip()]
-    detail = get_shareable_text(stderr_lines[-1]) if stderr_lines else f"exited with code {result.returncode}"
+    stderr = diagnostics_module.get_redacted_credentials(result.stderr or "")
+    stderr_lines = [line.strip() for line in stderr.splitlines() if line.strip()]
+    detail = get_path_free_text(stderr_lines[-1]) if stderr_lines else f"exited with code {result.returncode}"
     return False, detail
 
 

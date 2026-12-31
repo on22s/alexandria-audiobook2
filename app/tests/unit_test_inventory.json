@@ -6409,6 +6409,7 @@
     , "tests.test_credential_scrubber_gaps.CredentialFormatGapTests.test_a_displayed_url_hides_its_key_parameter"
     , "tests.test_credential_scrubber_gaps.CredentialFormatGapTests.test_a_key_that_names_a_folder_keeps_the_file_name"
     , "tests.test_credential_scrubber_gaps.CredentialFormatGapTests.test_a_labelled_value_is_masked_whole_after_any_escape"
+    , "tests.test_credential_scrubber_gaps.CredentialFormatGapTests.test_a_value_that_looks_like_labels_is_masked_whole"
     , "tests.test_credential_scrubber_gaps.CredentialFormatGapTests.test_each_missed_format_is_masked_and_keeps_its_context"
     , "tests.test_credential_scrubber_gaps.CredentialFormatGapTests.test_every_label_is_masked_after_every_escape"
     , "tests.test_credential_scrubber_gaps.CredentialFormatGapTests.test_text_without_a_credential_keeps_every_character"

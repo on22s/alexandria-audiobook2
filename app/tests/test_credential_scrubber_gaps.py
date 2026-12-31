@@ -48,10 +48,19 @@ class CredentialFormatGapTests(unittest.TestCase):
                 (f'OPENAI_API_KEY={VALUE} rejected', f'OPENAI_API_KEY={HIDDEN} rejected'),
                 (f'access_token={VALUE}, retry', f'access_token={HIDDEN}, retry'),
                 (f'client_secret={VALUE}; retry', f'client_secret={HIDDEN}; retry'),
+                (f'clientSecret={VALUE}; retry', f'clientSecret={HIDDEN}; retry'),
+                ('password=secret: request failed', f'password={HIDDEN} request failed'),
+                ('Bearer Sample0000000000secret= request failed', f'Bearer {HIDDEN} request failed'),
+                (f'{KEY}/secret= request failed', f'{HIDDEN} request failed'),
                 ('{"access_token": "two words", "safe": 1}', f'{{"access_token": "{HIDDEN}", "safe": 1}}'),
                 (f'POST /v1/chat?key={VALUE}&model=gemma#top', f'POST /v1/chat?key={HIDDEN}&model=gemma#top'),
                 (f'POST /v1/chat?key={VALUE}#top', f'POST /v1/chat?key={HIDDEN}#top'),
                 (f"for url '/v1/chat?key={VALUE}'", f"for url '/v1/chat?key={HIDDEN}'"),
+                ("for url 'https://host.example/v1?key=left'right&model=gemma'",
+                 f"for url 'https://host.example/v1?key={HIDDEN}&model=gemma'"),
+                (f"for url '/v1/chat?key={VALUE}', retry", f"for url '/v1/chat?key={HIDDEN}', retry"),
+                (f"get('/v1/chat?key={VALUE}').", f"get('/v1/chat?key={HIDDEN}')."),
+                (f"/v1/chat?key=''{VALUE}&a=1", f'/v1/chat?key={HIDDEN}&a=1'),
                 (rf'"POST /v1/chat?key={VALUE}\"', rf'"POST /v1/chat?key={HIDDEN}\"'),
                 (f'{KEY}/tail refused', f'{HIDDEN} refused'),
                 (f'refused {KEY}+a/b.c==.', f'refused {HIDDEN}.'),
@@ -72,6 +81,25 @@ class CredentialFormatGapTests(unittest.TestCase):
                 (r'token=\"cut off api_key=\"two words\"', rf'token=\"{HIDDEN}\"api_key=\"{HIDDEN}\"'),
                 ('cookie="cut off set-cookie="two words"', f'cookie="{HIDDEN}"set-cookie="{HIDDEN}"'),
                 (f'api_key={KEY}&token="two words"', f'api_key={HIDDEN}token="{HIDDEN}"'),
+                ('Bearer Sample0000000000Secret: retry', f'Bearer {HIDDEN}: retry'),
+                (r'invalid token: api_key=\"two words\"', rf'invalid token: api_key=\"{HIDDEN}\"'),
+                ('invalid token: api_key="two words"', f'invalid token: api_key="{HIDDEN}"'),
+                (r'token="cut off\napi_key="two words"', rf'token="{HIDDEN}"\napi_key="{HIDDEN}"'),
+                (r"token='cut off\napi_key='two words'", rf"token='{HIDDEN}'\napi_key='{HIDDEN}'"),
+                (r'token=\"cut off\napi_key=\"two words\"', rf'token=\"{HIDDEN}\"\napi_key=\"{HIDDEN}\"'),
+                (rf'api_key={VALUE}\npassword: {VALUE}', rf'api_key={HIDDEN}\npassword: {HIDDEN}'),
+                (rf'OPENAI_API_KEY={VALUE}\r\n"secret": {VALUE}', rf'OPENAI_API_KEY={HIDDEN}\n"secret": {HIDDEN}'),
+                (rf'api_key={VALUE}\nHF_API_KEY = {VALUE}', rf'api_key={HIDDEN}\nHF_API_KEY = {HIDDEN}'),
+                (rf'api_key={VALUE}\n\"x-api-key\": {VALUE}', rf'api_key={HIDDEN}\n\"x-api-key\": {HIDDEN}'),
+                (f'/v1/chat?key={VALUE}\x1b[0mpassword: {VALUE}', f'/v1/chat?key={HIDDEN}\x1b[0mpassword: {HIDDEN}'),
+                (f'token={VALUE}\x1b[0mpassword: {VALUE}', f'token={HIDDEN}\x1b[0mpassword: {HIDDEN}'),
+                # A quote after a label can also be the end of the value.
+                ('password="my secret=" for "gemma"', f'password="{HIDDEN}" for "gemma"'),
+                ("password='my secret:', user='bob'", f"password='{HIDDEN}', user='bob'"),
+                (r'{\"password\": \"my secret=\", \"a\": \"b\"}', rf'{{\"password\": \"{HIDDEN}\", \"a\": \"b\"}}'),
+                (r'"password=\"my secret=\"\nretry"', rf'"password=\"{HIDDEN}\"\nretry"'),
+                ('{"password":"my secret:","a":"b"}', f'{{"password":"{HIDDEN}","a":"b"}}'),
+                ("get('/v1?password=my-secret=') for 'gemma'", f"get('/v1?password={HIDDEN} for 'gemma'"),
                 (f'{KEY}/api_key="two words"', f'{HIDDEN}api_key="{HIDDEN}"'),
                 (f'Bearer {VALUE}/secret: {VALUE}', f'Bearer {HIDDEN}secret: {HIDDEN}')):
             with self.subTest(text=text):
@@ -87,7 +115,7 @@ class CredentialFormatGapTests(unittest.TestCase):
                      'risk-assessment-for-the-quarter', r'C:\new\risk-assessment-for-the-quarter',
                      r'C:\new\task-list-for-the-whole-team', '[msk-cluster-production-eu-west-1]',
                      '50%desk-lamp-with-a-long-name', '\x1b[31mERROR\x1b[0m: file not found', r'line one\nline two',
-                     f'\x1b[33mcommit\x1b[0m {"a" * 40}', 'sk-short/tail'):
+                     f'\x1b[33mcommit\x1b[0m {"a" * 40}', 'sk-short/tail', 'File not found: prefs/nonsecret:notes.txt'):
             with self.subTest(text=text):
                 self.assertEqual(text, diagnostics.get_redacted_credentials(text))
 
@@ -117,6 +145,22 @@ class CredentialFormatGapTests(unittest.TestCase):
         text = 'Error 401: ' + escape
         self.assertEqual(text + HIDDEN + ' for gemma',
                          diagnostics.get_redacted_credentials(f'{text}sk-{body}{tail} for gemma'))
+
+    @given(pieces=st.lists(st.sampled_from(
+        ('secret=', 'secret:', 'token=', 'api_key:', 'password=', 'Token', 'x', '9', '/', '.', '-', '_', '+', '=')), min_size=1))
+    @example(pieces=['secret:'])
+    @example(pieces=['x', '-', 'secret='])
+    def test_a_value_that_looks_like_labels_is_masked_whole(self, pieces):
+        value = ''.join(pieces)
+        for text, secret in (
+                ('api_key={} for "gemma"', value), ('access_token: {}, retry', value),
+                ('"client_secret": "{}", "model": "gemma"', value), ("password='{}' for 'gemma'", 'my ' + value),
+                (r'\"api_key\": \"{}\", \"model\": \"gemma\"', 'my ' + value)):
+            with self.subTest(text=text):
+                self.assertEqual(text.format(HIDDEN), diagnostics.get_redacted_credentials(text.format(secret)))
+        token = 'Synthetic0123456789' + value.replace(':', '=')
+        self.assertEqual(f'Bearer {HIDDEN} for gemma',
+                         diagnostics.get_redacted_credentials(f'Bearer {token} for gemma'))
 
     def test_a_displayed_url_hides_its_key_parameter(self):
         for name in ('key', 'KEY'):
@@ -295,7 +339,10 @@ class RouterFailureTextTests(unittest.TestCase):
                 self.assertEqual(detail, caught.exception.detail)
         for outcome, detail in (
                 (dict(side_effect=OSError(LEAK)), f'check could not start: OSError ({SAFE})'),
-                (dict(return_value=subprocess.CompletedProcess([], 1, '', 'Traceback\n' + LEAK)), SAFE)):
+                (dict(return_value=subprocess.CompletedProcess([], 1, '', 'Traceback\n' + LEAK)), SAFE),
+                (dict(return_value=subprocess.CompletedProcess([], 1, '', 'access_token:\n' + VALUE)), HIDDEN),
+                (dict(return_value=subprocess.CompletedProcess([], 1, '', 'Traceback\n/srv/lib/llama.so is missing')),
+                 'llama.so is missing')):
             with self.subTest(detail=detail), patch.object(voicelab.subprocess, 'run', **outcome):
                 self.assertEqual((False, detail), voicelab._probe_llama_cpp('python'))
 

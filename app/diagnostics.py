@@ -55,22 +55,37 @@ _START = (
 # app's own book_token and a model's eos_token are not secrets.
 _CREDENTIAL_NAME = (
     rf"(?:{_START}(?:token|authorization|bearer)|(?-i:(?<=[A-Z0-9]_)TOKEN)"
-    r"|(?:access|api|auth|bearer|hf|refresh|session)[_-]?token"
-    r"|(?:access|api|private|secret)[_-]?key|passw(?:or)?d|passphrase|secret)")
-_ASSIGNMENT = rf"(?:\\?[\"'])?(?:\s|{_COLOR_CODE})*[=:](?:\s|{_COLOR_CODE})*"
+    rf"|(?:{_START}|(?<=_)|(?-i:(?=[A-Z])))"
+    r"(?:(?:access|api|auth|bearer|hf|refresh|session)[_-]?token"
+    r"|(?:access|api|private|secret)[_-]?key|passw(?:or)?d|passphrase|secret))")
+_LABEL_END = rf"(?:\\?[\"'])?(?:\s|{_COLOR_CODE})*"
+_ASSIGNMENT = rf"{_LABEL_END}[=:](?:\s|{_COLOR_CODE})*"
+# A quote opens a value unless the text after it shows that it ended one.
+_OPENS = r"(?![,;:.)\]}]*(?:[\s\"\\]|$))"
 # A value ends where the next label starts. Without this, a quote that is never
 # closed runs to the next label's quote and leaves the next secret in the text.
-_NEXT_LABEL = rf"(?i:(?:{_CREDENTIAL_NAME}|{_START}(?:set-)?cookie){_ASSIGNMENT})"
+# The label needs an opening quote, because a value can itself end in "secret=".
+_LABEL_NAME = rf"(?:{_CREDENTIAL_NAME}|{_START}(?:set-)?cookie)"
+_NEXT_LABEL = rf"(?i:{_LABEL_NAME}{_ASSIGNMENT})"
+_NEXT_QUOTED_LABEL = rf"{_NEXT_LABEL}\\?[\"']{_OPENS}"
+# So does a label on the next line, when the line break or color is written out.
+_LINE_START = rf"(?:\\[nrt]|{_COLOR_CODE})"
+_NEXT_LINE_LABEL = rf"(?:(?={_LINE_START})|{_LINE_START}(?:\\?[\"'])?[A-Za-z0-9_-]*){_NEXT_LABEL}"
+# A colon or opening quote starts a separate field after a token. An equals
+# sign alone can be part of the credential, including Bearer padding.
+_NEXT_TOKEN_LABEL = rf"(?<![A-Za-z0-9_])(?:{_NEXT_QUOTED_LABEL}|(?i:{_LABEL_NAME}{_LABEL_END}:))"
 _QUOTED_CREDENTIAL_VALUE = (
-    rf"\\\"(?:\\\\.|\\(?!\")|[^\\])*?(?:\\\"|$|(?={_NEXT_LABEL}\\\"))"
-    rf"|\"(?:\\.|(?!{_NEXT_LABEL}\")[^\"\\])*(?:\"|$|(?={_NEXT_LABEL}\"))"
-    rf"|'(?:\\.|(?!{_NEXT_LABEL}')[^'\\])*(?:'|$|(?={_NEXT_LABEL}'))")
+    rf"\\\"(?:\\\\.|\\(?!\")|[^\\])*?(?:\\\"|$|(?={_NEXT_LABEL}\\\"{_OPENS}))"
+    rf"|\"(?:(?!{_NEXT_LABEL}\"{_OPENS})(?:\\.|[^\"\\]))*(?:\"|$|(?={_NEXT_LABEL}\"{_OPENS}))"
+    rf"|'(?:(?!{_NEXT_LABEL}'{_OPENS})(?:\\.|[^'\\]))*(?:'|$|(?={_NEXT_LABEL}'{_OPENS}))")
 # key=secret / key: secret in free text (e.g. inside a log line)
 _INLINE_CREDENTIAL = re.compile(
     rf"(?i)({_CREDENTIAL_NAME}{_ASSIGNMENT})"
-    rf"({_QUOTED_CREDENTIAL_VALUE}|(?:(?!{_NEXT_LABEL})[^\s,;])+)")
-# `key` is a credential only as a URL parameter. The rest of the URL stays.
-_QUERY_KEY = re.compile(r"(?i)((?:[?&](?:amp;)?|\\u0026)key=)[^\s&#\"'<>\\]+")
+    rf"({_QUOTED_CREDENTIAL_VALUE}|(?:(?!{_NEXT_QUOTED_LABEL}|{_NEXT_LINE_LABEL})[^\s,;])+)")
+# `key` is a credential only as a URL parameter. The rest of the URL stays, and
+# so does the quote that ends a quoted URL. A URL can contain an apostrophe.
+_QUERY_KEY = re.compile(
+    rf"(?i)((?:[?&](?:amp;)?|\\u0026)key=)(?:(?!{_NEXT_LINE_LABEL})(?:[^\s&#\"'<>\\]|'{_OPENS}))+")
 # Unquoted headers occupy the rest of their line: cookie separators and an
 # authentication scheme must not leave the actual credential tail visible.
 _HEADER_CREDENTIAL = re.compile(
@@ -94,11 +109,11 @@ _SECRET_TOKENS = re.compile(
     r"|eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}"  # JWT
     r")\b"
     # Other providers put "/" or "+" in a key like this. Mask it to its end.
-    rf"|sk-[A-Za-z0-9_-]{{16,}}\b(?:[/+=-](?:(?!{_NEXT_LABEL})[A-Za-z0-9._~+/=-])*(?<!\.))?"
+    rf"|sk-[A-Za-z0-9_-]{{16,}}\b(?:[/+=-](?:(?!{_NEXT_TOKEN_LABEL})[A-Za-z0-9._~+/=-])*(?<!\.))?"
     r")", re.ASCII)
 _BEARER_TOKEN = re.compile(
     rf"(?i)({_START})Bearer(?:\s|{_COLOR_CODE})+(?=[A-Za-z0-9._~+/=-]{{16}})"
-    rf"(?:(?!{_NEXT_LABEL})[A-Za-z0-9._~+/=-])+")
+    rf"(?:(?!{_NEXT_TOKEN_LABEL})[A-Za-z0-9._~+/=-])+")
 # Common home-directory shapes across platforms.
 _HOME_PATTERNS = (
     re.compile(r"/home/[^/\s]+"),
