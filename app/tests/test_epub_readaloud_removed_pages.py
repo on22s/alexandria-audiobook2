@@ -16,6 +16,7 @@ import zipfile
 from unittest.mock import patch
 
 import epub_readaloud
+import source_normalization
 from epub_readaloud import SMIL_NS, build_epub_readaloud, validate_epub_readaloud
 from generate_script import get_preprocessed_source
 from routers.script import extract_epub_text
@@ -120,6 +121,13 @@ def _get_highlights(output):
 
 def _get_skipped(report):
     return [(row['resource'].rsplit('/', 1)[1], row['reason']) for row in report['skipped_spine_items']]
+
+
+def _get_uncut(text, ranges):
+    """The text between these ranges."""
+    starts = [0, *(end for _start, end in ranges)]
+    ends = [*(start for start, _end in ranges), len(text)]
+    return ''.join(text[start:end] for start, end in zip(starts, ends, strict=True))
 
 
 class RemovedPagesTests(unittest.TestCase):
@@ -343,6 +351,118 @@ class RemovedPagesTests(unittest.TestCase):
         lines = epub_readaloud._get_source_lines
         self.assertEqual([], lines('one\n\ntwo', 'one\n\nthree'))
         self.assertEqual([('one', False), ('two', True), ('three', False)], lines('one\n\ntwo\nthree', 'one\n\nthree'))
+
+    def test_a_gutenberg_notice_cannot_take_the_highlight_from_a_kept_page(self):
+        epigraph = ('This website includes information about Project Gutenberg™, including how to '
+                    'subscribe to our email newsletter to hear about new eBooks.')
+        raw = _book([GUTENBERG_HEADER, f'<p>{epigraph}</p>', GUTENBERG_LICENCE])
+        self.assertEqual(2, _get_lines(raw, prepare=False).count(epigraph))
+        lines = _get_lines(raw)
+        self.assertEqual([epigraph], lines[:1])
+        highlights = self.assert_exports(
+            raw, lines, [('front0.xhtml', WHOLE), ('front2.xhtml', WHOLE)], pages=('front1.xhtml', *CHAPTERS))
+        self.assertEqual([epigraph], highlights['front1.xhtml'])
+        self.assert_refuses(raw, lines[1:])
+
+    def test_a_contents_list_cannot_take_the_highlight_from_a_kept_title_page(self):
+        # #4694 cuts the list and can keep the title page above it. The last entry is the title.
+        title = 'The Ninth Boat'
+        contents = LISTED_CONTENTS + f'<p>{title}</p>'
+
+        def cut_list(text, _limit):
+            start = text.index('Contents')
+            end = text.index(title, start) + len(title)
+            return text[:start], text[end:].lstrip(), 0
+
+        def strip(text):
+            before, after, _opening = cut_list(text, len(text))
+            closing = after.find('Copyright')
+            return (before[before.index(title):] + (after[:closing] if closing > 0 else after),
+                    {'front_paragraphs': 1, 'back_paragraphs': 3 if closing > 0 else 0})
+
+        for name, before, after in (
+                ('no notice', [], []), ('rights at both ends', [RIGHTS], [RIGHTS]),
+                ('Project Gutenberg', [GUTENBERG_HEADER], [GUTENBERG_LICENCE])):
+            raw = _book([*before, f'<h1>{title}</h1>', contents], after)
+            page = f'front{len(before)}.xhtml'
+            skipped = [(f'front{number}.xhtml', WHOLE) for number in range(len(before) + 2) if number != len(before)]
+            skipped += [('back0.xhtml', WHOLE) for _page in after]
+            with (self.subTest(name), patch.object(epub_readaloud, 'strip_publisher_matter', side_effect=strip),
+                  patch.object(source_normalization, '_cut_contents_list', cut_list, create=True)):
+                text, kept, ranges = epub_readaloud._get_source_texts(raw)
+                self.assertEqual(kept, _get_uncut(text, ranges))
+                lines = [line for line in kept.splitlines() if line.strip()]
+                self.assertEqual([title, 'The Lantern'], lines[:2])
+                highlights = self.assert_exports(raw, lines, skipped, pages=(page, *CHAPTERS))
+                self.assertEqual([title], highlights[page])
+                self.assert_refuses(raw, lines[1:], title)
+
+    def test_the_ranges_leave_exactly_what_source_preparation_keeps(self):
+        # The real source preparation. If it learns to cut in another way, the ranges must follow.
+        title = 'The \u201cNinth\u201d Boat'
+        chapters = {f'ch{number}.xhtml': f'<h1>{name}</h1>' + ''.join(
+            f'<p>Mara counted boat {number} {row} on the quay.</p>' for row in range(9))
+            for number, name in enumerate(('The Lantern', 'The Harbour', 'The Storm', title), 1)}
+        listed = [f'<h1>{title}</h1>', LISTED_CONTENTS + f'<p>{title}</p>']
+        manifesto = ('<p>Manifesto.</p><p>A note.</p><p>Original Web Novel Chapter - Complete.</p>'
+                     '<p>Original Translation by Tobin Ash.</p>')
+        for name, before, after, pages in (
+                ('nothing', [], [], None), ('rights', [RIGHTS], [], None), ('closing', [], [RIGHTS], None),
+                ('both ends', [RIGHTS], [RIGHTS], None), ('fan notes', [manifesto, RIGHTS], [RIGHTS], None),
+                ('notices', [GUTENBERG_HEADER], [GUTENBERG_LICENCE], None),
+                ('list', listed, [], chapters), ('rights and list', [RIGHTS, *listed], [RIGHTS], chapters),
+                ('fan notes and list', [manifesto, *listed], [], chapters),
+                ('notices and list', [GUTENBERG_HEADER, *listed], [GUTENBERG_LICENCE], chapters)):
+            with self.subTest(name):
+                raw = _book([*before], after, chapters=pages)
+                text, kept, ranges = epub_readaloud._get_source_texts(raw)
+                self.assertEqual(get_preprocessed_source(text)[0], kept)
+                self.assertEqual(kept, _get_uncut(text, ranges))
+                self.assertEqual(sorted(ranges), list(ranges))
+                if pages:
+                    title_page = f'front{len(before) - 2}.xhtml'
+                    lines = [line for line in kept.splitlines() if line.strip()]
+                    self.assertEqual(title, lines[0])
+                    for qwen in (False, True):
+                        highlights = _get_highlights(_build(raw, lines, qwen=qwen)[0])
+                        self.assertEqual([title], highlights[title_page])
+                elif before or after:
+                    self.assertNotEqual(text, kept)
+
+    def test_a_cut_without_known_ranges_is_found_by_its_lines(self):
+        before, listed, after = 'one\n\n', 'list\n\n', 'two\n\nsix\n\nten'
+        text = before + listed + after
+        for name, kept, closing in (
+                ('the list is cut', before + after, 0), ('the title and the list are cut', after, 0),
+                ('the list stays', listed + after, 0), ('the list stays, a closing page is cut', listed + after[:-3], 1)):
+            with (self.subTest(name),
+                  patch.object(source_normalization, '_cut_contents_list', lambda *_: (before, after, 0), create=True)):
+                self.assertEqual(kept, _get_uncut(text, epub_readaloud._get_publisher_ranges(text, kept, closing)))
+                # The list and a line of the story: no step of source preparation cuts this.
+                self.assertEqual((), epub_readaloud._get_publisher_ranges(text, 'one\n\nsix\n\nten', 0))
+        self.assertEqual([('one', True), ('two', False), ('six', True), ('ten', False)],
+                         epub_readaloud._get_source_lines('one\ntwo\nsix\nten', 'two\nten', [(0, 4)]))
+        # The first of two places that fit alike.
+        self.assertEqual([('one', False), ('two', True), ('one', True), ('six', True), ('ten', False)],
+                         epub_readaloud._get_source_lines('one\ntwo\none\nsix\nten', 'one\nten'))
+
+    def test_a_cut_in_the_prepared_text_goes_around_an_earlier_cut(self):
+        # 01[23]4567[8]9 leaves 0145679.
+        get_ranges = epub_readaloud._get_original_cut_ranges
+        ranges = [(2, 4), (8, 9)]
+        for left, right, expected in (
+                (0, 0, ranges), (0, 1, [(0, 1), *ranges]), (1, 3, [(1, 2), (2, 4), (4, 5), (8, 9)]),
+                (2, 6, [(2, 4), (4, 8), (8, 9)]), (6, 7, [*ranges, (9, 10)]),
+                (0, 7, [(0, 2), (2, 4), (4, 8), (8, 9), (9, 10)])):
+            with self.subTest(left=left, right=right):
+                found = get_ranges(10, ranges, left, right)
+                self.assertEqual(expected, found)
+                self.assertEqual('0145679'[:left] + '0145679'[right:], _get_uncut('0123456789', found))
+
+    def test_a_repeated_run_must_leave_room_for_the_rest_of_the_book(self):
+        self.assertEqual(
+            [('one', False), ('cut', True), ('one', False), ('one', False), ('two', False)],
+            epub_readaloud._get_source_lines('one\ncut\none\none\ntwo', 'one\none\none\ntwo'))
 
     def test_a_line_that_comes_back_keeps_its_own_page(self):
         # The title stands on two pages, and each page has a cut below it.

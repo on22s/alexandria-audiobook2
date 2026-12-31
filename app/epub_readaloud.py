@@ -45,11 +45,13 @@ import re
 import zipfile
 import xml.etree.ElementTree as ET
 import xml.parsers.expat as expat
+from bisect import bisect_left, bisect_right
 from functools import cache, partial
 from itertools import chain, groupby, islice, takewhile
 from pathlib import PurePosixPath
 from urllib.parse import unquote
 
+import source_normalization
 from norn_epub_xml_safety import (
     CONTAINER_NS,
     MAX_EPUB_READALOUD_XML_BYTES,
@@ -220,7 +222,13 @@ from norn_readaloud_alignment import (
     get_word_alignment_score,
     map_spine_to_chunks,
 )
-from source_normalization import strip_known_front_matter, strip_publisher_matter
+from source_normalization import (
+    _GutenbergBook,
+    _get_gutenberg_notice_ranges,
+    iter_source_paragraph_ranges,
+    strip_known_front_matter,
+    strip_publisher_matter,
+)
 from speech_policy import SCENE_BREAK_MARKER
 
 __all__ = [
@@ -741,14 +749,60 @@ _MAX_FIT_LINES = 50
 
 
 def _get_source_texts(archive_bytes):
-    """Return the text of this book, and the text that source preparation keeps of it.
+    """Return the text of this book, the text that source preparation keeps of it, and the ranges that it cuts.
 
     The functions that prepare the narration decide this, so the export can
     never leave out a page that they keep (#4720).
     """
     from routers.script import extract_epub_text
     text = extract_epub_text("retained.epub", archive_bytes=archive_bytes)
-    return text, strip_publisher_matter(strip_known_front_matter(text)[0])[0]
+    front_stripped, _report = strip_known_front_matter(text)
+    kept, report = strip_publisher_matter(front_stripped)
+    if isinstance(front_stripped, _GutenbergBook):
+        ranges = _get_gutenberg_notice_ranges(text)
+    else:
+        ranges = [(0, len(text) - len(front_stripped))]
+    # The last range first, because a cut moves the text behind it.
+    for start, end in reversed(_get_publisher_ranges(front_stripped, kept, report["back_paragraphs"])):
+        ranges = _get_original_cut_ranges(len(text), ranges, start, end)
+    return text, kept, ranges
+
+
+def _get_publisher_ranges(text, kept, back_paragraphs):
+    """Return the ranges that ``strip_publisher_matter`` cut from ``text``, or () if it did not cut like this.
+
+    It cuts a run at each end, and #4694 adds a contents list near the front.
+    """
+    if kept == text:
+        return ()
+    starts = [start for start, _end in iter_source_paragraph_ranges(text)]
+    stop = starts[-back_paragraphs] if back_paragraphs else len(text)
+    get_contents = getattr(source_normalization, "_cut_contents_list", None)
+    # The list goes first. Its last entry can be the title, and then a cut from
+    # the start of the book to that entry leaves the same text.
+    page = get_contents(text, len(text)) if get_contents else None
+    for before, after in (*([page[:2]] if page else []), ("", text)):
+        story = len(text) - len(after)
+        head = len(kept) - len(text[story:stop])
+        if head < 0 and text.endswith(kept, story, stop):
+            return (0, stop - len(kept)), (stop, len(text))
+        if head >= 0 and kept.endswith(text[story:stop]) and before.endswith(kept[:head]):
+            return (0, len(before) - head), (len(before), story), (stop, len(text))
+    return ()
+
+
+def _get_original_cut_ranges(length, ranges, left, right):
+    """Return ``ranges`` and the cut from ``left`` to ``right``, which count without the text in ``ranges``."""
+    result, source_start, kept_start = [], 0, 0
+    for cut_start, cut_end in chain(ranges, ((length, length),)):
+        kept_end = kept_start + cut_start - source_start
+        start, end = max(left, kept_start), min(right, kept_end)
+        if start < end:
+            result.append((source_start + start - kept_start, source_start + end - kept_start))
+        if cut_start < cut_end:
+            result.append((cut_start, cut_end))
+        source_start, kept_start = cut_end, kept_end
+    return result
 
 
 def _get_letters(text):
@@ -756,32 +810,62 @@ def _get_letters(text):
     return "".join(text.replace(SCENE_BREAK_MARKER, "").split())
 
 
-def _get_source_lines(text, kept):
+def _get_source_lines(text, kept, cut_ranges=()):
     """Return [(line, whether source preparation cut it)], or [] if ``kept`` has other lines than ``text``.
 
-    A cut can lie between two kept pieces, such as a contents list below the title
-    page. The list has the chapter titles too, so a piece goes where most lines fit.
+    A cut page can repeat a kept line, so only ``cut_ranges`` can tell which copy was
+    cut. Any other cut is found by its lines. It can lie between two kept pieces, such
+    as a contents list below the title page. The list has the chapter titles too, so a
+    piece goes where most lines fit.
     """
-    lines, kept_lines = ([line for line in value.splitlines() if _get_letters(line)] for value in (text, kept))
+    source, cursor = [], 0
+    for start, end in cut_ranges:
+        source.extend((line, False) for line in text[cursor:start].splitlines() if _get_letters(line))
+        source.extend((line, True) for line in text[start:end].splitlines() if _get_letters(line))
+        cursor = end
+    source.extend((line, False) for line in text[cursor:].splitlines() if _get_letters(line))
+    lines = [line.strip() for line, cut in source if not cut]
+    kept_lines = [line.strip() for line in kept.splitlines() if _get_letters(line)]
+    if lines == kept_lines:
+        return source
+
     places = {}
     for index, line in enumerate(lines):
-        places.setdefault(line.strip(), []).append(index)
+        places.setdefault(line, []).append(index)
 
-    def get_fit(start):
-        pairs = islice(zip(lines[start:start + _MAX_FIT_LINES], kept_lines[row:], strict=False), _MAX_FIT_LINES)
-        return sum(1 for _pair in takewhile(lambda pair: pair[0].strip() == pair[1].strip(), pairs))
-
-    rows, row = [], 0
-    while row < len(kept_lines):
-        starts = [index for index in places.get(kept_lines[row].strip(), ()) if index >= len(rows)]
-        if not starts:
+    # A local match is useful only if it leaves room for the remaining lines.
+    latest, stop = [], len(lines)
+    for line in reversed(kept_lines):
+        positions = places.get(line, ())
+        at = bisect_left(positions, stop)
+        if not at:
             return []
-        start = max(starts, key=get_fit)
-        rows += [(line, True) for line in lines[len(rows):start]]
-        while row < len(kept_lines) and len(rows) < len(lines) and lines[len(rows)].strip() == kept_lines[row].strip():
-            rows.append((lines[len(rows)], False))
+        stop = positions[at - 1]
+        latest.append(stop)
+    latest.reverse()
+
+    cut_flags, row = [], 0
+    while row < len(kept_lines):
+        window = kept_lines[row:row + _MAX_FIT_LINES]
+        positions = places[window[0]]
+        first = bisect_left(positions, len(cut_flags))
+        last = bisect_right(positions, latest[row], lo=first)
+        start, best_fit = positions[first], 0
+        for index in range(first, last):
+            position = positions[index]
+            pairs = zip(lines[position:position + len(window)], window, strict=False)
+            fit = sum(1 for _pair in takewhile(lambda pair: pair[0] == pair[1], pairs))
+            if fit > best_fit:
+                start, best_fit = position, fit
+            if fit == len(window):
+                break
+        cut_flags.extend([True] * (start - len(cut_flags)))
+        while row < len(kept_lines) and len(cut_flags) < len(lines) and lines[len(cut_flags)] == kept_lines[row]:
+            cut_flags.append(False)
             row += 1
-    return rows + [(line, True) for line in lines[len(rows):]]
+    cut_flags.extend([True] * (len(lines) - len(cut_flags)))
+    flags = iter(cut_flags)
+    return [(line, already_cut or next(flags)) for line, already_cut in source]
 
 
 def _get_cut_ends(rows):
@@ -871,7 +955,9 @@ def _build_with_or_without_removed_text(*, get_source_texts, **options):
         _get_removed_segments, options["retained_epub_bytes"],
         legacy_bodyless_root=options.get("aligned_rows") is None, cancel_check=options.get("cancel_check"))
     try:
-        ends = _get_cut_ends(_get_source_lines(*get_source_texts()))
+        source_texts = get_source_texts()
+        _ensure_not_cancelled(options.get("cancel_check"))
+        ends = _get_cut_ends(_get_source_lines(*source_texts))
         spoken_ends = [_get_unspoken_lines(rows, options["script_entries"], step)
                        for rows, step in zip(ends, (1, -1), strict=True)]
         for lines in (ends, spoken_ends):
