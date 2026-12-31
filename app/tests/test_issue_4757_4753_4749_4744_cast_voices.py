@@ -11,12 +11,40 @@ from hypothesis import strategies as st
 from routers import voice_library
 from tests.frontend_source import build_frontend_js_dir
 from tests.test_cast_apply_keeps_voices import BASS, TENOR
+from tests.test_cast_notes_i18n import run_page
 from tests.test_damaged_cast_and_books import LibraryCase
 from tests.test_earlier_voice_offers import _DESCRIPTION_JOIN_REASON, CHANGED, OLD, SEPARATED, YARD, OfferCase, dropped, row
 from tests.test_voice_collisions import english
 
 STALE = "safety.voice.cast_changed_apply"
 PAGE = Path(__file__).with_name("cast_panel_page.cjs")
+# The page and the DOM of the Casting tests, without their checks.
+CASTING_PAGE = r"""
+const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
+const page = fs.readFileSync(path.join(process.argv[2], 'app/tests/casting_ui_fixture.js'), 'utf8');
+const end = page.indexOf('\n(async () => {');
+assert(end > 0);
+const {setup, settle} = new Function('require', page.slice(0, end) + '\nreturn {setup, settle};')(require);
+const BOOK = 'a'.repeat(64), choices = [{key: 'abel', name: 'New Abel', source: 'cast'}, {key: 'reader', name: 'Reader', source: 'shared'}];
+async function open(match = {}, apply = async () => ({count: 1, warnings: []})) {
+    const env = setup(), send = env.w.API.post, answers = [match].flat();
+    env.w.API.post = async (url, body) => {
+        const answer = await send(url, body);
+        if (url === '/api/voice_library/match') { return {...answer, ...(answers.length > 1 ? answers.shift() : answers[0])}; }
+        return url === '/api/voice_library/apply' ? apply(env, body) : answer;
+    };
+    await env.w.loadCastingLibrary(); await settle();
+    env.get('collection').value = 'Collection';
+    env.review = async () => { env.get('match-collection').click(); await settle(); };
+    env.panel = env.get('collection-review');
+    env.apply = async () => { env.panel.querySelector('button').click(); await settle(); };
+    env.bodies = () => env.calls.filter(call => call[1] === '/api/voice_library/apply').map(call => ({...call[2], mapping: {...call[2].mapping}}));
+    await env.review();
+    return env;
+}
+const refuse = (message, messageKey) => async () => { throw Object.assign(new Error(message), {status: 409, messageKey}); };
+const body = token => ({cast: 'Collection', mapping: {ADAM: 'abel'}, book_token: BOOK, ...(token && {library_token: token})});
+"""
 
 
 class ReassignedDescriptionTests(OfferCase):
@@ -272,3 +300,89 @@ const {setup, settle} = require(process.argv[1]);
         page = subprocess.run(["node", "-e", code, str(PAGE), str(build_frontend_js_dir() / "app-core.js")],
                               capture_output=True, text=True, encoding="utf-8", timeout=30)
         self.assertEqual(0, page.returncode, page.stderr)
+
+
+class CastingPageTests(LibraryCase):
+    """The Casting page has its own review of a saved cast (#4744)."""
+    def run_casting(self, code):
+        root = Path(__file__).resolve().parents[2]
+        page = subprocess.run(["node", "-", str(root)], input=CASTING_PAGE + "(async () => {" + code
+                              + "})().catch(error => { console.error(error); process.exitCode = 1; });",
+                              capture_output=True, text=True, encoding="utf-8", timeout=30)
+        self.assertEqual(0, page.returncode, page.stderr)
+
+    def test_the_page_sends_the_token_of_its_review(self):
+        self.run_casting(r"""
+for (const token of ['b'.repeat(64), undefined]) {
+    const env = await open(token ? {library_token: token, choices} : {});
+    await env.apply();
+    assert.deepEqual(env.bodies(), [body(token)]);
+    assert.match(env.panel.textContent, /Applied 1 voice\./);
+}
+""")
+
+    def test_the_page_offers_the_voices_of_the_match_and_not_of_an_earlier_list(self):
+        """The page reads the library before it asks for the match, so only the choices of the match belong to the token."""
+        self.run_casting(r"""
+const names = env => env.panel.querySelector('select').querySelectorAll('option').map(option => [option.value ?? option.attrs.value, option.textContent]);
+assert.deepEqual(names(await open({choices})).slice(1), [['abel', 'New Abel'], ['reader', 'Reader']]);
+assert.deepEqual(names(await open({choices: []})).slice(1), []);
+assert.deepEqual(names(await open()).slice(1), [['abel', 'ABEL']]);
+""")
+
+    def test_a_changed_library_closes_the_review_and_a_new_one_works(self):
+        self.run_casting(r"""
+const message = 'The cast or book changed. Reopen Apply cast before submitting these matches.';
+const [old, fresh] = ['b'.repeat(64), 'c'.repeat(64)];
+const env = await open([{library_token: old}, {library_token: fresh}], async (page, sent) => {
+    if (sent.library_token === old) { await refuse(message, 'safety.voice.cast_changed_apply')(); }
+    return {count: 1, warnings: []};
+});
+await env.apply();
+assert.equal(env.panel.textContent, message);
+assert.deepEqual([env.panel.querySelectorAll('button').length, env.panel.querySelectorAll('select').length], [0, 0]);
+assert.deepEqual(env.errors, [['Apply collection', message]]);
+await env.review(); await env.apply();
+assert.deepEqual(env.bodies(), [body(old), body(fresh)]);
+assert.match(env.panel.textContent, /Applied 1 voice\./);
+assert.equal(env.errors.length, 1);
+""")
+
+    def test_another_failure_keeps_the_review(self):
+        self.run_casting(r"""
+for (const key of [undefined, 'error.voice.library_busy']) {
+    const env = await open({}, refuse('Busy.', key));
+    const review = env.panel.children[0], button = env.panel.querySelector('button');
+    await env.apply();
+    assert.deepEqual(env.errors, [['Apply collection', 'Busy.']]);
+    assert.equal(env.panel.children[0], review);
+    assert.equal(button.disabled, false);
+}
+""")
+
+    def test_a_refusal_after_the_user_left_does_not_touch_the_newer_view(self):
+        self.run_casting(r"""
+const env = await open({}, async page => {
+    page.get('collection').value = ''; page.get('collection').dispatchEvent({type: 'change'});
+    page.panel.textContent = 'Newer view';
+    await refuse('Changed.', 'safety.voice.cast_changed_apply')();
+});
+await env.apply();
+assert.equal(env.panel.textContent, 'Newer view');
+assert.deepEqual(env.errors, [['Apply collection', 'Changed.']]);
+""")
+
+    def test_the_server_refuses_what_the_page_sends_after_a_change_in_another_tab(self):
+        """The real answer of match goes to the real page, and the real request of the page goes back to the server."""
+        self.write_pools({"anna": {"name": "Anna", "config": TENOR}})
+        self.write_book({}, ["ANNA"])
+        match = self.get_answer("POST", "/api/voice_library/match", name="series")
+        sent = run_page("ja", match=match, apply={"count": 1, "warnings": []})["sent"]
+        [request] = [item[1] for item in sent if item[0] == "/api/voice_library/apply"]
+        self.write_pools({"anna": {"name": "Anna", "config": BASS}})
+        before = self.config.read_bytes()
+        reply = self.send("POST", "/api/voice_library/apply", **request)
+        self.assertEqual((409, STALE), (reply.status_code, reply.json().get("message_key")))
+        self.assertEqual(before, self.config.read_bytes())
+        self.write_pools({"anna": {"name": "Anna", "config": TENOR}})
+        self.assertEqual(200, self.send("POST", "/api/voice_library/apply", **request).status_code)

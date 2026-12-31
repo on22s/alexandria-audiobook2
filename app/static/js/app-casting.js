@@ -601,7 +601,9 @@
                 if (!member.generic || member.book_id === snapshot.book_id) { pool.set(member.key, member); }
             }
             // The server names the damaged voices in a warning, and it refuses to apply one.
-            const choices = [...pool].filter(([, member]) => !member.damaged).map(([key, member]) => [key, member.name]);
+            // Its own choices are the voices that the token names. The lists above are from an earlier read (#4744).
+            const choices = matched.choices?.map(({key, name}) => [key, name])
+                ?? [...pool].filter(([, member]) => !member.damaged).map(([key, member]) => [key, member.name]);
             const getNote = warning => {
                 const note = node('div', warning, 'alert alert-warning py-1 px-2 small mt-1 mb-0');
                 note.setAttribute('role', 'status');
@@ -626,7 +628,8 @@
                     if (!await showConfirm(formatUiSafetyText('safety.casting.replace_voices', 'Replace voices for the selected characters in the active book? Their saved candidates are kept. The voice each one has now joins them, unless it is a preset without a persona or any typed text.'),
                         {title: t('casting.saved.apply-title', 'Apply saved cast?'), actionLabel: t('casting.saved.apply', 'Apply reviewed mappings')})) { return; }
                     if (!current()) { return; }
-                    const result = await API.post('/api/voice_library/apply', {cast, mapping, book_token: matched.book_token});
+                    const result = await API.post('/api/voice_library/apply', {cast, mapping, book_token: matched.book_token,
+                        ...(matched.library_token && {library_token: matched.library_token})});
                     const warnings = getCastNotes(result);
                     // The notes stay in the panel, as on the Voices tab. A toast closes before they can be read.
                     if (current()) {
@@ -636,7 +639,13 @@
                         for (const warning of warnings) { showToast(warning, 'warning', 10000); }
                     }
                     if (current() && typeof loadVoices === 'function') { await loadVoices(); }
-                } catch (error) { showActionError(t('casting.saved.apply-action', 'Apply collection'), error); }
+                } catch (error) {
+                    if (error?.messageKey === 'safety.voice.cast_changed_apply' && current()) {
+                        // This review can never be applied again, so only a new one is possible.
+                        panel.replaceChildren(node('p', t('safety.voice.cast_changed_apply', 'The cast or book changed. Reopen Apply cast before submitting these matches.'), 'text-warning'));
+                    }
+                    showActionError(t('casting.saved.apply-action', 'Apply collection'), error);
+                }
                 finally { apply.disabled = false; }
             });
             panel.replaceChildren(...getCastNotes(matched).map(getNote), table, apply);
