@@ -69,7 +69,7 @@ _LABEL_NAME = rf"(?:{_CREDENTIAL_NAME}|{_START}(?:set-)?cookie)"
 _NEXT_LABEL = rf"(?i:{_LABEL_NAME}{_ASSIGNMENT})"
 _NEXT_QUOTED_LABEL = rf"{_NEXT_LABEL}\\?[\"']{_OPENS}"
 # So does a label on the next line, when the line break or color is written out.
-_LINE_START = rf"(?:\\[nrt]|{_COLOR_CODE})"
+_LINE_START = rf"(?:\\(?:[nrt]|(?:x|u00)0[9ad])|%0[9ad]|{_COLOR_CODE})"
 _NEXT_LINE_LABEL = rf"(?:(?={_LINE_START})|{_LINE_START}(?:\\?[\"'])?[A-Za-z0-9_-]*){_NEXT_LABEL}"
 # A colon or opening quote starts a separate field after a token. An equals
 # sign alone can be part of the credential, including Bearer padding.

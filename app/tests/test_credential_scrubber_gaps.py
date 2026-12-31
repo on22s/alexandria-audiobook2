@@ -35,6 +35,9 @@ ROUTERS = ('ariel_batch_audio', 'ariel_exports', 'ariel_readalong', 'ariel_repor
 ESCAPES = ('', '\n', r'\n', r'\r\n', r'\t', r'\u0022', r'\x00', '%0A', '%22',
            '\x1b[31m', '\x1b[0;1;31m', '\x1b[38;5;196m', '\x1b[38:5:196m', '\x1b[2K', '\x1b[?25l', '\x1b[m',
            r'\x1b[m', r'\x1B[0K', r'\u001b[m', r'\u001B[0K', r'\033[m', r'\e[m', '^[[m', '[31m')
+# Line breaks and tabs written out as text. Hex digits can be uppercase or lowercase.
+LINE_BREAKS = (r'\n', r'\r', r'\t', r'\x09', r'\x0a', r'\x0A', r'\x0d', r'\x0D', r'\X0A', r'\u0009', r'\u000a',
+               r'\u000A', r'\u000d', r'\u000D', '%09', '%0a', '%0A', '%0d', '%0D')
 LABELS = ('OPENAI_API_KEY=', 'GITHUB_TOKEN=', 'aws_secret_access_key = ', 'access_token=', 'refresh_token: ',
           'api_token=', 'auth_token=', 'bearer_token=', 'hf_token=', 'session_token=', 'accessToken=',
           'client_secret=', 'access_key=', 'private_key=', 'secret_key=', 'DB_PASSWORD=', 'passwd=', 'passphrase: ',
@@ -88,6 +91,10 @@ class CredentialFormatGapTests(unittest.TestCase):
                 (r"token='cut off\napi_key='two words'", rf"token='{HIDDEN}'\napi_key='{HIDDEN}'"),
                 (r'token=\"cut off\napi_key=\"two words\"', rf'token=\"{HIDDEN}\"\napi_key=\"{HIDDEN}\"'),
                 (rf'api_key={VALUE}\npassword: {VALUE}', rf'api_key={HIDDEN}\npassword: {HIDDEN}'),
+                (f'api_key={VALUE}%0Apassword: {VALUE}', f'api_key={HIDDEN}%0Apassword: {HIDDEN}'),
+                (rf'api_key={VALUE}\x0apassword: {VALUE}', rf'api_key={HIDDEN}\x0apassword: {HIDDEN}'),
+                (rf'api_key={VALUE}\u000apassword: {VALUE}', rf'api_key={HIDDEN}\u000apassword: {HIDDEN}'),
+                (f'/v1/chat?key={VALUE}%0Apassword: {VALUE}', f'/v1/chat?key={HIDDEN}%0Apassword: {HIDDEN}'),
                 (rf'OPENAI_API_KEY={VALUE}\r\n"secret": {VALUE}', rf'OPENAI_API_KEY={HIDDEN}\n"secret": {HIDDEN}'),
                 (rf'api_key={VALUE}\nHF_API_KEY = {VALUE}', rf'api_key={HIDDEN}\nHF_API_KEY = {HIDDEN}'),
                 (rf'api_key={VALUE}\n\"x-api-key\": {VALUE}', rf'api_key={HIDDEN}\n\"x-api-key\": {HIDDEN}'),
@@ -162,12 +169,33 @@ class CredentialFormatGapTests(unittest.TestCase):
         self.assertEqual(f'Bearer {HIDDEN} for gemma',
                          diagnostics.get_redacted_credentials(f'Bearer {token} for gemma'))
 
+    def test_a_value_ends_at_a_label_after_any_written_line_break(self):
+        for line_break in LINE_BREAKS:
+            for start in ('api_key=', 'token: ', '/v1/chat?key='):
+                for label in ('password: ', 'HF_API_KEY = ', '"secret": '):
+                    with self.subTest(start=start, line_break=line_break, label=label):
+                        self.assertEqual(
+                            f'{start}{HIDDEN}{line_break}{label}{HIDDEN}',
+                            diagnostics.get_redacted_credentials(f'{start}{VALUE}{line_break}{label}{VALUE}'))
+            with self.subTest(line_break=line_break):  # no label follows, so the value goes on
+                self.assertEqual(f'api_key={HIDDEN} for gemma', diagnostics.get_redacted_credentials(
+                    f'api_key={VALUE}{line_break}{VALUE} for gemma'))
+        for first, last in ((r'\r', r'\n'), (r'\x0d', r'\x0a'), (r'\x0D', r'\x0A'), (r'\u000d', r'\u000a'),
+                            (r'\u000D', r'\u000A'), ('%0d', '%0a'), ('%0D', '%0A')):
+            for label, kept in (('password: ', first + last), ('HF_API_KEY = ', last), ('"secret": ', last)):
+                with self.subTest(line_break=first + last, label=label):
+                    self.assertEqual(f'api_key={HIDDEN}{kept}{label}{HIDDEN}', diagnostics.get_redacted_credentials(
+                        f'api_key={VALUE}{first}{last}{label}{VALUE}'))
+
     def test_a_displayed_url_hides_its_key_parameter(self):
         for name in ('key', 'KEY'):
             shown = diagnostics.sanitize_url_for_display(f'https://host.example/v1?{name}=opaque&model=gemma')
             self.assertEqual(f'https://host.example/v1?{name}=[REDACTED]&model=gemma', shown)
         for url in ('https://host.example/v1?keys=2', 'https://host.example/v1?sort_key=name'):
             self.assertEqual(url, diagnostics.sanitize_url_for_display(url))
+        self.assertEqual('https://host.example/v1?access_token=[REDACTED]&engine=gemma',
+                         diagnostics.sanitize_url_for_display(
+                             'https://host.example/v1?access_token=opaque&engine=gemma'))
         self.assertEqual({'key': 'error.file.in_use'}, diagnostics.redact({'key': 'error.file.in_use'}))
 
 
@@ -341,6 +369,10 @@ class RouterFailureTextTests(unittest.TestCase):
                 (dict(side_effect=OSError(LEAK)), f'check could not start: OSError ({SAFE})'),
                 (dict(return_value=subprocess.CompletedProcess([], 1, '', 'Traceback\n' + LEAK)), SAFE),
                 (dict(return_value=subprocess.CompletedProcess([], 1, '', 'access_token:\n' + VALUE)), HIDDEN),
+                (dict(return_value=subprocess.CompletedProcess(
+                    [], 1, '', f'api_key={VALUE}%0Apassword: {VALUE}')),
+                 f'api_key={HIDDEN}%0Apassword: {HIDDEN}'),
+                (dict(return_value=subprocess.CompletedProcess([], 1, '', '')), 'exited with code 1'),
                 (dict(return_value=subprocess.CompletedProcess([], 1, '', 'Traceback\n/srv/lib/llama.so is missing')),
                  'llama.so is missing')):
             with self.subTest(detail=detail), patch.object(voicelab.subprocess, 'run', **outcome):
