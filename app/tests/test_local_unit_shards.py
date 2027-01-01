@@ -339,10 +339,63 @@ class NumbaWorkerTests(unittest.TestCase):
         self.assertEqual([str(inherited), 'parent'], run())
         env.pop('AA2_NUMBA_CACHE_TEMPLATE')
         env.pop('NUMBA_CACHE_DIR')
+        env.pop('NUMBA_CPU_NAME', None)
+        # With a warm prepared librosa cache beside site-packages, direct runs reuse it.
+        warm_site = self.root / 'warm_site'
+        for subdir in ('core', 'util'):
+            cache_dir = warm_site / 'librosa' / subdir / '__pycache__'
+            cache_dir.mkdir(parents=True)
+            (warm_site / 'librosa' / '__init__.py').touch()
+            (cache_dir / 'fn.nbi').write_bytes(b'i')
+            (cache_dir / 'fn.nbc').write_bytes(b'c')
+        warm_env = dict(env, PYTHONPATH=f'{warm_site}{os.pathsep}{APP}')
         output = subprocess.check_output(
-            [sys.executable, '-c', "import os, tests; print('NUMBA_CACHE_DIR' in os.environ)"],
-            cwd=APP, env=env, text=True, timeout=30)
-        self.assertEqual('False', output.strip())
+            [sys.executable, '-c',
+             "import os, sys, tests; print('NUMBA_CACHE_DIR' in os.environ, 'librosa' in sys.modules)"],
+            cwd=APP, env=warm_env, text=True, timeout=30)
+        self.assertEqual('False False', output.strip())
+
+        # With a cold unprepared librosa package (including normal pip-installed
+        # __pycache__/*.pyc files without .nbi/.nbc, as in HF fallback tarballs),
+        # each direct worker gets its own private cache so concurrent runs cannot
+        # corrupt shared site-packages .nbi/.nbc files (#4706).
+        cold_site = self.root / 'cold_site'
+        for subdir in ('core', 'util'):
+            pycache = cold_site / 'librosa' / subdir / '__pycache__'
+            pycache.mkdir(parents=True)
+            (cold_site / 'librosa' / '__init__.py').touch()
+            (pycache / 'module.cpython-310.pyc').write_bytes(b'pyc')
+        cold_env = dict(env, PYTHONPATH=f'{cold_site}{os.pathsep}{APP}')
+        cold_cmd = [sys.executable, '-c',
+                    "import os, sys, tests; print(os.environ.get('NUMBA_CACHE_DIR', '')); "
+                    "print('librosa' in sys.modules, 'numba' in sys.modules)"]
+        cold_first = subprocess.check_output(cold_cmd, cwd=APP, env=cold_env, text=True, timeout=30).splitlines()
+        cold_second = subprocess.check_output(cold_cmd, cwd=APP, env=cold_env, text=True, timeout=30).splitlines()
+        self.assertTrue(cold_first[0] and cold_second[0])
+        self.assertNotEqual(cold_first[0], cold_second[0])
+        for cache_path, imported in (cold_first, cold_second):
+            self.assertEqual('False False', imported)
+            self.assertFalse(Path(cache_path).exists())
+        # An index without its compiled .nbc code is also treated as unprepared.
+        (cold_site / 'librosa' / 'core' / '__pycache__' / 'pitch.nbi').write_bytes(b'i')
+        (cold_site / 'librosa' / 'util' / '__pycache__' / 'utils.nbi').write_bytes(b'i')
+        self.assertFalse(self.local.has_prepared_librosa_cache(cold_site / 'librosa'))
+
+    def test_template_defaults_numba_cpu_name_to_generic_without_overriding_caller(self):
+        env = dict(os.environ, AA2_NUMBA_CACHE_TEMPLATE=str(self.template))
+        env.pop('NUMBA_CACHE_DIR', None)
+        env.pop('NUMBA_CPU_NAME', None)
+        cmd = [sys.executable, '-c', "import os, tests; print(os.environ.get('NUMBA_CPU_NAME', ''))"]
+        self.assertEqual('generic', subprocess.check_output(cmd, cwd=APP, env=env, text=True, timeout=30).strip())
+        env['NUMBA_CPU_NAME'] = 'x86-64-v2'
+        self.assertEqual('x86-64-v2', subprocess.check_output(cmd, cwd=APP, env=env, text=True, timeout=30).strip())
+        worker_dir = self.root / 'cpu-default'
+        temporary = worker_dir / 'temp'
+        temporary.mkdir(parents=True)
+        with patch.dict(os.environ, {'AA2_NUMBA_CACHE_TEMPLATE': str(self.template)}, clear=False):
+            os.environ.pop('NUMBA_CPU_NAME', None)
+            worker_env = self.local.prepare_worker_environment(APP, worker_dir, 'common', str(temporary))
+        self.assertEqual('generic', worker_env.get('NUMBA_CPU_NAME'))
 
     def test_a_template_that_cannot_be_copied_leaves_a_cold_private_cache(self):
         for path in [*self.template.rglob('*'), self.template]:
@@ -375,16 +428,75 @@ class NumbaWorkerTests(unittest.TestCase):
         self.assertEqual(b'code', (cache / self.code).read_bytes())
 
     def test_direct_unittest_process_keeps_the_lock_watch_on_the_shard_runner(self):
-        # The cache hook imports the shard runner, which imports file_lock by name.
-        env = dict(os.environ, AA2_NUMBA_CACHE_TEMPLATE=str(self.template))
-        env.pop('NUMBA_CACHE_DIR', None)
-        output = subprocess.check_output(
-            [sys.executable, '-c',
-             "import sys, tests, utils; shards = sys.modules['local_unit_shards']; "
-             "print(shards.file_lock is utils.file_lock, hasattr(shards.file_lock, 'is_watched'), "
-             "'numba' in sys.modules)"],
-            cwd=APP, env=env, text=True, timeout=30)
-        self.assertEqual('True True False', output.strip())
+        # Importing tests must stay self-contained (never pulling local_unit_shards
+        # or unit_test_sharding into sys.modules), and importing local_unit_shards
+        # afterward must still see the watched utils.file_lock (#4706).
+        for label, extra in (('template', {'AA2_NUMBA_CACHE_TEMPLATE': str(self.template)}),
+                             ('unset', {})):
+            with self.subTest(case=label):
+                env = dict(os.environ, **extra)
+                env.pop('NUMBA_CACHE_DIR', None)
+                if label == 'unset':
+                    env.pop('AA2_NUMBA_CACHE_TEMPLATE', None)
+                output = subprocess.check_output(
+                    [sys.executable, '-B', '-c',
+                     "import sys, tests, utils; "
+                     "pre = ('local_unit_shards' in sys.modules, 'unit_test_sharding' in sys.modules, "
+                     "'numba' in sys.modules, 'librosa' in sys.modules); "
+                     "import local_unit_shards as shards; "
+                     "print(pre, shards.file_lock is utils.file_lock, "
+                     "hasattr(shards.file_lock, 'is_watched'), 'numba' in sys.modules)"],
+                    cwd=APP, env=env, text=True, timeout=30)
+                self.assertEqual('(False, False, False, False) True True False', output.strip())
+
+    def test_tests_package_self_contained_numba_helpers_match_shard_helpers(self):
+        import tests as tests_pkg
+
+        # Warm vs cold vs index-only checks agree between tests/__init__.py and local_unit_shards.
+        warm = self.root / 'pkg_warm'
+        for subdir in ('core', 'util'):
+            cache_dir = warm / subdir / '__pycache__'
+            cache_dir.mkdir(parents=True)
+            (cache_dir / 'fn.nbi').write_bytes(b'i')
+            (cache_dir / 'fn.nbc').write_bytes(b'c')
+        cold = self.root / 'pkg_cold'
+        for subdir in ('core', 'util'):
+            cache_dir = cold / subdir / '__pycache__'
+            cache_dir.mkdir(parents=True)
+            (cache_dir / 'fn.cpython-310.pyc').write_bytes(b'pyc')
+        index_only = self.root / 'pkg_index_only'
+        for subdir in ('core', 'util'):
+            cache_dir = index_only / subdir / '__pycache__'
+            cache_dir.mkdir(parents=True)
+            (cache_dir / 'fn.nbi').write_bytes(b'i')
+
+        for path, expected in ((warm, True), (cold, False), (index_only, False), (self.root / 'missing', False)):
+            with self.subTest(path=path.name):
+                self.assertIs(expected, tests_pkg._has_prepared_librosa_cache(path))
+                self.assertIs(expected, self.local.has_prepared_librosa_cache(path))
+
+        # Read-only template copy restores write permissions and handles copy failure or reuse.
+        for path in [*self.template.rglob('*'), self.template]:
+            path.chmod(0o555 if path.is_dir() else 0o444)
+            self.addCleanup(path.chmod, 0o700)
+        ok_tmp = self.root / 'direct_ok'
+        ok_tmp.mkdir()
+        with patch.dict(os.environ, AA2_NUMBA_CACHE_TEMPLATE=str(self.template)):
+            copied = Path(tests_pkg._prepare_numba_cache(ok_tmp))
+        self.assertEqual(b'index', (copied / self.index).read_bytes())
+        self.assertTrue((copied / self.index.parent).stat().st_mode & 0o200)
+        with patch.dict(os.environ, AA2_NUMBA_CACHE_TEMPLATE=str(self.template)):
+            with self.assertRaises(FileExistsError):
+                tests_pkg._prepare_numba_cache(ok_tmp)
+        fail_tmp = self.root / 'direct_fail'
+        fail_tmp.mkdir()
+        errors = io.StringIO()
+        with (patch.dict(os.environ, AA2_NUMBA_CACHE_TEMPLATE=str(self.template)),
+              patch.object(shutil, 'copytree', side_effect=PermissionError(13, 'denied')),
+              contextlib.redirect_stderr(errors)):
+            fallback = Path(tests_pkg._prepare_numba_cache(fail_tmp))
+        self.assertFalse(fallback.exists())
+        self.assertIn('was not copied (', errors.getvalue())
 
 
 class RegisteredWindowsSkipTests(unittest.TestCase):

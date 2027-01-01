@@ -19,7 +19,10 @@ rather than `from test_support import ...`.
 """
 
 import atexit
+import importlib.util
 import os
+from pathlib import Path
+import shutil
 import sys
 import tempfile
 
@@ -82,11 +85,55 @@ from tests import lock_watch
 lock_watch.install()
 
 # The HF runner starts unittest directly. Local shards and their children
-# already have a private cache. Seed direct workers before tests import librosa.
-# This import comes after the lock watch, which replaces the functions that the
-# shard runner imports by name.
-if os.environ.get('AA2_NUMBA_CACHE_TEMPLATE') and not os.environ.get('NUMBA_CACHE_DIR'):
-    from local_unit_shards import prepare_numba_cache
-    _numba_dir = tempfile.TemporaryDirectory(prefix='aa2-test-numba-')
-    atexit.register(_numba_dir.cleanup)
-    os.environ['NUMBA_CACHE_DIR'] = prepare_numba_cache(_numba_dir.name)
+# already have a private cache. Keep this hook pure stdlib so importing tests
+# never pulls local_unit_shards, unit_test_sharding, or experiments into
+# sys.modules (#4706, old-python-start, test_experiment_provenance).
+def _has_prepared_librosa_cache(package_root=None):
+    """Return True if librosa is absent or already has compiled Numba cache files."""
+    if package_root is None:
+        spec = importlib.util.find_spec('librosa')
+        if spec is None or not spec.submodule_search_locations:
+            return True
+        root = Path(next(iter(spec.submodule_search_locations)))
+    else:
+        root = Path(package_root)
+    if not root.is_dir():
+        return False
+    for subdir in ('core', 'util'):
+        cache_dir = root / subdir / '__pycache__'
+        if not cache_dir.is_dir():
+            return False
+        if not (any(cache_dir.glob('*.nbi')) and any(cache_dir.glob('*.nbc'))):
+            return False
+    return True
+
+
+def _prepare_numba_cache(temporary):
+    """Give each direct test worker a writable copy of the read-only template cache."""
+    cache = Path(temporary) / 'numba'
+    template = os.environ.get('AA2_NUMBA_CACHE_TEMPLATE')
+    if template and Path(template).is_dir():
+        failure = None
+        try:
+            shutil.copytree(template, cache, copy_function=shutil.copyfile)
+        except FileExistsError:
+            raise
+        except OSError as error:
+            failure = error
+        for directory, _, _ in os.walk(cache):
+            os.chmod(directory, 0o700)
+        if failure is not None:
+            shutil.rmtree(cache, ignore_errors=True)
+            print(f'Numba cache template {template} was not copied ({type(failure).__name__}). '
+                  'This worker compiles librosa again.', file=sys.stderr, flush=True)
+    return str(cache)
+
+
+if not os.environ.get('NUMBA_CACHE_DIR'):
+    _numba_template = os.environ.get('AA2_NUMBA_CACHE_TEMPLATE')
+    if _numba_template or not _has_prepared_librosa_cache():
+        _numba_dir = tempfile.TemporaryDirectory(prefix='aa2-test-numba-')
+        atexit.register(_numba_dir.cleanup)
+        os.environ['NUMBA_CACHE_DIR'] = _prepare_numba_cache(_numba_dir.name)
+        if _numba_template and os.path.isdir(_numba_template) and not os.environ.get('NUMBA_CPU_NAME'):
+            os.environ['NUMBA_CPU_NAME'] = 'generic'

@@ -43,6 +43,7 @@ class SubprocessStopReceiptTests(unittest.TestCase):
 
     def test_receipt_never_replaces_an_existing_file_even_without_hard_links(self):
         from subprocess_ownership import save_subprocess_stop_receipt
+        import source_upload_publication
 
         fsync = os.fsync
         for link in (os.link, OSError(errno.EOPNOTSUPP, 'no hard links'),
@@ -62,6 +63,72 @@ class SubprocessStopReceiptTests(unittest.TestCase):
                     save_subprocess_stop_receipt(path)
                 self.assertEqual(b'other owner', path.read_bytes())
                 self.assertEqual([path], list(path.parent.iterdir()))
+
+        # Exercise the os.link fallback when exclusive move is unsupported (#4642).
+        for move_error in (OSError(errno.ENOTSUP, 'no noreplace'), OSError(errno.EINVAL, 'unsupported')):
+            with (self.subTest(move_error=move_error), tempfile.TemporaryDirectory() as tmp,
+                  patch.object(source_upload_publication, 'move_source_upload_exclusively', side_effect=move_error)):
+                path = Path(tmp, 'stopped')
+                save_subprocess_stop_receipt(path)
+                self.assertEqual(b'stopped\n', path.read_bytes())
+                self.assertEqual([path], list(path.parent.iterdir()))
+                path.unlink()
+
+                def other_owner_publishes_first(fd, path=path):
+                    path.write_bytes(b'other owner')
+                    fsync(fd)
+
+                with (patch('os.fsync', side_effect=other_owner_publishes_first),
+                      self.assertRaises(FileExistsError)):
+                    save_subprocess_stop_receipt(path)
+                self.assertEqual(b'other owner', path.read_bytes())
+                self.assertEqual([path], list(path.parent.iterdir()))
+
+    def test_posix_receipt_prefers_exclusive_move_with_no_post_publish_temp_entry(self):
+        """#4642: exclusive move removes the temp entry atomically on publish."""
+        from subprocess_ownership import save_subprocess_stop_receipt
+        import source_upload_publication
+
+        real_move = source_upload_publication.move_source_upload_exclusively
+        observed_after_move = []
+
+        def check_after_move(source, destination):
+            real_move(source, destination)
+            observed_after_move.append(list(Path(destination).parent.iterdir()))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'stopped')
+            with (patch.object(sys, 'platform', 'linux'),
+                  patch.object(source_upload_publication, 'move_source_upload_exclusively',
+                               side_effect=check_after_move),
+                  patch('os.link', side_effect=AssertionError('os.link should not run when exclusive move succeeds'))):
+                save_subprocess_stop_receipt(path)
+            self.assertEqual([[path]], observed_after_move)
+            self.assertEqual(b'stopped\n', path.read_bytes())
+
+            # Standalone deployments without source_upload_publication still publish via os.link.
+            path.unlink()
+            with (patch.object(sys, 'platform', 'linux'),
+                  patch.dict(sys.modules, {'source_upload_publication': None})):
+                save_subprocess_stop_receipt(path)
+            self.assertEqual(b'stopped\n', path.read_bytes())
+            self.assertEqual([path], list(path.parent.iterdir()))
+
+            # A collision from exclusive move must not fall back to os.link.
+            path.unlink()
+            fsync = os.fsync
+
+            def other_owner_publishes_first(fd):
+                path.write_bytes(b'other owner')
+                fsync(fd)
+
+            with (patch.object(sys, 'platform', 'linux'),
+                  patch('os.fsync', side_effect=other_owner_publishes_first),
+                  patch('os.link', side_effect=AssertionError('collision must not fall back to os.link')),
+                  self.assertRaises(FileExistsError)):
+                save_subprocess_stop_receipt(path)
+            self.assertEqual(b'other owner', path.read_bytes())
+            self.assertEqual([path], list(path.parent.iterdir()))
 
     def test_windows_rename_collision_preserves_the_other_receipt(self):
         from subprocess_ownership import save_subprocess_stop_receipt

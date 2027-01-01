@@ -1353,10 +1353,23 @@ class RemoteFilesystemFixtureTests(unittest.TestCase):
             self.assertIsNotNone(process.poll())
 
 
+_WINDOWS_GIT_FORBIDDEN_CHARS = frozenset('<>:"/\\|?*\x7f')
+
+
+def _is_git_for_windows_index_name(name):
+    """Return True when Git for Windows allows name as a repository index entry (#4670)."""
+    if not name or name.endswith((' ', '.')):
+        return False
+    return not any(ord(ch) < 32 or ch in _WINDOWS_GIT_FORBIDDEN_CHARS for ch in name)
+
+
 class RouteCheckPathTests(unittest.TestCase):
     def test_a_changed_file_keeps_its_name_whatever_git_quotes(self):
-        # tools/api_fuzz --changed-against missed app/é.json (#4432). The files are only
-        # in the index, so a name that this file system refuses can be tested too.
+        # tools/api_fuzz --changed-against missed app/é.json (#4432). On POSIX the files
+        # are only in the index, so names the working tree refuses can be tested too. On
+        # native Windows, Git for Windows also rejects quotes, backslashes, control chars,
+        # and trailing spaces/dots in the index (#4670); parse_changed_lines covers those
+        # on every platform below while real git tests non-ASCII names everywhere.
         from hypothesis import example, given, strategies as st
         import tests.hypothesis_profile  # noqa: F401 - registers and loads the profile
         with patch.object(sys, 'path', [str(Path(__file__).resolve().parents[2]), *sys.path]):
@@ -1373,13 +1386,17 @@ class RouteCheckPathTests(unittest.TestCase):
             run_git('update-index', '-z', '--index-info', text=''.join(f'100644 {blobs[n]}\t{n}\0' for n in blobs))
             return run_git('write-tree')
 
-        letters = st.sampled_from('é日😀 "\\\t\n\r\x7f\'a1') | st.characters(exclude_categories=['Cs'], exclude_characters='/\0')
+        if os.name == 'nt':
+            letters = (st.sampled_from("é日😀 'a1")
+                       | st.characters(min_codepoint=32, exclude_categories=['Cs'],
+                                       exclude_characters='<>:"/\\|?*\x7f'))
+            names = st.text(letters, min_size=1, max_size=8).filter(_is_git_for_windows_index_name)
+            examples = (('é', 'true'), ('é', 'false'), ('é 日 😀', 'true'), ('middle space', 'false'))
+        else:
+            letters = st.sampled_from('é日😀 "\\\t\n\r\x7f\'a1') | st.characters(exclude_categories=['Cs'], exclude_characters='/\0')
+            names = st.text(letters, min_size=1, max_size=8)
+            examples = (('é', 'true'), ('é', 'false'), ('é" b\\303', 'false'), ('ends with a space ', 'true'))
 
-        @given(st.text(letters, min_size=1, max_size=8), st.sampled_from(('true', 'false')))
-        @example('é', 'true')
-        @example('é', 'false')
-        @example('é" b\\303', 'false')
-        @example('ends with a space ', 'true')
         def check(name, quote_path):
             run_git('config', 'core.quotePath', quote_path)
             base = get_tree({f'app/_{name}': old, f'app/old{name}.py': old})
@@ -1387,10 +1404,60 @@ class RouteCheckPathTests(unittest.TestCase):
             self.assertEqual({f'app/_{name}': {2}, f'app/old{name}.py': set(), f'app/new{name}.py': {1, 2}},
                              routes.git_changed_lines(folder.name, base, head))
 
+        for sample in examples:
+            check = example(*sample)(check)
+        check = given(names, st.sampled_from(('true', 'false')))(check)
+
         with patch.dict(os.environ, get_isolated_git_environment(), clear=True):
             run_git('init', '-q')
             old, new = (run_git('hash-object', '-w', '--stdin', text=text) for text in ('1\n2\n', '1\n3\n'))
             check()
+
+    def test_parse_changed_lines_decodes_quoted_control_backslash_and_trailing_space_paths(self):
+        """#4670: verify Windows-disallowed Git-quoted diff paths on every platform."""
+        with patch.object(sys, 'path', [str(Path(__file__).resolve().parents[2]), *sys.path]):
+            from tools.api_fuzz import hitogami_routes as routes
+        diff = '\n'.join([
+            '--- "a/app/_\\303\\251\\" b\\\\303"',
+            '+++ "b/app/_\\303\\251\\" b\\\\303"',
+            '@@ -2 +2 @@',
+            '-2',
+            '+3',
+            '--- "a/app/_ctrl\\t\\n\\r\\177.py"',
+            '+++ /dev/null',
+            '@@ -1,2 +0,0 @@',
+            '-1',
+            '-2',
+            '--- /dev/null',
+            '+++ b/app/_ends with a space \t',
+            '@@ -0,0 +1,2 @@',
+            '+1',
+            '+2',
+            '--- "a/app/_bad\\377.json"',
+            '+++ "b/app/_bad\\377.json"',
+            '@@ -1 +1 @@',
+            '-1',
+            '+2',
+            '',
+        ])
+        self.assertEqual(
+            {
+                'app/_é" b\\303': {2},
+                'app/_ctrl\t\n\r\x7f.py': set(),
+                'app/_ends with a space ': {1, 2},
+                'app/_bad\ufffd.json': {1},
+            },
+            routes.parse_changed_lines(diff),
+        )
+
+    def test_windows_index_name_filter_keeps_non_ascii_and_rejects_git_for_windows_chars(self):
+        for allowed in ('é', '日', '😀', 'é 日 😀', "a'1", 'middle space', 'a.b'):
+            with self.subTest(allowed=allowed):
+                self.assertTrue(_is_git_for_windows_index_name(allowed))
+        for disallowed in ('', 'a"b', 'a\\b', 'a/b', 'a<b', 'a>b', 'a:b', 'a|b', 'a?b', 'a*b',
+                           'a\tb', 'a\nb', 'a\rb', 'a\x01b', 'a\x7fb', 'ends with a space ', 'dot.'):
+            with self.subTest(disallowed=disallowed):
+                self.assertFalse(_is_git_for_windows_index_name(disallowed))
 
 
 class FixtureCapabilityTests(unittest.TestCase):

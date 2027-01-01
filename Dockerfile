@@ -76,6 +76,7 @@ ENV ALEXANDRIA_HOST=0.0.0.0
 ENV ALEXANDRIA_DATA_DIR=/alexandria/runtime
 ENV HF_HOME=/alexandria/cache/huggingface
 ENV NUMBA_CACHE_DIR=/alexandria/cache/numba
+ENV NUMBA_CPU_NAME=generic
 ENV TORCH_HOME=/alexandria/cache/torch
 EXPOSE 4200
 

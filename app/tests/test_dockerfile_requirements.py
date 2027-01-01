@@ -713,6 +713,7 @@ class DockerfileRequirementTests(unittest.TestCase):
         # Verify non-root cache and runtime env paths.
         env = get_dockerfile_env(self.dockerfile, ROOT, self.ignore)
         self.assertEqual("/alexandria/runtime", env.get("ALEXANDRIA_DATA_DIR"))
+        self.assertEqual("generic", env.get("NUMBA_CPU_NAME"))
         for var in ("HF_HOME", "NUMBA_CACHE_DIR", "TORCH_HOME"):
             value = env.get(var, "")
             self.assertTrue(value.startswith("/"), f"{var} must be an absolute path, got {value!r}")

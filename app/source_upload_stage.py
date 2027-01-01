@@ -102,7 +102,9 @@ class OwnedSourceUploadStage:
         self._guard = None
         self._api = None
         self._sealed = None
+        self._sealed_digest = None
         self._size = 0
+        self._written_hash = hashlib.sha256()
         self._digest = None
         self._published_path = None
         self._accounting_name = None
@@ -215,8 +217,22 @@ class OwnedSourceUploadStage:
         written = self._stream.write(data)
         if written != len(data):
             raise OSError('Incomplete upload stage write')
+        self._written_hash.update(data)
         self._size += written
         return written
+
+    def _get_extent_digest(self, error_message):
+        self._stream.seek(0)
+        digest, length = hashlib.sha256(), 0
+        while length < self._size:
+            block = self._stream.read(min(65536, self._size - length))
+            if not block:
+                raise ValueError(error_message)
+            length += len(block)
+            digest.update(block)
+        if self._stream.read(1):
+            raise ValueError(error_message)
+        return digest.hexdigest()
 
     def read_bytes(self):
         if self._stream is None:
@@ -225,6 +241,8 @@ class OwnedSourceUploadStage:
         self._stream.seek(0)
         raw = self._stream.read(self._size + 1)
         if len(raw) != self._size or len(raw) > self.byte_limit:
+            raise ValueError('Upload stage extent changed')
+        if self._sealed_digest is not None and hashlib.sha256(raw).hexdigest() != self._sealed_digest:
             raise ValueError('Upload stage extent changed')
         return raw
 
@@ -247,18 +265,23 @@ class OwnedSourceUploadStage:
                 or info.st_nlink != (1 if os.name == 'nt' else 0)):
             raise ValueError('Upload stage changed while reading')
         self._stream.seek(0)
-        total = 0
+        total, observed = 0, hashlib.sha256()
         while total < self._size:
             block = self._stream.read(min(block_size, self._size - total))
             if not block:
                 raise ValueError('Upload stage changed while reading')
+            observed.update(block)
             total += len(block)
             yield block
         self._check_root()
         info = os.fstat(self._stream.fileno())
+        # Verify the extent digest as well as stat metadata so same-size
+        # in-place rewrites on coarse-clock filesystems are never missed (#4680).
         if (total != self._size
                 or self._version(info) != self._sealed
-                or info.st_nlink != (1 if os.name == 'nt' else 0)):
+                or info.st_nlink != (1 if os.name == 'nt' else 0)
+                or observed.hexdigest() != self._sealed_digest
+                or self._get_extent_digest('Upload stage changed while reading') != self._sealed_digest):
             raise ValueError('Upload stage changed while reading')
 
     def sha256(self):
@@ -275,9 +298,12 @@ class OwnedSourceUploadStage:
             if length > self.byte_limit:
                 raise ValueError('Upload stage extent changed')
             digest.update(block)
-        if length != self._size or self._version(os.fstat(self._stream.fileno())) != self._sealed:
+        computed = digest.hexdigest()
+        if (length != self._size
+                or self._version(os.fstat(self._stream.fileno())) != self._sealed
+                or computed != self._sealed_digest):
             raise ValueError('Upload stage changed while hashing')
-        self._digest = digest.hexdigest()
+        self._digest = computed
         return self._digest
 
     @staticmethod
@@ -295,6 +321,7 @@ class OwnedSourceUploadStage:
             raise ValueError('Upload stage changed before publication')
         self._check_root()
         self._sealed = self._version(info)
+        self._sealed_digest = self._written_hash.hexdigest()
 
     def _rename_windows(self, destination):
         import msvcrt
@@ -330,7 +357,8 @@ class OwnedSourceUploadStage:
             # rule platform-aware leaves the helper testable against a real
             # POSIX stage instead of refusing before the first attempt.
             if (self._version(info) != self._sealed
-                    or info.st_nlink != (1 if os.name == 'nt' else 0)):
+                    or info.st_nlink != (1 if os.name == 'nt' else 0)
+                    or self._get_extent_digest('Upload stage changed after validation') != self._sealed_digest):
                 raise ValueError('Upload stage changed after validation')
             try:
                 self._rename_windows(destination)
@@ -385,7 +413,8 @@ class OwnedSourceUploadStage:
         self._check_root()
         info = os.fstat(self._stream.fileno())
         if (self._version(info) != self._sealed
-                or info.st_nlink != 0):
+                or info.st_nlink != 0
+                or self._get_extent_digest('Upload stage changed after validation') != self._sealed_digest):
             raise ValueError('Upload stage changed after validation')
         if sys.platform.startswith('linux'):
             os.link('/proc/self/fd/' + str(self._stream.fileno()), name,

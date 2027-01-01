@@ -198,6 +198,51 @@ class OwnedSourceUploadStageTests(unittest.TestCase):
         stage._stream.flush()
         with self.assertRaisesRegex(ValueError, 'changed while reading'):
             next(blocks)
+        stage.close()
+
+        # #4680: detect same-size rewrites even when coarse-clock stat metadata does not advance.
+        real_fstat = os.fstat
+
+        def with_frozen_stream_stat(target):
+            stream_fd = target._stream.fileno()
+            sealed_stat = real_fstat(stream_fd)
+            return patch('source_upload_stage.os.fstat',
+                         side_effect=lambda fd: sealed_stat if fd == stream_fd else real_fstat(fd))
+
+        with self.subTest(case='frozen_stat_before_iteration'):
+            stage = self.stage(256)
+            stage.write(b'a' * 128)
+            stage.seal()
+            # Freeze fstat BEFORE rewriting so the post-write stat matches _sealed exactly.
+            with with_frozen_stream_stat(stage):
+                stage._stream.seek(0)
+                stage._stream.write(b'b' * 128)
+                stage._stream.flush()
+                with self.assertRaisesRegex(ValueError, 'changed while reading'):
+                    list(stage.iter_blocks(64))
+                with self.assertRaisesRegex(ValueError, 'changed while hashing'):
+                    stage.sha256()
+                with self.assertRaisesRegex(ValueError, 'extent changed'):
+                    stage.read_bytes()
+                with self.assertRaisesRegex(ValueError, 'changed after validation'):
+                    stage.publish('tampered.txt')
+            self.assertFalse((self.root / 'tampered.txt').exists())
+            stage.close()
+
+        with self.subTest(case='frozen_stat_after_final_block'):
+            stage = self.stage(256)
+            stage.write(b'a' * 192)
+            stage.seal()
+            with with_frozen_stream_stat(stage):
+                blocks = stage.iter_blocks(64)
+                self.assertEqual(b'a' * 64, next(blocks))
+                self.assertEqual(b'a' * 64, next(blocks))
+                self.assertEqual(b'a' * 64, next(blocks))
+                stage._stream.seek(184)
+                stage._stream.write(b'b' * 8)
+                stage._stream.flush()
+                with self.assertRaisesRegex(ValueError, 'changed while reading'):
+                    next(blocks)
 
     def test_block_iteration_rechecks_root_after_the_final_block(self):
         stage = self.stage(256)
