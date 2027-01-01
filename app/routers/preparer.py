@@ -897,7 +897,11 @@ async def preparer_start(
         try:
             source_extension = get_source_extension(source_filename)
         except SourceFileRefusal as error:
-            raise HTTPException(status_code=400, detail=str(error)) from error
+            raise AppError(
+                400,
+                "Supported source text formats are EPUB (.epub), TXT (.txt) and Markdown (.md).",
+                key="error.preparer.unsupported_source_format",
+            ) from error
     staged = {audio_path: f"{audio_path}.upload.{uuid.uuid4().hex}"}
     claim_id = reserve_background_task("preparer")
     try:
@@ -910,7 +914,11 @@ async def preparer_start(
                     # The run reads the source only after the transcription, which can take hours.
                     await asyncio.to_thread(load_text_source, staged[source_path])
                 except SourceFileRefusal as error:
-                    raise HTTPException(status_code=400, detail=str(error)) from error
+                    raise AppError(
+                        400,
+                        "The source text could not be decoded. Save it as UTF-8 text and try again.",
+                        key="error.preparer.unreadable_source_text",
+                    ) from error
         if isinstance(preview_token, str) and preview_token:
             from audio_channel_staging import AudioChannelStaging
             try:

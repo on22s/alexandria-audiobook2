@@ -1477,6 +1477,8 @@
   "error.preparer.missing_model": "请在“高级”中填写主 GGUF 模型的路径。准备器处理每本书都需要它。",
   "error.preparer.missing_script": "准备器未安装；请重新运行 Install。",
   "error.preparer.missing_speaker_packages": "说话人分离不可用：准备器缺少所需的软件包（pyannote.audio 和 intervaltree）。在装有 AMD 显卡的 Linux 电脑上，请在 Pinokio 中点击 Update 来添加。在其他电脑上，安装程序目前还无法添加它们。请让“说话人分离”保持“关闭”。",
+  "error.preparer.unreadable_source_text": "无法解码来源文本。请将其保存为 UTF-8 文本后重试。",
+  "error.preparer.unsupported_source_format": "支持的来源文本格式为 EPUB（.epub）、TXT（.txt）和 Markdown（.md）。",
   "error.preparer.zip_unavailable": "数据集 ZIP 无法安全发布；请查看服务器日志后重试。",
   "error.prompts.missing_evidence": "{step}提示词预设“{preset}”没有用于填入角色文本的占位符。请至少添加以下占位符之一，然后再保存：{needed}。",
   "error.prompts.saved_unescaped_braces": "已保存的{step} 提示词预设“{preset}”包含不受支持的单个花括号（{ 和 }），仅支持占位符 {allowed}。请打开“设置”，把 JSON 示例里的花括号都改成双花括号（{{ 和 }}）或切换回默认提示词，保存配置后再试。",

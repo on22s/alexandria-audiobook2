@@ -16502,6 +16502,19 @@
     , "tests.test_lane_dr_safety_llm.Issue4796CredentialScrubberGapTests.test_install_path_free_excepthook_masks_credentials_before_shortening_paths"
     , "tests.test_lane_dr_safety_llm.Issue4796CredentialScrubberGapTests.test_real_subprocess_excepthook_masks_slash_secret"
   ]
+  , "test_lane_dr_train_4669": [
+    "tests.test_lane_dr_train_4669.PreparerCliEarlySourceValidationTests.test_asr_phase_fails_fast_on_bad_source_before_audio_load_or_transcription"
+    , "tests.test_lane_dr_train_4669.PreparerCliEarlySourceValidationTests.test_asr_phase_reads_valid_txt_source_once_before_transcription"
+    , "tests.test_lane_dr_train_4669.PreparerCliEarlySourceValidationTests.test_validate_inputs_accepts_valid_txt_md_and_epub_without_double_read"
+    , "tests.test_lane_dr_train_4669.PreparerCliEarlySourceValidationTests.test_validate_inputs_refuses_directory_as_source"
+    , "tests.test_lane_dr_train_4669.PreparerCliEarlySourceValidationTests.test_validate_inputs_refuses_undecodable_text_and_markdown_sources"
+    , "tests.test_lane_dr_train_4669.PreparerCliEarlySourceValidationTests.test_validate_inputs_refuses_unsupported_source_extension_before_audio_probe"
+    , "tests.test_lane_dr_train_4669.PreparerNeutralSourceErrorTests.test_build_source_state_uses_format_neutral_source_file_wording"
+    , "tests.test_lane_dr_train_4669.PreparerRequirementsFtfyPinTests.test_requirements_preparer_pins_ftfy_matching_app_requirements"
+    , "tests.test_lane_dr_train_4669.PreparerUiPickerAndI18nTests.test_preparer_source_picker_accepts_epub_txt_and_md"
+    , "tests.test_lane_dr_train_4669.PreparerUiPickerAndI18nTests.test_preparer_source_refusal_keys_exist_and_translate_in_all_four_catalogs"
+    , "tests.test_lane_dr_train_4669.PreparerUiPickerAndI18nTests.test_preparer_start_returns_keyed_app_errors_matching_alignment_messages"
+  ]
   , "test_lane_dr_ui_batch": [
     "tests.test_lane_dr_ui_batch.AnnotatedScriptComparisonLockScopeTests.test_benign_concurrent_voice_write_during_integrity_succeeds_for_both_callers"
     , "tests.test_lane_dr_ui_batch.AnnotatedScriptComparisonLockScopeTests.test_book_lock_is_released_during_decode_and_source_integrity"

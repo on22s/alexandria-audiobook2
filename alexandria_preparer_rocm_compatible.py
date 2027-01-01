@@ -259,14 +259,24 @@ def validate_inputs(args):
         logger.error("Either fix the path or omit --fallback-model")
         sys.exit(1)
 
-    # Validate --source eagerly too, otherwise a typo only surfaces after
-    # ASR transcription (potentially hours into the run).
+    # Validate --source eagerly too, otherwise a typo, unsupported format,
+    # or undecodable text file only surfaces after ASR transcription
+    # (potentially hours into the run).
     source_path = getattr(args, 'source', None)
     if source_path and not os.path.exists(source_path):
         _missing_path_hint("--source", source_path)
         sys.exit(1)
     if source_path:
+        if not os.path.isfile(source_path):
+            logger.error(f"--source: not a regular file: {source_path}")
+            sys.exit(1)
         logger.debug(f"Source file exists: {source_path}")
+        try:
+            if alignment.get_source_extension(source_path) != ".epub":
+                alignment.load_text_source(source_path)
+        except (alignment.SourceFileRefusal, OSError) as error:
+            logger.error(f"Source file cannot be used: {error}")
+            sys.exit(1)
 
     try:
         info = sf.info(args.audio)
