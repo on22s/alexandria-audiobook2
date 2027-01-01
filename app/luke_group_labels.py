@@ -160,6 +160,14 @@ _KO_GROUP_WORDS = frozenset((
 ).split())
 # Singular Korean words/names ending in 들 (plus *아들 = son handled structurally so 아들들 stays plural).
 _KO_SINGULAR_DEUL_WORDS = frozenset("버들 산들 한들 바들 구들 반들 보들 오들 가들".split())
+_KO_SINGULAR_DEUL_GIVEN_NAMES = frozenset("산들 버들 한들 보들".split())
+_KO_SINGULAR_DEUL_COMPOUNDS = frozenset("실버들 능수버들 수양버들 갯버들 들버들".split())
+_KO_SURNAMES = frozenset((
+    "김 이 박 최 정 강 조 윤 장 임 한 오 서 신 권 황 안 송 전 홍 유 고 문 양 손 배 백 허 남 심 노 하 "
+    "곽 성 차 주 우 구 민 류 나 진 지 엄 채 원 천 방 공 현 함 변 염 여 추 도 소 석 선 설 마 길 연 위 "
+    "표 명 기 반 왕 금 옥 육 인 맹 제 모 탁 국 어 은 편 용"
+).split())
+_KO_COMPOUND_SURNAMES = frozenset("남궁 황보 제갈 선우 독고 사공 서문".split())
 _KO_JOB_ENDINGS = ("장이", "쟁이", "꾼", "사", "관", "장군", "대장", "단장")
 _MULTILINGUAL_PAREN_TAG_RE = lazy_compile(
     r"(?:\(\s*(?:合唱|齐声|齊聲|合声|合聲|斉唱|全員|全员|众人|眾人|みんな|二人|两人|兩人|一起|共同|"
@@ -226,6 +234,11 @@ _CJK_APPOSITIVE_TITLES = _CJK_DOT_JOBS | frozenset((
     "대장 선장 단장 교장 교수 박사 선생 선생님 사장 부장 과장 팀장 반장 촌장 시장 원장 회장 왕 여왕 황제 왕자 공주 기사 탐정 형사 의사 장군 집사 주인 스승"
 ).split())
 _JA_SPOKEN_ROLES = _CJK_DOT_ROLES | _CJK_DOT_JOBS | frozenset("嬢 奥 神 客 旦那 運転手 隊長 校長 船長 刑事 巡査".split())
+# Role nouns that form a two-speaker pair when joined with an appositive title by a CJK comma (村人、隊長, #4820).
+_JA_COMMA_ROLE_NOUNS = frozenset((
+    "町人 旅人 職人 隣人 知人 恋人 証人 犯人 病人 罪人 浪人 通行人 案内人 管理人 料理人 "
+    "貴族 女中 番兵 農民 平民 武士 忍者 店員 神官 衛士"
+).split())
 # と also ties a clause to one noun: 花子と話していた男, 原田と呼ばれた男. A verb stands right before the last noun then.
 # 美つ子 is a name.
 _JA_CLAUSE_NOUN_RE = lazy_compile(
@@ -243,6 +256,7 @@ _JA_PLURAL_STEMS = tuple(
     "老人 若者 少年 少女 騎士 盗賊 使用人 侍女 客 警官 娘 息子 弟子 男子 女子 王子 親 者 奴 我 "
     "悪党 野郎 海賊 敵 賊 鬼 妖怪 獣".split()
 )
+_CJK_PAIR_ROLES = _JA_SPOKEN_ROLES | frozenset(_JA_PLURAL_STEMS) | _CJK_APPOSITIVE_TITLES | _JA_COMMA_ROLE_NOUNS
 # Match whole labels here. 藤原親子 and 金子達 are names.
 _CJK_EXACT_GROUP_WORDS = frozenset((
     "皆 众 衆 親子 子達 两个 兩個 甲乙 丙丁 军民 軍民 僧俗 一男一女 父母 爸爸妈妈 爸爸媽媽 师兄弟 師兄弟 双胞胎姐妹 雙胞胎姐妹"
@@ -379,7 +393,15 @@ _IT_PT_ES_E_PERSON_STARTS = frozenset((
     "helena isabel luisa luiza juliana camila amanda gabriela fernanda patricia leticia vitoria "
     "irene ignacio ivan isidro ismael imelda irma ildefonso inigo isidora hipolito hilario"
 ).split())
-_IT_PT_ES_E_SINGLE_ARTICLES = frozenset({"a", "o", "i"})
+_IT_PT_ES_E_SURNAME_PARTICLE_ARTICLES = frozenset({"la", "le", "lo", "el", "o", "a", "i"})
+_IT_PT_ES_E_UNAMBIGUOUS_DETERMINERS = frozenset((
+    "il un uno una gli os as um uma los las "
+    "suo sua suoi sue mio mia meu minha seu mi su"
+).split())
+_IT_PT_ES_E_TITLES = frozenset((
+    "signor signora signorina senhor senhora senhorita senor senora senorita "
+    "dottor dottore dottoressa doutor doutora padre madre frate suor fray"
+).split())
 _IT_PT_ES_SINGULAR_DETERMINERS = frozenset("il lo la l un uno una o a um uma el".split())
 _IT_PT_ES_E_PAIR_NOUNS = _EU_RELATION_NOUNS | frozenset((
     "uomo donna ragazzo ragazza bambino bambina re regina principe principessa "
@@ -400,10 +422,11 @@ _EU_LEADING_WORDS = frozenset((
     "sus mis tus il lo i gli uno o a os as um uma uns umas meus minhas seus suas meine deine seine ihre unsere eure "
     "мои твои его ее их наши ваши свои эти те"
 ).split())
-# JURI, GIOVANI, CASAL and VECCHI alone are names of people. With an article, GLI ANZIANI and O CASAL stay groups.
+# JURI, GIOVANI, CASAL, VECCHI and Italian plural-noun surnames alone are names of people.
+# With an article, GLI ANZIANI, O CASAL, I VICINI, I CITTADINI, IL CONSIGLIO and I MONACI stay groups (#4820).
 _EU_BARE_NAMES = frozenset((
     "amis donne jurado pareja coro volk kinder heere jungen damen bande gens conseil menge "
-    "juri casal giovani vecchi preti cavalieri bando amici"
+    "juri casal giovani vecchi preti cavalieri bando amici vicini cittadini consiglio monaci"
 ).split())
 _EU_PREPOSITIONS = frozenset((
     "d di da do della dello dell de du des a au aux dans en avec sur sous par pour chez entre sans del con sin por para al sobre bajo "
@@ -514,6 +537,11 @@ _RU_PLURAL_DETERMINERS = frozenset(
 _EU_GROUP_STARTS = (_EU_LEADING_WORDS | _DE_PLURAL_DETERMINERS | _FR_PLURAL_DETERMINERS
                     | _ES_PLURAL_DETERMINERS | _IT_PLURAL_DETERMINERS | _PT_PLURAL_DETERMINERS
                     | _RU_PLURAL_DETERMINERS)
+# Left-hand starts for IT/PT/ES "e" pairs so English bare middle initial E (JOHN E GABRIEL, ROBERT E LA FOLLETTE) stays one person (#4820).
+_IT_PT_ES_E_LEFT_STARTS = (
+    _IT_PT_ES_E_PERSON_STARTS | _ES_PERSON_STARTS | _IT_PT_ES_SINGULAR_DETERMINERS
+    | _IT_PT_ES_E_PAIR_NOUNS | _IT_PLURAL_DETERMINERS | _PT_PLURAL_DETERMINERS | _ES_PLURAL_DETERMINERS
+)
 
 
 def _get_ja_honorific_ending(text, end=None, start=0):
@@ -581,6 +609,26 @@ def _is_cjk_modifier_list(text):
             and bool(re.fullmatch("[一-龯々ぁ-んァ-ヺー]+[いたなのるう][一-龯々ァ-ヺー]+[ぁ-ん]*", parts[-1])))
 
 
+def _is_ko_singular_deul_name(word):
+    """True for singular Korean words and personal names ending in 들 (김산들, 강버들, 실버들; #4820)."""
+    if word in _KO_SINGULAR_DEUL_WORDS or word in _KO_SINGULAR_DEUL_COMPOUNDS:
+        return True
+    # 나한들 (Arhats) stays plural.
+    if len(word) == 3 and word != "나한들" and word[0] in _KO_SURNAMES and word[1:] in _KO_SINGULAR_DEUL_GIVEN_NAMES:
+        return True
+    return len(word) == 4 and word[:2] in _KO_COMPOUND_SURNAMES and word[2:] in _KO_SINGULAR_DEUL_GIVEN_NAMES
+
+
+def _is_ko_full_name(part):
+    """True for a 3- or 4-syllable Korean surname+given-name token (not a title, job, or group; #4820)."""
+    if (not part or not all(0xAC00 <= ord(ch) <= 0xD7A3 for ch in part)
+            or part in _CJK_APPOSITIVE_TITLES
+            or part.endswith(_KO_JOB_ENDINGS)
+            or _is_korean_group_speaker_label(part)):
+        return False
+    return (len(part) == 3 and part[0] in _KO_SURNAMES) or (len(part) == 4 and part[:2] in _KO_COMPOUND_SURNAMES)
+
+
 def _is_cjk_name_and_title_pair(parts):
     """True for a single person followed (or preceded) by a bare appositive title, such as 太郎、隊長 or 张三，队长 (#4219)."""
     if len(parts) != 2:
@@ -593,14 +641,16 @@ def _is_cjk_name_and_title_pair(parts):
     if left_is_title == right_is_title:
         return False
     other = right if left_is_title else left
-    # Keep role + title pairs (e.g. 老師、校長) as two people; only single-person names stay unblocked.
+    # Keep role + title pairs (e.g. 老師、校長, 村人、隊長, 병사, 대장) as two people; only single-person names stay unblocked (#4820).
+    if other in _CJK_PAIR_ROLES:
+        return False
     kind = _get_dot_speaker_kind(other)
     if kind in ("name", "surname", "marked"):
         return True
     # Hangul personal names (2-4 syllables) or rare CJK 2-4 char names not listed as roles.
-    if _HAS_HANGUL_RE.search(other) and not _is_korean_group_speaker_label(other):
+    if _HAS_HANGUL_RE.search(other) and not _is_korean_group_speaker_label(other) and not other.endswith(_KO_JOB_ENDINGS):
         return True
-    return bool(re.fullmatch(r"[\u4e00-\u9fff]{2,4}", other) and other not in _JA_SPOKEN_ROLES
+    return bool(re.fullmatch(r"[\u4e00-\u9fff]{2,4}", other)
                 and not _ZH_PERSON_NOUN_RE.fullmatch(other) and not _ZH_LISTED_PERSON_RE.search(other))
 
 
@@ -616,8 +666,15 @@ def _is_cjk_speaker_list(parts):
         # 마을 대장장이 and 조선의 장군 describe the person whose name is next to them.
         described = [" " in part or "의" in part[1:-1] or part in _CJK_APPOSITIVE_TITLES or part.endswith(_KO_JOB_ENDINGS)
                      for part in parts]
+        if any(described) and not all(described):
+            return False
+        # Full Korean personal name + non-full-name job/role (김철수, 농부 / 이민호, 학생 / 최지훈, 화가) is one person (#4820).
+        if len(parts) == 2 and not any(described):
+            full_names = [_is_ko_full_name(part) for part in parts]
+            if full_names[0] != full_names[1]:
+                return False
         return all(described) or not any(described)
-    kinds = ["role" if part in _CJK_APPOSITIVE_TITLES or kind in ("role", "job") else "name" if kind else None
+    kinds = ["role" if part in _CJK_PAIR_ROLES or kind in ("role", "job") else "name" if kind else None
              for part in parts for kind in (_get_dot_speaker_kind(part),)]
     return None not in kinds and len(set(kinds)) == 1
 
@@ -846,7 +903,7 @@ def _is_korean_group_speaker_label(text):
     if (len(last_word) >= 2 and last_word.endswith("들")
             and 0xAC00 <= ord(last_word[-2]) <= 0xD7A3
             and not last_word.endswith("아들")
-            and last_word not in _KO_SINGULAR_DEUL_WORDS):
+            and not _is_ko_singular_deul_name(last_word)):
         return True
     return False
 
@@ -1048,8 +1105,20 @@ def _is_european_group_speaker_label(text):
             if word == "e":
                 next_word = folded_words[i + 1]
                 prev_word = folded_words[i - 1]
-                if next_word in _IT_PT_ES_E_PERSON_STARTS and (
-                        next_word not in _IT_PT_ES_E_SINGLE_ARTICLES or i + 2 < len(folded_words)):
+                if (next_word in _IT_PT_ES_E_TITLES
+                        or (next_word in _IT_PT_ES_E_UNAMBIGUOUS_DETERMINERS and i + 2 < len(folded_words))):
+                    return True
+                if (next_word in _IT_PT_ES_E_SURNAME_PARTICLE_ARTICLES
+                        and i + 2 < len(folded_words)
+                        and text[matches[i + 1].end():matches[i + 2].start()].isspace()
+                        and (folded_words[0] in _IT_PT_ES_E_LEFT_STARTS
+                             or folded_words[i + 2] in _IT_PT_ES_E_PAIR_NOUNS
+                             or folded_words[i + 2] in _EU_COLLECTIVE_OR_PLURAL_HEADS
+                             or folded_words[i + 2] in _EU_PERSONAL_TITLES)):
+                    return True
+                if (folded_words[0] in _IT_PT_ES_E_LEFT_STARTS
+                        and next_word in _IT_PT_ES_E_PERSON_STARTS
+                        and next_word not in _IT_PT_ES_E_SURNAME_PARTICLE_ARTICLES):
                     return True
                 # PADRE E FIGLIO are two people. UN PADRE E MARITO is one: the second noun has no article of its own.
                 if (prev_word in _IT_PT_ES_E_PAIR_NOUNS and next_word in _IT_PT_ES_E_PAIR_NOUNS

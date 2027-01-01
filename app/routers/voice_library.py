@@ -69,8 +69,9 @@ from voice_candidates import (NARRATOR_SELECTIONS, VERSION_SELECTIONS, get_card_
                               get_narrator_selection, get_played_seed, get_versions_in_changes, get_voice_candidate,
                               has_voice_to_save, is_chosen_by_narration, is_same_voice)
 from voice_collisions import get_person_key, is_one_voice, require_one_cast_voice_per_person
-from voice_config_store import (InvalidVoiceConfigError, VoiceConfigReadError, ensure_voice_config_storable,
-                                get_voice_config_revision, read_voice_config)
+from voice_config_store import (InvalidVoiceConfigError, VoiceConfigReadError, VoiceConfigTooLargeError,
+                                ensure_voice_config_storable, get_voice_config_revision,
+                                get_voice_config_write_options, read_voice_config)
 from voice_storage import (_lock_voice_library, translate_library_storage_errors,
                            translate_book_storage_errors, translate_voice_storage_errors)
 from routers.voices import (_apply_book_voice_update, _get_stored_timeline, _refuse_reserved_delivery_version,
@@ -770,7 +771,10 @@ def _apply_cast_to_config_file(config_path: str, lib: dict, cast_name: str,
             lib, cast_name, mapping, current_config, chars=chars, book_id=book_id, sources=sources)
         notes = get_cast_apply_notes(current_config, updated, cast_voices, applied)
         try:
-            atomic_json_write(updated, config_path, allow_nonatomic_fallback=False)
+            write_options = get_voice_config_write_options(updated, config_path)
+            atomic_json_write(updated, config_path, allow_nonatomic_fallback=False, **write_options)
+        except VoiceConfigTooLargeError:
+            raise
         except ValueError:
             # The file is saved as a whole, so text on any character can stop it.
             _require_undamaged_voices(current_config, current_config, config_path)
@@ -891,6 +895,8 @@ def _apply_cast_to_current_book(cast_name, mapping, book_token, library_token=No
             _apply_book_voice_update(transform, config_path=VOICE_CONFIG_PATH, keep_damaged=False)
         except InvalidVoiceConfigError:
             _refuse_damaged_voice_file(VOICE_CONFIG_PATH)
+        except VoiceConfigTooLargeError:
+            raise
         except (AttributeError, TypeError, ValueError) as error:
             if get_book_fault_response(error) is None:
                 # The open book is saved as a whole, so damage on any character stops it.
@@ -1430,8 +1436,8 @@ def _get_labels_with_a_new_owner(rows, built_rows, descriptions, unclear, speaki
         # OTTO has lines, but alone he can be the name of OLD MAN, or of THE BAKER in the same row.
         if not is_known and (still_there or not speaking):
             return True
-        # MISS MABEL beside MABEL is no new name of HAL while HARRY, his clear name, is still in a row (#4757).
-        if is_known and not now.isdisjoint(people - unnamed or people):
+        # MISS MABEL beside MABEL is no new name of HAL while HARRY, his clear name, is still in a row (#4757, #4816).
+        if is_known and not now.isdisjoint(people - unnamed or people - {key}):
             return False
         # OTTO can also be the new name of HARRY. If he has no lines, he is one more alias of MABEL when she has lines or her name
         # is the main name of the row.
@@ -1608,13 +1614,16 @@ def _is_misread_form(old_label, form):
 def _get_speakers_with_misread_name(name, speaker_labels, row_forms):
     """The speakers whose name or alias turns into the old ``name`` when the book is decoded wrongly.
 
-    ``row_forms`` has the forms of each row once, because all speakers of a row have the same labels (#4753)."""
+    ``row_forms`` maps ``id(labels)`` to the forms of each row once, because all speakers of a row
+    share the same ``labels`` tuple (#4753, #4816)."""
     old_label = _normalize_repair_label(name)
     if old_label.isascii():
         return []
-    matched = {labels for labels, row in row_forms.items() if any(
+    matched = {labels_id for labels_id, row in row_forms.items() if any(
         old_label != target and any(_is_misread_form(old_label, form) for form in forms) for target, forms in row)}
-    return [speaker for speaker, labels in speaker_labels.items() if labels in matched]
+    if not matched:
+        return []
+    return [speaker for speaker, labels in speaker_labels.items() if id(labels) in matched]
 
 
 def _has_voice(name, card):
@@ -1640,7 +1649,11 @@ def get_earlier_voices(document, voices, speakers):
         if not related and key not in listed_voice_keys:
             # A long cast has thousands of labels, so read each one once and not once for every old voice.
             if row_forms is None:
-                row_forms = {labels: [_get_misread_forms(label) for label in labels] for labels in set(speaker_labels.values())}
+                unique_rows = {id(labels): labels for labels in speaker_labels.values()}
+                row_forms = {
+                    labels_id: [_get_misread_forms(label) for label in labels]
+                    for labels_id, labels in unique_rows.items()
+                }
             related = _get_speakers_with_misread_name(name, speaker_labels, row_forms)
         waiting = [speaker for speaker in related if not _has_voice(*cards[speaker])
                    and not _is_damaged_voice(speaker, cards[speaker][1])]
