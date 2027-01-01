@@ -936,7 +936,7 @@ def _run_main(job_path, result_path):
         _write_result(result_path, _worker_error("model directory is unavailable."))
         return 1
     if not isinstance(device, str) or _has_surrogate(device) \
-            or not re.fullmatch(r"cpu|cuda:[0-9]+", device or ""):
+            or not re.fullmatch(r"cpu|cuda:(?:0|[1-9][0-9]{0,2})", device or ""):
         _write_result(result_path, _worker_error("job device is invalid."))
         return 1
     if device == "cpu":

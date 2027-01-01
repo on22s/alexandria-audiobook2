@@ -11,7 +11,8 @@ from speech_numbers import get_book_date_order, verbalize_numbers
 from speech_policy import (SPEECH_BREAKS, SPEECH_WORDS, VERBALIZED_SYMBOLS,
                            SPOKEN_SYMBOLS, get_spoken_symbol, get_spoken_word_text,
                            get_spoken_text_spacing, get_scene_break_text, get_inline_sign_text,
-                           extract_delivery_cues, has_word, SCENE_BREAK_MARKER, SIGNS_OF_3768,
+                           extract_delivery_cues, has_word, has_numeric_decimal_at,
+                           has_currency_number_at, SCENE_BREAK_MARKER, SIGNS_OF_3768,
                            is_unspeakable_character, UNSPEAKABLE_CATEGORIES,
                            REPLACEMENT_CHARACTER, TWO_WAY_QUOTES, has_trailing_punctuation,
                            has_cjk_closing_bracket, is_sentence_terminated)
@@ -34,7 +35,8 @@ _SPACE_RE = re.compile(r"[ \t]{2,}")
 # need inside a word and so goes only beside an emoji.
 _EMOJI_JOINER_RE = re.compile("[\uFE0E\uFE0F\u20E3]|(?<=[\uFE0F\u2190-\u2BFF\U0001F000-\U0001FAFF])\u200D"
                               "|\u200D(?=[\u2190-\u2BFF\U0001F000-\U0001FAFF])")
-_SIGNED_MONEY_RE = re.compile(r"(\S)\u2212(?=\.?\d)")
+_MINUS_OPENERS = frozenset("([{<\"'“‘«„‚‹「『【（［｛《〈,;:，；：—–")
+_UNICODE_MINUS_RE = re.compile(r"\u2212")
 # A dot with a space before it and a digit right after it is a decimal point, as in
 # "Colt. .45", and stays (#3904). Three spaced dots before a digit are an ellipsis.
 _ORPHAN_PUNCT_RE = re.compile(r"\.(?:\s+\.){2,}(?=\d)|(?:\.\s*){2,}(?!(?<=\s\.)\d)")
@@ -150,10 +152,26 @@ def verbalize_symbols(text):
     return (text.translate(table) if table else text), transformations
 
 
+def _is_ascii_minus_position(text, pos):
+    """True when U+2212 at ``pos`` is a unary negative sign on a number or currency amount."""
+    after = pos + 1
+    if after >= len(text):
+        return False
+    prev = text[pos - 1] if pos > 0 else ""
+    if prev and unicodedata.category(prev) == "Sc":
+        return has_numeric_decimal_at(text, after)
+    if prev and not (prev.isspace() or prev in _MINUS_OPENERS or prev in VERBALIZED_SYMBOLS):
+        return False
+    return has_numeric_decimal_at(text, after) or has_currency_number_at(text, after)
+
+
 def _get_ascii_money_signs(text):
-    """Write the U+2212 minus of "£−500" as the "-" of "£-500", which is not dropped as a symbol (#4526)."""
-    return _SIGNED_MONEY_RE.sub(
-        lambda match: match[1] + "-" if unicodedata.category(match[1]) == "Sc" else match[0], text)
+    """Write U+2212 negative signs on numbers and currency amounts as ASCII '-' (#4526, #4654)."""
+    if "\u2212" not in text:
+        return text
+    return _UNICODE_MINUS_RE.sub(
+        lambda match: "-" if _is_ascii_minus_position(text, match.start()) else match[0], text
+    )
 
 
 # Takes from before #4020, #4441 and #4526 say "35" for "3~5" and "£ 500" for "£−500", and they read out numbers of more

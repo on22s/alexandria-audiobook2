@@ -23,9 +23,10 @@ def is_numbered_cuda_device(device):
     """True for 'cuda:N'. N has ASCII digits only, because isdigit() also accepts '²'.
 
     Three digits hold every index that torch can represent (0 to 127) and keep
-    int() far from its limit on long numbers.
+    int() far from its limit on long numbers. Leading zeros ('cuda:01', 'cuda:00')
+    are rejected because PyTorch rejects them (#4654).
     """
-    return re.fullmatch(r"cuda:[0-9]{1,3}", device) is not None
+    return re.fullmatch(r"cuda:(?:0|[1-9][0-9]{0,2})", device) is not None
 
 
 def normalize_device(device_str, allow_auto=True):
