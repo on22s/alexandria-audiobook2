@@ -948,6 +948,8 @@ def _load_script_sync(request: ScriptLoadRequest):
         # best-effort removal below: they are optional review artifacts and a
         # failed removal must never turn a committed book load into an error.
         discard_another_book_proposals = previous_book_id != book_id
+        if discard_another_book_proposals:
+            removals.append(os.path.join(DATA_DIR, "m4b_cover.jpg"))
         if saved_binding_raw is None:
             removals.append(os.path.join(DATA_DIR, BINDING_NAME))
         if cue_bytes is None:

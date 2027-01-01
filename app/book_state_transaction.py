@@ -2313,6 +2313,7 @@ def apply_book_input_selection(data_dir, input_path, book_id, *, timeout=10, bef
         journal_exists = not _confined_absent(
             Path(get_chunk_status_journal_path(chunks_path)))
         snapshot_exists = not _confined_absent(chunks_path)
+        cover_exists = not _confined_absent(Path(data_dir) / "m4b_cover.jpg")
         with file_lock(str(state_path)):
             state = _read_selection_state(data_dir, required=False)
             if input_path is None:
@@ -2393,6 +2394,12 @@ def apply_book_input_selection(data_dir, input_path, book_id, *, timeout=10, bef
                           if os.path.lexists(Path(data_dir) / name)]
             keep_companions = (rebound_binding is not None
                                and book_id == previous_book_id)
+            keep_cover = (
+                book_id == previous_book_id
+                and (rebound_binding is not None
+                     or (input_path == previous_path
+                         and (previous_digest is None or same_bytes)))
+            )
             if companions:
                 capture_sound_design_companions(data_dir, ACTIVE_CUES, ACTIVE_RENDITIONS,
                                                 expected_book_id=previous_book_id)
@@ -2409,6 +2416,8 @@ def apply_book_input_selection(data_dir, input_path, book_id, *, timeout=10, bef
                 if receipt_bytes is not None:
                     replacements[PUBLICATIONS_FILE] = receipt_bytes
                 removals = ([] if keep_companions else list(companions)) + list(chunk_removals)
+                if cover_exists and not keep_cover:
+                    removals.append("m4b_cover.jpg")
                 from audio_take_history import preserve_retired_takes
                 with preserve_retired_takes(
                         data_dir, None if same_bytes else retired_rows, previous_token,
