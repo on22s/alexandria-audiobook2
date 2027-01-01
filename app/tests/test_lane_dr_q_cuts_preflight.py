@@ -422,6 +422,8 @@ class CarriedDepthAutoCertificationTests(unittest.TestCase):
             ("german_clean", ["„Wir gingen los.", "„Noch im Gespräch.“ „Lauf!“ sagte Mara."]),
             ("german_digit_with_tag", ["„Wir gingen los.", "„es war 6“, sagte er. „Lauf!“ sagte Mara."]),
             ("straight_glued_cjk_stop", ['"We walked for days.', '"まだ話している。"と彼女は言った。"走れ。"']),
+            ("fullwidth_reopen", ['＂We walked for days.', '＂Still speaking here.＂ ＂Run,＂ Mara said.']),
+            ("fullwidth_glued_cjk_stop", ['＂We walked for days.', '＂まだ話している。＂と彼女は言った。＂走れ。＂']),
             ("guillemet_reopen", ["«We walked for days.", "«Still speaking here.» «Run,» Mara said."]),
             ("corner_reopen", ["「雨が降っていた。", "「まだ話している。」「走れ」と彼女は言った。"]),
             ("single_term_narration", ["“We walked for days.", "“Still speaking here.” The sign read ‘Keep out’. “Run,” Mara said."]),
@@ -461,6 +463,19 @@ class CarriedDepthAutoCertificationTests(unittest.TestCase):
             ("straight_glued_cjk_no_stop", ['"We walked for days.', '"まだ話している"走れ。 "Run," Mara said.']),
             ("carried_read_the_sign", ["“Keep off the grass", "“and stay on the path,” read the sign. “Run,” Mara said."]),
             ("carried_written_on_wall", ["“Beware the hound", "“at the gate,” was written on the wall. “Run,” Mara said."]),
+            ("bare_closer_padded_single_para", ['"We walked for days.', '" Still speaking here. "Run," Mara said.']),
+            ("bare_closer_padded_multi_para", ['"We walked for days.', '" Still speaking here.\n\n"More words." "Run," Mara said.']),
+            ("bare_closer_ellipsis_pause", ['"We walked for days.', '". . . Still speaking. "Run," Mara said.']),
+            ("bare_closer_read_the_sign", ['"Keep off the grass,', '" read the sign. "Run," Mara said.']),
+            ("bare_closer_written_on_wall", ['"Beware the hound,', '" was written on the wall. "Run," Mara said.']),
+            ("bare_closer_fullwidth_padded", ['＂We walked for days.', '＂ Still speaking here.\n\n＂More words.＂ ＂Run,＂ Mara said.']),
+            ("fullwidth_multi_padded_cont", ['＂We walked for days.', '＂Still speaking.\n\n＂ More words.＂ ＂Run,＂ Mara said.']),
+            ("fullwidth_padded_opener", ['＂We walked for days.', '＂ Still speaking.＂ ＂Run,＂ Mara said.']),
+            ("fullwidth_padded_closer", ['＂We walked for days.', '＂Still speaking ＂ ＂Run,＂ Mara said.']),
+            ("fullwidth_glued_closer_word", ['＂We walked for days.', '＂Still speaking＂then she walked away. ＂Run,＂ Mara said.']),
+            ("fullwidth_glued_cjk_no_stop", ['＂We walked for days.', '＂まだ話している＂走れ。 ＂Run,＂ Mara said.']),
+            ("straight_multi_padded_cont", ['"We walked for days.', '"Still speaking here.\n\n" More words." "Run," Mara said.']),
+            ("carried_single_letter_hint", ["“He graded it.", "“A” she told him. “Run,” Mara said."]),
         )
         for label, chunks in defer_cases:
             with self.subTest(label=label):
