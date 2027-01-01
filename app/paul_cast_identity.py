@@ -322,13 +322,28 @@ def _get_group_claims(reply):
     """One fact per label of a reply, such as ("thecrowd", "theguard", True, True) for THE CROWD in THE GUARD [THE CROWD].
 
     That is the key of the label, the key of its row's name, if the label is closed, and if it makes the row a claim on a group.
+    When an unclosed lead pairs with a same-key closed spelling and another distinct label (THECROWD [THE CROWD, THE TALL MAN]),
+    record each distinct label key as claiming that group so group evidence survives across parts (#4865).
     """
     claims = set()
     for row in reply:
         lead = get_speaker_identity_key(row["name"])
+        if not lead:
+            continue
+        lead_closed = _is_closed_cast_label(row["name"])
+        other_keys = {key for alias in row["aliases"] if (key := get_speaker_identity_key(alias)) and key != lead}
+        has_closed_self = (
+            not lead_closed and bool(other_keys)
+            and any(get_speaker_identity_key(alias) == lead and _is_closed_cast_label(alias) for alias in row["aliases"])
+        )
+        if has_closed_self:
+            for other in other_keys:
+                claims.add((lead, other, True, True))
         for label in (row["name"], *row["aliases"]):
             key, is_closed = get_speaker_identity_key(label), _is_closed_cast_label(label)
-            claims.add((key, lead, is_closed, is_closed and (key != lead or _is_closed_cast_label(row["name"]))))
+            if not key or (has_closed_self and key == lead):
+                continue
+            claims.add((key, lead, is_closed, is_closed and (key != lead or lead_closed)))
     return claims
 
 
@@ -1476,8 +1491,10 @@ def _get_cast_for_merge(cast, named, rows, answers, labels, text, *, repeated_le
         for lead, row_others in lead_groups.items():
             movable = (row_others & near.keys()) - first_keys
             for item, keys in [entry for entry in kept if entry[1] <= movable]:
-                if owner in keys or lead in keys or not all(_is_proof(key, lead, near, claims) for key in keys) or any(
-                        _get_label_kind(labels[host], text) in ("name", "closed") for key in keys for host in claims[key] - {lead}):
+                if (owner in keys or lead in keys
+                        or any(_is_closed_cast_label(label) for label in (item["name"], *item["aliases"]))
+                        or not all(_is_proof(key, lead, near, claims) for key in keys) or any(
+                            _get_label_kind(labels[host], text) in ("name", "closed") for key in keys for host in claims[key] - {lead})):
                     continue
                 listed = {reply for reply, other in rows if other[0] in ours} & {
                     reply for reply, other in rows if lead not in other and not keys.isdisjoint(other)}

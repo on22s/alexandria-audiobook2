@@ -438,6 +438,8 @@ class GroupNameTests(unittest.TestCase):
     @example(rows=[(GUARD, [CROWD]), (TALL, [UNSPACED])], size=2)
     @example(rows=[(TALL, [UNSPACED]), (GUARD, [CROWD])], size=1)
     @example(rows=[("TOBY", []), (CROWD, [TALL]), (UNSPACED, [GUARD])], size=3)
+    @example(rows=[(UNSPACED, [CROWD, TALL]), ("TOBY", [UNSPACED])], size=1)
+    @example(rows=[(GUARD, [UNSPACED, "MILES"]), (UNSPACED, [CROWD, TALL])], size=1)
     def test_nobody_is_the_crowd(self, rows, size):
         """The finished cast is always one that a book accepts. ``build_parts`` checks that."""
         rows = [(name, [alias for alias in aliases if alias != name]) for name, aliases in rows]
