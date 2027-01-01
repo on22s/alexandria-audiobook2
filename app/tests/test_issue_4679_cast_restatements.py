@@ -819,16 +819,29 @@ class GroupInOneReplyTests(unittest.TestCase):
                                                st.lists(st.sampled_from(["MILES", GUARD, CROWD, UNSPACED]), max_size=3)), max_size=3), max_size=4))
     @example(replies=[[("TOBY", [UNSPACED])], [(GUARD, [CROWD])]])
     @example(replies=[[(UNSPACED, [])], [(UNSPACED, [CROWD])]])
+    @example(replies=[[(UNSPACED, [CROWD, GUARD])], [("TOBY", [UNSPACED])]])
     def test_the_order_and_the_cut_of_the_replies_make_no_difference(self, replies):
         """The claims of each reply give the owners of all replies together."""
         rows = [[{"name": name, "aliases": aliases} for name, aliases in reply] for reply in replies]
         claims = set().union(*map(paul_cast_identity._get_group_claims, rows))
         self.assertEqual(paul_cast_identity._get_group_claims([row for reply in rows for row in reply]), claims)
         owners, said = paul_cast_identity._get_group_owners(claims), [(name, aliases) for reply in replies for name, aliases in reply]
-        rows_with_it = [(name, aliases) for name, aliases in said if {CROWD, UNSPACED} & {name, *aliases}]
+        crowd_key = get_key(CROWD)
         is_said = any(CROWD in (name, *aliases) for name, aliases in said)
-        is_group = any(CROWD == name or CROWD in aliases and name != UNSPACED for name, aliases in said)
-        self.assertEqual({get_key(CROWD): {get_key(name) for name, _ in rows_with_it} if is_group else set()} if is_said else {}, owners)
+        is_group = False
+        expected_owners = set()
+        for name, aliases in said:
+            if not ({CROWD, UNSPACED} & {name, *aliases}):
+                continue
+            other_keys = {get_key(alias) for alias in aliases} - {crowd_key}
+            if name == UNSPACED and CROWD in aliases and other_keys:
+                is_group = True
+                expected_owners |= other_keys
+            else:
+                if CROWD == name or (CROWD in aliases and name != UNSPACED):
+                    is_group = True
+                expected_owners.add(get_key(name))
+        self.assertEqual({crowd_key: expected_owners if is_group else set()} if is_said else {}, owners)
 
 
 class BuilderVersionTests(unittest.TestCase):

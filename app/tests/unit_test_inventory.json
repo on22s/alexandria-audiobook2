@@ -16378,6 +16378,24 @@
     , "tests.test_label_graphify_opencode.LabelGraphifyOpenCodeTests.test_refresh_removes_stale_sig_before_cluster_only_and_preserves_file_mode"
     , "tests.test_label_graphify_opencode.LabelGraphifyOpenCodeTests.test_summaries_rank_by_file_frequency_and_degree_and_skip_docstrings"
   ]
+  , "test_lane_dr_cast_4865": [
+    "tests.test_lane_dr_cast_4865.Issue4865UnclosedGroupAliasTests.test_bare_unspaced_row_before_closed_group_row_stays_clean"
+    , "tests.test_lane_dr_cast_4865.Issue4865UnclosedGroupAliasTests.test_closed_cast_row_is_not_absorbed_when_later_row_names_both_labels"
+    , "tests.test_lane_dr_cast_4865.Issue4865UnclosedGroupAliasTests.test_closed_desc_groups_clears_stale_repeated_and_restated_leads"
+    , "tests.test_lane_dr_cast_4865.Issue4865UnclosedGroupAliasTests.test_forward_and_reverse_description_leads_drop_unspaced_crowd"
+    , "tests.test_lane_dr_cast_4865.Issue4865UnclosedGroupAliasTests.test_forward_reverse_and_intervening_window_parity"
+    , "tests.test_lane_dr_cast_4865.Issue4865UnclosedGroupAliasTests.test_group_claims_ignore_empty_lead_and_record_distinct_other_keys"
+    , "tests.test_lane_dr_cast_4865.Issue4865UnclosedGroupAliasTests.test_group_mention_row_before_closed_group_stays_clean"
+    , "tests.test_lane_dr_cast_4865.Issue4865UnclosedGroupAliasTests.test_legitimate_aliases_and_self_echoes_remain_preserved"
+    , "tests.test_lane_dr_cast_4865.Issue4865UnclosedGroupAliasTests.test_plural_group_unspaced_before_individual_drops_alias"
+    , "tests.test_lane_dr_cast_4865.Issue4865UnclosedGroupAliasTests.test_preposition_and_compound_closed_group_stays_separate_in_both_orders"
+    , "tests.test_lane_dr_cast_4865.Issue4865UnclosedGroupAliasTests.test_prior_alias_paired_with_other_established_or_lead_character_closes_group"
+    , "tests.test_lane_dr_cast_4865.Issue4865UnclosedGroupAliasTests.test_property_unclosed_crowd_with_distinct_label_never_joins_other_person"
+    , "tests.test_lane_dr_cast_4865.Issue4865UnclosedGroupAliasTests.test_punctuation_accent_and_spaced_closed_variants_keep_individuals_separate"
+    , "tests.test_lane_dr_cast_4865.Issue4865UnclosedGroupAliasTests.test_reverse_order_name_alias_miles_does_not_stay_on_thecrowd"
+    , "tests.test_lane_dr_cast_4865.Issue4865UnclosedGroupAliasTests.test_reverse_order_thecrowd_before_toby_drops_crowd_alias"
+    , "tests.test_lane_dr_cast_4865.Issue4865UnclosedGroupAliasTests.test_unspaced_row_with_description_before_closed_group_drops_stale_row"
+  ]
   , "test_lane_dr_cast_followups": [
     "tests.test_lane_dr_cast_followups.Issue4710VoiceConfigSizeBoundTests.test_cast_apply_to_config_file_respects_size_limit_property"
     , "tests.test_lane_dr_cast_followups.Issue4710VoiceConfigSizeBoundTests.test_current_book_cast_apply_refuses_oversized_without_modifying_files"

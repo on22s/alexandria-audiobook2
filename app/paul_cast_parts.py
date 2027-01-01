@@ -918,20 +918,24 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
         index = len(windows) + 1
         prior_keys = {get_speaker_identity_key(row["name"]) for row in people} | {
             get_speaker_identity_key(alias) for row in people for alias in row["aliases"]}
-        prior_persons = {}
-        for row in people:
-            row_key = get_speaker_identity_key(row["name"])
-            if row_key:
-                alias_keys = frozenset(
-                    alias_key for alias in row["aliases"]
-                    for alias_key in (get_speaker_identity_key(alias),)
-                    if alias_key and alias_key != row_key
-                )
-                prior_labels = frozenset((row["name"], *row["aliases"]))
-                person = (row_key, alias_keys, prior_labels)
-                prior_persons[row_key] = person
-                for alias_key in alias_keys:
-                    prior_persons[alias_key] = person
+        def build_prior_persons(items):
+            mapping = {}
+            for row in items:
+                row_key = get_speaker_identity_key(row["name"])
+                if row_key:
+                    alias_keys = frozenset(
+                        alias_key for alias in row["aliases"]
+                        for alias_key in (get_speaker_identity_key(alias),)
+                        if alias_key and alias_key != row_key
+                    )
+                    prior_labels = frozenset((row["name"], *row["aliases"]))
+                    person = (row_key, alias_keys, prior_labels)
+                    mapping[row_key] = person
+                    for alias_key in alias_keys:
+                        mapping[alias_key] = person
+            return mapping
+
+        prior_persons = build_prior_persons(people)
         prior_disputed = {key for _, row in rows if row[0] is not None for key in row if key not in prior_keys}
         try:
             contribution, response, attempts, retry_disputes, rewritten_leads = _request_cast_window(
@@ -985,35 +989,82 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
         contribution, group_names = _get_rows_without_group_names(
             contribution, replies, group_owners, reply_lead_keys=reply_lead_keys)
         dropped.extend(group_names)
-        # If a reply row pairs an unspaced lead (THECROWD) with its closed group spelling (THE CROWD)
-        # and a non-name description (THE TALL MAN), treat that key as a group so an individual
-        # cannot keep THECROWD and pull in THE TALL MAN (#4767).
+        # If a reply row pairs an unclosed lead (THECROWD) with a same-key closed build label (THE CROWD)
+        # and another distinct label (except an established prior alias adding only uncontested same-person names, #3577),
+        # treat that key as closed so an individual cannot keep THECROWD or pull in unrelated labels (#4767, #4865).
+        def is_closed_build_label(label):
+            return _is_cast_group_or_plural_label(label) or not _is_build_alias_allowed(label, "CHARACTER")
+
         closed_desc_groups = {}
+        window_lead_keys = {k for other in replies[-1] if (k := get_speaker_identity_key(other["name"]))}
         for r in replies[-1]:
             lead_key = get_speaker_identity_key(r["name"])
-            if _is_cast_group_or_plural_label(r["name"]):
+            if not lead_key or is_closed_build_label(r["name"]):
                 continue
-            closed_alias = next((a for a in r["aliases"] if _is_cast_group_or_plural_label(a) and get_speaker_identity_key(a) == lead_key), None)
-            if closed_alias and any(get_speaker_identity_key(a) != lead_key and _get_label_kind(a, text) != "name" for a in r["aliases"]):
+            closed_alias = next(
+                (a for a in r["aliases"] if is_closed_build_label(a) and get_speaker_identity_key(a) == lead_key),
+                None,
+            )
+            prior_owner = prior_persons[lead_key][0] if lead_key in prior_persons else None
+            is_prior_alias = prior_owner is not None and prior_owner != lead_key
+            if closed_alias and any(
+                (ak := get_speaker_identity_key(a)) and ak != lead_key
+                and (
+                    not is_prior_alias
+                    or _get_label_kind(a, text) != "name"
+                    or ak in contested
+                    or (ak in window_lead_keys and ak != prior_owner)
+                    or (ak in prior_persons and prior_persons[ak][0] != prior_owner)
+                )
+                for a in r["aliases"]
+            ):
                 closed_desc_groups[lead_key] = remove_silent_word_characters(closed_alias.strip().upper())
         if closed_desc_groups:
-            new_cast, cast_group_drops = [], []
-            for item in cast:
-                kept_aliases = []
-                for alias in item["aliases"]:
-                    if get_speaker_identity_key(alias) in closed_desc_groups and not _is_cast_group_or_plural_label(alias):
-                        cast_group_drops.append((alias, item["name"], _SEPARATE_SPEAKER_REASON))
+            def strip_closed(items, closed_groups):
+                cleaned, item_drops = [], []
+                for item in items:
+                    kept, removed = [], []
+                    for label in (item["name"], *item["aliases"]):
+                        if get_speaker_identity_key(label) in closed_groups and not is_closed_build_label(label):
+                            removed.append(label)
+                        else:
+                            kept.append(label)
+                    if removed:
+                        if kept:
+                            cleaned.append({**item, "name": kept[0], "aliases": kept[1:]})
+                            item_drops.extend((label, kept[0], _SEPARATE_SPEAKER_REASON) for label in removed)
                     else:
-                        kept_aliases.append(alias)
-                new_cast.append({**item, "aliases": kept_aliases} if len(kept_aliases) != len(item["aliases"]) else item)
-            if cast_group_drops:
-                cast = new_cast
-                dropped.extend(cast_group_drops)
-                people = [{**item, "aliases": [a for a in item["aliases"] if (a, item["name"], _SEPARATE_SPEAKER_REASON) not in cast_group_drops]}
-                          for item in people]
+                        cleaned.append(item)
+                return cleaned, item_drops
+
+            cast, _ = strip_closed(cast, closed_desc_groups)
+            people, people_group_drops = strip_closed(people, closed_desc_groups)
+            dropped.extend(people_group_drops)
+            rows = [
+                (reply_idx, [k for k in row_keys if k not in closed_desc_groups])
+                for reply_idx, row_keys in rows
+                if row_keys[0] not in closed_desc_groups
+                and (row_keys[0] is not None or len(row_keys) < 2 or row_keys[1] not in closed_desc_groups)
+            ]
+            stale_repeated = {
+                at for at, alias in repeated_leads.items()
+                if at[1] in closed_desc_groups or alias in closed_desc_groups
+            }
+            repeated_leads = {at: alias for at, alias in repeated_leads.items() if at not in stale_repeated}
+            restated_leads = {
+                at: remaining for at, ours in restated_leads.items()
+                if at not in stale_repeated and at[1] not in closed_desc_groups
+                and (remaining := ours - closed_desc_groups.keys())
+            }
+            near_names = {
+                key: remaining for key, names in near_names.items()
+                if key not in closed_desc_groups and (remaining := names - closed_desc_groups.keys())
+            }
+            prior_persons = build_prior_persons(people)
+            labels.update(closed_desc_groups)
             contribution = [
                 {**row, "name": closed_desc_groups[k]}
-                if (k := get_speaker_identity_key(row["name"])) in closed_desc_groups and not _is_cast_group_or_plural_label(row["name"])
+                if (k := get_speaker_identity_key(row["name"])) in closed_desc_groups and not is_closed_build_label(row["name"])
                 else row
                 for row in contribution
             ]
@@ -1048,7 +1099,7 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
         renamed = _get_claims(contribution) - {pair for claim in _get_claims(replies[-1]) for pair in (claim, claim[::-1])}
         dropped.extend(drop for drop in refused if drop[2] == _SEPARATE_SPEAKER_REASON or renamed.isdisjoint(_get_claims([
             {"name": drop[1], "aliases": drop[:1]}])))
-        group_keys = frozenset(group_owners) | frozenset(closed_desc_groups)
+        group_keys = frozenset(group_owners)
         people, doubts, near_names = _get_people(cast, rows, answers, labels, text, repeated_leads=repeated_leads, restated=restated_leads, group_keys=group_keys)
         questions = []
         while doubts:
