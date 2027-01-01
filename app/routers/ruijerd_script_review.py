@@ -99,6 +99,8 @@ from ruijerd_script_requests import (
     ReviewRequest,
     _get_review_startup_path,
     _require_published_selection,
+    ensure_queued_books_cancelled,
+    ensure_queued_books_end_with_batch,
     get_batch_review_task_snapshot,
 )
 
@@ -855,9 +857,15 @@ def _start_batch_review(request, background_tasks):
     }
 
     def _run():
+        state = process_state["batch_review"]
+        state.setdefault("tasks", pending["tasks"])
+        with ensure_queued_books_end_with_batch(state):
+            _run_queued_books(state)
+        state["running"] = False
+
+    def _run_queued_books(state):
         with ensure_saved_book_state(DATA_DIR, SCRIPTS_DIR):
             pass
-        state = process_state["batch_review"]
         prefix = "bidirectional " if bidirectional else ""
         _init_batch_state(state,
                           [f"Starting {prefix}batch review of {total} script(s)..."],
@@ -1069,6 +1077,9 @@ def _start_batch_review(request, background_tasks):
             overall_aliases = state["aliases_fwd"] + state["aliases_bwd"]
             state["logs"].append(_format_pass_summary("Overall", overall_totals, overall_aliases, show_aliases=discover))
 
+        if state.get("cancel"):
+            ensure_queued_books_cancelled(state)
+
         report_path = _write_batch_review_report(state, names, bidirectional, discover)
         if report_path:
             state["artifacts"].append({
@@ -1079,7 +1090,6 @@ def _start_batch_review(request, background_tasks):
             })
             state["logs"].append(f"Wrote batch review report: {os.path.relpath(report_path, ROOT_DIR)}")
 
-        state["running"] = False
         incomplete_count = sum(1 for task in state["tasks"] if task.get("status") == "incomplete")
         if incomplete_count:
             state["logs"].append(

@@ -352,16 +352,47 @@ function collectPatternIds(pattern, out = []) {
   return out;
 }
 
+function collectDirectLexicalNames(statements, blocked, includeBlockFunctions = true) {
+  let next = null;
+  for (const stmt of statements) {
+    if (!stmt) {
+      continue;
+    }
+    if (stmt.type === "VariableDeclaration" && stmt.kind !== "var") {
+      next ??= new Set(blocked);
+      for (const declarator of stmt.declarations) {
+        for (const id of collectPatternIds(declarator.id)) {
+          next.add(id.name);
+        }
+      }
+    } else if (stmt.type === "ClassDeclaration" && stmt.id) {
+      next ??= new Set(blocked);
+      next.add(stmt.id.name);
+    } else if (includeBlockFunctions && stmt.type === "FunctionDeclaration"
+        && (stmt.async || stmt.generator) && stmt.id) {
+      next ??= new Set(blocked);
+      next.add(stmt.id.name);
+    }
+  }
+  return next ?? blocked;
+}
+
 // Every place where a statement can hold another statement.
 const STATEMENT_KEYS = [
   "init", "left", "body", "consequent", "alternate", "cases", "block", "handler", "finalizer",
 ];
 
-// A "var" in a block, a loop or a try still declares a global of its script (#4368).
-// Every other declaration, and all that is in a function or a class, stays there.
+// A "var" in a block, loop, or try, and a sloppy-mode non-async non-generator
+// "function" in a block (Annex B.3.3.2), still declare a global of their script
+// (#4368, #4700). Lexical declarations, strict-mode block functions, async or
+// generator block functions, and declarations inside functions or classes stay local.
 function collectTopLevelDeclarations(program) {
   const declarations = [];
-  const visit = (node, nested) => {
+  const isStrict = program.body.some(stmt => stmt.directive === "use strict");
+  const visit = (node, nested, blocked) => {
+    if (!node) {
+      return;
+    }
     if (node.type === "VariableDeclaration") {
       if (nested && node.kind !== "var") {
         return;
@@ -371,21 +402,44 @@ function collectTopLevelDeclarations(program) {
           declarations.push({ id, name: id.name, kind: node.kind });
         }
       }
-    } else if (/Function|Class/.test(node.type)) {
-      if (!nested && node.id) {
-        const kind = node.type === "FunctionDeclaration" ? "function" : "class";
-        declarations.push({ id: node.id, name: node.id.name, kind });
+    } else if (node.type === "FunctionDeclaration") {
+      if (node.id && (!nested || (!isStrict && !node.async && !node.generator && !blocked.has(node.id.name)))) {
+        declarations.push({ id: node.id, name: node.id.name, kind: "function" });
       }
+    } else if (node.type === "ClassDeclaration") {
+      if (!nested && node.id) {
+        declarations.push({ id: node.id, name: node.id.name, kind: "class" });
+      }
+    } else if (/Function|Class/.test(node.type)) {
+      return;
     } else {
+      let nextBlocked = blocked;
+      if (node.type === "BlockStatement") {
+        nextBlocked = collectDirectLexicalNames(node.body, blocked);
+      } else if (node.type === "SwitchStatement") {
+        nextBlocked = collectDirectLexicalNames(
+          node.cases.flatMap(item => item.consequent), blocked);
+      } else if ((node.type === "ForStatement" && node.init?.type === "VariableDeclaration" && node.init.kind !== "var")
+          || ((node.type === "ForInStatement" || node.type === "ForOfStatement")
+              && node.left?.type === "VariableDeclaration" && node.left.kind !== "var")) {
+        const decl = node.type === "ForStatement" ? node.init : node.left;
+        nextBlocked = collectDirectLexicalNames([decl], blocked);
+      } else if (node.type === "CatchClause" && node.param && node.param.type !== "Identifier") {
+        nextBlocked = new Set(blocked);
+        for (const id of collectPatternIds(node.param)) {
+          nextBlocked.add(id.name);
+        }
+      }
       for (const key of STATEMENT_KEYS) {
         for (const child of [node[key] ?? []].flat()) {
-          visit(child, true);
+          visit(child, true, nextBlocked);
         }
       }
     }
   };
+  const topBlocked = collectDirectLexicalNames(program.body, new Set(), false);
   for (const node of program.body) {
-    visit(node, false);
+    visit(node, false, topBlocked);
   }
   return declarations;
 }

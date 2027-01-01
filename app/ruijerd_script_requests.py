@@ -1,13 +1,15 @@
 """Shared request models, constants, and leaf helpers for the script router (#4261)."""
 
-import errno
+import contextlib
 import copy
+import errno
 import json
 import math
 import os
 import re
 from json_depth import SCRIPT_MAX_JSON_DEPTH, is_json_depth_exceeded, loads_bounded
-from book_state_transaction import ensure_book_state
+from book_state_transaction import ensure_book_state, get_book_operation_token
+from diagnostics import get_task_failure_text
 from typing import List, Literal, Optional
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, create_model
@@ -162,8 +164,31 @@ def _is_valid_annotated_script_entries(entries):
     )
 
 
-def _read_annotated_script_document():
-    """Read and explicitly UTF-8 decode annotated_script.json, or return (None, None) if missing (#4081)."""
+def ensure_queued_books_cancelled(state):
+    """Mark still-pending batch rows cancelled so rows, counts, and history stay in sync (#4698)."""
+    for task in state.get("tasks", ()):
+        if task.get("status") == "pending":
+            task["status"] = "cancelled"
+
+
+@contextlib.contextmanager
+def ensure_queued_books_end_with_batch(state):
+    """Align still-queued batch rows with terminal error or cancellation (#4673, #4698)."""
+    try:
+        yield
+    except Exception as error:
+        reason = get_task_failure_text(error)
+        for task in state.get("tasks", ()):
+            if task.get("status") == "pending":
+                task.update(status="failed", failure_message=reason)
+        raise
+    else:
+        if state.get("cancel"):
+            ensure_queued_books_cancelled(state)
+
+
+def _read_annotated_script_bytes():
+    """Read raw annotated_script.json bytes within size limits, or return None if missing (#4081, #4805)."""
     try:
         with open(SCRIPT_PATH, "rb") as stream:
             size = os.fstat(stream.fileno()).st_size
@@ -173,12 +198,61 @@ def _read_annotated_script_document():
         if len(script_bytes) != size:
             _raise_unreadable_annotated_script()
     except FileNotFoundError:
-        return None, None
+        return None
     except OSError as exc:
         if exc.errno == errno.ENOSPC:
             raise
         _raise_unreadable_annotated_script(exc)
+    return script_bytes
+
+
+def _read_annotated_script_document():
+    """Read and explicitly UTF-8 decode annotated_script.json, or return (None, None) if missing (#4081)."""
+    script_bytes = _read_annotated_script_bytes()
+    if script_bytes is None:
+        return None, None
     return script_bytes, decode_annotated_script_document(script_bytes)
+
+
+def _read_optional_snapshot_bytes(path, *, limit=MAX_SCRIPT_BYTES):
+    """Capture optional companion bytes and stat identity for TOCTOU detection (#4805).
+
+    Distinguishes missing files from unreadable or mid-write files and records
+    stat identity so an identical-byte atomic replacement (for example, a
+    voice-only save replacing the active binding and saved companions) never
+    slips past Lock 2 after tripping capture_scope_file.
+    """
+    try:
+        with open(path, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            size = info.st_size
+            identity = (
+                info.st_dev,
+                info.st_ino,
+                info.st_mtime_ns,
+                info.st_ctime_ns,
+                info.st_nlink,
+            )
+            if size > limit:
+                return ("oversize", identity, size)
+            data = stream.read(size + 1)
+        if len(data) != size:
+            return ("changing", object())
+        return ("bytes", identity, data)
+    except FileNotFoundError:
+        return ("missing",)
+    except OSError as exc:
+        return ("error", exc.errno)
+
+
+def _get_book_comparison_token(state):
+    """Return the active book operation token when state carries a valid identity, else None."""
+    if not isinstance(state, dict):
+        return None
+    try:
+        return get_book_operation_token(DATA_DIR, state=state)
+    except ValueError:
+        return None
 
 
 def decode_annotated_script_document(script_bytes):
@@ -196,16 +270,27 @@ def decode_annotated_script_document(script_bytes):
     return entries
 
 
+_COMPARISON_MAX_ATTEMPTS = 2
+
+
 def _read_annotated_script_comparison(*, expected_source_sha256=None):
-    with ensure_book_state(DATA_DIR):
-        _require_published_selection()
-        script_bytes, entries = _read_annotated_script_document()
-        if script_bytes is None:
-            return {'status': 'not_built'}
-        try:
-            state = safe_load_json(os.path.join(DATA_DIR, "state.json"), {})
-        except RecursionError:
-            state = {}
+    from script_selection_binding import BINDING_NAME, MAX_BINDING_BYTES
+    state_path = os.path.join(DATA_DIR, "state.json")
+    binding_path = os.path.join(DATA_DIR, BINDING_NAME)
+    for _ in range(_COMPARISON_MAX_ATTEMPTS):
+        with ensure_book_state(DATA_DIR):
+            _require_published_selection()
+            script_bytes = _read_annotated_script_bytes()
+            if script_bytes is None:
+                return {'status': 'not_built'}
+            state_snapshot = _read_optional_snapshot_bytes(state_path)
+            binding_snapshot = _read_optional_snapshot_bytes(binding_path, limit=MAX_BINDING_BYTES)
+            try:
+                state = safe_load_json(state_path, {})
+            except RecursionError:
+                state = {}
+            book_token = _get_book_comparison_token(state)
+        entries = decode_annotated_script_document(script_bytes)
         if not isinstance(entries, list):
             raise HTTPException(status_code=400, detail="Script is not a list of entries")
         if not _is_valid_annotated_script_entries(entries):
@@ -217,4 +302,10 @@ def _read_annotated_script_comparison(*, expected_source_sha256=None):
         except (ValueError, RecursionError) as exc:
             raise_book_record_fault(exc)
             _raise_unreadable_annotated_script(exc)
-        return result
+        with ensure_book_state(DATA_DIR):
+            if (_read_annotated_script_bytes() == script_bytes
+                    and _read_optional_snapshot_bytes(state_path) == state_snapshot
+                    and _read_optional_snapshot_bytes(binding_path, limit=MAX_BINDING_BYTES) == binding_snapshot
+                    and (book_token is None or _get_book_comparison_token(state) == book_token)):
+                return result
+    raise TimeoutError("Active book or script changed during comparison")
