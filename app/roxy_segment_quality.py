@@ -1711,7 +1711,8 @@ def _validate_segment_quality(source_text, entries, quote_analysis=None, *,
         quote_findings = []
         end, stop = _walk_auto_quote_rows(source_text, entries, spans, 0, continuations, model_system=model_system,
                                           freed_speech=freed,
-                                          hidden=_get_system_hidden_marks(source_text, gate_source))
+                                          hidden=_get_system_hidden_marks(source_text, gate_source),
+                                          joined_breaks=(analysis.get("chunk_quote_context") or {}).get("joined_breaks", ()))
         if end != len(entries):
             # #2759: number the row the rejection evidence (#2758) names, so the
             # warning, the retry and the log name one row. The record is kept

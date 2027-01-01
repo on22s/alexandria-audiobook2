@@ -297,6 +297,7 @@ def segment_chunk_compact(client, model_name, chunk, params, attempt_sink=None, 
             if any(
                 (allow_system and (view.get("tagged_single_regions") or view.get("tagged_single_speech")))
                 or (params.segmentation == "lexical" and view.get("lexical_dash_singles"))
+                or any(mark in view.get("system_masked_source", chunk) for mark in ("«", "»"))
                 for view in get_system_mask_views(check_analysis)
             ):
                 return TPG.validate_segment_for_params(chunk, entries, params, quote_analysis=check_analysis)

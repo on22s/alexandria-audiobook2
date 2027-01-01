@@ -244,12 +244,7 @@ class Step1ResumeProperties(unittest.TestCase):
     @given(books(), st.sampled_from(WAYS), st.sets(st.integers(1, 5), min_size=1),
            st.dictionaries(st.integers(0, 5), st.tuples(st.sampled_from(MISTAKES), st.integers(0, 9))))
     def test_a_stopped_run_ends_like_a_run_that_never_stopped(self, paragraphs, way, stops, mistakes):
-        """The model can make mistakes. A run refuses some of them, and goes on from rows with any other one.
-
-        One case is left out, because it fails today: Lexical takes a compact reply with the wrong type for a line in or
-        beside « », but the recovery route then refuses the rows that the run saved."""
-        if way[:2] == ("lexical", "compact") and any("«" in get_page(paragraph) for paragraph in paragraphs):
-            mistakes = {number: mistake for number, mistake in mistakes.items() if mistake[0] != "type"}
+        """The model can make mistakes. A run refuses some of them, and goes on from rows with any other one."""
         check_stopped_run(self, paragraphs, way, stops, lambda chunks: Model(chunks, way[2], mistakes))
 
     @given(books(), st.sampled_from(WAYS), st.sampled_from(MISTAKES), st.integers(0, 9), st.integers(0, 9))

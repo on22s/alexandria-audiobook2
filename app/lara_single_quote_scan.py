@@ -31,7 +31,6 @@ from roxy_quote_marks import (
     _is_possessive_shaped_mark,
     _is_single_quote_apostrophe,
     _is_single_quote_opener,
-    _iter_single_quote_paragraph_ends,
     _record_single_quote_closer,
     _single_quote_span_limit,
 )
@@ -61,7 +60,7 @@ def _has_reporting_tag_behind(text, at, stop):
 
 def _has_only_nested_single_quotes_in_paired(text, start, end, memo=None):
     """True when paired quotes balance and any inner single quotes stay balanced inside them."""
-    intervals = _paired_quote_intervals(text, start, end)
+    intervals = _paired_quote_intervals(text, start, end, close_digit_self_pair=True)
     if intervals is None:
         return False
 
@@ -124,8 +123,9 @@ def _get_scene_continuation_span(text, opener, boundary, spans, memo=None, *, ou
         char = text[pos]
         depth = len(dq_stack)
         if char in _SELF_PAIRED:
-            if not _is_inch_mark(text, pos, char):
-                if dq_stack and dq_stack[-1] == char:
+            in_self = bool(dq_stack and dq_stack[-1] == char)
+            if not _is_inch_mark(text, pos, char, inside_speech=in_self, opener=char if in_self else None):
+                if in_self:
                     dq_stack.pop()
                 else:
                     dq_stack.append(char)
@@ -182,7 +182,10 @@ def _get_scene_continuation_span(text, opener, boundary, spans, memo=None, *, ou
     if not scene:
         span = opener, opener + 1, end, end
         # The mark that closes `“in 1984”` is no inch mark, so ask the reader that pairs the marks.
-        if _paired_quote_intervals(text, opener + 1, end) and is_speech_shaped_single_span(text, span):
+        # A two-paragraph single-quoted speech without inner double quotes also joins when closed by a reporting tag (#4776).
+        if is_speech_shaped_single_span(text, span) and (
+                _paired_quote_intervals(text, opener + 1, end, close_digit_self_pair=True)
+                or _has_reporting_tag_behind(text, end, len(text))):
             return span
         return None
     if sentence_end != end - 1:
@@ -356,7 +359,7 @@ def get_single_quoted_speech_spans(text, *, mixed_siblings=True, joins_paragraph
         text, mixed_siblings=mixed_siblings, joins_paragraphs=joins_paragraphs)[0]
 
 
-def get_unambiguous_single_quoted_speech_spans(text, *, paired_openers=(), joins_paragraphs=False):
+def get_unambiguous_single_quoted_speech_spans(text, *, paired_openers=(), joins_paragraphs=False, follows_pair=False):
     """-> the `get_single_quoted_speech_spans` spans that cannot be apostrophes.
 
     The duplicate gate reads these spans as quotation bodies, and a body cut
@@ -379,7 +382,7 @@ def get_unambiguous_single_quoted_speech_spans(text, *, paired_openers=(), joins
     so the next speech can use either convention.
     """
     spans, _failed, ambiguous, elisions, _settled = _scan_single_quoted_speech_spans(
-        text, joins_paragraphs=joins_paragraphs)
+        text, joins_paragraphs=joins_paragraphs, follows_pair=follows_pair)
     marks = sorted(ambiguous)
     bodies = [span for span in spans
               if bisect.bisect_left(marks, span[0]) == bisect.bisect_right(marks, span[3])
@@ -461,7 +464,7 @@ def is_speech_shaped_single_span(text, span):
                     or not _is_auto_reporting_subject(lead, attached=True)):
                 return False
     return (_ends_on_speech_punctuation(text, start, end)
-            or (next(_iter_single_quote_paragraph_ends(text, start, end), None) is not None
+            or (_BLANK_LINE.search(text, start, end) is not None
                 and _has_reporting_tag_behind(text, end, len(text))))
 
 

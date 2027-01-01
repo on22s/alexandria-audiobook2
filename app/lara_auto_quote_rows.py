@@ -151,11 +151,11 @@ def _is_false_strict_continuation_pairing(text, strict, paired, continuations):
 _COPY_MARK = lazy_compile(r"[“”]|\n[^\S\n]*\n\s*(?:[_*]*(“))?")
 
 
-def _get_copy_speeches(text, continuations):
+def _get_copy_speeches(text, continuations, joined_breaks=()):
     """-> the speeches of a copy in the American style, or None if one has no end. There `“` and `”` are outer marks only.
 
     One that is open where the text ends has its end there. `continuations` gets the marks that open a later paragraph of
-    a speech.
+    a speech. `joined_breaks` holds blank-line offsets inside proven multi-paragraph joined speeches (#4776).
     """
     speeches, start = [], None
     for match in _COPY_MARK.finditer(text):
@@ -168,6 +168,11 @@ def _get_copy_speeches(text, continuations):
             start = match.start(1)
         elif match[1]:
             continuations.append(match.start(1))
+        elif (start is not None and match.group() not in "“”"
+              and (match.start() in joined_breaks
+                   or (match.start() > 0 and text[match.start() - 1] == "\r"
+                       and match.start() - 1 in joined_breaks))):
+            continue
         elif match.group() in "“”" or start is not None and match.end() < len(text):
             return None
     # Behind an opener at the end of the text no word is left that somebody could say.
@@ -177,7 +182,7 @@ def _get_copy_speeches(text, continuations):
 def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after, *, abstention_sink=None,
                             label_hints=(), straight_roles=True, content_marks=(), soft_marks=True, speeches=(),
                             open_ranges=(), adopted=(), is_copy=False, before_asked_her=False,
-                            before_paragraph_join=False):
+                            before_paragraph_join=False, joined_breaks=()):
     """-> the analysis keys that carry Auto quote roles for `text` (#2735).
 
     The strict pairing is the one every build before #2735 used. The
@@ -218,7 +223,7 @@ def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after,
     reopened_marks = [at for *_, reopened in speeches for at in reopened]
     continuations = []
     if is_copy:
-        strict = paired = _get_copy_speeches(text, continuations)
+        strict = paired = _get_copy_speeches(text, continuations, joined_breaks=joined_breaks)
     else:
         strict = _paired_quote_intervals(text, 0, len(text), content_marks=content_marks)
         paired = _paired_quote_intervals(text, 0, len(text), continuations, content_marks=content_marks)
@@ -356,7 +361,7 @@ def _get_system_pieces(text):
 
 
 def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, model_system=False, hidden=(),
-                          freed_speech=()):
+                          freed_speech=(), joined_breaks=()):
     """-> (end, stop): `_get_auto_quote_rows_end`'s end index, and where the walk stopped (#2792).
 
     `stop` is None when the rows cover the source. Otherwise it is
@@ -368,10 +373,19 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
     (`_get_system_hidden_marks`). They quote nothing, so a quote that only
     they precede still starts its SYSTEM row (#3130 round 15).
     """
-    from roxy_quote_regions import _crosses_joined_speech, _get_joined_speech_breaks
+    from roxy_quote_regions import (
+        _crosses_joined_speech,
+        _get_joined_speech_breaks,
+        get_joined_single_quote_paragraphs,
+    )
 
     words = _SYSTEM_WORDS if model_system else _AUTO_WORDS
     breaks = _get_joined_speech_breaks(source) if model_system else ()
+    joined_ranges = (
+        [(opener, parts[-1][1] + 1) for opener, parts in get_joined_single_quote_paragraphs(source).items()]
+        + ([(s, e + 1) for s, e, _ in spans if any(s < at < e for at in joined_breaks)] if joined_breaks else [])
+        if model_system else ()
+    )
 
     def current_is_system():
         return is_model_system_row(entries[current[2]], model_system)
@@ -424,7 +438,8 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
             if current is None:
                 return False
             if current_is_system():
-                if current[2] == previous_row and _crosses_joined_speech(breaks, previous_end, match.start()):
+                if (current[2] == previous_row and _crosses_joined_speech(breaks, previous_end, match.start())
+                        or any(j_start <= match.start() < j_end for j_start, j_end in joined_ranges)):
                     return False
                 if _fold_segment_text(current[0]) != _fold_segment_text(match.group()):
                     return False

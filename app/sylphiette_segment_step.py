@@ -970,7 +970,7 @@ def get_settled_marks_regions(chunk, analysis):
     regions = analysis.get("regions") or []
     if "post_carry_start" not in analysis:
         return regions
-    chunk = analysis["marks"].copy if "marks" in analysis else chunk
+    chunk = analysis["marks"].copy if analysis.get("marks") else chunk
     rows, at = [], 0
     continuations = analysis.get("auto_quote_continuations", ())
 

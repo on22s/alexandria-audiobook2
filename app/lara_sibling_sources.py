@@ -11,6 +11,7 @@ from english_noun_heads import (
     get_canonical_noun_head as _canonical_role_stem,
 )
 from dialogue_spans import BLANK_LINE as _BLANK_LINE
+from lara_auto_asides import _is_auto_sentence_dot
 
 from roxy_quote_vocabulary import (
     _CONJUNCT_ADVERB,
@@ -38,6 +39,7 @@ from roxy_quote_vocabulary import (
     _QUOTE_CONTENT_NP,
     _SCENE_BREAK_RE,
     _SENTENCE_END,
+    _TAG_ABBREVIATIONS,
     _SENTENCE_SPLIT_RE,
     _SIBLING_TAG_ADVERBIAL_TAIL,
     _SIBLING_TAG_INV_SUBJECT_SPLIT,
@@ -1037,6 +1039,16 @@ def _is_standalone_sibling_tag(tail, context):
         has_human_voice_manner=False))
 
 
+def _is_dotted_title_at(text, index):
+    """True when the period at `index` closes a dotted title prefix (e.g. `Mr.`, `Rev.`)."""
+    start = index
+    while start > 0 and text[start - 1].isalpha():
+        start -= 1
+    if start > 0 and text[start - 1] == ".":
+        return False
+    return text[start:index].casefold() in _TAG_ABBREVIATIONS
+
+
 def _is_mixed_sibling_reporting_tag(tail, prior_context=""):
     """True when `tail` opens with a positively evidenced human speech tag."""
     rest = _SIBLING_TAG_LEADING_PUNCT.sub("", _normalize_evidence_text(tail))
@@ -1066,7 +1078,9 @@ def _is_mixed_sibling_reporting_tag(tail, prior_context=""):
     if not _is_valid_tag_post_verb(after_verb):
         return False
     before = rest[:verb.start()].strip()
-    if not before or any(c in _SENTENCE_END for c in before):
+    if not before or any(
+            c in _SENTENCE_END and (c != "." or _is_auto_sentence_dot(before, i) and not _is_dotted_title_at(before, i))
+            for i, c in enumerate(before)):
         return False
     before = _SIBLING_TAG_INTERJECTION_TAIL.sub("", before).strip()
     before = _strip_leading_tag_adverb(before)

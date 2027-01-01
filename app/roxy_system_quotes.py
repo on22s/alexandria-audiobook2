@@ -14,7 +14,7 @@ from quotation_style import (
     Doubt,
     get_book_style,
     get_plain_copy,
-    get_reply_reading,
+    _get_reply_reading_with_breaks,
     has_style_opener,
     is_apostrophe_style,
 )
@@ -55,6 +55,7 @@ from roxy_quote_vocabulary import (
     _PAIRED_QUOTE_CHARS,
     _PAIR_OPENERS,
     _QUOTED_CLAUSE_END,
+    _SCENE_BREAK_RE,
     _SELF_PAIRED,
     _SENTENCE_END,
     _SINGLE_QUOTE_MARKS,
@@ -112,6 +113,7 @@ from roxy_single_quote_spans import (
     get_copy_apostrophes,
     get_range_reach,
     get_single_quoted_speech_spans,
+    get_unambiguous_single_quoted_speech_spans,
     matches_auto_quote_roles,
 )
 from roxy_quote_vocabulary import (
@@ -124,11 +126,13 @@ from roxy_quote_regions import (
     BEFORE_LATER_MARKS,
     _analyze_quote_remainder,
     _crosses_joined_speech,
+    _get_joined_paragraphs,
     _get_joined_speech_breaks,
     _get_line_layout,
     _get_text_without_marks,
     _is_enclosing_cut_speech,
     analyze_outer_quote_regions,
+    get_joined_single_quote_paragraphs,
 )
 
 
@@ -241,11 +245,21 @@ _TYPED_APOSTROPHE = lazy_compile(r"[^']?(?:[^\W_]|(?<=\w)[_*]|\.)'[^\W\d_]")  # 
 _COPY_OUTER_MARK = lazy_compile("[“”]")
 
 
-def _read_single_marks(text, is_cut, next_head):
+def _read_single_marks(text, is_cut, next_head, *, joins_paragraphs=True):
     """-> the `BookMarks` of a chunk whose outer marks are `‘…’` or `'…'`."""
-    found = {span[0]: span[3] for span in _scan_single_quoted_speech_spans(text)[0]}
+    scanned = _scan_single_quoted_speech_spans(
+        text, joins_paragraphs=joins_paragraphs, follows_pair=joins_paragraphs)[0]
+    found = {span[0]: span[3] for span in scanned}
     closed, speeches, open_ranges = _get_single_speeches(
         text, _get_single_turns([text], complete=not is_cut, scanned=found), is_cut, next_head)
+    joined = _get_joined_paragraphs(text, scanned) if joins_paragraphs else {}
+    joined_breaks = []
+    if joined:
+        for opener, parts in joined.items():
+            closed[opener] = found[opener]
+            joined_breaks.extend(end for _, end in parts[:-1])
+        open_ranges = [item for item in open_ranges if item[0] not in joined]
+        speeches = [item for item in speeches if item[0] not in joined]
     copy, inside = list(text), []
     for start, end in closed.items():
         copy[start], copy[end] = "“", "”"
@@ -280,7 +294,7 @@ def _read_single_marks(text, is_cut, next_head):
             copy[at] = "’"  # Inside a word it opens nothing.
     for at in get_copy_apostrophes("".join(copy)):
         copy[at] = "’"
-    return BookMarks(text, "".join(copy), tuple(doubts), text)
+    return BookMarks(text, "".join(copy), tuple(doubts), text, tuple(sorted(joined_breaks)))
 
 
 _TURNED_APOSTROPHE = lazy_compile(r"‘(?=em\b)")  # Word processors turn the first mark of `’em` over.
@@ -303,7 +317,7 @@ def _is_new_speech_first(copy):
         not first.start() or not _is_paragraph_continuation_opener(copy, first.start()))
 
 
-def _get_chunk_marks(chunk, style, is_open, is_cut, next_head, before=""):
+def _get_chunk_marks(chunk, style, is_open, is_cut, next_head, before="", *, joins_paragraphs=True):
     """-> the `BookMarks` of a chunk whose outer marks are `style`. With `is_open` it starts inside a speech."""
     # A line of a Japanese book can have more English letters than its own. An English line has almost none of the others.
     if not is_apostrophe_style(style) or 5 * len(_CJK_LETTER.findall(chunk)) > sum(map(str.isalnum, chunk)):
@@ -312,7 +326,7 @@ def _get_chunk_marks(chunk, style, is_open, is_cut, next_head, before=""):
         # The speech ends in this chunk when a certain closer is the first mark (#3197). Without any mark of the book the
         # speech goes on, and what it cites keeps its inner marks.
         lead = style[0] + _CARRIED_LEAD
-        whole = _get_chunk_marks(lead + chunk, style, False, is_cut, next_head)
+        whole = _get_chunk_marks(lead + chunk, style, False, is_cut, next_head, joins_paragraphs=joins_paragraphs)
         first = _COPY_OUTER_MARK.search(whole.copy, len(lead))
         if ((not first or first.group() == "”") and not any(doubt.start == 0 for doubt in whole.doubts)
                 and not has_style_opener(_TURNED_APOSTROPHE.sub(
@@ -322,7 +336,7 @@ def _get_chunk_marks(chunk, style, is_open, is_cut, next_head, before=""):
         text = chunk.replace("’", "'")
     else:
         text = chunk if style[0] in _SINGLE_QUOTE_OPEN_CLOSE else chunk.replace(style[0], "‘")
-    found = _read_single_marks(text, is_cut, next_head)
+    found = _read_single_marks(text, is_cut, next_head, joins_paragraphs=joins_paragraphs)
     copy = "".join(old if old == "’" and mark == new else mark for mark, new, old in zip(found.copy, text, chunk, strict=True))
     last = len(chunk.rstrip()) - 1
     if (is_cut and chunk[last] == style[0] and chunk[last - 1:last].isspace() and not _is_left_open(copy[:last])
@@ -331,13 +345,13 @@ def _get_chunk_marks(chunk, style, is_open, is_cut, next_head, before=""):
     return found._replace(text=chunk, copy=copy)
 
 
-def get_book_marks(chunks, style, is_cut=False):
+def get_book_marks(chunks, style, is_cut=False, *, joins_paragraphs=True):
     """-> the `BookMarks` of each chunk of a book in `style`, or None for a chunk that has other marks."""
     result, is_open = [], False
     for index, chunk in enumerate(chunks):
         found = _get_chunk_marks(
             chunk, style, is_open, is_cut or index + 1 < len(chunks), "".join(chunks[index + 1:index + 2]),
-            chunks[index - 1] if index else "") if is_open or has_style_opener(chunk, style) else None
+            chunks[index - 1] if index else "", joins_paragraphs=joins_paragraphs) if is_open or has_style_opener(chunk, style) else None
         # A long speech can fill a whole chunk, and then the chunk has none of its marks.
         is_open = found is not None and (
             _is_left_open(found.copy) or is_open and not _COPY_OUTER_MARK.search(found.copy) and "\n\n" not in found.copy)
@@ -406,7 +420,9 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
         chunks = list(chunks)
         style = get_book_style("\n\n".join(chunks)) if style is None else style
         if style:
-            marks = get_book_marks(chunks, style, allow_open_end)
+            marks = get_book_marks(
+                chunks, style, allow_open_end,
+                joins_paragraphs=not (before_paragraph_join or earlier_reading or before_post_carry or before_asked_her))
     if marks:
         chunks = [found.copy if found else chunk for chunk, found in zip(chunks, marks, strict=True)]
     html = None
@@ -487,6 +503,8 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
             context["before_post_carry"] = True
         if before_asked_her:
             context["before_asked_her"] = True
+        if marks and marks[index] and marks[index].joined_breaks:
+            context["joined_breaks"] = marks[index].joined_breaks
         analysis = None
         if unverified_parent and not unverified and auto_quote_roles is True and not earlier_reading:
             # The model decides each part of a split chunk, but single-quoted speech still needs the check of every
@@ -578,9 +596,6 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
                         analysis["tagged_single_regions"] = analysis["regions"]
         if analysis.get("unverified_quote_split") or analysis.get("auto_quote_unverified") or analysis["repairs"]:
             speech_end = -1
-        if analysis.get("reads_settled_marks") and not analysis["initial_depth"]:
-            # The book has no marks of its own. Skip reads a chunk without this key again, and that reading has no such rules.
-            analysis.setdefault("marks", None)
         yield analysis
         prev_depth, prev_opener, prev_turns = depth, outer_opener, chunk_turns
         depth, outer_opener, unverified = get_carry(analysis)
@@ -1514,6 +1529,14 @@ def _get_model_system_mismatch(source, source_tokens, entries, analysis, outer_r
     # A mark the SYSTEM mask hid quotes nothing, so the row's whole-message
     # pair is read past it, as past a format character (#3130 round 15).
     hidden = _get_system_hidden_marks(source, gate_source)
+    joined_speeches = get_joined_single_quote_paragraphs(source)
+    joined_ranges = [(opener, parts[-1][1] + 1) for opener, parts in joined_speeches.items()]
+    if not label_rewritten and analysis and (copy_breaks := (analysis.get("chunk_quote_context") or {}).get("joined_breaks")):
+        folded_breaks = tuple(fold(at) for at in copy_breaks)
+        joined_ranges.extend(
+            (start_pos, end_pos + 1) for start_pos, end_pos, _ in outer_pairs
+            if any(start_pos < at < end_pos for at in folded_breaks)
+        )
     breaks = _get_joined_speech_breaks(source)
     cursor = consumed = 0
     for number, row in enumerate(entries, 1):
@@ -1564,7 +1587,8 @@ def _get_model_system_mismatch(source, source_tokens, entries, analysis, outer_r
             if cursor == start:
                 return number
             right = pieces[cursor - 1].end()
-            if _crosses_joined_speech(breaks, left, right):
+            if _crosses_joined_speech(breaks, left, right) or any(
+                    left < speech_end and speech_start < right for speech_start, speech_end in joined_ranges):
                 return number
             text = source[left:right]
             if outer and close < right:
@@ -1814,7 +1838,7 @@ def _get_system_literal_marks(source, entries, *, first=None, mixed_siblings=Tru
     return _get_system_mark_reading(source, entries, first=first, mixed_siblings=mixed_siblings)[0]
 
 
-def _get_system_mark_reading(source, entries, *, first=None, mixed_siblings=True):
+def _get_system_mark_reading(source, entries, *, first=None, mixed_siblings=True, protected_marks=()):
     """-> ({offset: row} for the literal marks to mask, (row, ...) whose marks are
     unverifiable, ({offset: row}, ...) for each other smallest mask of the chunk).
 
@@ -1889,6 +1913,11 @@ def _get_system_mark_reading(source, entries, *, first=None, mixed_siblings=True
     by_row = {}
     unverified = []
     readings = {}
+    protected_joined = set(protected_marks)
+    if any(mark in source for mark in _SINGLE_QUOTE_OPEN_CLOSE) and _BLANK_LINE.search(source):
+        for opener, start, end, closer in get_unambiguous_single_quoted_speech_spans(source, joins_paragraphs=True):
+            if _BLANK_LINE.search(source, start, end) and not _SCENE_BREAK_RE.search(source, start, end):
+                protected_joined.update((opener, closer))
     for offset, number in literal.items():
         by_row.setdefault(number, []).append(offset)
     for number, offsets in by_row.items():
@@ -1951,9 +1980,10 @@ def _get_system_mark_reading(source, entries, *, first=None, mixed_siblings=True
                         high = probe + 1
         window = source[low:high]
         # Only this row's own marks may be masked: the smallest set that makes
-        # main's reading of the window consistent.
-        candidates = [offset - low for offset in offsets]
-        strays = get_system_stray_marks(window, candidates, mixed_siblings=mixed_siblings)
+        # main's reading of the window consistent. Outer marks of a proven
+        # multi-paragraph joined single-quoted speech are never stray (#4776).
+        candidates = [offset - low for offset in offsets if offset not in protected_joined]
+        strays = get_system_stray_marks(window, candidates, mixed_siblings=mixed_siblings) if candidates else [set()]
         if strays is None:
             unverified.append(number)
             strays = [set()]
@@ -1991,8 +2021,14 @@ def get_system_quote_analysis(source, entries, analysis, *, auto_quote_roles=Fal
         return analysis
     context = analysis.get("chunk_quote_context") or dict(
         initial_depth=analysis.get("initial_depth", 0), initial_outer_opener=analysis.get("initial_outer_opener"))
+    protected_marks = set()
+    if joined_breaks := context.get("joined_breaks"):
+        for start, end, _ in analysis.get("outer_quote_pairs", ()):
+            if any(start < at < end for at in joined_breaks):
+                protected_marks.update((start, end))
     positions, unverified, alternatives = _get_system_mark_reading(
-        source, entries, first=first, mixed_siblings=context.get("mixed_siblings", True))
+        source, entries, first=first, mixed_siblings=context.get("mixed_siblings", True),
+        protected_marks=protected_marks)
     if not positions:
         return {**analysis, "system_unverified_rows": unverified} if unverified else analysis
     result = _get_system_masked_analysis(source, positions, analysis, context, auto_quote_roles, unverified)
@@ -2069,9 +2105,12 @@ def get_marks_reading(source, entries, analysis):
     marks = (analysis or {}).get("marks")
     if marks is None:
         return source, entries, analysis
-    copy, entries, wrong = get_reply_reading(marks, entries)
+    copy, entries, wrong, joined_breaks = _get_reply_reading_with_breaks(marks, entries)
     if marks.doubts:
-        analysis = _analyze_chunk_quotes(copy, analysis["chunk_quote_context"], True,
+        context = analysis["chunk_quote_context"]
+        if joined_breaks:
+            context = {**context, "joined_breaks": joined_breaks}
+        analysis = _analyze_chunk_quotes(copy, context, True,
                                          analysis.get("html_lines"), analysis.get("html_roles"))
     analysis = {key: value for key, value in analysis.items() if key != "marks"}
     if wrong is not None:
