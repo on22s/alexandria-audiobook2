@@ -1,16 +1,25 @@
 """Stdlib-only remote worker owner, controlled through the SSH stdin channel."""
+import errno
 import json
 from pathlib import Path
 import re
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 
-from subprocess_ownership import start_owned_subprocess, save_subprocess_stop_receipt
+from subprocess_ownership import (
+    _STOP_RECEIPT_TEMP_PREFIX,
+    save_subprocess_stop_receipt,
+    start_owned_subprocess,
+)
 
 STOPPED_MARKER = 'BENCHMARK_OWNER_STOPPED='
+_RECEIPT_DIR_CLEANUP_ATTEMPTS = 10
+_RECEIPT_DIR_CLEANUP_DELAY_SECONDS = 0.02
 
 
 def get_remote_benchmark_receipt(token):
@@ -23,12 +32,49 @@ def is_llm_benchmark_command(command):
     return len(command) >= 2 and Path(command[1]).name == 'llm_benchmark_worker.py'
 
 
+def _get_stale_stop_receipt_temps(directory):
+    """Return staging temp files only if nothing foreign remains in directory."""
+    entries = list(directory.iterdir())
+    stale = []
+    for entry in entries:
+        if not entry.name.startswith(_STOP_RECEIPT_TEMP_PREFIX):
+            return None
+        try:
+            mode = entry.lstat().st_mode
+        except FileNotFoundError:
+            continue
+        if stat.S_ISLNK(mode) or not stat.S_ISREG(mode):
+            return None
+        stale.append(entry)
+    return stale
+
+
 def apply_remote_benchmark_receipt_cleanup(token):
     receipt = get_remote_benchmark_receipt(token)
     if receipt.read_text() != 'stopped\n':
         raise ValueError('Remote benchmark shutdown receipt is incomplete')
     receipt.unlink()
-    receipt.parent.rmdir()
+    parent = receipt.parent
+    for attempt in range(_RECEIPT_DIR_CLEANUP_ATTEMPTS):
+        try:
+            parent.rmdir()
+            return
+        except FileNotFoundError:
+            return
+        except OSError as error:
+            if error.errno not in (errno.ENOTEMPTY, errno.EEXIST):
+                raise
+            stale = _get_stale_stop_receipt_temps(parent)
+            if stale is None:
+                raise
+            if attempt + 1 < _RECEIPT_DIR_CLEANUP_ATTEMPTS:
+                if stale:
+                    time.sleep(_RECEIPT_DIR_CLEANUP_DELAY_SECONDS)
+                continue
+            for temp in stale:
+                temp.unlink(missing_ok=True)
+            parent.rmdir()
+            return
 
 
 def run_remote_benchmark_command(packet, control_input):

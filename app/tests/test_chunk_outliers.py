@@ -202,6 +202,32 @@ class RealCodecTests(unittest.TestCase):
         self.assertEqual(1, len(processes))
         self.assertIsNotNone(processes[0].poll())
 
+    def test_portable_generic_numba_target_measures_pitch_with_yin(self):
+        """#4706: portable NUMBA_CPU_NAME=generic in a private cache preserves real YIN pitch."""
+        import os
+        app_dir = str(Path(__file__).resolve().parent.parent)
+        with tempfile.TemporaryDirectory() as cache_dir:
+            env = dict(os.environ, NUMBA_CPU_NAME='generic', NUMBA_CACHE_DIR=cache_dir,
+                       PYTHONPATH=app_dir)
+            script = (
+                "import json, chunk_outliers as a\n"
+                "from tests.test_chunk_outliers import make_pcm\n"
+                "low = a.measure_take_acoustics(make_pcm(pitch=120), 16000)\n"
+                "high = a.measure_take_acoustics(make_pcm(pitch=220), 16000)\n"
+                "print(json.dumps({'low': low['median_pitch_hz'], 'low_m': low['pitch_method'], "
+                "'high': high['median_pitch_hz'], 'high_m': high['pitch_method']}))\n"
+            )
+            result = subprocess.run([sys.executable, '-B', '-c', script], env=env,
+                                    capture_output=True, text=True, timeout=180)
+            self.assertEqual(0, result.returncode, result.stderr)
+            import json
+            measured = json.loads(result.stdout.strip().splitlines()[-1])
+            self.assertEqual('yin', measured['low_m'])
+            self.assertEqual('yin', measured['high_m'])
+            self.assertAlmostEqual(120, measured['low'], delta=5)
+            self.assertAlmostEqual(220, measured['high'], delta=8)
+            self.assertTrue(list(Path(cache_dir).rglob('*.nbc')))
+
 
 if __name__ == '__main__':
     unittest.main()

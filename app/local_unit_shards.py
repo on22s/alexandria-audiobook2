@@ -819,6 +819,26 @@ def publish_worker_report(job):
     return report
 
 
+def has_prepared_librosa_cache(package_root=None):
+    """Return True if librosa is absent or already has compiled Numba cache files (#4706)."""
+    if package_root is None:
+        spec = importlib.util.find_spec('librosa')
+        if spec is None or not spec.submodule_search_locations:
+            return True
+        root = Path(next(iter(spec.submodule_search_locations)))
+    else:
+        root = Path(package_root)
+    if not root.is_dir():
+        return False
+    for subdir in ('core', 'util'):
+        cache_dir = root / subdir / '__pycache__'
+        if not cache_dir.is_dir():
+            return False
+        if not (any(cache_dir.glob('*.nbi')) and any(cache_dir.glob('*.nbc'))):
+            return False
+    return True
+
+
 def prepare_numba_cache(temporary):
     """Give each worker a writable copy of the test image's read-only cache."""
     cache = Path(temporary) / 'numba'
@@ -850,14 +870,18 @@ def prepare_worker_environment(app, directory, protected_common, temporary):
     data.mkdir()
     gpu_lock_dir = directory / 'aa2-test-gpu-lock-worker'
     gpu_lock_dir.mkdir()
-    return {**get_git_environment(), 'PYTHONPATH': str(app),
-            'PATH': str(Path(sys.executable).parent) + os.pathsep + os.environ.get('PATH', ''),
-            'AA2_LOCAL_UNIT_COMMON_DIR': protected_common, **CPU_DEVICE_MASK,
-            'TMPDIR': str(temporary), 'TEMP': str(temporary), 'TMP': str(temporary),
-            # Concurrent cold librosa imports can race on numba's on-disk index.
-            'NUMBA_CACHE_DIR': prepare_numba_cache(temporary),
-            'ALEXANDRIA_DATA_DIR': str(data), 'GPU_LOCK': str(gpu_lock_dir / 'gpu.lock'),
-            'AA2_TEST_GPU_LOCK_SET': '1'}
+    env = {**get_git_environment(), 'PYTHONPATH': str(app),
+           'PATH': str(Path(sys.executable).parent) + os.pathsep + os.environ.get('PATH', ''),
+           'AA2_LOCAL_UNIT_COMMON_DIR': protected_common, **CPU_DEVICE_MASK,
+           'TMPDIR': str(temporary), 'TEMP': str(temporary), 'TMP': str(temporary),
+           # Concurrent cold librosa imports can race on numba's on-disk index.
+           'NUMBA_CACHE_DIR': prepare_numba_cache(temporary),
+           'ALEXANDRIA_DATA_DIR': str(data), 'GPU_LOCK': str(gpu_lock_dir / 'gpu.lock'),
+           'AA2_TEST_GPU_LOCK_SET': '1'}
+    template = os.environ.get('AA2_NUMBA_CACHE_TEMPLATE')
+    if template and Path(template).is_dir() and not env.get('NUMBA_CPU_NAME'):
+        env['NUMBA_CPU_NAME'] = 'generic'
+    return env
 
 
 def run_local_unit_tests(repo, *, workers, shard_count=LOCAL_SHARDS, report_dir=None,

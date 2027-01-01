@@ -138,3 +138,78 @@ time.sleep(30)
             self.assertFalse(marker.exists())
             self.assertNotIn('BENCHMARK_OWNER_STOPPED=',result.stdout)
             self.assertIn('Invalid remote benchmark command packet',result.stderr)
+
+
+class BenchmarkReceiptCleanupTests(unittest.TestCase):
+    """#4642: handle narrow ENOTEMPTY receipt-dir races without masking real errors."""
+
+    def receipt_for(self, token):
+        receipt = get_remote_benchmark_receipt(token)
+        self.addCleanup(shutil.rmtree, receipt.parent, ignore_errors=True)
+        receipt.parent.mkdir(mode=0o700)
+        receipt.write_text('stopped\n', encoding='utf-8')
+        return receipt
+
+    def test_cleanup_retries_when_staging_temp_disappears_during_enotempty_race(self):
+        from unittest.mock import patch
+        import benchmark_remote_command as brc
+        from subprocess_ownership import _STOP_RECEIPT_TEMP_PREFIX
+
+        token = uuid.uuid4().hex
+        receipt = self.receipt_for(token)
+        temp_file = receipt.parent / (_STOP_RECEIPT_TEMP_PREFIX + 'inflight')
+        temp_file.write_bytes(b'stopped\n')
+
+        sleeps = []
+
+        def unlink_on_first_sleep(delay):
+            sleeps.append(delay)
+            if len(sleeps) == 1:
+                temp_file.unlink()
+
+        with patch.object(brc.time, 'sleep', side_effect=unlink_on_first_sleep):
+            apply_remote_benchmark_receipt_cleanup(token)
+        self.assertEqual(1, len(sleeps))
+        self.assertFalse(receipt.parent.exists())
+
+    def test_cleanup_sweeps_stale_staging_temp_after_bounded_retries(self):
+        from unittest.mock import patch
+        import benchmark_remote_command as brc
+        from subprocess_ownership import _STOP_RECEIPT_TEMP_PREFIX
+
+        token = uuid.uuid4().hex
+        receipt = self.receipt_for(token)
+        stale = receipt.parent / (_STOP_RECEIPT_TEMP_PREFIX + 'abandoned')
+        stale.write_bytes(b'stopped\n')
+
+        with patch.object(brc.time, 'sleep') as sleep:
+            apply_remote_benchmark_receipt_cleanup(token)
+        self.assertEqual(brc._RECEIPT_DIR_CLEANUP_ATTEMPTS - 1, sleep.call_count)
+        self.assertFalse(stale.exists())
+        self.assertFalse(receipt.parent.exists())
+
+    def test_cleanup_never_deletes_foreign_entries_or_masks_enotempty(self):
+        import errno
+        from unittest.mock import patch
+        import benchmark_remote_command as brc
+        from subprocess_ownership import _STOP_RECEIPT_TEMP_PREFIX
+        from tests.test_support import can_symlink
+
+        cases = [
+            ('foreign_file', lambda d: (d / 'foreign.txt').write_text('keep', encoding='utf-8')),
+            ('staging_subdir', lambda d: (d / (_STOP_RECEIPT_TEMP_PREFIX + 'dir')).mkdir()),
+        ]
+        if can_symlink():
+            cases.append(('staging_symlink', lambda d: os.symlink('target', d / (_STOP_RECEIPT_TEMP_PREFIX + 'link'))))
+        for label, create_extra in cases:
+            with self.subTest(label=label):
+                token = uuid.uuid4().hex
+                receipt = self.receipt_for(token)
+                create_extra(receipt.parent)
+                with (patch.object(brc.time, 'sleep') as sleep,
+                      self.assertRaises(OSError) as caught):
+                    apply_remote_benchmark_receipt_cleanup(token)
+                self.assertIn(caught.exception.errno, (errno.ENOTEMPTY, errno.EEXIST))
+                sleep.assert_not_called()
+                self.assertTrue(receipt.parent.exists())
+                self.assertEqual(1, len(list(receipt.parent.iterdir())))

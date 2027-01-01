@@ -339,10 +339,63 @@ class NumbaWorkerTests(unittest.TestCase):
         self.assertEqual([str(inherited), 'parent'], run())
         env.pop('AA2_NUMBA_CACHE_TEMPLATE')
         env.pop('NUMBA_CACHE_DIR')
+        env.pop('NUMBA_CPU_NAME', None)
+        # With a warm prepared librosa cache beside site-packages, direct runs reuse it.
+        warm_site = self.root / 'warm_site'
+        for subdir in ('core', 'util'):
+            cache_dir = warm_site / 'librosa' / subdir / '__pycache__'
+            cache_dir.mkdir(parents=True)
+            (warm_site / 'librosa' / '__init__.py').touch()
+            (cache_dir / 'fn.nbi').write_bytes(b'i')
+            (cache_dir / 'fn.nbc').write_bytes(b'c')
+        warm_env = dict(env, PYTHONPATH=f'{warm_site}{os.pathsep}{APP}')
         output = subprocess.check_output(
-            [sys.executable, '-c', "import os, tests; print('NUMBA_CACHE_DIR' in os.environ)"],
-            cwd=APP, env=env, text=True, timeout=30)
-        self.assertEqual('False', output.strip())
+            [sys.executable, '-c',
+             "import os, sys, tests; print('NUMBA_CACHE_DIR' in os.environ, 'librosa' in sys.modules)"],
+            cwd=APP, env=warm_env, text=True, timeout=30)
+        self.assertEqual('False False', output.strip())
+
+        # With a cold unprepared librosa package (including normal pip-installed
+        # __pycache__/*.pyc files without .nbi/.nbc, as in HF fallback tarballs),
+        # each direct worker gets its own private cache so concurrent runs cannot
+        # corrupt shared site-packages .nbi/.nbc files (#4706).
+        cold_site = self.root / 'cold_site'
+        for subdir in ('core', 'util'):
+            pycache = cold_site / 'librosa' / subdir / '__pycache__'
+            pycache.mkdir(parents=True)
+            (cold_site / 'librosa' / '__init__.py').touch()
+            (pycache / 'module.cpython-310.pyc').write_bytes(b'pyc')
+        cold_env = dict(env, PYTHONPATH=f'{cold_site}{os.pathsep}{APP}')
+        cold_cmd = [sys.executable, '-c',
+                    "import os, sys, tests; print(os.environ.get('NUMBA_CACHE_DIR', '')); "
+                    "print('librosa' in sys.modules, 'numba' in sys.modules)"]
+        cold_first = subprocess.check_output(cold_cmd, cwd=APP, env=cold_env, text=True, timeout=30).splitlines()
+        cold_second = subprocess.check_output(cold_cmd, cwd=APP, env=cold_env, text=True, timeout=30).splitlines()
+        self.assertTrue(cold_first[0] and cold_second[0])
+        self.assertNotEqual(cold_first[0], cold_second[0])
+        for cache_path, imported in (cold_first, cold_second):
+            self.assertEqual('False False', imported)
+            self.assertFalse(Path(cache_path).exists())
+        # An index without its compiled .nbc code is also treated as unprepared.
+        (cold_site / 'librosa' / 'core' / '__pycache__' / 'pitch.nbi').write_bytes(b'i')
+        (cold_site / 'librosa' / 'util' / '__pycache__' / 'utils.nbi').write_bytes(b'i')
+        self.assertFalse(self.local.has_prepared_librosa_cache(cold_site / 'librosa'))
+
+    def test_template_defaults_numba_cpu_name_to_generic_without_overriding_caller(self):
+        env = dict(os.environ, AA2_NUMBA_CACHE_TEMPLATE=str(self.template))
+        env.pop('NUMBA_CACHE_DIR', None)
+        env.pop('NUMBA_CPU_NAME', None)
+        cmd = [sys.executable, '-c', "import os, tests; print(os.environ.get('NUMBA_CPU_NAME', ''))"]
+        self.assertEqual('generic', subprocess.check_output(cmd, cwd=APP, env=env, text=True, timeout=30).strip())
+        env['NUMBA_CPU_NAME'] = 'x86-64-v2'
+        self.assertEqual('x86-64-v2', subprocess.check_output(cmd, cwd=APP, env=env, text=True, timeout=30).strip())
+        worker_dir = self.root / 'cpu-default'
+        temporary = worker_dir / 'temp'
+        temporary.mkdir(parents=True)
+        with patch.dict(os.environ, {'AA2_NUMBA_CACHE_TEMPLATE': str(self.template)}, clear=False):
+            os.environ.pop('NUMBA_CPU_NAME', None)
+            worker_env = self.local.prepare_worker_environment(APP, worker_dir, 'common', str(temporary))
+        self.assertEqual('generic', worker_env.get('NUMBA_CPU_NAME'))
 
     def test_a_template_that_cannot_be_copied_leaves_a_cold_private_cache(self):
         for path in [*self.template.rglob('*'), self.template]:

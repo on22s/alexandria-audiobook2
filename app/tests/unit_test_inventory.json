@@ -2588,7 +2588,10 @@
     "tests.test_benchmark_remote_llm_cancel.BenchmarkRemoteLlmCancelTests.test_current_sdk_request_finishes_then_cancellation_or_supervisor_loss_stops_remaining"
   ]
   , "test_benchmark_remote_owner": [
-    "tests.test_benchmark_remote_owner.BenchmarkRemoteOwnerTests.test_cancel_and_connection_eof_reap_detached_worker_before_ack"
+    "tests.test_benchmark_remote_owner.BenchmarkReceiptCleanupTests.test_cleanup_never_deletes_foreign_entries_or_masks_enotempty"
+    , "tests.test_benchmark_remote_owner.BenchmarkReceiptCleanupTests.test_cleanup_retries_when_staging_temp_disappears_during_enotempty_race"
+    , "tests.test_benchmark_remote_owner.BenchmarkReceiptCleanupTests.test_cleanup_sweeps_stale_staging_temp_after_bounded_retries"
+    , "tests.test_benchmark_remote_owner.BenchmarkRemoteOwnerTests.test_cancel_and_connection_eof_reap_detached_worker_before_ack"
     , "tests.test_benchmark_remote_owner.BenchmarkRemoteOwnerTests.test_command_input_output_and_shutdown_acknowledgment"
     , "tests.test_benchmark_remote_owner.BenchmarkRemoteOwnerTests.test_failed_command_admission_proves_shutdown_and_cleanup_requires_complete_receipt"
     , "tests.test_benchmark_remote_owner.BenchmarkRemoteOwnerTests.test_lost_supervisor_still_leaves_receipt_only_after_detached_worker_stops"
@@ -4183,6 +4186,7 @@
     , "tests.test_cast_identity_graph.CastPropertyTests.test_a_whole_book_build_only_adds_lost_names"
     , "tests.test_cast_identity_graph.CastPropertyTests.test_description_row_asks_before_splitting_two_names"
     , "tests.test_cast_identity_graph.CastPropertyTests.test_german_noun_capital_book_keeps_single_owner_alias"
+    , "tests.test_cast_identity_graph.CastPropertyTests.test_later_paired_reply_overrides_earlier_pairing_over_middle_joint_row"
     , "tests.test_cast_identity_graph.CastPropertyTests.test_lost_names_does_not_promote_alias_claimed_by_named_lead"
     , "tests.test_cast_identity_graph.CastPropertyTests.test_merge_keeps_pair_answered_two_people_apart"
     , "tests.test_cast_identity_graph.CastPropertyTests.test_no_later_reply_undoes_the_answer_two_people"
@@ -5291,6 +5295,7 @@
     , "tests.test_chunk_outliers.DecodeTests.test_real_owned_runner_caps_output_and_times_out"
     , "tests.test_chunk_outliers.RealCodecTests.test_cancellation_callback_reaches_running_process_and_reaps_it"
     , "tests.test_chunk_outliers.RealCodecTests.test_pcm_codec_matches_controls_and_refuses_overlong_without_decode"
+    , "tests.test_chunk_outliers.RealCodecTests.test_portable_generic_numba_target_measures_pitch_with_yin"
   ]
   , "test_chunk_quality": [
     "tests.test_chunk_quality.AcceptedNearMissResumeTests.test_actual_generation_resume_dispatches_only_remaining_chunk_and_preserves_failed_retry"
@@ -12298,6 +12303,7 @@
     , "tests.test_gpu_job.PauseAndProcessGroupTest.test_a_killed_job_takes_its_descendants_with_it"
     , "tests.test_gpu_job.PauseAndProcessGroupTest.test_a_paused_queue_holds_the_job_before_the_lock"
     , "tests.test_gpu_job.PauseAndProcessGroupTest.test_exit_codes_survive_the_process_group_wrapper"
+    , "tests.test_gpu_job.PauseAndProcessGroupTest.test_hup_stops_a_paused_waiter_cleanly_with_status_129_and_clears_pending_marker"
     , "tests.test_gpu_job.PauseAndProcessGroupTest.test_releasing_the_flag_lets_the_job_run"
     , "tests.test_gpu_job.PauseNowTest.test_now_ends_a_job_that_ignores_sigint_and_leaves_one_terminal_line"
     , "tests.test_gpu_job.PauseStatusTest.test_a_completed_job_is_not_running"
@@ -17773,6 +17779,7 @@
     , "tests.test_local_unit_shards.NumbaWorkerTests.test_a_template_that_cannot_be_copied_leaves_a_cold_private_cache"
     , "tests.test_local_unit_shards.NumbaWorkerTests.test_direct_unittest_process_keeps_the_lock_watch_on_the_shard_runner"
     , "tests.test_local_unit_shards.NumbaWorkerTests.test_direct_unittest_process_seeds_its_cache_and_respects_an_inherited_one"
+    , "tests.test_local_unit_shards.NumbaWorkerTests.test_template_defaults_numba_cpu_name_to_generic_without_overriding_caller"
     , "tests.test_local_unit_shards.NumbaWorkerTests.test_without_a_template_workers_keep_their_private_cold_cache"
     , "tests.test_local_unit_shards.NumbaWorkerTests.test_workers_can_update_private_copies_of_a_read_only_template"
     , "tests.test_local_unit_shards.RegisteredWindowsSkipTests.test_empty_or_missing_prefix_never_authorizes_a_skip"
@@ -30622,6 +30629,7 @@
     , "tests.test_subprocess_owner_portability.SubprocessOwnerPortabilityTests.test_missing_sigkill_does_not_break_non_linux_worker_admission"
     , "tests.test_subprocess_owner_portability.SubprocessOwnerPortabilityTests.test_standalone_deployment_runs_owned_child_without_optional_identity_helper"
     , "tests.test_subprocess_owner_portability.SubprocessStopReceiptTests.test_existing_receipt_collision_does_not_attempt_to_sync"
+    , "tests.test_subprocess_owner_portability.SubprocessStopReceiptTests.test_posix_receipt_prefers_exclusive_move_with_no_post_publish_temp_entry"
     , "tests.test_subprocess_owner_portability.SubprocessStopReceiptTests.test_receipt_first_appears_complete_after_sync"
     , "tests.test_subprocess_owner_portability.SubprocessStopReceiptTests.test_receipt_never_replaces_an_existing_file_even_without_hard_links"
     , "tests.test_subprocess_owner_portability.SubprocessStopReceiptTests.test_receipt_sync_failure_leaves_no_files"
@@ -30724,6 +30732,8 @@
     , "tests.test_support.RemoteFilesystemFixtureTests.test_remote_escape_and_unknown_commands_fail_before_mutation"
     , "tests.test_support.RemoteFilesystemFixtureTests.test_staging_and_cleanup_preserve_foreign_files_and_posix_names"
     , "tests.test_support.RouteCheckPathTests.test_a_changed_file_keeps_its_name_whatever_git_quotes"
+    , "tests.test_support.RouteCheckPathTests.test_parse_changed_lines_decodes_quoted_control_backslash_and_trailing_space_paths"
+    , "tests.test_support.RouteCheckPathTests.test_windows_index_name_filter_keeps_non_ascii_and_rejects_git_for_windows_chars"
   ]
   , "test_synthesis_audio": [
     "tests.test_synthesis_audio.SynthesisAudioTests.test_adaptive_gap_tops_up_and_trims_actual_quiet_frames_with_a_cap"
@@ -31665,6 +31675,7 @@
     , "tests.test_three_pass_attempt_outcomes.ProviderSplitTests.test_voted_fallback_requeues_only_unanimous_outages"
     , "tests.test_three_pass_attempt_outcomes.ProviderSplitTests.test_voted_full_outage_stops_without_subdividing"
     , "tests.test_three_pass_attempt_outcomes.ProviderSplitTests.test_voted_partial_outage_after_first_disconnect_still_subdivides"
+    , "tests.test_three_pass_attempt_outcomes.ResponseLogTests.test_a_run_writes_no_response_log_into_the_checkout"
     , "tests.test_three_pass_attempt_outcomes.SegmentFailureEvidenceTests.test_accepted_regex_salvage_clears_rejection_even_if_a_sibling_fails"
     , "tests.test_three_pass_attempt_outcomes.SegmentFailureEvidenceTests.test_attempt_limit_reports_dropped_history"
     , "tests.test_three_pass_attempt_outcomes.SegmentFailureEvidenceTests.test_both_failed_halves_contribute_chunk_relative_evidence"

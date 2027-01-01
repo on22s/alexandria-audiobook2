@@ -1711,6 +1711,31 @@ class CastPropertyTests(unittest.TestCase):
         self.assertEqual(names, names_again)
         self.assertEqual(*({(label, frozenset(map(frozenset, sides))) for label, *sides in found} for found in (doubts, doubts_again)))
 
+    def test_later_paired_reply_overrides_earlier_pairing_over_middle_joint_row(self):
+        """#4642: the last reply in paired (paul_cast_identity) wins over an earlier pairing."""
+        def collect(windows):
+            cast, labels, rows = [], {}, []
+            for number, window in enumerate(windows):
+                reply = [{"name": name, "aliases": aliases} for name, aliases in window]
+                for label in (label for name, aliases in window for label in (name, *aliases)):
+                    labels.setdefault(get_key(label), label)
+                named, described, _ = paul_cast_identity._get_reply_rows(reply, cast, cast, {}, ENGLISH)
+                rows += [(number, row) for row in described]
+                cast, _, _ = cast_list.merge_cast_window(cast, named)
+            return paul_cast_identity._get_people(cast, rows, [], labels, ENGLISH)
+
+        earlier_and_later = [
+            [("MILES", [GUARD]), (GUARD, [])],
+            [("TOBY", ["MILES", GUARD])],
+            [(GUARD, []), ("MILES", [GUARD])],
+        ]
+        people, _, _ = collect(earlier_and_later)
+        self.assertEqual({frozenset({"MILES"}), frozenset({"TOBY"}), frozenset({GUARD})}, get_groups(people))
+
+        # Without reply 2, reply 0 does not postdate reply 1, so TOBY claims THE GUARD.
+        earlier_only, _, _ = collect(earlier_and_later[:2])
+        self.assertEqual({frozenset({"MILES"}), frozenset({"TOBY", GUARD})}, get_groups(earlier_only))
+
     @given(rows=rows_strategy)
     @example(rows=[(GUARD, ["TOBY"]), (TALL, ["TOBY"])])
     @example(rows=[(CROWD, ["TOBY", "TOBY HART"]), (CROWD, ["MILES", "EDWARD"])])
