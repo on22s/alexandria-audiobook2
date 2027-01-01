@@ -25,7 +25,7 @@ import threading
 import time
 import uuid
 from review_report import save_review_report
-from typing import List, Optional, Tuple
+from typing import Any, List, Optional, Tuple, TypedDict
 
 import aiofiles
 from fastapi import HTTPException, UploadFile
@@ -523,7 +523,15 @@ PREPARER_SCRIPT_PATH = os.path.join(ROOT_DIR, "alexandria_preparer_rocm_compatib
 PREPARER_OUTPUT_DIR = os.path.join(DATA_DIR, "preparer_output")
 VOICELAB_CONFIG_PATH = os.path.join(DATA_DIR, "voicelab_config.json")
 
-VOICELAB_DEFAULTS = {
+
+class _VoiceLabDefaults(TypedDict):
+    rocm_python: str
+    profiler_model: str
+    epub_dirs: list[str]
+    zips_dir: str
+
+
+VOICELAB_DEFAULTS: _VoiceLabDefaults = {
     # Interpreter that runs the Voice Lab ML stages. Since 2026-09-11 app/env
     # carries the whole stack (speechbrain, umap, matplotlib, seaborn, peft,
     # librosa) except llama_cpp, which the profile stage needs and which must
@@ -686,6 +694,8 @@ def _revalidate_voicelab_paths(*path_label_pairs: Tuple[Optional[str], str]) -> 
 
 
 # Global state for process tracking
+# Workers add task-specific fields to these live records after admission.
+process_state: dict[str, dict[str, Any]]
 process_state = {
     "word_timing": {"running": False, "logs": [], "cancel": False},
     "speech_verification": {"running": False, "logs": [], "cancel": False},
@@ -876,7 +886,8 @@ _gpu_lock = threading.Lock()
 _gpu_leases = {}
 _task_claims = {}
 _saved_book_publications = {}
-_request_task_claims = contextvars.ContextVar("alexandria_request_task_claims", default=None)
+_request_task_claims: contextvars.ContextVar[Optional["_RequestTaskClaims"]] = contextvars.ContextVar(
+    "alexandria_request_task_claims", default=None)
 _script_launch_guard = contextvars.ContextVar("alexandria_script_launch_guard", default=None)
 
 
@@ -1205,7 +1216,7 @@ def release_gpu_task_claim(task_name: str, claim_id=None, pending_only=False):
                 return False
             if state.pop('_windows_cleanup_failed', False):
                 state.update(process=None, pid=None, processes=[])
-            never_started = task_name == 'script' and is_script_worker_pending(state)
+            never_started = task_name == 'script' and owner is not None and is_script_worker_pending(state)
             if never_started:
                 for field in _SCRIPT_RESERVATION_FIELDS:
                     state.pop(field, None)
@@ -1505,7 +1516,7 @@ def _init_batch_state(state: dict, logs: list, tasks: list) -> None:
 
 # The speaker alias-merge stage ("Merge duplicate character names", #2037).
 
-def run_process(command: List[str], task_name: str, cwd: str = None):
+def run_process(command: List[str], task_name: str, cwd: Optional[str] = None):
     """Run a subprocess and stream its output into process_state logs."""
     state = process_state[task_name]
     if task_name == 'nicknames':
@@ -1898,7 +1909,7 @@ def ensure_failed_subprocess_stopped(process, state):
                           force_after_grace=True)
 
 
-def get_gpu_task_environment(state: dict, env: dict = None) -> dict:
+def get_gpu_task_environment(state: dict, env: Optional[dict] = None) -> dict:
     """Copy subprocess settings and describe this task's held kernel lease.
 
     A worker inherits this runtime's admitted data root instead of resolving
@@ -1933,7 +1944,9 @@ def get_task_lease_descriptor(state):
     return None
 
 
-def _stream_subprocess_to_logs(command: List[str], cwd: str, state: dict, log_prefix: str = "", max_logs: int = 20000, log_file: str = None, env: dict = None) -> Tuple[int, List[str]]:
+def _stream_subprocess_to_logs(command: List[str], cwd: str, state: dict, log_prefix: str = "",
+                               max_logs: int = 20000, log_file: Optional[str] = None,
+                               env: Optional[dict] = None) -> Tuple[int, List[str]]:
     """Run a subprocess, appending its merged stdout/stderr into state['logs'].
 
     Uses a reader thread + Queue so the drain loop can check state['cancel']
@@ -2267,7 +2280,7 @@ def _extract_review_stats(lines: List[str]) -> Optional[dict]:
     entries_match = next((m for l in lines if (m := _REVIEW_ENTRIES_RE.search(l))), None)
     if not entries_match:
         return None
-    stats = {key: 0 for key in _REVIEW_SUMMARY_PATTERNS}
+    stats: dict[str, int | bool | str | None] = {key: 0 for key in _REVIEW_SUMMARY_PATTERNS}
     stats["review_incomplete"] = entries_match.group(1) == "incomplete"
     stats["review_complete"] = entries_match.group(1) == "complete"
     stats["entries_before"] = int(entries_match.group(2))
@@ -2536,7 +2549,7 @@ def llm_timeout_seconds():
         return 600.0
 
 
-def _make_llm_client(timeout: float = None):
+def _make_llm_client(timeout: Optional[float] = None):
     """Build an OpenAI-compatible client + model name from config.json's `llm` section.
 
     Validates that the base_url is local/trusted.

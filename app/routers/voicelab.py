@@ -355,12 +355,13 @@ def _inspect_voicelab_languages(zips_dir: str, *, prefer_deduped: bool = True, f
                 trained = get_trained_voice_language(LORA_MODELS_DIR, sanitize(output), output, manifest)
             except (OSError, ValueError) as error:
                 logger.warning("Could not check for a finished voice: %s", get_safe_error(error))
-        item = {"dataset": label, **(trained or wanted).to_dict()}
+        resolution = trained or wanted
+        item = {"dataset": label, **resolution.to_dict()}
         datasets.append(item)
         if trained and label in choices and choices[label] != trained.training_language:
             retrained.append(item)
-        if item["training_language"]:
-            key = item["dataset_language"] or item["training_language"]
+        if resolution.training_language:
+            key = resolution.dataset_language or resolution.training_language
             summary[key] = summary.get(key, 0) + 1
         else:
             uncertain.append(item)
@@ -582,6 +583,8 @@ def _persist_voicelab_run(run_id: Optional[str], updates: dict) -> None:
 
 def _elapsed_seconds(iso: Optional[str]) -> Optional[float]:
     """Whole seconds since an ISO timestamp, or None when unparseable."""
+    if iso is None:
+        return None
     try:
         started = datetime.datetime.fromisoformat(iso)
     except (TypeError, ValueError):
