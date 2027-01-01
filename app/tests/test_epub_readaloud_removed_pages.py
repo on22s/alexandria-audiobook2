@@ -15,11 +15,14 @@ import xml.etree.ElementTree as ET
 import zipfile
 from unittest.mock import patch
 
+from hypothesis import given, strategies as st
+
 import epub_readaloud
 import source_normalization
 from epub_readaloud import SMIL_NS, build_epub_readaloud, validate_epub_readaloud
 from generate_script import get_preprocessed_source
 from routers.script import extract_epub_text
+from tests import hypothesis_profile  # noqa: F401
 from tests.test_epub_readaloud_title_prefix import _make_epub
 from tests.test_readaloud_source_normalization import _make_entries_from_texts, _script_chunks_from_normalized
 
@@ -545,6 +548,31 @@ class RemovedPagesTests(unittest.TestCase):
 
         self.assertEqual(kept.splitlines(), [line for line, cut in rows if not cut])
         self.assertLessEqual(fits, 50 * (repeats + 1))
+
+    def test_the_50th_candidate_is_selected_when_it_is_the_best_fit(self):
+        # Pin the exact _MAX_FIT_LINES=50 boundary so a cap of 49 fails this test (#4725).
+        prefix = ['keep'] * 61
+        decoys = ['one', 'bad'] * 49
+        text = '\n'.join([*prefix, 'cut', *decoys, 'one', 'target', 'end'])
+        kept = '\n'.join([*prefix, 'one', 'target', 'end'])
+        rows = epub_readaloud._get_source_lines(text, kept)
+        self.assertEqual([(line, False) for line in prefix], rows[:61])
+        self.assertEqual([('cut', True), *[(line, True) for line in decoys]], rows[61:62 + len(decoys)])
+        self.assertEqual([('one', False), ('target', False), ('end', False)], rows[62 + len(decoys):])
+
+    @given(
+        tokens=st.lists(st.sampled_from(['a', 'b', 'c', 'd']), min_size=1, max_size=24),
+        mask=st.lists(st.booleans(), min_size=1, max_size=24),
+    )
+    def test_property_source_lines_preserves_kept_subsequence_within_budget(self, tokens, mask):
+        n = min(len(tokens), len(mask))
+        pairs = list(zip(tokens[:n], mask[:n], strict=True))
+        kept_lines = [line for line, keep in pairs if keep]
+        if not kept_lines:
+            return
+        rows = epub_readaloud._get_source_lines('\n'.join(tokens[:n]), '\n'.join(kept_lines))
+        self.assertEqual(kept_lines, [line for line, cut in rows if not cut])
+        self.assertEqual(tokens[:n], [line for line, _cut in rows])
 
     def test_a_long_contents_list_does_not_take_the_first_heading(self):
         # The heading of chapter 1 is more than 50 lines below its entry in the list.

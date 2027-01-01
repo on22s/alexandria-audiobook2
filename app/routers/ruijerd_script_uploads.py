@@ -462,6 +462,7 @@ async def upload_file(file: UploadFile = File(...), select_active: bool = True, 
         selection['publication_started'] = True
     publication = publication_update = publication_bytes = None
     extraction_report = None
+    upload_warnings = None
     epub_retained_bytes = None
     retained_stage = None
     retained_epub_path = None
@@ -778,6 +779,14 @@ async def upload_file(file: UploadFile = File(...), select_active: bool = True, 
             # EPUB dedupe already decided above; skip the generic scan.
             reused = isinstance(file_path, str) and not hasattr(file_path, 'size')
         else:
+            from ruijerd_epub_text_import import get_text_control_character_warning
+            raw_text_bytes, cancelled = await await_upload_operation(asyncio.to_thread(file_path.read_bytes))
+            if cancelled is not None:
+                raise cancelled
+            upload_warnings, cancelled = await await_upload_operation(
+                asyncio.to_thread(get_text_control_character_warning, raw_text_bytes, safe_name))
+            if cancelled is not None:
+                raise cancelled
             try:
                 result, cancelled = await await_upload_operation(
                     asyncio.to_thread(_reuse_duplicate_upload, file_path))
@@ -971,6 +980,7 @@ async def upload_file(file: UploadFile = File(...), select_active: bool = True, 
                 _apply_upload_selection, file_path, retain_selected_source))
             if cancelled is not None:
                 raise cancelled
+        warning_source = extraction_report if extraction_report else upload_warnings
         return {"filename": file.filename, "stored_filename": os.path.basename(file_path),
                 "path": file_path, "reused": reused,
                 "retained_epub": (os.path.basename(retained_epub_path)
@@ -978,10 +988,11 @@ async def upload_file(file: UploadFile = File(...), select_active: bool = True, 
                 "book_identity_token": selection_token,
                 "publication_status": publication['metadata_status'] if publication is not None else 'not_captured',
                 "publication_warnings": publication['warnings'] if publication is not None else [],
-                **{key: extraction_report[key] for key in (
+                **{key: warning_source[key] for key in (
                     'readaloud_warning', 'readaloud_warning_key', 'readaloud_warning_values',
+                    'control_character_warning', 'secondary_readaloud_warning', 'inline_text_warning',
                     'ambiguous_navigation_encoding', 'html_reader_warning')
-                    if extraction_report and key in extraction_report},
+                    if warning_source and key in warning_source},
                 **({'extraction_report': extraction_report} if include_extraction_report else {})}
     except BaseException as error:
         request_error = error

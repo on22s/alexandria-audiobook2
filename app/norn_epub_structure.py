@@ -201,8 +201,9 @@ def _is_excluded_tag(tag, excluded_tags, *, legacy_joined=False):
 # double-encoded to ``%2520``; a literal ``%`` in a ZIP name encodes to
 # ``%25`` (``a%2Fb.xhtml`` -> ``a%252Fb.xhtml``).
 # Raw non-ASCII is a valid IRI (EPUBCheck accepts ``café.xhtml`` raw)
-# and is accepted on resolution. Only bracketed local paths in source
-# manifests and navigation may use literal spaces (#4613).
+# and is accepted on resolution. Safe relative in-archive local paths in
+# source manifests and navigation may use literal spaces (#4613, #4651);
+# export escapes them as ``%20``, while built exports must carry ``%20``.
 
 def _decode_uri_fragment(raw, what, *, optional=False):
     if isinstance(raw, str) and "#" in raw:

@@ -584,6 +584,14 @@ def _restore_readaloud_timing_preference_bytes(path, prior_bytes):
     save_adapter_publication_bytes(path, prior_bytes)
 
 
+def _get_epub_export_task_result(success, msg):
+    result = get_export_task_result(success, msg)
+    skipped = getattr(msg, "skipped_spine_items", None)
+    if success and skipped:
+        result["skipped_spine_items"] = list(skipped)
+    return result
+
+
 def _save_readaloud_log(state):
     """Keep a finished build's log on disk so a failure can be attached to a bug report.
 
@@ -810,7 +818,7 @@ def _start_readaloud_epub(background_tasks, request):
                         chunks=chunks, timing=active_timing)
                     if not _is_current_readalong_generation("readaloud_epub", generation):
                         return
-                    state["result"] = get_export_task_result(success, msg)
+                    state["result"] = _get_epub_export_task_result(success, msg)
                     if success:
                         state["logs"].append(f"EPUB read-aloud complete: {msg}")
                     elif msg == "Export cancelled":

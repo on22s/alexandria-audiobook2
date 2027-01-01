@@ -51,6 +51,10 @@
             document.getElementById('script-single-area').style.display = isBatch ? 'none' : 'block';
             document.getElementById('script-batch-area').style.display  = isBatch ? 'block' : 'none';
             document.getElementById('script-batch-status-msg').style.display = isBatch ? '' : 'none';
+            const warningsEl = document.getElementById('script-batch-upload-warnings');
+            if (warningsEl) {
+                warningsEl.style.display = (isBatch && warningsEl.textContent) ? '' : 'none';
+            }
             renderBookPreflightVisibility();
         };
 
@@ -64,6 +68,11 @@
             ]));
             tbody.innerHTML = '';
             scriptBatchQueue = [];
+            const batchWarningsEl = document.getElementById('script-batch-upload-warnings');
+            if (batchWarningsEl) {
+                batchWarningsEl.style.display = 'none';
+                batchWarningsEl.textContent = '';
+            }
             document.getElementById('script-batch-selected-count').textContent =
                 t('script.batch.selected-count', '{count} selected', {count: files.length + existing.length});
 
@@ -159,6 +168,11 @@
             const btn = document.getElementById('btn-gen-script');
             const pauseBtn = document.getElementById('btn-pause-batch-script');
             const statusMsg = document.getElementById('script-batch-status-msg');
+            const uploadWarningsEl = document.getElementById('script-batch-upload-warnings');
+            if (uploadWarningsEl) {
+                uploadWarningsEl.style.display = 'none';
+                uploadWarningsEl.textContent = '';
+            }
             btn.disabled = true;
             pauseBtn.style.display = 'none';
             _resetPauseBtn('btn-pause-batch-script');
@@ -171,6 +185,7 @@
 
             try {
                 // Upload files in parallel; map preserves queue order for `tasks`.
+                const uploadWarnings = [];
                 const tasks = await Promise.all(queue.map(async (item, index) => {
                     const firstPersonNarrator =
                         document.getElementById(`script-batch-narrator-${index}`).value.trim() || null;
@@ -181,6 +196,14 @@
                         };
                     }
                     const res = await API.upload(item.file, {selectActive: false});
+                    if (res && (res.readaloud_warning || res.control_character_warning || res.html_reader_warning)) {
+                        const text = typeof getReadaloudWarning === 'function'
+                            ? getReadaloudWarning(res)
+                            : (res.readaloud_warning || '');
+                        if (text) {
+                            uploadWarnings.push({ index, name: item.file.name, text });
+                        }
+                    }
                     // Use stored_filename if provided (handles epub→txt), otherwise fall back
                     return {
                         filename: res.stored_filename || res.filename,
@@ -188,6 +211,15 @@
                     };
                 }));
                 if (!ensureCurrentQueue()) { return; }
+                uploadWarnings.sort((a, b) => a.index - b.index);
+                const uploadWarningBlock = uploadWarnings.length
+                    ? t('script.batch.upload-warnings-heading', 'Upload warnings:') + '\n'
+                        + uploadWarnings.map((entry) => entry.name + ': ' + entry.text).join('\n')
+                    : '';
+                if (uploadWarningsEl && uploadWarningBlock) {
+                    uploadWarningsEl.textContent = uploadWarningBlock;
+                    uploadWarningsEl.style.display = '';
+                }
 
                 const batchRequest = {
                     tasks, collision_policy: collisionPolicy,
@@ -220,7 +252,7 @@
                     t('script.batch.preflight-concurrency', 'Concurrency: {workers} (LM Studio loaded for {loaded})', {workers: preflight.workers, loaded: preflight.loaded_parallel}) + '\n' +
                     t('script.batch.preflight-context', 'Context per worker: {tokens} tokens', {tokens: preflight.per_slot_context.toLocaleString()}) + '\n' +
                     t('script.batch.preflight-largest', 'Largest predicted request: {tokens} tokens', {tokens: preflight.worst_request_tokens.toLocaleString()}) + '\n' +
-                    t('script.batch.preflight-scripts', 'Writing systems detected: {systems}', {systems: scripts.join(', ') || t('script.batch.preflight-none', 'none')}) + fallback + (oldCasts && '\n' + oldCasts) + '\n\n' +
+                    t('script.batch.preflight-scripts', 'Writing systems detected: {systems}', {systems: scripts.join(', ') || t('script.batch.preflight-none', 'none')}) + fallback + (uploadWarningBlock && '\n\n' + uploadWarningBlock) + (oldCasts && '\n' + oldCasts) + '\n\n' +
                     t('script.batch.preflight-start', 'Start generation?'),
                     {title: t('script.batch.start-title', 'Start batch generation?'), actionLabel: t('script.batch.start-action', 'Start generation'), danger: false});
                 if (!ensureCurrentQueue()) { return; }
