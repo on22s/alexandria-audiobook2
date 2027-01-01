@@ -43,7 +43,7 @@ from roxy_quote_marks import (
     _is_single_quote_opener,
 )
 from roxy_quote_source_evidence import _is_mixed_sibling_reporting_tag
-from roxy_auto_quote_roles import _is_auto_sentence_dot
+from roxy_auto_quote_roles import _is_auto_sentence_dot, _is_title_case_phrase
 
 
 def get_range_reach(ranges):
@@ -156,29 +156,180 @@ def _get_source_label_candidate(prefix, mark):
     return candidate, value[:-len(tail)].strip()
 
 
-def _is_source_label(text, opener, close, name, raw, speech, previous_tail, next_head):
-    """Check the actual outer quote before removing its printed cue (#2771)."""
-    before = raw.rstrip()
-    if previous_tail and opener == len(raw) and not _BLANK_LINE.search(before):
-        # A cut can separate a reporting clause from its last name, even
-        # after a period in a title such as "returned Mr. Vale:".
-        prior = previous_tail.rstrip().rstrip(_SENTENCE_CLOSERS)
-        if (prior and not _BLANK_LINE.search(previous_tail, len(previous_tail.rstrip()))
-                and (prior[-1] not in _SENTENCE_END
-                     or prior.endswith(".") and not _is_auto_sentence_dot(prior, len(prior) - 1))):
+def _is_cue_name(name):
+    """Can these words before a colon name a speaker? A heading, an introductory phrase or a reporting clause is prose."""
+    first = name.split()[0].casefold()
+    return (first not in _SENTENCE_OPENING_WORDS
+            and not _DASH_HEADING_SHAPE.match(name)
+            and first not in {"translation", "again", "privately", "seriously"}
+            and not re.fullmatch(_AUTO_CLAUSE_PREPS, first)
+            and not _SIBLING_TAG_VERB_RE.match(name))
+
+
+def _is_quoth_clause(name):
+    """Is it `Quoth Tomas:`? "Quoth" is the one reporting verb that always stands before its speaker."""
+    return name.split()[0].casefold() == "quoth"
+
+
+def _is_lead_in_word(name):
+    """Is the whole cue a word that starts a sentence (`So:`)? A pronoun can name a speaker."""
+    word = name.strip()
+    return word.capitalize() in _SENTENCE_STARTERS and not re.fullmatch(_PERSONAL_PRONOUN_SUBJECT, word)
+
+
+# Common English lead-ins outside the shared sentence opener lists.
+_LINKING_ADVERBS = frozenset({
+    "accordingly", "additionally", "admittedly", "basically", "besides", "consequently", "conversely", "eventually",
+    "finally", "furthermore", "hence", "incidentally", "indeed", "instead", "likewise", "moreover", "namely",
+    "similarly", "specifically", "subsequently", "ultimately",
+})
+_SECOND_LABEL = lazy_compile(r"[:：]\s+\S")
+
+
+def _is_no_single_name(name):
+    """Is it a linking word (`Moreover—`), or a label with a second one behind its colon (`Q: Tomas:`)? (#4696)
+
+    A colon without a space can stand inside a name (`Re:Tomas:`).
+    """
+    return name.split()[0].casefold().rstrip("—–―-") in _LINKING_ADVERBS or bool(_SECOND_LABEL.search(name))
+
+
+def _holds_printed_thought(name):
+    """A script can print the unknown-speaker mark alone or after a name (`Girl???`)."""
+    return any(set("?？…") & set(word.removesuffix("???")) for word in name.split())
+
+
+_CUE_LINE_REACH = 160  # how much of the line behind a quotation is read
+_CUE_TURN_REACH = 600  # how far away the cue of another turn can stand
+_SCRIPT_TURN_REACH = 4096  # a name on its own line can head a long interview turn
+_CUE_CLOSES = dict(_PAIRED)
+_CUE_LINE_WORD = lazy_compile(r"[^\s,;:—–-]")
+_CUE_LINE_END = lazy_compile(r'["“”「」『』\r\n]')
+_STAGE_DIRECTION = lazy_compile(r"\([^()]+\)|\[[^\[\]]+\]")
+_PRINTED_CUE = lazy_compile(
+    r"^[^\S\r\n]*([^\s:：\"“”「」『』][^\r\n:：\"“”「」『』]{0,59}[:：])\s{0,8}([\"“「『])([^\"“”「」『』\r\n]{1,80})", re.MULTILINE)
+
+
+def _has_neighbouring_cue(text, opener, close, *, reach=_CUE_TURN_REACH, allow_stage_direction=False):
+    """Is the line of another turn printed near the quotation, as in a script?
+
+    Only the text of the chunk counts, so a resume that reads the chunk alone gets the same answer. A list of
+    contents repeats its labels too, but its quotations are titles. A long speech can reach into the text that is read
+    here, and then its cue stands further back.
+    """
+    mark, start = text[opener], max(0, opener - reach)
+    before = text.rfind(mark, 0, start)
+    before_close = (text.find(_CUE_CLOSES.get(mark, mark), before + 1, opener)
+                    if before >= 0 and not text[max(0, before - 1):before].strip() else -1)
+    if before_close >= start:
+        start = before
+    end = close + reach
+
+    def ends_speech(cue):
+        cue_opener = cue.start(2)
+        if cue_opener < start or opener <= cue_opener <= close:
             return False
+        if cue.end(3) == len(text):
+            return True  # This admitted chunk ends inside the neighbouring cue's quotation.
+        closer = _CUE_CLOSES[cue[2]]
+        cue_close = (before_close if cue_opener == before and before_close >= cue.end(3) else
+                     text.find(closer, cue.end(3), min(end, cue_opener + reach)))
+        # A turn can start nearby and run past the window. Beyond it, follow only this line.
+        if cue_close < 0:
+            stop = _CUE_LINE_END.search(text, cue.end(3))
+            if not stop or stop[0] != closer:
+                return False
+            cue_close = stop.start()
+        return (_ends_spoken_cue_line(text, cue_close, text[cue_opener + 1:cue_close])
+                or allow_stage_direction and _is_stage_direction_tail(text, cue_close))
+
+    return any(
+        not _is_title_case_phrase(cue[3])
+        and (found := _get_source_label_candidate("\n\n" + cue[1], cue[2]))
+        and _is_cue_name(found[0]) and not _is_lead_in_word(found[0]) and not _is_quoth_clause(found[0])
+        and not _is_no_single_name(found[0]) and ends_speech(cue)
+        for cue in _PRINTED_CUE.finditer(text, max(0, start - _CUE_LINE_REACH), end))
+
+
+def _is_stage_direction_tail(text, close):
+    tail = _SINGLE_LINE_BREAK.split(text[close + 1:close + 1 + _CUE_LINE_REACH], maxsplit=1)[0].strip()
+    return bool(_STAGE_DIRECTION.fullmatch(tail))
+
+
+def _ends_spoken_cue_line(text, close, speech):
+    """Check whether the sentence ends at the quotation or continues after it."""
+    rest = text[close + 1:close + 1 + _CUE_LINE_REACH]
+    word = _CUE_LINE_WORD.search(rest)
+    if word and word[0].islower() and not _BLANK_LINE.search(rest, 0, word.start()):
+        return False
+    line = _SINGLE_LINE_BREAK.split(rest, maxsplit=1)[0]
+    behind, next_line = line.strip(), rest[len(line):].lstrip()
+
+    def is_whole(words):
+        return words.rstrip(_SENTENCE_CLOSERS)[-1:] in _SENTENCE_END | set("—–-")
+
+    return not (behind and not is_whole(speech) and behind[0] not in _SENTENCE_END and not is_whole(behind)
+                and len(line) < _CUE_LINE_REACH and not next_line[:1].islower())
+
+
+def _is_spoken_cue_line(text, opener, close, name, speech, *, own_line):
+    """Check for a whole spoken line and seek another cue when the format is ambiguous (#4696)."""
+    doubtful = _is_title_case_phrase(speech) or _is_lead_in_word(name)
+    script = own_line and name != name.upper() and not re.fullmatch(_AUTO_REPORT_DET, name.split()[0].casefold())
+    if not _ends_spoken_cue_line(text, close, speech):
+        # A tag or stage direction can follow a turn in a script. Stage directions can
+        # support another non-doubtful turn, but neither can make a title into a name.
+        tail = _SINGLE_LINE_BREAK.split(text[close + 1:close + 1 + _CUE_LINE_REACH], maxsplit=1)[0].strip()
+        return (not doubtful and bool(_STAGE_DIRECTION.fullmatch(tail) or _is_quote_reporting_tag(tail, inside_speech=True))
+                and _has_neighbouring_cue(text, opener, close, allow_stage_direction=True))
+    if doubtful:
+        return _has_neighbouring_cue(text, opener, close)
+    return not script or _has_neighbouring_cue(text, opener, close, reach=_SCRIPT_TURN_REACH, allow_stage_direction=True)
+
+
+def _continues_previous_sentence(previous_tail, opener, raw, before):
+    """True when a chunk cut left a reporting clause open right before this candidate cue."""
+    if not (previous_tail and opener == len(raw) and not _BLANK_LINE.search(before)):
+        return False
+    # A cut can separate a reporting clause from its last name, even
+    # after a period in a title such as "returned Mr. Vale:".
+    prior = previous_tail.rstrip().rstrip(_SENTENCE_CLOSERS)
+    return bool(prior and not _BLANK_LINE.search(previous_tail, len(previous_tail.rstrip()))
+                and (prior[-1] not in _SENTENCE_END
+                     or prior.endswith(".") and not _is_auto_sentence_dot(prior, len(prior) - 1)))
+
+
+def _is_doubted_open_label(name, raw, opener, previous_tail):
+    """True when #4693 or #4696 doubted an unclosed cue that did not merely wait for a closer."""
+    before = raw.rstrip()
+    if _continues_previous_sentence(previous_tail, opener, raw, before):
+        return False
     if before.endswith((":", "：")):
-        # A heading, introductory phrase or reporting clause is prose.
-        first = name.split()[0].casefold()
-        return (first not in _SENTENCE_OPENING_WORDS
-                and not _DASH_HEADING_SHAPE.match(name)
-                and first not in {"translation", "again", "privately", "seriously"}
-                and not re.fullmatch(_AUTO_CLAUSE_PREPS, first)
-                and not _SIBLING_TAG_VERB_RE.match(name))
+        return _is_cue_name(name)
+    if _SINGLE_LINE_BREAK.search(raw, len(before)):
+        return False
+    return _is_no_single_name(name) or _holds_printed_thought(name)
+
+
+def _is_source_label(text, opener, close, name, raw, speech, previous_tail, next_head, *, before_label_doubts=False):
+    """Check the actual outer quote before removing its printed cue (#2771).
+
+    `before_label_doubts` gives the answer from before #4693 and #4696, which saved rows can have.
+    """
+    before = raw.rstrip()
+    if _continues_previous_sentence(previous_tail, opener, raw, before):
+        return False
+    if not before_label_doubts and _is_no_single_name(name):
+        return False
+    if before.endswith((":", "：")):
+        return _is_cue_name(name) and (before_label_doubts or not _is_quoth_clause(name) and _is_spoken_cue_line(
+            text, opener, close, name, speech, own_line=bool(_SINGLE_LINE_BREAK.search(raw, len(before)))))
     if _SINGLE_LINE_BREAK.search(raw, len(before)):
         return False
     if text[opener] in "「『":
         return True
+    if not before_label_doubts and _holds_printed_thought(name):
+        return False
     if (speech[:1].islower() or close >= len(text) or text[close].isspace()
             or not speech.endswith((".", "!", "?", "…", "—", "–", "--"))
             or not any(char.isalnum() for char in speech)):

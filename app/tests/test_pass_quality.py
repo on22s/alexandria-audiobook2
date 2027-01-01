@@ -98,8 +98,9 @@ class SegmentQualityTests(unittest.TestCase):
         # was read as English nested in German: its speech went to NARRATOR,
         # or (unclosed) the narration before it went to SPOKEN.
         cases = [
+            # `Potem:` ("Then:") leads in the speech of Bob and names nobody, so the narration keeps it (#4696).
             ('„Dzień dobry” – powiedział.\n\nPotem: “Hello there,” said Bob.',
-             "Hello there,", "– powiedział."),
+             "Hello there,", "– powiedział.\n\nPotem:"),
             ('„Tak” – rzekł. On czytał “Hamlet. Koniec.',
              "Hamlet. Koniec.", "– rzekł. On czytał"),
         ]
