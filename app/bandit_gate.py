@@ -22,6 +22,7 @@ Exit codes: 0 clean, 1 findings/errors/invalid nosec, 2 bandit did not run.
 
 import configparser
 import fnmatch
+import importlib
 import json
 from pathlib import Path
 import re
@@ -88,7 +89,7 @@ def get_known_test_ids(require_bandit=False):
     ``require_bandit`` is False (for Bandit-free unit tests).
     """
     try:
-        from bandit.core import extension_loader
+        extension_loader = importlib.import_module("bandit.core.extension_loader")
     except ImportError:
         if require_bandit:
             raise

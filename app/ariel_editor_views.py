@@ -278,9 +278,11 @@ def _capture_editor_view(chunks, book_token):
         _editor_delivery_cast = (None, None)
     # The order of matching narrator versions affects the selected voice.
     digest = hashlib.sha256(json.dumps(voices, separators=(',', ':')).encode()).digest()
-    if digest != _editor_delivery_cast[0]:
-        _editor_delivery_cast = (digest, _EditorDeliveryCast(voices))
-    return _CapturedEditorView(views, _editor_delivery_cast[1], _editor_poll_snapshots)
+    cast = _editor_delivery_cast[1]
+    if digest != _editor_delivery_cast[0] or cast is None:
+        cast = _EditorDeliveryCast(voices)
+        _editor_delivery_cast = (digest, cast)
+    return _CapturedEditorView(views, cast, _editor_poll_snapshots)
 
 
 def _ensure_editor_selection():

@@ -175,13 +175,12 @@ def _refuse_no_active_script():
 
 
 def _require_script_speaker(speaker, *, script=None):
-    if script is None:
-        if not os.path.isfile(SCRIPT_PATH):
-            _refuse_no_active_script()
-        if speaker is not None:
-            script = _get_voice_json_or_default(SCRIPT_PATH, [])
+    if script is None and not os.path.isfile(SCRIPT_PATH):
+        _refuse_no_active_script()
     if speaker is None:
         return
+    if script is None:
+        script = _get_voice_json_or_default(SCRIPT_PATH, [])
     speakers = {get_script_speaker(entry) for entry in script}
     if speaker not in speakers:
         raise HTTPException(status_code=404, detail="Speaker is not present in the active script")

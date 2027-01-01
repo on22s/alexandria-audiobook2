@@ -103,7 +103,7 @@ def get_safe_local_settings(model_name, model_loaded, vram_bytes=None):
 
     total, used = memory
     baseline = used if model_loaded else used + profile["model_vram_bytes"]
-    extra_tokens = max(0, profile["context_length"] - IDEAL_SETTINGS["context_length"])
+    extra_tokens = max(0, profile["context_length"] - int(IDEAL_SETTINGS["context_length"]))
     projected = baseline + extra_tokens * profile["bytes_per_extra_context_token"]
     if projected + _LOCAL_VRAM_RESERVE_BYTES > total:
         fallback["reason"] = "live VRAM lacks the 2 GiB safety reserve"

@@ -10,7 +10,8 @@ import uuid
 from utils import file_lock
 
 
-_current_log = contextvars.ContextVar("judge_reason_log", default=None)
+_current_log: contextvars.ContextVar["JudgeReasonLog | None"] = contextvars.ContextVar(
+    "judge_reason_log", default=None)
 
 
 class JudgeReasonLog:

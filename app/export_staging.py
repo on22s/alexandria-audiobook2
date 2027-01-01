@@ -497,7 +497,7 @@ def _create_public_export_staging(parent, kind):
             authority.check()
     except BaseException as original_error:
         try:
-            if lock_entered:
+            if lock_entered and lock is not None:
                 lock.__exit__(None, None, None)
             _remove_tree(directory, directory_identity)
         except BaseException as cleanup_error:

@@ -182,7 +182,7 @@ def get_config_change_preview(existing, proposal, get_local_profile, *, exists):
 
     def append_row(section, key, old, new, default=_ABSENT, absent=False, field=None):
         before = default if old is _ABSENT else old
-        allowed = get_literal_values(field.annotation)
+        allowed = get_literal_values(field.annotation) if field is not None else set()
         row = {'path': f'{section}.{key}' if section else key,
                'label': _LABELS.get(key, key.removeprefix('three_pass_').replace('_', ' ').capitalize()),
                'scope': (('Local model' if section == 'llm_local' else 'Remote model')

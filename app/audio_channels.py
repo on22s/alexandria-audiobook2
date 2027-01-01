@@ -12,10 +12,12 @@ def get_audio_channel_filter(channel):
 
 
 def get_audio_channel_count(path, capture=None):
-    capture = capture or subprocess.run
-    result = capture(['ffprobe', '-v', 'error', '-select_streams', 'a:0',
-                             '-show_entries', 'stream=channels', '-of', 'json', str(path)],
-                            **({'stdout': subprocess.PIPE, 'stderr': subprocess.PIPE} if capture is subprocess.run else {}), timeout=15)
+    command = ['ffprobe', '-v', 'error', '-select_streams', 'a:0',
+               '-show_entries', 'stream=channels', '-of', 'json', str(path)]
+    if capture is None or capture is subprocess.run:
+        result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
+    else:
+        result = capture(command, timeout=15)
     result.check_returncode()
     try:
         data = json.loads(result.stdout)

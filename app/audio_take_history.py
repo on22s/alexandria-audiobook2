@@ -776,7 +776,7 @@ class AudioTakeHistory:
         summary = dict(
             bundle_id=bundle_id, book_token=book_token, book_label=safe_label,
             reason=safe_reason, created=created, read_only=True,
-            records=[self._retired_summary(r, document) for r in document['records']],
+            records=[self._retired_summary(r, document) for r in records],
         )
         return _StagedRetiredBundle(self, staging, self.retired_directory / bundle_id, bundle_id, summary)
 

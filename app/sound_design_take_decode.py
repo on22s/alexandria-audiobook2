@@ -62,8 +62,8 @@ def load_sound_design_take(root, relative, *, cancel_check=None, max_pcm_bytes=M
             fmt=row.get('sample_fmt')
             if fmt in ('flt','fltp'):bits=32
             elif fmt in ('dbl','dblp'):bits=64
-            elif isinstance(fmt,str) and re.fullmatch(r'[su](8|16|32)p?',fmt):
-                bits=int(re.search(r'\d+',fmt)[0])
+            elif isinstance(fmt, str) and (fmt_match := re.fullmatch(r'[su](8|16|32)p?', fmt)):
+                bits = int(fmt_match.group(1))
         if bits not in (8,16,24,32):raise ValueError('Unsupported selected take PCM width')
         width=4 if bits==24 else bits//8
         max_frames=min(max_pcm_bytes//(channels*width),int(rate)*3600)

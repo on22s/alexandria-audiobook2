@@ -115,7 +115,11 @@ def _set_audio_task_state(*, logs_append=None, **fields):
         state = process_state["audio"]
         state.update(fields)
         if logs_append is not None:
-            state.setdefault("logs", []).append(logs_append)
+            logs = state.get("logs")
+            if not isinstance(logs, list):
+                logs = []
+                state["logs"] = logs
+            logs.append(logs_append)
     return result is not False
 
 

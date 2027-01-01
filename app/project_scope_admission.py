@@ -7,7 +7,7 @@ import threading
 from book_state_transaction import ensure_book_state, is_book_state_admitted
 from utils import file_lock
 
-_admitted = ContextVar('project_scope_admission', default=())
+_admitted: ContextVar[tuple[tuple[str, int, int], ...]] = ContextVar('project_scope_admission', default=())
 
 
 def _get_owner(root):

@@ -7,12 +7,14 @@ import sys
 import time
 import tempfile
 import shlex
+from typing import Any
 
 from subprocess_ownership import start_owned_subprocess, get_subprocess_lease_options
 from benchmark_remote_command import is_llm_benchmark_command
 from windows_subprocess_owner import WindowsOwnerCleanupError
 
-BENCHMARK_STATE = contextvars.ContextVar('benchmark_execution_state', default=None)
+BENCHMARK_STATE: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
+    'benchmark_execution_state', default=None)
 
 
 class BenchmarkCancelled(BaseException):
@@ -48,10 +50,12 @@ def run_benchmark_subprocess(command, *, timeout=None, check=False, input=None,
                 check=check, input=input, capture_output=capture_output, **kwargs)
     # Asset preparation and transfers retain their existing bounded operation.
     if os.path.basename(command[0]) in ('ssh', 'scp'):
-        if kwargs.get('text'):  # A remote shell writes UTF-8, and its login text comes first.
-            kwargs = {'encoding': 'utf-8', 'errors': 'replace', **kwargs}
+        run_kwargs: dict[str, Any] = dict(kwargs)
+        if run_kwargs.get('text'):  # A remote shell writes UTF-8, and its login text comes first.
+            run_kwargs.setdefault('encoding', 'utf-8')
+            run_kwargs.setdefault('errors', 'replace')
         return subprocess.run(command, timeout=timeout, check=check, input=input,
-                              capture_output=capture_output, **kwargs)
+                              capture_output=capture_output, **run_kwargs)
     from core import ensure_failed_subprocess_stopped
     if capture_output:
         kwargs['stdout'] = subprocess.PIPE
@@ -79,7 +83,7 @@ def run_benchmark_subprocess(command, *, timeout=None, check=False, input=None,
             if state.get('cancel'):
                 raise BenchmarkCancelled('Benchmark cancellation requested')
             remaining = None if timeout is None else timeout - (time.monotonic() - started)
-            if remaining is not None and remaining <= 0:
+            if timeout is not None and remaining is not None and remaining <= 0:
                 raise subprocess.TimeoutExpired(command, timeout)
             try:
                 stdout, stderr = process.communicate(timeout=min(.1, remaining) if remaining is not None else .1)

@@ -106,5 +106,5 @@ def mark_expected_probe_response(*, expected: bool = True):
         yield
     except HTTPException as error:
         if expected:
-            error.expected_probe_response = True
+            vars(error)['expected_probe_response'] = True
         raise

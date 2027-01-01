@@ -99,8 +99,10 @@ def get_gpu_stats():
 
     # Return cached stats if still fresh
     cached = _gpu_stats_cache
+    cached_timestamp = cached.get("timestamp")
     if (cached.get("device") == cache_device and
-            (now - cached["timestamp"]) < _GPU_STATS_CACHE_TTL):
+            isinstance(cached_timestamp, (int, float)) and
+            (now - cached_timestamp) < _GPU_STATS_CACHE_TTL):
         return cached["data"]
 
     if not cuda_available:

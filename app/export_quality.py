@@ -438,11 +438,12 @@ def validate_finished_export(path, plan, cancel_check=None, progress_callback=No
     plan = get_export_quality_plan_from_record(plan)
     expected_seconds = plan['frames'] / plan['sample_rate']
     timeout = max(60., expected_seconds * 2 + 30)
+    diagnostics = []
     report = dict(version=VERSION, status='failed', plan_sha256=get_export_quality_plan_digest(plan),
                   expected_format=plan['format'],
                   source_shape=plan['source_shape'],
                   expected_frames=plan['frames'], sample_rate=plan['sample_rate'], channels=plan['channels'],
-                  options=plan['options'], diagnostics=[], stage='identity')
+                  options=plan['options'], diagnostics=diagnostics, stage='identity')
     try:
         media_path = _get_media_path(path)
         report.update(get_export_file_identity(media_path, cancel_check))
@@ -484,7 +485,7 @@ def validate_finished_export(path, plan, cancel_check=None, progress_callback=No
                 if (not all(math.isfinite(value) for value in observed)
                         or abs(observed[0] - start) > .002 or abs(observed[1] - end) > .002
                         or item.get('tags', {}).get('title', '') != title):
-                    report['diagnostics'].append(dict(kind='chapter', chapter=index,
+                    diagnostics.append(dict(kind='chapter', chapter=index,
                         expected_start_seconds=start, expected_end_seconds=end,
                         actual_start_seconds=observed[0] if math.isfinite(observed[0]) else None,
                         actual_end_seconds=observed[1] if math.isfinite(observed[1]) else None))

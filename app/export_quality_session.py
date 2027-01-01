@@ -10,6 +10,7 @@ import os
 import stat
 from pathlib import Path
 import time
+from typing import Any
 
 from export_quality import MAX_DIAGNOSTICS, get_export_file_version
 from project_scope_files import MAX_SCRIPT_BYTES
@@ -228,7 +229,7 @@ class ExportQualityAttempt:
                 source_scope = info.get('scope', 'unknown')
             else:
                 input_binding = 'unavailable'
-        self.attempt = dict(book_token=book_token, status='running', completed_files=0,
+        self.attempt: dict[str, Any] = dict(book_token=book_token, status='running', completed_files=0,
                             started_at=started_at,
                             input_revision=self.start_revision,
                             input_binding=input_binding, source_scope=source_scope)

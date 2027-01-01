@@ -10,7 +10,10 @@ EXPORT_RETIREMENT_DIRECTORY = '.aa2-export-retirement'
 
 def _windows_api():
     import ctypes
-    api = ctypes.WinDLL('kernel32', use_last_error=True)
+    win_dll = getattr(ctypes, 'WinDLL', None)
+    if win_dll is None:
+        raise AttributeError("module 'ctypes' has no attribute 'WinDLL'")
+    api = win_dll('kernel32', use_last_error=True)
     api.CreateFileW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32,
                                ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p]
     api.CreateFileW.restype = ctypes.c_void_p

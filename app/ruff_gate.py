@@ -93,7 +93,9 @@ def get_signatures(root, findings):
                 for node in ast.walk(tree):
                     if isinstance(node, ast.ExceptHandler):
                         # BLE001 points at the name, which can be inside a tuple.
-                        last = node.type.end_lineno if node.type else node.lineno
+                        last = (node.type.end_lineno
+                                if node.type and node.type.end_lineno is not None
+                                else node.lineno)
                         for line in range(node.lineno, last + 1):
                             handlers[path][line] = (node.lineno, node.end_lineno)
             row, end = handlers[path][row]
