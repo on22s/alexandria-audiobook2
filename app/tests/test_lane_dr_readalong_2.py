@@ -15,15 +15,16 @@ Synthetic fixtures only. Covers:
 import io
 import re
 import sys
-import time
 import unicodedata
 import unittest
+from unittest.mock import patch
 import xml.etree.ElementTree as ET
 import zipfile
 
 from hypothesis import example, given, strategies as st
 from PIL import Image
 
+import epub_readaloud
 import source_normalization as sn
 from epub_readaloud import (
     SMIL_NS,
@@ -52,6 +53,7 @@ from tests.test_readaloud_source_normalization import (
 )
 from tests.test_source_prep_clean_text import STORY
 from tests.test_source_prep_front_pages import get_chapters
+from tests.test_text_check_growth import GrowthCase
 
 BODY = "\n\n".join(STORY)
 RIGHTS = ["Copyright © 2025 Gull Press", "All rights reserved.", "ISBN 9780000000000"]
@@ -95,7 +97,7 @@ def _extract_paragraphs(raw):
     return [line for line in text.splitlines() if line.strip()]
 
 
-class Issue4721SourceNormalizationTests(unittest.TestCase):
+class Issue4721SourceNormalizationTests(GrowthCase):
     """#4721: numbered TOC split headings, _ADDRESS_WORD backtracking, repeated first TOC title."""
 
     def strip(self, paragraphs, *, strip_contents=True):
@@ -145,6 +147,14 @@ class Issue4721SourceNormalizationTests(unittest.TestCase):
                 ["1) Dawn Harbor", "2) Night Watch", "3) Clear Water"],
                 [("BOOK 1", "Dawn Harbor"), ("BOOK 2", "Night Watch"), ("BOOK 3", "Clear Water")],
             ),
+            (
+                ["1 Dawn Harbor", "2 Night Watch", "3 Clear Water"],
+                [("Chapter 1", "Dawn Harbor"), ("Chapter 2", "Night Watch"), ("Chapter 3", "Clear Water")],
+            ),
+            (
+                ["II The Gate", "III The Road", "IV Across the Moor"],
+                [("CHAPTER II", "The Gate"), ("CHAPTER III", "The Road"), ("CHAPTER IV", "Across the Moor")],
+            ),
         )
         for entries, headings in cases:
             body = [
@@ -193,27 +203,33 @@ class Issue4721SourceNormalizationTests(unittest.TestCase):
         # Direct loop over _ADDRESS_WORD reproduces the exponential backtracking
         # when URL and plain-domain branches overlap on www.*.com.
         loop_re = re.compile(rf"(?:[\s,:]+{sn._ADDRESS_WORD})*\Z", re.IGNORECASE)
-        for label, payload in (
-            ("www.a.com x30", " " + "www.a.com, " * 30 + "!"),
-            ("www.a.com x100", " " + "www.a.com, " * 100 + "!"),
-            ("www.a.com colon x100", " " + "www.a.com: " * 100 + "!"),
-            ("www.a.com/a:Press x100", " " + "www.a.com/a:Press, " * 100 + "!"),
-            ("https://a.com/a:Press x100", " " + "https://a.com/a:Press, " * 100 + "!"),
-            ("a.com/a:Press x100", " " + "a.com/a:Press, " * 100 + "!"),
-            ("www.a@b.com x100", " " + "www.a@b.com, " * 100 + "!"),
+        for label, unit in (
+            ("www.a.com", "www.a.com, "),
+            ("www.a.com colon", "www.a.com: "),
+            ("www.a.com/a:Press", "www.a.com/a:Press, "),
+            ("https://a.com/a:Press", "https://a.com/a:Press, "),
+            ("a.com/a:Press", "a.com/a:Press, "),
+            ("www.a@b.com", "www.a@b.com, "),
         ):
             with self.subTest(label=label):
-                t0 = time.perf_counter()
-                self.assertIsNone(loop_re.match(payload))
-                self.assertLess(time.perf_counter() - t0, 0.25)
+                self.assertIsNone(loop_re.match(" " + unit * 100 + "!"))
+                self.check_growth(
+                    loop_re.match,
+                    lambda n, unit=unit: " " + unit * n + "!",
+                    start=6,
+                )
 
-        # Verify through strip_publisher_matter as well.
-        for count in (30, 100):
-            notice = "All rights reserved. For permissions contact " + "www.a.com, " * count + "folded"
-            t0 = time.perf_counter()
-            got, _ = self.strip([notice, *STORY])
-            self.assertEqual([notice, *STORY], got)
-            self.assertLess(time.perf_counter() - t0, 0.25)
+        # Verify linear growth through strip_publisher_matter as well.
+        self.check_growth(
+            lambda text: strip_publisher_matter(text)[0],
+            lambda n: "\n\n".join(
+                ["All rights reserved. For permissions contact " + "www.a.com, " * n + "folded", *STORY]
+            ),
+            start=6,
+        )
+        notice = "All rights reserved. For permissions contact " + "www.a.com, " * 100 + "folded"
+        got, _ = self.strip([notice, *STORY])
+        self.assertEqual([notice, *STORY], got)
 
         # Valid rights notices with web addresses still match and strip cleanly.
         valid = (
@@ -299,6 +315,22 @@ class Issue4721SourceNormalizationTests(unittest.TestCase):
         got_ns, report_ns = self.strip([*toc, *non_sentence_body])
         self.assertEqual(non_sentence_body, got_ns)
         self.assertEqual(len(toc), report_ns["front_paragraphs"])
+
+        # 5. Three-part book whose TOC only lists Part One, where Part One chapters
+        # open with a repeated numbered subheading ("Section 1") that Parts Two and Three omit.
+        three_part_sub = [
+            "Chapter 1", "Section 1", *(f"Mara walked path 1.{i}." for i in range(6)),
+            "Chapter 2", "Section 1", *(f"Tobin walked path 2.{i}." for i in range(6)),
+            "Part Two", *(f"Winter came on day {i}." for i in range(6)),
+            "Chapter 1", *(f"Mara walked path 3.{i}." for i in range(6)),
+            "Chapter 2", *(f"Tobin walked path 4.{i}." for i in range(6)),
+            "Part Three", *(f"Spring came on day {i}." for i in range(6)),
+            "Chapter 1", *(f"Mara walked path 5.{i}." for i in range(6)),
+            "Chapter 2", *(f"Tobin walked path 6.{i}." for i in range(6)),
+        ]
+        got_3p, report_3p = self.strip([*toc, *three_part_sub])
+        self.assertEqual(three_part_sub, got_3p)
+        self.assertEqual(len(toc), report_3p["front_paragraphs"])
 
     @given(
         parts=st.integers(2, 3),
@@ -431,6 +463,88 @@ class Issue4745ReadAloudInlineSyncTests(unittest.TestCase):
             with self.subTest(qwen=qwen):
                 _output, report = _build_readaloud(raw, paragraphs, qwen=qwen)
                 self.assertEqual(2, report["spine_documents"])
+
+    def test_coarsened_containers_and_zwsp_voting_match_extract_and_skip_plain_utf8_rereads(self):
+        # 1. Coarsened segments (<li>, <td>, <dd>, and loose-text <html>) with nested <p> drop-caps.
+        for label, body in (
+            ("li_mixed", "<ul><li>Intro text<p><span>B</span> EFORE dawn.</p></li></ul>"),
+            ("td_mixed", "<table><tr><td>Intro text<p><span>B</span> EFORE dawn.</p></td></tr></table>"),
+            ("dd_mixed", "<dl><dd>Intro text<p><span>B</span> EFORE dawn.</p></dd></dl>"),
+        ):
+            raw = _inline_book(body, label="Intro")
+            paragraphs = _extract_paragraphs(raw)
+            self.assertEqual(["Intro text", "BEFORE dawn."], paragraphs)
+            for qwen in (False, True):
+                with self.subTest(case=label, qwen=qwen):
+                    _build_readaloud(raw, paragraphs, qwen=qwen)
+
+        raw_loose = _put_member(
+            _inline_book("<p>x</p>", label="Loose"),
+            "OEBPS/ch1.xhtml",
+            (
+                '<?xml version="1.0" encoding="utf-8"?>'
+                '<html xmlns="http://www.w3.org/1999/xhtml">'
+                '<head><title>T</title></head>Loose text'
+                '<body><p><span>B</span> EFORE dawn.</p></body></html>'
+            ).encode(),
+        )
+        loose_paragraphs = _extract_paragraphs(raw_loose)
+        self.assertEqual(["Loose text", "BEFORE dawn."], loose_paragraphs)
+        for qwen in (False, True):
+            with self.subTest(case="loose_html", qwen=qwen):
+                _build_readaloud(raw_loose, loose_paragraphs, qwen=qwen)
+
+        # 2. Zero-width space in a plain voting paragraph keeps drop-cap vote parity.
+        raw_zwsp = _inline_book(
+            "<p><span>F</span> lint broke.</p><p>Flint and flint. l\u200bint and l\u200bint.</p>",
+            label="Flint",
+        )
+        zwsp_paragraphs = _extract_paragraphs(raw_zwsp)
+        self.assertEqual(["Flint broke.", "Flint and flint. lint and lint."], zwsp_paragraphs)
+        for qwen in (False, True):
+            with self.subTest(case="zwsp_voting", qwen=qwen):
+                _build_readaloud(raw_zwsp, zwsp_paragraphs, qwen=qwen)
+
+        # 3. Standard UTF-8 XML declarations on plain unread chapters skip redundant reparses,
+        # while non-ASCII encoding declarations stay conservative.
+        self.assertFalse(
+            epub_readaloud._raw_bytes_may_have_inline_candidates(
+                b'<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><body><p>Plain.</p></body></html>'
+            )
+        )
+        self.assertTrue(
+            epub_readaloud._raw_bytes_may_have_inline_candidates(
+                b'<?xml version="1.0" encoding="utf-7"?><html xmlns="http://www.w3.org/1999/xhtml"><body><p>Plain.</p></body></html>'
+            )
+        )
+        plain_chapters = {
+            f"ch{i}.xhtml": (
+                f"<h1>Chapter {i}</h1><p>Mara lit lantern {i} on the quay.</p><p>Boats returned before dark.</p>"
+            )
+            for i in range(1, 6)
+        }
+        raw_removed = _removed_book(
+            [EPUB_RIGHTS],
+            chapters=plain_chapters,
+            links=[(f"ch{i}.xhtml", f"Chapter {i}") for i in range(1, 6)],
+        )
+        buf = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(raw_removed)) as src, zipfile.ZipFile(buf, "w") as dst:
+            for info in src.infolist():
+                data = src.read(info.filename)
+                if info.filename.endswith(".xhtml") and b"<?xml" not in data:
+                    data = b'<?xml version="1.0" encoding="utf-8"?>\n' + data
+                dst.writestr(info, data)
+        raw_std = buf.getvalue()
+        spoken = _get_spoken(raw_std)
+        with patch.object(epub_readaloud, "get_xhtml_segments", wraps=epub_readaloud.get_xhtml_segments) as read:
+            _build_readaloud(raw_std, spoken, qwen=True)
+        for i in range(1, 6):
+            self.assertEqual(
+                1,
+                sum(call.args[1] == f"OEBPS/ch{i}.xhtml" for call in read.mock_calls),
+                f"ch{i}.xhtml parsed more than once",
+            )
 
     def test_prefix_saved_scripts_still_export_alongside_corrected_scripts(self):
         cases = (
@@ -668,7 +782,7 @@ class Issue4797SourceNormalizationFollowupsTests(unittest.TestCase):
             [
                 "This is a work of fiction. Names, characters, places, and incidents are the product of "
                 "the author’s imagination or are used fictitiously.",
-                "Copyright © 2025 by Gull Press, Inc.",
+                "Copyright © 2025 by Gull On, a division of Gull Press, Inc.",
                 "All rights reserved.",
                 "Gull Press\n1745 Broadway, New York, NY 10019\nVisit our website at www.example.org",
                 "Gull On is a division of Gull Press, Inc.",

@@ -1004,13 +1004,35 @@ _INLINE_CANDIDATE_BYTES_RE = re.compile(
     rb'<(?:[A-Za-z0-9_.-]+:)?(?:img|span|big|font|strong|b|em|i|small|a)(?=[\s/>])',
     re.I,
 )
+_INLINE_NON_ASCII_ENCODING_RE = re.compile(
+    rb'encoding\s*=\s*["\']\s*(?!(?:utf-?8|us-?ascii|ascii|iso-?8859-\d+|latin-?1|cp125\d|windows-125\d)\s*["\'])',
+    re.I,
+)
 
 
 def _raw_bytes_may_have_inline_candidates(raw):
     """Fast conservative byte check before parsing an unread chapter for #4711/#4713."""
-    if b'\x00' in raw[:64] or b'<!ENTITY' in raw or b'encoding' in raw[:256].lower():
+    if (b'\x00' in raw[:64] or b'<!ENTITY' in raw
+            or raw.startswith((b'+/v8', b'+/v9', b'+/v+', b'+/v/', b'+ADw-'))
+            or _INLINE_NON_ASCII_ENCODING_RE.search(raw[:256])):
         return True
     return bool(_INLINE_CANDIDATE_BYTES_RE.search(raw))
+
+
+def _segment_inline_flags(element, policy):
+    """Return (has_img, has_initial_wrapper) across the segment subtree."""
+    has_img = has_para = has_wrapper = False
+    for node in element.iter():
+        tag = _flow_name(node.tag, policy)
+        if tag == 'img':
+            has_img = True
+        if tag in ('p', 'div'):
+            has_para = True
+        if tag in _INLINE_INITIAL_WRAPPER_TAGS:
+            has_wrapper = True
+        if has_img and has_para and has_wrapper:
+            break
+    return has_img, has_para and has_wrapper
 
 
 class _InlineImageReader:
@@ -1098,11 +1120,7 @@ def _extract_segment_inline_state(segment, media_type, read_image, *, older_ruby
     skip_titles = bool(segment.get("skip_titles"))
     start_in_svg = bool(segment.get("in_svg"))
     root_tag = _flow_name(element.tag, policy)
-    has_img = any(_flow_name(node.tag, policy) == 'img' for node in element.iter())
-    has_initial_wrapper = (
-        root_tag in ('p', 'div')
-        and any(_flow_name(node.tag, policy) in _INLINE_INITIAL_WRAPPER_TAGS for node in element.iter())
-    )
+    has_img, has_initial_wrapper = _segment_inline_flags(element, policy)
     if not has_img and not has_initial_wrapper:
         return segment["text"], (), False
 
@@ -1257,14 +1275,17 @@ def _extract_chapter_inline_snapshot(path, media_type, root, segments, image_rea
     for segment in segments:
         element = segment["element"]
         policy = _XHTML_BODY_EXCLUDE if segment.get("in_body") else _get_excluded_tags(media_type)
-        root_tag = _flow_name(element.tag, policy)
-        has_img = any(_flow_name(node.tag, policy) == 'img' for node in element.iter())
-        has_initial = (
-            root_tag in ('p', 'div')
-            and any(_flow_name(node.tag, policy) in _INLINE_INITIAL_WRAPPER_TAGS for node in element.iter())
-        )
+        has_img, has_initial = _segment_inline_flags(element, policy)
         if not has_img and not has_initial:
-            seg_raws.append(segment["text"])
+            raw_text = segment["text"]
+            if any(get_epub_word_text(piece) != piece for piece in element.itertext()):
+                raw_text = "".join(_visible_pieces(
+                    element, policy,
+                    skip_titles=bool(segment.get("skip_titles")),
+                    in_svg=bool(segment.get("in_svg")),
+                    older_ruby=older_ruby,
+                ))
+            seg_raws.append(raw_text)
             seg_initials.append(())
             seg_img_changed.append(False)
             continue

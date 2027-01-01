@@ -768,7 +768,8 @@ def _get_contents_list(lines):
         if not (_is_numbered_title(lines[stop]) or is_weak_chapter_heading(lines[stop])):
             return False
         return any(
-            returns_later(next_key, stop) and not is_immediately_below(key, next_key, stop)
+            returns_later(next_key, stop)
+            and not any(is_immediately_below(prev_key, next_key, stop) for prev_key in seen)
             for _c, next_key in next_readings
         )
 

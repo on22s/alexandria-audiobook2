@@ -16347,6 +16347,7 @@
     , "tests.test_lane_dr_readalong_2.Issue4721SourceNormalizationTests.test_numbered_toc_prefix_expansion_never_strips_bare_section_or_prose"
     , "tests.test_lane_dr_readalong_2.Issue4721SourceNormalizationTests.test_numbered_toc_variants_match_split_body_headings"
     , "tests.test_lane_dr_readalong_2.Issue4721SourceNormalizationTests.test_repeated_first_title_guard_never_strips_real_story_chapters"
+    , "tests.test_lane_dr_readalong_2.Issue4745ReadAloudInlineSyncTests.test_coarsened_containers_and_zwsp_voting_match_extract_and_skip_plain_utf8_rereads"
     , "tests.test_lane_dr_readalong_2.Issue4745ReadAloudInlineSyncTests.test_combined_inline_image_drop_cap_span_group_removed_pages_and_normalizations"
     , "tests.test_lane_dr_readalong_2.Issue4745ReadAloudInlineSyncTests.test_cross_chapter_drop_cap_evidence_and_combining_accents_export"
     , "tests.test_lane_dr_readalong_2.Issue4745ReadAloudInlineSyncTests.test_genuine_mismatches_and_unqualified_edits_still_refuse"
