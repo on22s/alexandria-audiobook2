@@ -11,7 +11,7 @@ from review_startup import get_path_free_text
 from book_state_transaction import ensure_book_state, get_book_operation_identity
 from voice_storage import translate_book_storage_errors
 from windows_subprocess_owner import WindowsOwnerCleanupError
-from typing import Optional
+from typing import Any, Optional
 from core import (
     ScriptJSONRoute,
     _init_task_log,
@@ -327,7 +327,7 @@ def _start_readalong_sidecar(background_tasks, request):
         # Reserve the claim first: a duplicate start is refused here without
         # mutating the live owner's generation/result.
         claim_id = reserve_background_task("readalong_sidecar", cpu_only=True)
-        state = process_state["readalong_sidecar"]
+        state: dict[str, Any] = process_state["readalong_sidecar"]
         # Initialize BEFORE scheduling: an eager worker that completes
         # during registration must never have its result erased.
         state.pop("status", None)
@@ -339,7 +339,7 @@ def _start_readalong_sidecar(background_tasks, request):
         generation = state["readalong_generation"]
 
         def task():
-            state = process_state["readalong_sidecar"]
+            state: dict[str, Any] = process_state["readalong_sidecar"]
             if not _is_current_readalong_generation("readalong_sidecar", generation):
                 return
             state["start_time"] = time.time()
@@ -684,7 +684,9 @@ def _start_readaloud_epub(background_tasks, request):
         # interpreter): a second capture here could straddle a package
         # replacement and pin a mixed digest. The provider digest is
         # still computed once with the policy-pinned device/dtype.
-        runtime = capability.get("runtime_identity") if isinstance(capability, dict) else None
+        # Only a successful capability probe can select the Qwen policy.
+        assert isinstance(capability, dict)
+        runtime = capability.get("runtime_identity")
         if not isinstance(runtime, dict):
             try:
                 runtime = get_qwen_runtime_identity(capability["python"])
@@ -746,7 +748,7 @@ def _start_readaloud_epub(background_tasks, request):
                     "Could not persist timing settings; no build started. Check the server log and verify the timing settings before retrying.",
                     key="error.epub.timing_persist_failed",
                 ) from error
-            state = process_state["readaloud_epub"]
+            state: dict[str, Any] = process_state["readaloud_epub"]
             # Initialize BEFORE scheduling (see _start_readalong_sidecar).
             state.pop("status", None)  # Clear the previous Windows cleanup failure.
             state["result"] = None
@@ -757,7 +759,7 @@ def _start_readaloud_epub(background_tasks, request):
             generation = state["readalong_generation"]
 
             def task():
-                state = process_state["readaloud_epub"]
+                state: dict[str, Any] = process_state["readaloud_epub"]
                 if not _is_current_readalong_generation("readaloud_epub", generation):
                     return
                 state["start_time"] = time.time()
@@ -772,6 +774,8 @@ def _start_readaloud_epub(background_tasks, request):
                     active_timing["task_lease_fd"] = get_task_lease_descriptor(state)
                     if active_timing.get("timing_mode") == "qwen":
                         active_timing["worker_env"] = get_gpu_task_environment(state, env={})
+                        assert isinstance(active_timing["runtime"], dict)
+                        assert isinstance(active_timing["capability"], dict)
                         # Re-observe the pinned interpreter and model before
                         # launching the worker: a replaced interpreter or
                         # model after admission refuses without inference.

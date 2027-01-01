@@ -6,7 +6,7 @@ from review_report import get_review_report_info, apply_review_report_explanatio
 from completed_review_receipt import get_review_progress_paths
 from book_state_transaction import ensure_book_state
 from voice_storage import raise_book_fault
-from typing import Optional
+from typing import Any, Optional
 from core import (
     ScriptJSONRoute,
     DATA_DIR,
@@ -96,7 +96,7 @@ async def explain_report(filename: str, background_tasks: BackgroundTasks):
 
     def run():
         from manual_llm_context import ManualRequestCancelled, apply_manual_cancellation
-        state = process_state["report_explanation"]
+        state: dict[str, Any] = process_state["report_explanation"]
         state.update(status="running", filename=filename, error=None, logs=[])
         try:
             if state.get("cancel"):
@@ -120,8 +120,8 @@ async def explain_report(filename: str, background_tasks: BackgroundTasks):
             state["logs"].append(f"Report explanation failed: {type(exc).__name__}")
 
     run_id = schedule_claimed_background_task(background_tasks, "report_explanation", run)
-    process_state["report_explanation"].update(run_id=run_id, filename=filename,
-                                              status="pending", error=None, logs=[])
+    state: dict[str, Any] = process_state["report_explanation"]
+    state.update(run_id=run_id, filename=filename, status="pending", error=None, logs=[])
     return {"status":"started", "filename":filename, "run_id":run_id}
 
 
@@ -214,7 +214,7 @@ async def list_review_checkpoints():
         raise
 
     # Live pass/order while a bidirectional batch is mid-flight.
-    bstate = process_state.get("batch_review", {})
+    bstate: dict[str, Any] = process_state.get("batch_review", {})
     live = None
     if bstate.get("running"):
         live = {
