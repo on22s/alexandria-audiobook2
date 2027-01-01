@@ -219,7 +219,7 @@ def run_unit_test_report(label, command, app_dir, *, workers=None, report_dir=No
             error = RuntimeError(f"Local unit discovery failed: Ran {result['tests_ran']}; "
                                  f"failures={result['failures']}, errors={result['errors']}, "
                                  f"skips={result['skips']}; artifacts: {result['artifact_dir']}")
-            error.result = result
+            vars(error)["result"] = result
             raise error
         return result
     with tempfile.TemporaryDirectory(prefix="alexandria-unit-receipt-") as directory:
@@ -413,8 +413,9 @@ def run_report_gate(report, name, callback):
             gate["result"] = result
         return result
     except BaseException as exc:
-        if getattr(exc, 'result', None) is not None:
-            gate['result'] = exc.result
+        exc_result = getattr(exc, 'result', None)
+        if exc_result is not None:
+            gate['result'] = exc_result
         gate.update({
             "status": "failed",
             "failure": {"type": type(exc).__name__, "message": get_concise_error(exc)},
@@ -643,7 +644,8 @@ def main(argv=None):
     if failure is not None:
         if isinstance(failure, KeyboardInterrupt):
             return 130
-        if args.check_evidence and report.get("failure", {}).get("gate") in {
+        report_failure = report.get("failure")
+        if args.check_evidence and isinstance(report_failure, dict) and report_failure.get("gate") in {
                 "evidence_index", "legacy_audit", "results_index", "goal_evidence"}:
             return 2  # Preserve ready.sh's unsettled-index exit status.
         return 1

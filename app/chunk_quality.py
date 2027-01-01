@@ -362,7 +362,10 @@ def _get_token_edits(source_tokens, output_tokens):
         # repeated tokens in the remaining text. It is only for that: the
         # shortest edit script can match a common word inside a dropped or added
         # sentence and split it into runs that are too short to report.
-        opcodes = Levenshtein.opcodes(source, output)
+        opcodes = [
+            (op.tag, op.src_start, op.src_end, op.dest_start, op.dest_end)
+            for op in Levenshtein.opcodes(source, output)
+        ]
     else:
         opcodes = SequenceMatcher(None, source, output, autojunk=False).get_opcodes()
     for tag, i1, i2, j1, j2 in opcodes:

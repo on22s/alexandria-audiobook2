@@ -516,6 +516,50 @@ def _emitted_sentence_offsets(text, word_boundaries="space"):
     return offsets
 
 
+class _BoundaryInsensitiveMatcher:
+    def __init__(self, source_comparison, source_tokens, source_token_spans,
+                 fused_source, start_to_index, end_to_index, bad_boundaries):
+        # The matcher has already tokenized this source and classified every gap;
+        # the fused-run pass reuses that one walk instead of paying for a second.
+        # These attributes are the matcher's own analysis, never a caller value.
+        self.source_comparison = source_comparison
+        self.source_tokens = source_tokens
+        self.source_token_spans = source_token_spans
+        self._fused_source = fused_source
+        self._start_to_index = start_to_index
+        self._end_to_index = end_to_index
+        self._bad_boundaries = bad_boundaries
+
+    def __call__(self, phrase):
+        target = _boundary_insensitive_key(phrase)
+        if not target:
+            return 0, Counter(), set()
+        count = 0
+        whole_tokens = Counter()
+        claimed_indices = set()
+        search_from = 0
+        while True:
+            # The fused source is scanned in C; Python only validates a hit's
+            # two ends and the punctuation/line-break gaps inside it.
+            start = self._fused_source.find(target, search_from)
+            if start < 0:
+                return count, whole_tokens, claimed_indices
+            stop = start + len(target)
+            boundary = bisect_right(self._bad_boundaries, start)
+            tok_start = self._start_to_index.get(start)
+            tok_stop = self._end_to_index.get(stop)
+            if (tok_start is not None and tok_stop is not None
+                    and (boundary == len(self._bad_boundaries)
+                         or self._bad_boundaries[boundary] >= stop)):
+                count += 1
+                if tok_stop - tok_start == 1:
+                    whole_tokens[self.source_tokens[tok_start]] += 1
+                claimed_indices.update(range(tok_start, tok_stop))
+                search_from = stop
+            else:
+                search_from = start + 1
+
+
 def _build_boundary_insensitive_matcher(source_text, *, comparison_text=None):
     comparison = (comparison_text if comparison_text is not None
                   else _comparison_text(source_text))
@@ -536,43 +580,9 @@ def _build_boundary_insensitive_matcher(source_text, *, comparison_text=None):
         offset += len(stripped)
         end_to_index[offset] = index + 1
     fused_source = "".join(fused_parts)
-
-    def match_occurrences(phrase):
-        target = _boundary_insensitive_key(phrase)
-        if not target:
-            return 0, Counter(), set()
-        count = 0
-        whole_tokens = Counter()
-        claimed_indices = set()
-        search_from = 0
-        while True:
-            # The fused source is scanned in C; Python only validates a hit's
-            # two ends and the punctuation/line-break gaps inside it.
-            start = fused_source.find(target, search_from)
-            if start < 0:
-                return count, whole_tokens, claimed_indices
-            stop = start + len(target)
-            boundary = bisect_right(bad_boundaries, start)
-            tok_start = start_to_index.get(start)
-            tok_stop = end_to_index.get(stop)
-            if (tok_start is not None and tok_stop is not None
-                    and (boundary == len(bad_boundaries)
-                         or bad_boundaries[boundary] >= stop)):
-                count += 1
-                if tok_stop - tok_start == 1:
-                    whole_tokens[tokens[tok_start]] += 1
-                claimed_indices.update(range(tok_start, tok_stop))
-                search_from = stop
-            else:
-                search_from = start + 1
-
-    # The matcher has already tokenized this source and classified every gap;
-    # the fused-run pass reuses that one walk instead of paying for a second.
-    # These attributes are the matcher's own analysis, never a caller value.
-    match_occurrences.source_comparison = comparison
-    match_occurrences.source_tokens = tokens
-    match_occurrences.source_token_spans = token_spans
-    return match_occurrences
+    return _BoundaryInsensitiveMatcher(
+        comparison, tokens, token_spans, fused_source,
+        start_to_index, end_to_index, bad_boundaries)
 
 
 def get_boundary_insensitive_counter(source_text):

@@ -2,12 +2,13 @@
 import os
 import stat
 from pathlib import Path
+from typing import Any
 
 from docx_publication import get_docx_group_names
 
 
 def get_retained_docx_inventory(directory, quota_limit, *, scan_limit=4096, group_limit=100):
-    groups = {}
+    groups: dict[str, dict[str, Any]] = {}
     scanned = counted_bytes = omitted = 0
     complete = True
     unavailable = False

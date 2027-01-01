@@ -128,6 +128,8 @@ class WindowsRetirement:
                     or re.fullmatch(r'[0-9a-f]{32}', stage.parent.name) is None):
                 raise ValueError('Admitted stage is not a private retirement stage')
             parent = stage.parents[2]
+        if parent is None:
+            raise ValueError('Provide either an export parent or an admitted stage')
         self.parent = Path(parent).absolute()
         self.expected_parent_identity = expected_parent_identity
         self.wait = wait
@@ -275,7 +277,7 @@ class WindowsRetirement:
             created = None
         if allocated is not None:
             if (allocated['parent_identity'] != list(identity(_check_directory(self.parent, label='export parent')))
-                    or allocated['slot_identity'] != list(identity(_check_directory(self.registry / self.slot,
+                    or allocated['slot_identity'] != list(identity(_check_directory(self._slot_path(),
                                                                                     label='retirement slot')))):
                 raise StageDirectoryChanged('Creation reservation identity mismatch')
         if created is not None:
@@ -327,7 +329,7 @@ class WindowsRetirement:
             return stage_path, tuple(creation['stage_identity']), marker, owner, stream, self.slot
         except BaseException as original:
             try:
-                if entered:
+                if entered and owner is not None:
                     owner.__exit__(None, None, None)
                 if self.slot is not None:
                     slot, self.slot = self.slot, None

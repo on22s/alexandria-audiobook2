@@ -186,7 +186,7 @@ class OpdsEntry:
     series_index: str = ""
     subtitle: str = ""
     links: tuple = ()
-    acquisition: object = None          # OpdsLink or None
+    acquisition: OpdsLink | None = None  # OpdsLink or None
     rejected_reason: str = ""           # set when a DRM/unsupported acquisition was refused
     published: str = ""
     updated: str = ""
@@ -208,9 +208,9 @@ class OpdsFeed:
     feed_url: str
     title: str = ""
     entries: tuple = ()
-    next_link: object = None
-    search_link: object = None
-    start_link: object = None
+    next_link: OpdsLink | None = None
+    search_link: OpdsLink | None = None
+    start_link: OpdsLink | None = None
 
     def to_dict(self):
         return {"feed_url": self.feed_url, "title": self.title,

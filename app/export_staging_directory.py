@@ -85,6 +85,12 @@ class PosixStageDirectory:
                 or identity(os.fstat(self.fd)) != self.expected):
             raise StageDirectoryChanged('Admitted staging directory was replaced')
 
+    def _active_fd(self) -> int:
+        self.check()
+        if self.fd is None:
+            raise StageDirectoryChanged('Staging directory context is not active')
+        return self.fd
+
     def remove_contents(self, retained_names):
         """Delete through the admitted descriptor; never follow child aliases."""
         if (type(retained_names) is not frozenset
@@ -143,20 +149,20 @@ class PosixStageDirectory:
     def write_marker_bytes(self, raw):
         if type(raw) is not bytes or not 0 < len(raw) <= 4096:
             raise ValueError('Invalid staging marker bytes')
-        self.check()
+        fd = self._active_fd()
         name = '.export-staging.json'
         descriptor = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-                             0o600, dir_fd=self.fd)
+                             0o600, dir_fd=fd)
         with os.fdopen(descriptor, 'wb') as stream:
             if stream.write(raw) != len(raw):
                 raise OSError('Short staging marker write')
             stream.flush()
             os.fsync(stream.fileno())
             opened = os.fstat(stream.fileno())
-            named = os.stat(name, dir_fd=self.fd, follow_symlinks=False)
+            named = os.stat(name, dir_fd=fd, follow_symlinks=False)
             if opened.st_nlink != 1 or _version(opened) != _version(named):
                 raise StageDirectoryChanged('Staging marker replaced during creation')
-        os.fsync(self.fd)
+        os.fsync(fd)
         self.check()
 
     def check_owner_stream(self, stream):
@@ -172,9 +178,9 @@ class PosixStageDirectory:
         if (type(name) is not str or not name or name in ('.', '..')
                 or '/' in name or '\\' in name):
             raise ValueError('Invalid staging member')
-        self.check()
-        os.unlink(name, dir_fd=self.fd)
-        os.fsync(self.fd)
+        fd = self._active_fd()
+        os.unlink(name, dir_fd=fd)
+        os.fsync(fd)
 
     def has_recovery_guard(self):
         self.check()
@@ -219,16 +225,16 @@ class PosixStageDirectory:
     def create_recovery_guard(self, name):
         if name != RECOVERY_FILE:
             raise ValueError('Invalid staging recovery guard')
-        self.check()
+        fd = self._active_fd()
         descriptor = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-                             0o600, dir_fd=self.fd)
+                             0o600, dir_fd=fd)
         try:
             if os.write(descriptor, b'1') != 1:
                 raise OSError('Short staging recovery guard write')
             os.fsync(descriptor)
         finally:
             os.close(descriptor)
-        os.fsync(self.fd)
+        os.fsync(fd)
 
     def _remove_children(self, directory_fd, retained_names, depth):
         if depth > 64:

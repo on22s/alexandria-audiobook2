@@ -3,7 +3,7 @@
 Lowest layer of the core.py split (#4261); imports no sibling core modules.
 """
 import time
-from typing import Optional
+from typing import Any, Optional
 
 from lazy_regex import lazy_compile
 
@@ -248,7 +248,7 @@ def _combine_pass_stats(*stat_dicts: Optional[dict]) -> dict:
     falsy (a pass that crashed or hasn't run yet), so a consumer can tell
     "both passes ran and together found little" apart from "only one pass
     actually contributed to this total"."""
-    combined = {key: 0 for key in _REVIEW_SUMMARY_PATTERNS}
+    combined: dict[str, Any] = {key: 0 for key in _REVIEW_SUMMARY_PATTERNS}
     combined["partial"] = False
     combined['accounting_unverified'] = False
     combined["review_incomplete"] = False

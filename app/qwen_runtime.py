@@ -496,7 +496,7 @@ def get_model_issues(model_dir):
             continue
         if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
             issues.append("missing model file: %s" % name)
-    if issues:
+    if issues or inventory is None:
         if inventory is not None and not {"model.safetensors", "model.safetensors.index.json"}.intersection(inventory):
             issues.append("missing model weights (model.safetensors or its shard index)")
         return issues, None

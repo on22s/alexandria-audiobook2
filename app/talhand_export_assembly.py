@@ -7,6 +7,7 @@ import json
 import os
 import stat
 from pathlib import Path
+from typing import Any
 
 from audio_generation_owner import (
     AudioGenerationCancelled,
@@ -540,7 +541,7 @@ def collect_aligned_rows(data, language_name, capability, cancel_check, staging_
         raise ValueError("Qwen alignment refused: too many rows for one build.")
     # Planning pass: bounds are enforced before any WAV is written and
     # before inference, so an oversized book fails without disk churn.
-    rows = []
+    rows: list[dict[str, Any]] = []
     total_windows = 0
     total_chars = 0
     estimated_job_bytes = 0

@@ -7,6 +7,7 @@ from json_depth import SCRIPT_MAX_JSON_DEPTH, loads_bounded
 import os
 from pathlib import Path
 import stat
+from typing import Any
 
 from audio_take_history import MAX_AUDIO_BYTES, _ensure_plain_path, _version
 from book_state_transaction import get_snapshot_digest
@@ -105,8 +106,10 @@ def capture_sound_design_context(root, *, check_active=lambda: None):
     book = dict(book_id=identity['active_book_id'], source_sha256=source['sha256'],
                 script_sha256=proofs['annotated_script.json']['sha256'])
     _validate_book(book)
-    registry = (get_sound_design_registry(data[ACTIVE_CUES]) if data[ACTIVE_CUES] is not None
-                else dict(schema=1, book=dict(book), versions=[], selected={}))
+    registry: dict[str, Any] = (
+        get_sound_design_registry(data[ACTIVE_CUES]) if data[ACTIVE_CUES] is not None
+        else dict(schema=1, book=dict(book), versions=[], selected={})
+    )
     if registry['book']['book_id'] != book['book_id']:
         raise ValueError('Cue registry belongs to another book; existing files were preserved')
     if renditions is None:

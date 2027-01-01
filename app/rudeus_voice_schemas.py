@@ -3,7 +3,7 @@
 import json
 import re
 from json_depth import STATE_MAX_JSON_DEPTH, is_json_depth_exceeded
-from typing import Annotated, Dict, List, Optional, Literal
+from typing import Annotated, Dict, List, Literal, Optional, get_args
 from fastapi import HTTPException
 from pydantic import AfterValidator, BaseModel, Field, ValidationInfo, model_validator, field_validator
 from voice_config_store import ensure_voice_config_storable
@@ -102,10 +102,11 @@ class VoiceConfigItem(BaseModel):
 
     @model_validator(mode="after")
     def validate_ensemble_members(self):
-        if self.type == "ensemble" and not self.members:
-            raise ValueError("ensemble voices must include at least one member")
-        if self.type == "ensemble" and any(not member.strip() for member in self.members):
-            raise ValueError("ensemble member names cannot be blank")
+        if self.type == "ensemble":
+            if not self.members:
+                raise ValueError("ensemble voices must include at least one member")
+            if any(not member.strip() for member in self.members):
+                raise ValueError("ensemble member names cannot be blank")
         return self
 
     @field_validator("adapter_generation_sha256")
@@ -340,7 +341,8 @@ class PersonaVoiceAuditRequest(VoiceTargetScope):
     suggestion_reason: Optional[str] = Field(default=None, max_length=500)
 
 
-class StylePointRequest(VoiceStylePoint):
+class StylePointRequest(BaseModel):
+    model_config = {"extra": "allow"}
     from_index: int = Field(ge=0)
     character_style: str = Field(max_length=400)
     book_token: Optional[str] = Field(default=None, pattern=BOOK_TOKEN_PATTERN)
@@ -359,7 +361,9 @@ class VersionTimelineRequest(BaseModel):
     points: Optional[List[Optional[VoiceVersionPoint]]]
 
 
-DeliveryClipName = Literal[DELIVERY_CLIP_NAMES]
+DeliveryClipName = Literal["whisper", "shout"]
+if get_args(DeliveryClipName) != DELIVERY_CLIP_NAMES:
+    raise RuntimeError("DeliveryClipName must stay aligned with DELIVERY_CLIP_NAMES")
 
 
 class DeliveryLineItem(BaseModel):

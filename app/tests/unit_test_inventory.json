@@ -34389,6 +34389,7 @@
   ]
   , "test_voice_asset_failure_paths": [
     "tests.test_voice_asset_failure_paths.VoiceAssetFailurePathTests.test_both_deletion_routes_reject_escape_and_invalid_names_before_mutation"
+    , "tests.test_voice_asset_failure_paths.VoiceAssetFailurePathTests.test_clone_upload_with_missing_filename_returns_400_instead_of_type_error"
     , "tests.test_voice_asset_failure_paths.VoiceAssetFailurePathTests.test_manifest_failures_remove_only_new_normalized_clone_file"
     , "tests.test_voice_asset_failure_paths.VoiceAssetFailurePathTests.test_real_manifest_write_error_and_lock_timeout_leave_no_orphan"
     , "tests.test_voice_asset_failure_paths.VoiceAssetFailurePathTests.test_valid_delete_removes_only_requested_voice_and_unknown_voice_is_404"

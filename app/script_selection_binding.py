@@ -12,6 +12,7 @@ import math
 import os
 import re
 from pathlib import Path
+from typing import Any
 
 from voice_config_store import MAX_VOICE_CONFIG_BYTES, VoiceConfigTooLargeError, get_voice_config_bytes
 
@@ -36,6 +37,11 @@ class PublicationProof(int):
     plain count. Review's completion evidence reads only these captured bytes;
     it never re-reads a mutable output/companion path after publication.
     """
+
+    output_raw_sha256: str
+    output_entries_sha256: str | None
+    companions: dict[str, Any]
+    pronunciation_rule_losses: list[Any]
 
     def __new__(cls, moved, *, output_raw_sha256, output_entries_sha256, companions,
                 pronunciation_rule_losses=()):

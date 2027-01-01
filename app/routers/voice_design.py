@@ -1252,7 +1252,7 @@ async def clone_voices_upload(file: Optional[UploadFile] = File(None),
             metadata = await asyncio.to_thread(get_audio_channel_staging().ensure_stage_metadata, preview_token, "clone")
             filename = metadata["filename"]
         elif file is not None:
-            filename = file.filename
+            filename = file.filename or ""
         else:
             raise ValueError("Select an audio file.")
     except ValueError as error:
@@ -1282,6 +1282,8 @@ async def clone_voices_upload(file: Optional[UploadFile] = File(None),
                 os.remove(upload_path)
             raise
     else:
+        if file is None:
+            raise RuntimeError("Upload file missing without preview token")
         await _save_upload_limited(file, upload_path, 512 * 1024**2)
     def _import():
         try:

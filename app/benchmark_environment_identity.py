@@ -208,7 +208,10 @@ def _read_untracked_entry(
 
         if _is_link_stat(info):
             try:
-                target = os.readlink(leaf, dir_fd=parent_fd) if parent_fd is not None else os.readlink(leaf)
+                if isinstance(leaf, bytes):
+                    target: bytes | str = os.readlink(leaf, dir_fd=parent_fd) if parent_fd is not None else os.readlink(leaf)
+                else:
+                    target = os.readlink(leaf, dir_fd=parent_fd) if parent_fd is not None else os.readlink(leaf)
             except OSError as error:
                 raise ValueError(
                     f"untracked benchmark symlink changed or could not be read: {display}"
@@ -309,8 +312,10 @@ def _get_local_worktree_identity(root_dir):
         digest.update(len(value).to_bytes(8, "big"))
         digest.update(value)
 
-    add_field(status.stdout.encode("utf-8"))
-    add_field(diff.stdout)
+    status_bytes = status.stdout.encode("utf-8") if isinstance(status.stdout, str) else status.stdout
+    diff_bytes = diff.stdout.encode("utf-8") if isinstance(diff.stdout, str) else diff.stdout
+    add_field(status_bytes)
+    add_field(diff_bytes)
 
     untracked_paths = _parse_untracked_paths(untracked.stdout)
     if untracked_paths:

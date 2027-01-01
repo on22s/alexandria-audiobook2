@@ -205,7 +205,7 @@ class BoundedTree(xml_namespace_limits.BoundedTextTreeBuilder):
     def doctype(self, name, pubid, system):
         raise ValueError('DOCX XML DTD/entities are unsupported')
 
-    def pi(self, target, text):
+    def pi(self, target, text=None):
         raise ValueError('DOCX XML processing instructions are unsupported')
 
     def comment(self, text):
@@ -248,7 +248,8 @@ def _check_tag_width(value):
                 # deque keeps the last section without a Python step for each.
                 last = deque(sections.finditer(value, outside, pos), maxlen=1)
                 if last and last[0].end() > start:
-                    pos = outside = sections.match(value, last[0].start()).end()
+                    section_match = sections.match(value, last[0].start())
+                    pos = outside = section_match.end() if section_match is not None else last[0].end()
                     break
                 outside = start
             if count > MAX_TAG_ATTRIBUTES:
