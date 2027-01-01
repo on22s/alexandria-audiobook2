@@ -411,6 +411,7 @@ include = [
     "app/script_repair.py",
     "app/script_selection_binding.py",
     "app/sentence_gap_report.py",
+    "app/series_cast.py",
     "app/skip_registry.py",
     "app/sound_design_approval.py",
     "app/sound_design_assets.py",

@@ -105,3 +105,12 @@ def alias_registry_admission(root):
                     'Book recovery is required before changing aliases; '
                     'complete recovery and retry. The registry was preserved.')) from exc
             raise
+
+
+def get_book_alias_registry(roster, book_number, *, speakers, mentions=()):
+    """Resolve scoped edges read-only. Never copy the series into the shared file."""
+    from series_cast import get_book_cast_view
+    from speaker_identity import get_saveable_alias_graph
+
+    view = get_book_cast_view(roster, book_number, speakers=speakers, mentions=mentions)
+    return get_saveable_alias_graph(view['aliases'])

@@ -9,6 +9,8 @@ from source_evidence import _require_keys, _require_text, MAX_ENTRIES
 def get_roster_import_reconciliation(imported, mapping, entries):
     """Mapping is user-reviewed intent, never an automatic name/quote identity match."""
     validate_character_roster(imported)
+    if len(imported['entries']) > MAX_ENTRIES:
+        raise ValueError('Import a book view, not a series-wide identity mapping')
     source = {e['id']: e for e in imported['entries']}
     target = {e['id']: e for e in entries}
     if not isinstance(mapping, dict) or len(mapping) != len(source) or set(mapping) != set(source):

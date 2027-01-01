@@ -28379,6 +28379,20 @@
     , "tests.test_serialized_save_queue.SerializedSaveQueueTests.test_coalescing_failure_and_revision_acknowledgement"
     , "tests.test_serialized_save_queue.SerializedSaveQueueTests.test_presend_refusal_is_not_sent_but_prior_unknown_stays_ambiguous"
   ]
+  , "test_series_cast": [
+    "tests.test_series_cast.SeriesApprovalTests.test_real_book_approval_only_publishes_the_visible_cast"
+    , "tests.test_series_cast.SeriesCastTests.test_book_only_and_later_disguised_owner"
+    , "tests.test_series_cast.SeriesCastTests.test_corrupt_metadata_and_ambiguous_ownership_are_rejected"
+    , "tests.test_series_cast.SeriesCastTests.test_disguise_is_separate_until_revealed"
+    , "tests.test_series_cast.SeriesCastTests.test_handoff_resolves_ownership_before_attendance"
+    , "tests.test_series_cast.SeriesCastTests.test_large_series_decisions_are_explicit_and_never_become_book_import_history"
+    , "tests.test_series_cast.SeriesCastTests.test_mentions_only_pin_core_and_extras_share_a_pool"
+    , "tests.test_series_cast.SeriesCastTests.test_no_implicit_voice_or_disguise_link"
+    , "tests.test_series_cast.SeriesCastTests.test_preflight_refuses_bad_book_context"
+    , "tests.test_series_cast.SeriesCastTests.test_series_limits_and_cross_packet_validation"
+    , "tests.test_series_cast.SeriesCastTests.test_strict_legacy_round_trip_and_explicit_metadata_changes"
+    , "tests.test_series_cast.SeriesCastTests.test_tier_and_book_scope"
+  ]
   , "test_server_vram_release": [
     "tests.test_server_vram_release.ServerVramReleaseTests.test_shared_stage_reclaim_uses_same_polling_and_retains_dispatch_after_cap_or_unknown_telemetry"
     , "tests.test_server_vram_release.ServerVramReleaseTests.test_whole_campaign_reaps_owned_child_then_polls_release_unknown_and_timeout_without_losing_worker_failure"
