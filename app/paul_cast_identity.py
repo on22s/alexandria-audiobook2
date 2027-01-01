@@ -200,9 +200,9 @@ def get_cast_with_held_aliases(cast, dropped, replies=(), text="", answers=()):
     Two people can share THE GUARD. If that is all that joins them, get_cast_without_chance_joins splits them again and
     gives him a row of his own. A label that it would leave with the other person doesn't join (#3973).
     """
-    apart = set()
+    apart, groups = set(), _get_group_owners(set().union(*map(_get_group_claims, replies)))
     while True:
-        result, left, guests = _join_held_aliases(cast, dropped, replies, text, apart, answers)
+        result, left, guests = _join_held_aliases(cast, dropped, replies, text, apart, answers, groups=groups)
         people = [{get_speaker_identity_key(label) for label in (row["name"], *row["aliases"])}
                   for row in (get_cast_without_chance_joins(result, left, replies, text)[0] if guests else ())]
         stuck = {key for key, names in guests.items() if any(key in person and not names.isdisjoint(person) for person in people)}
@@ -211,7 +211,7 @@ def get_cast_with_held_aliases(cast, dropped, replies=(), text="", answers=()):
         apart |= stuck
 
 
-def _join_held_aliases(cast, dropped, replies, text, apart, answers=()):
+def _join_held_aliases(cast, dropped, replies, text, apart, answers=(), *, groups):
     """(cast, dropped, {key of a label that only a description joined: keys of the names in the row that it joined}).
 
     The build treats A MAN IN THE CROWD as a group, because one more alias or claim can make a reply fail. Nothing can
@@ -221,7 +221,8 @@ def _join_held_aliases(cast, dropped, replies, text, apart, answers=()):
     ``answers`` says that they are two people, either row has a group or plural label, both rows have ordinary names, or no
     reply row is about both sides: two scenes can call two people A MAN IN THE CROWD, and HART can be Clara in one row and
     Toby in the other (#3973). ``replies`` has the rows of each reply, and ``apart`` the keys that need a name for a join,
-    for themselves and for the other labels of their rows.
+    for themselves and for the other labels of their rows. ``groups`` comes from _get_group_owners: THECROWD stays out of a
+    row if another row of a reply has THE CROWD, also if the finished cast has no row for the crowd (#4871).
     """
     def is_ordinary_row(key):
         return key in rows and not is_group_mention(rows[key][0])
@@ -255,7 +256,12 @@ def _join_held_aliases(cast, dropped, replies, text, apart, answers=()):
     # A row is the list of its labels, with the name first.
     rows = {get_speaker_identity_key(row["name"]): [row["name"], *row["aliases"]] for row in cast}
     owner_of = {get_speaker_identity_key(label): key for key, labels in rows.items() for label in labels}
-    closed = {key for key, labels in rows.items() if any(map(_is_closed_cast_label, labels))}
+    closed = {
+        key for key, labels in rows.items()
+        if any(map(_is_closed_cast_label, labels))
+        or any(_is_group_of_others(member, own, groups)
+               for own in ({*map(get_speaker_identity_key, labels)},) for member in own)
+    }
     claims = {get_speaker_identity_key(alias): {key} for key, (_, *aliases) in rows.items() for alias in aliases}
     for alias, name, reason in dropped:
         if not _is_private_dropped_alias_reason(reason):
@@ -267,6 +273,8 @@ def _join_held_aliases(cast, dropped, replies, text, apart, answers=()):
         if reason not in (_SEPARATE_SPEAKER_REASON, _HELD_NAME_REASON) or _is_closed_cast_label(alias) or get_speaker_identity_key(name) not in owner_of:
             continue
         key, stays = get_speaker_identity_key(alias), owner_of[get_speaker_identity_key(name)]
+        if _is_group_of_others(key, {*map(get_speaker_identity_key, rows[stays])}, groups):
+            continue
         moves, is_disputed = owner_of.get(key, key), get_claimants(key) != {stays}
         if is_ordinary_row(moves):
             stays, moves = moves, stays
@@ -362,6 +370,11 @@ def _get_group_owners(claims):
     return owners
 
 
+def _is_group_of_others(key, own, groups):
+    """True if a reply row other than the row with the keys ``own`` has the group ``key``. ``groups`` comes from _get_group_owners."""
+    return bool(groups.get(key, set()) - (own - {key}))
+
+
 def _get_rows_without_group_names(rows, replies, groups, *, reply_lead_keys=None):
     """(rows, dropped) without THECROWD in the row of THE TALL MAN, if another row of a reply has THE CROWD (#4622).
 
@@ -372,7 +385,7 @@ def _get_rows_without_group_names(rows, replies, groups, *, reply_lead_keys=None
     lead_keys = reply_lead_keys
     for row in rows:
         own = {label: get_speaker_identity_key(label) for label in (row["name"], *row["aliases"])}
-        lost = [label for label, key in own.items() if not _is_closed_cast_label(label) and groups.get(key, set()) - ({*own.values()} - {key})]
+        lost = [label for label, key in own.items() if not _is_closed_cast_label(label) and _is_group_of_others(key, {*own.values()}, groups)]
         if row["name"] in lost:
             if lead_keys is None:
                 lead_keys = {get_speaker_identity_key(other["name"]) for reply in replies for other in reply}
