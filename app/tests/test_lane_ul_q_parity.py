@@ -437,11 +437,15 @@ class Step1CheckpointResumeParityTests(unittest.TestCase):
 
         # 3. Lexical Retry after Skip on pre-fix lead-in labels succeeds.
         helper = older_labels_mod.OlderSourceLabelResumeTests()
+        self.addCleanup(helper.doCleanups)
         for line, _label in FALSE_NAMES:
             with self.subTest(lead_in=line[:20]):
-                harness, _, _ = helper._save_a_failed_run(line, "lexical")
-                self.assertEqual(200, harness.api("post", "/api/generate_script/skip", {"chunk": 2}).status_code)
-                self.assertEqual(200, harness.api("post", "/api/generate_script/retry", {}).status_code)
+                try:
+                    harness, _, _ = helper._save_a_failed_run(line, "lexical")
+                    self.assertEqual(200, harness.api("post", "/api/generate_script/skip", {"chunk": 2}).status_code)
+                    self.assertEqual(200, harness.api("post", "/api/generate_script/retry", {}).status_code)
+                finally:
+                    helper.doCleanups()
 
         # 4. Pre-#3073 carried-depth Lexical save resumes via BEFORE_SETTLED_MARKS when unmarked
         # even though chunk 2 now starts at initial_depth=0, while marked v1 still refuses it.
