@@ -10,7 +10,7 @@ import signal
 import stat
 import subprocess
 import uuid
-from typing import List, Optional, Literal
+from typing import Any, List, Optional, Literal
 from urllib.parse import unquote
 
 from core import BoundedJSONRoute
@@ -85,7 +85,8 @@ def _get_preparer_config_error_detail(error: Exception) -> str:
     embed it too, so only ``loc`` (the field) and ``msg`` (the reason) are used.
     ``redact_text`` is a final belt-and-braces pass over the assembled summary.
     """
-    errors = error.errors(include_input=False) if hasattr(error, "errors") else []
+    get_errors = getattr(error, "errors", None)
+    errors = get_errors(include_input=False) if callable(get_errors) else []
     parts = []
     for item in errors:
         loc = ".".join(str(part) for part in item.get("loc", ()) if part != "__root__")
@@ -940,7 +941,7 @@ async def preparer_start(
         raise
 
     def _run():
-        state = process_state["preparer"]
+        state: dict[str, Any] = process_state["preparer"]
         state["running"] = True
         state["logs"] = []
         state["status"] = "running"
@@ -1012,7 +1013,7 @@ async def preparer_start(
 
 
 def _apply_preparer_cancel(task_name, idle_detail):
-    state = process_state[task_name]
+    state: dict[str, Any] = process_state[task_name]
     if not state["running"]:
         raise HTTPException(status_code=400, detail=idle_detail)
     set_running_task_flag(state, "cancel")
@@ -1189,7 +1190,7 @@ async def _start_preparer_batch(request, background_tasks, audio_files=None):
             raise
 
     def _run():
-        state = process_state["batch_preparer"]
+        state: dict[str, Any] = process_state["batch_preparer"]
         state["running"] = True
         logs = [f"Starting batch of {len(request.tasks)} tasks..."]
         tasks = [{"audio": get_safe_file_name(t.audio_filename), "status": "pending"} for t in request.tasks]

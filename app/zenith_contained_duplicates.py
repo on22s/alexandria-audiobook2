@@ -438,6 +438,7 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         nonlocal normalized_source_positions, normalized_source_changed
         if normalized_source_tokens is not None:
             return
+        assert source_tokens is not None
         tokens, origins = [], []
         for index, token in enumerate(source_tokens):
             for piece in _cf_as_space(token).split():
@@ -562,6 +563,7 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         if source_hard_boundaries is not None:
             return
         ensure_source_run_gaps_and_paragraphs()
+        assert source_run_paragraphs is not None
         paragraph_breaks = {index for index, one_paragraph
                             in enumerate(source_run_paragraphs) if not one_paragraph}
         matcher = match_boundary_copies
@@ -596,7 +598,7 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                         and (not last or parsed_spans[last - 1][1] < closer)):
                     quotation_spans.append((start, stop))
         positions = None
-        if quotation_spans:
+        if quotation_spans and matcher is not None:
             if (source_is_ascii
                     and len(source_text) == len(matcher.source_comparison)
                     and not _INTRAWORD_APOSTROPHE_VARIANT_RE.search(source_text)):
@@ -604,7 +606,7 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
             else:
                 positions = _comparison_offset_map(
                     source_text, matcher.source_comparison, "space")
-        if positions is None:
+        if positions is None or matcher is None:
             # Without the offset map or any quotation body, the paragraph list
             # is the only boundary needed.
             source_hard_boundaries = tuple(sorted(paragraph_breaks))
@@ -693,6 +695,9 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         """
         nonlocal source_interruptions
         if source_interruptions is None:
+            # Only runs with aligned source gaps can reach the interruption pass.
+            assert source_hard_boundaries is not None
+            assert source_run_gaps is not None and source_numeral_edge is not None
             jumps = {}
             pairs = []
             open_ranges = []
@@ -748,6 +753,8 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
             normalized_source_joinable = normalized_source_paragraphs = []
             normalized_source_hard = normalized_source_numeric_break = []
             return
+        assert source_run_paragraphs is not None and source_hard_boundaries is not None
+        assert normalized_source_tokens is not None and normalized_source_origins is not None
         if not normalized_source_changed:
             # Every normalized word is its original token, so the two gap
             # lists line up one to one.
@@ -851,6 +858,9 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         boundaries) or None when the surrounding output does not reproduce the
         source tokens in order.
         """
+        # A straddling run needs both the source index and the output offsets.
+        assert source_tokens is not None and out_flat is not None
+        assert output_starts is not None and offset_to_word is not None
         start_word, stop_word = begin, stop
         left_index = right_index = index
         fused, spans, units = [], [], [(begin, stop, index)]
@@ -913,6 +923,8 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         ensure_unspent()
         if not unspent_counts or not run_groups:
             return 0
+        assert output_words is not None and output_positions is not None
+        assert total_runs is not None and run_begins is not None
         available_counts = (unspent_counts - counted_whole_tokens
                             if counted_whole_tokens else unspent_counts)
         if not available_counts:
@@ -990,6 +1002,7 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                         continue
                     if source_tokens is None:
                         ensure_source_tokens()
+                    assert source_tokens is not None and source_positions is not None
                     if claimed is None:
                         # Source copies already counted into capacity (either
                         # by the primary-key scan or by the spelling-independent
@@ -1298,6 +1311,7 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         if digit_words_unemitted is not None:
             return digit_words_unemitted
         ensure_unspent()
+        assert output_words is not None and output_word_counts is not None
         # Find digits first, then widen to the whole source word: scanning
         # every word for a digit costs more than the rest of this call on a
         # large book, and a word without a digit can never be one of these.
@@ -1683,6 +1697,7 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
 
         def is_adjacent_body_cut(index):
             """Whether normalized word `index` opens a body right after another body."""
+            assert normalized_source_origins is not None
             return normalized_source_origins[index] in get_source_adjacent_body_starts()
 
         raw_phrases = [needles[ident].split() for ident in group]
@@ -1743,6 +1758,9 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
             key_length = len(group_key)
             ensure_normalized_source_joinable()
             if normalized_source_joinable:
+                assert normalized_source_tokens is not None and normalized_source_origins is not None
+                assert normalized_source_positions is not None and normalized_source_paragraphs is not None
+                assert normalized_source_hard is not None and normalized_source_numeric_break is not None
                 normalized_tokens = normalized_source_tokens
                 normalized_origins = normalized_source_origins
 
@@ -1884,7 +1902,7 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                     # An interrupted copy that starts or ends inside a body is
                     # judged with its whole first and last bodies, and claims
                     # only the words it spells.
-                    judged = (range(first_begin, body_stop) if interrupted
+                    judged = (range(first_begin, body_stop) if interrupted and body_stop is not None
                               else span)
                     if _claim_crosses_source_boundary(
                             judged.start, judged.stop,

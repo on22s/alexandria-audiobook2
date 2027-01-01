@@ -9,7 +9,7 @@ import time
 import uuid
 import evaluation_reviews
 
-from typing import Optional
+from typing import Any, Optional
 from core import (
     AppError,
     BUILTIN_LORA_DIR,
@@ -136,11 +136,12 @@ class LoraTestRequest(BaseModel):
 @router.post("/api/lora/upload_dataset")
 async def lora_upload_dataset(file: UploadFile = File(...)):
     """Upload a ZIP containing WAV files and metadata.jsonl."""
-    if not (file.filename or "").lower().endswith(".zip"):
+    filename = file.filename or ""
+    if not filename.lower().endswith(".zip"):
         raise HTTPException(status_code=400, detail="File must be a .zip archive")
 
     # Derive dataset name from ZIP filename
-    base_name = os.path.splitext(file.filename)[0]
+    base_name = os.path.splitext(filename)[0]
     dataset_name = secure_filename(base_name)
     if not dataset_name:
         raise HTTPException(status_code=400, detail="Invalid dataset name from filename")
@@ -379,7 +380,7 @@ async def lora_start_training(request: LoraTrainingRequest, background_tasks: Ba
 
     def on_training_complete():
         """After training subprocess finishes, update manifest if adapter was saved."""
-        state = process_state["lora_training"]
+        state: dict[str, Any] = process_state["lora_training"]
         state.update(status="running", error=None)
         return_code = run_process(command, "lora_training")
         if return_code != 0 or process_state["lora_training"].get("cancel"):

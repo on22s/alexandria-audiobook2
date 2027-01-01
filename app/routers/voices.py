@@ -23,7 +23,7 @@ from book_state_transaction import (
 )
 from chunk_status_journal import capture_chunk_state_file, get_chunk_status_journal_path
 from contextlib import ExitStack
-from typing import Annotated, Dict, Optional
+from typing import Annotated, Any, Dict, Optional
 from core import (
     AppError,
     BoundedJSONRoute,
@@ -130,7 +130,7 @@ from rudeus_voice_schemas import (
     VoiceTargetScope,
     VoiceVersionPoint,
     VoiceVersionRequest,
-    _VOICE_RESPONSES,
+    _VOICE_RESPONSES as _VOICE_RESPONSE_SCHEMAS,
     _validate_persona_recovery,
 )
 from rudeus_voice_common import (
@@ -291,6 +291,7 @@ __all__ = [
 
 
 router = APIRouter(route_class=BoundedJSONRoute)
+_VOICE_RESPONSES: dict[int | str, dict[str, Any]] = {**_VOICE_RESPONSE_SCHEMAS}
 
 
 @router.get("/api/voices")
@@ -688,7 +689,7 @@ async def save_version_timeline(speaker: str, request: VersionTimelineRequest):
         available = _SavedTimelinePoints(stored, "version_timeline")
         submissions = [
             (point.model_dump(exclude_unset=True), _request_anchor_uid(point),
-             not (point.model_extra.keys() - {"from_uid", *TIMELINE_VIEW_FIELDS}))
+             not ((point.model_extra or {}).keys() - {"from_uid", *TIMELINE_VIEW_FIELDS}))
             if point is not None else (None, None, False)
             for point in request.points]
         matches = available.match(submissions)
@@ -1057,7 +1058,7 @@ async def generate_personas(background_tasks: BackgroundTasks, request: Generate
     # Claim the GPU task before unloading the TTS engine; claim_gpu_task
     # resets process_state["persona"]["cancel"] atomically under _gpu_lock (#4082).
     claim_id = schedule_claimed_background_task(background_tasks, "persona", run_process, command, "persona")
-    persona_state = process_state["persona"]
+    persona_state: dict[str, Any] = process_state["persona"]
     had_manual_flag = "accepts_manual_requests" in persona_state
     prior_manual_flag = persona_state.get("accepts_manual_requests")
     had_stage = "stage" in persona_state
@@ -1100,14 +1101,15 @@ async def save_persona_step(request: PersonaDescriptionRequest):
 
 @router.post("/api/cancel_persona")
 async def cancel_persona():
-    if not process_state["persona"]["running"]:
+    persona_state: dict[str, Any] = process_state["persona"]
+    if not persona_state["running"]:
         return {"status": "idle"}
 
-    if not set_running_task_flag(process_state["persona"], "cancel"):
+    if not set_running_task_flag(persona_state, "cancel"):
         return {"status": "idle"}
-    process_state["persona"]["logs"].append("[CANCEL] Cancellation requested")
+    persona_state["logs"].append("[CANCEL] Cancellation requested")
 
-    proc = process_state["persona"].get("process")
+    proc = persona_state.get("process")
     if proc and proc.poll() is None:
         try:
             _send_signal_tree(proc, signal.SIGTERM)
@@ -1218,8 +1220,9 @@ async def recover_persona(background_tasks: BackgroundTasks, request: PersonaRec
                 command.extend(["--advanced", "--state-version", request.state_version,
                                 "--book-token", book_token])
             register_claimed_background_task(background_tasks, "persona", claim_id, run_process, command, "persona")
-            process_state["persona"]["accepts_manual_requests"] = True
-            process_state["persona"]["stage"] = "all"
+            persona_state: dict[str, Any] = process_state["persona"]
+            persona_state["accepts_manual_requests"] = True
+            persona_state["stage"] = "all"
     except BaseException:
         if claim_id is not None:
             release_gpu_task_claim("persona", claim_id, pending_only=True)
