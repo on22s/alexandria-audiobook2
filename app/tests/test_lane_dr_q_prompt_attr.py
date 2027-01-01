@@ -118,33 +118,55 @@ class Issue4260NonBreakingDialogueSpansTests(unittest.TestCase):
         cued_foreign = (
             self.ANCHORS
             + 'He lowered his lantern and murmured in Latin, “Memento mori.”\n\n'
-            + '“Stay close,” she whispered in French, “bonne nuit.”'
+            + '“Stay close,” she whispered in French, “bonne nuit.”\n\n'
+            + '“Carpe diem,” she murmured in Latin.\n\n'
+            + 'He sighed in French, *mon dieu*, before closing the ledger.'
         )
         cued_spans = ds.get_non_breaking_spans(cued_foreign, "paired_quotes")
         cued_texts = [(s.channel, cued_foreign[s.start:s.end]) for s in cued_spans]
         self.assertIn(("foreign_phrase", "Memento mori."), cued_texts)
         self.assertIn(("foreign_phrase", "bonne nuit."), cued_texts)
+        self.assertNotIn(("foreign_phrase", "Stay close,"), cued_texts)
+        self.assertIn(("foreign_phrase", "Carpe diem,"), cued_texts)
+        self.assertIn(("foreign_phrase", "mon dieu"), cued_texts)
 
         script_foreign = (
             self.ANCHORS
             + "The traveler bowed beside the timber gate and read ありがとう from the ribbon softly.\n\n"
-            + '“Remember Μολὼν λαβέ before the dawn watch,” he said quietly.'
+            + '“Remember Μολὼν λαβέ before the dawn watch,” he said quietly.\n\n'
+            + "The pilgrim bowed by the stone gate and whispered नमस्ते and สวัสดี and שָׁלוֹם and مَرْحَبًا softly."
         )
         script_spans = ds.get_non_breaking_spans(script_foreign, "paired_quotes")
         script_texts = [(s.channel, script_foreign[s.start:s.end]) for s in script_spans]
         self.assertIn(("foreign_phrase", "ありがとう"), script_texts)
         self.assertIn(("foreign_phrase", "Μολὼν λαβέ"), script_texts)
+        self.assertIn(("foreign_phrase", "नमस्ते"), script_texts)
+        self.assertIn(("foreign_phrase", "สวัสดี"), script_texts)
+        self.assertIn(("foreign_phrase", "שָׁלוֹם"), script_texts)
+        self.assertIn(("foreign_phrase", "مَرْحَبًا"), script_texts)
 
-        # 2. Spell chant.
+        # Combining marks in NFD stay glued to their base letters instead of slicing words.
+        import unicodedata
+        nfd_greek = self.ANCHORS + "He read " + unicodedata.normalize("NFD", "Μολὼν λαβέ") + " on the bronze shield."
+        nfd_spans = ds.get_non_breaking_spans(nfd_greek, "paired_quotes")
+        self.assertEqual(
+            [("foreign_phrase", unicodedata.normalize("NFD", "Μολὼν λαβέ"))],
+            [(s.channel, nfd_greek[s.start:s.end]) for s in nfd_spans],
+        )
+
+        # 2. Spell chant (and nested foreign script does not emit a duplicate overlapping span).
         chant_src = (
             self.ANCHORS
             + 'Mira raised her oak staff and chanted, “Ignis, lumen, arde!”\n\n'
-            + '“Vaelor, bind the frost and hold the iron gate!” she incanted.'
+            + '“Vaelor, bind the frost and hold the iron gate!” she incanted.\n\n'
+            + 'Mira chanted, “Μολὼν λαβέ!”'
         )
         chant_spans = ds.get_non_breaking_spans(chant_src, "paired_quotes")
         chant_texts = [(s.channel, chant_src[s.start:s.end]) for s in chant_spans]
         self.assertIn(("spell_chant", "Ignis, lumen, arde!"), chant_texts)
         self.assertIn(("spell_chant", "Vaelor, bind the frost and hold the iron gate!"), chant_texts)
+        self.assertEqual(1, sum(1 for _, txt in chant_texts if "Μολὼν" in txt))
+        self.assertIn(("spell_chant", "Μολὼν λαβέ!"), chant_texts)
 
         # 3. Dream-space / void exchange.
         dream_src = (
@@ -158,24 +180,35 @@ class Issue4260NonBreakingDialogueSpansTests(unittest.TestCase):
         self.assertIn(("dream_void", "Only an echo of the watch."), dream_texts)
         self.assertIn(("dream_void", "Wake before the bell rings."), dream_texts)
 
-        # 4. Quoted diary block (single-paragraph and multi-paragraph).
+        # 4. Quoted diary block (lead cue, tail cue, and multi-paragraph block).
         diary_src = (
             self.ANCHORS
             + 'The diary read: “October 4. The mist never lifted from the harbor.”\n\n'
+            + '“October 5. Frost on the quay,” the diary read.\n\n'
             + 'She opened the journal and read aloud:\n'
             + '“Day 12. Provisions ran low.\n\nDay 13. Footsteps crossed the ridge.”'
         )
         diary_spans = ds.get_non_breaking_spans(diary_src, "paired_quotes")
         diary_texts = [(s.channel, diary_src[s.start:s.end]) for s in diary_spans]
         self.assertIn(("diary", "October 4. The mist never lifted from the harbor."), diary_texts)
+        self.assertIn(("diary", "October 5. Frost on the quay,"), diary_texts)
         self.assertIn(("diary", "Day 12. Provisions ran low.\n\nDay 13. Footsteps crossed the ridge."), diary_texts)
 
-        # Ordinary prose mentioning dream/diary/spell figuratively triggers zero channels.
+        # An unclosed diary quote must not swallow subsequent standalone dialogue.
+        unclosed_diary = (
+            self.ANCHORS
+            + 'The diary read: “Day 1. Rain fell.\n\n“Hello,” Tom said as he entered the room.'
+        )
+        self.assertEqual([], ds.get_non_breaking_spans(unclosed_diary, "paired_quotes"))
+
+        # Ordinary prose mentioning dream/diary/spell/void or post-quote language objects triggers zero channels.
         ordinary = (
             self.ANCHORS
             + '“It was my dream to sail north,” he said.\n\n'
             + 'She closed her diary and stood up. “Let us go,” she said.\n\n'
-            + 'He spoke of the old spell yesterday. “Good morning,” Clara replied.'
+            + 'He spoke of the old spell yesterday. “Good morning,” Clara replied.\n\n'
+            + 'He stared through the void of the ruined arch and asked, “Is anyone there?”\n\n'
+            + '“Pass the salt,” she said, setting down her book in French.'
         )
         self.assertEqual([], ds.get_non_breaking_spans(ordinary, "paired_quotes"))
 
@@ -301,6 +334,18 @@ class Issue4260NonBreakingDialogueSpansTests(unittest.TestCase):
         self.assertEqual("review_source_span_unverified", rep_bad["findings"][0]["code"])
         self.assertEqual("non_breaking_span_split", rep_bad["findings"][0]["reason_code"])
 
+        # Pre-existing saved scripts with shared source_span rows remain valid under scope/review readers.
+        import project_scope_literal as psl
+        shared_chant_rows = [
+            {"speaker": "MIRA", "text": "Ignis, lumen,", "source_span": chant_span},
+            {"speaker": "MIRA", "text": "arde!", "source_span": chant_span},
+        ]
+        ordered, resolved = psl._resolved_row_spans(source, shared_chant_rows)
+        self.assertEqual(2, len(ordered))
+        self.assertEqual(2, len(resolved))
+        self.assertEqual(2, len(review_order.get_review_source_entries(shared_chant_rows, source)))
+        self.assertTrue(review_order.get_review_scope_coverage(source, shared_chant_rows))
+
 
 class Issue2622SharedAttributionStateTests(unittest.TestCase):
     def _assert_sibling_reading(self, context, tail, expected_kind):
@@ -361,6 +406,14 @@ class Issue2622SharedAttributionStateTests(unittest.TestCase):
         )
         self._assert_sibling_reading(alias_withdraw, "The porter asked.", "conflict")
 
+        # Unique-role direct pronoun owners ground bystander withdrawal too.
+        role_bystander_withdraw = (
+            "The clerk was the only man in the room. The porter was the only woman in the room. "
+            "The next question comes from the radio. The porter stepped forward to speak. "
+            "The clerk hesitated. He chose silence."
+        )
+        self._assert_sibling_reading(role_bystander_withdraw, "The porter asked.", "live")
+
     def test_pronoun_grounded_renames_survive_intervening_sentences_and_direct_gestures(self):
         # Unique woman survives an unrelated ambient sentence before pronoun rename.
         intervening = (
@@ -418,6 +471,31 @@ class Issue2622SharedAttributionStateTests(unittest.TestCase):
         self.assertTrue(rsp._has_role_identity_pairs(stmts, [("the porter", "wren")]))
         self.assertTrue(rsp._has_role_identity_pairs(stmts, [("vera", "wren")]))
 
+        # A retired alias cannot later be used as subject to authorize a third name for the entity.
+        retired_subj = (
+            "Vera is the porter. The porter was named Finch. Vera was renamed Wren. "
+            "Finch was renamed Lark. The next question comes from the porter."
+        )
+        self._assert_sibling_reading(retired_subj, "Lark asked.", "conflict")
+        self._assert_sibling_reading(retired_subj, "Wren asked.", "live")
+
+        # Explicit denial preserves the surviving entity's assigned name and never transfers it.
+        sever_keep_porter = (
+            "Vera is the porter. The porter was named Finch. Vera is not the porter. "
+            "Vera was renamed Wren. The next question comes from the porter."
+        )
+        self._assert_sibling_reading(sever_keep_porter, "Finch asked.", "live")
+        sever_rename_finch_porter = (
+            "The porter was named Finch. Vera is the porter. Vera is not the porter. "
+            "Finch was renamed Wren. The next question comes from the porter."
+        )
+        sever_rename_finch_vera = (
+            "The porter was named Finch. Vera is the porter. Vera is not the porter. "
+            "Finch was renamed Wren. The next question comes from Vera."
+        )
+        self._assert_sibling_reading(sever_rename_finch_porter, "Wren asked.", "live")
+        self._assert_sibling_reading(sever_rename_finch_vera, "Wren asked.", "conflict")
+
     def test_bystander_blocks_proximity_pronoun_while_direct_evidence_still_binds(self):
         # Bystander Nils present before bare proximity continuation "He nodded." -> ambiguous (conflict).
         bystander_prox = (
@@ -448,6 +526,13 @@ class Issue2622SharedAttributionStateTests(unittest.TestCase):
             "The next question comes from Soren."
         )
         self._assert_sibling_reading(distinct_gender_bystander, "he asked.", "live")
+
+        # Dropping a dream-framed sentence must not fabricate pronoun adjacency across non-adjacent sentences.
+        dream_gap = (
+            "Nils sat. In a dream, the radio spoke. She nodded. "
+            "The next question comes from Nils."
+        )
+        self._assert_sibling_reading(dream_gap, "he asked.", "live")
 
     def test_restarted_bound_device_vs_second_playback_device(self):
         # A second radio introduced and starting via "It started playing." does NOT resurrect muted gallery radio.
@@ -485,6 +570,14 @@ class Issue2622SharedAttributionStateTests(unittest.TestCase):
         self._assert_sibling_reading(rival_lobby, "Vera asked.", "cleared")
         self._assert_sibling_reading(bound_gallery, "Vera asked.", "conflict")
 
+        # When the rival introduction also names the bound device, "It" stays ambiguous (conflict).
+        same_sentence_ambiguous = (
+            "The next question comes from the gallery radio. The gallery radio was muted. "
+            "A second radio sat beside the gallery radio. It started playing."
+        )
+        self._assert_sibling_reading(same_sentence_ambiguous, "Vera asked.", "conflict")
+        self._assert_recovery_pair(same_sentence_ambiguous, "Vera asked.", False)
+
     def test_retracted_dream_rename_never_authorizes_reply(self):
         retracted = (
             "The porter Vera was named Finch. In a dream, Vera was renamed Wren. None of it happened. "
@@ -492,6 +585,14 @@ class Issue2622SharedAttributionStateTests(unittest.TestCase):
         )
         self._assert_sibling_reading(retracted, "Finch asked.", "live")
         self._assert_sibling_reading(retracted, "Wren asked.", "conflict")
+
+        # Retraction of a plain (non-dream) rename also discards the retracted rename.
+        plain_retracted = (
+            "The porter Vera was named Finch. Vera was renamed Wren. None of it happened. "
+            "The next question comes from the porter Vera."
+        )
+        self._assert_sibling_reading(plain_retracted, "Finch asked.", "live")
+        self._assert_sibling_reading(plain_retracted, "Wren asked.", "conflict")
 
     def test_shared_state_asgi_recovery_preserves_tokens_on_refusal_and_rotates_on_save(self):
         from pathlib import Path

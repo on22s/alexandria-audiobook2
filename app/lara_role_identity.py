@@ -562,7 +562,7 @@ class _PassageIdentityState:
 
     def _new_group(self, labels):
         gid = len(self._groups)
-        group = {"core": set(), "assigned": set(), "retired": set()}
+        group = {"core": set(), "assigned": set(), "assigned_by": {}, "retired": set()}
         self._groups.append(group)
         for label in labels:
             self._add_core_label(gid, label)
@@ -574,17 +574,29 @@ class _PassageIdentityState:
         self._groups[gid]["core"].add(label)
         self._label_to_groups.setdefault(label, set()).add(gid)
 
-    def _add_assigned_name(self, gid, name):
+    def _add_assigned_name(self, gid, name, owner_label=None):
         if not name:
             return
-        self._groups[gid]["retired"].discard(name)
-        self._groups[gid]["assigned"].add(name)
+        group = self._groups[gid]
+        group["retired"].discard(name)
+        group["assigned"].add(name)
         self._assigned_to_groups.setdefault(name, set()).add(gid)
+        owners = group["assigned_by"].setdefault(name, set())
+        if owner_label:
+            if owner_label in group["core"]:
+                owners.add(owner_label)
+            elif owner_label in group["assigned_by"]:
+                owners.update(group["assigned_by"][owner_label])
+            else:
+                alias = self._unique_appositive_alias(owner_label)
+                if alias and alias in group["core"]:
+                    owners.add(alias)
 
     def _retire_assigned_names(self, gid):
         group = self._groups[gid]
         for old_name in list(group["assigned"]):
             group["assigned"].discard(old_name)
+            group["assigned_by"].pop(old_name, None)
             group["retired"].add(old_name)
             holders = self._assigned_to_groups.get(old_name)
             if holders is not None:
@@ -599,16 +611,40 @@ class _PassageIdentityState:
             group = self._groups[gid]
             if right in group["assigned"] and left in group["core"]:
                 group["assigned"].discard(right)
+                group["assigned_by"].pop(right, None)
                 self._assigned_to_groups.get(right, set()).discard(gid)
             elif left in group["assigned"] and right in group["core"]:
                 group["assigned"].discard(left)
+                group["assigned_by"].pop(left, None)
                 self._assigned_to_groups.get(left, set()).discard(gid)
             elif left in group["core"] and right in group["core"]:
-                group["core"].discard(right)
-                self._label_to_groups.get(right, set()).discard(gid)
-                self._new_group([right])
+                left_cores = group["core"] - {right}
+                right_cores = {right}
+                old_assigned = list(group["assigned"])
+                old_assigned_by = {k: set(v) for k, v in group["assigned_by"].items()}
+                for label in list(group["core"]):
+                    self._label_to_groups.get(label, set()).discard(gid)
+                for name in old_assigned:
+                    self._assigned_to_groups.get(name, set()).discard(gid)
+                group["core"].clear()
+                group["assigned"].clear()
+                group["assigned_by"].clear()
+                group["retired"].clear()
+                gid_left = self._new_group(left_cores)
+                gid_right = self._new_group(right_cores)
+                for name in old_assigned:
+                    direct_owners = old_assigned_by.get(name, set())
+                    owned_left = bool(direct_owners & left_cores)
+                    owned_right = bool(direct_owners & right_cores)
+                    if owned_right and not owned_left:
+                        for owner in direct_owners & right_cores:
+                            self._add_assigned_name(gid_right, name, owner_label=owner)
+                    elif owned_left and not owned_right:
+                        for owner in direct_owners & left_cores:
+                            self._add_assigned_name(gid_left, name, owner_label=owner)
             elif right in group["assigned"] and left in group["assigned"]:
                 group["assigned"].discard(right)
+                group["assigned_by"].pop(right, None)
                 self._assigned_to_groups.get(right, set()).discard(gid)
 
     def _merge_groups(self, gids):
@@ -623,10 +659,13 @@ class _PassageIdentityState:
                 self._label_to_groups.get(label, set()).discard(other)
             for name in list(src["assigned"]):
                 self._add_assigned_name(keep, name)
+                if name in src["assigned_by"]:
+                    self._groups[keep]["assigned_by"].setdefault(name, set()).update(src["assigned_by"][name])
                 self._assigned_to_groups.get(name, set()).discard(other)
             self._groups[keep]["retired"].update(src["retired"])
             src["core"].clear()
             src["assigned"].clear()
+            src["assigned_by"].clear()
             src["retired"].clear()
         return keep
 
@@ -776,15 +815,26 @@ class _PassageIdentityState:
                     group_ids = {gid}
                     if not foreign:
                         if naming:
+                            inherited_owners = set()
+                            if subject in self._groups[gid]["core"]:
+                                inherited_owners.add(subject)
+                            elif subject in self._groups[gid]["assigned_by"]:
+                                inherited_owners.update(self._groups[gid]["assigned_by"][subject])
+                            else:
+                                alias_subj = self._unique_appositive_alias(subject)
+                                if alias_subj and alias_subj in self._groups[gid]["core"]:
+                                    inherited_owners.add(alias_subj)
                             if not is_additional:
                                 self._retire_assigned_names(gid)
-                            self._add_assigned_name(gid, name)
+                            self._add_assigned_name(gid, name, owner_label=subject)
+                            if inherited_owners:
+                                self._groups[gid]["assigned_by"].setdefault(name, set()).update(inherited_owners)
                             self._just_group_op = ("naming", gid, name)
                         else:
                             # Role/identity equations merge core labels; "known as / called <bare>" adds an alias.
                             target_gids = self._find_groups_for_label(name)
                             if _ROLE_EQUATION_ALIAS_RE.search(assertion) and not name.startswith("the "):
-                                self._add_assigned_name(gid, name)
+                                self._add_assigned_name(gid, name, owner_label=subject)
                                 self._just_group_op = ("alias", gid, name)
                             else:
                                 if target_gids - {gid}:

@@ -209,6 +209,16 @@ def _is_speech_withdrawn(text, actor_np, context, *, passage_record=None):
                         actor_direct.add(link.pronoun)
                     elif link.pronoun == withdraw_pronoun:
                         other_direct_for_pronoun = True
+                for pron in ("he", "she", "they"):
+                    for owner_label in passage_record.identity_state.get_direct_pronoun_owners(pron):
+                        owner_words = owner_label.split()
+                        if not owner_words:
+                            continue
+                        if _quote_source_matches_tag(actor_np, owner_words, context,
+                                                     passage_record=passage_record):
+                            actor_direct.add(pron)
+                        elif pron == withdraw_pronoun:
+                            other_direct_for_pronoun = True
                 if actor_direct and withdraw_pronoun not in actor_direct and other_direct_for_pronoun:
                     continue
             return True
@@ -235,6 +245,25 @@ def _mentions_competing_device(sentence, source_np, context):
     subject = _extract_clause_subject_np(sentence, context)
     return bool(subject and subject["tokens"] and _is_inanimate_governing_np(subject, context)
                 and not (source_np and _is_same_playback_device(source_np, subject, context)))
+
+
+def _mentions_bound_device(sentence, source_np, context):
+    """True when `sentence` also names the bound playback device itself."""
+    if not source_np or not source_np.get("tokens"):
+        return False
+    words = re.findall(r"[\w'’-]+", sentence)
+    for index, word in enumerate(words):
+        if (word.casefold() in {"playback", "recording"}
+                or not (_matches_noun_set(word, _MEDIA_DEVICE_ANCHORS)
+                        or _matches_noun_set(word, _DEPICTION_OBJECT_NOUNS))):
+            continue
+        start = index
+        while start > 0 and index - start < 3 and words[start - 1].casefold() not in _DISPLAYED_DETERMINERS:
+            start -= 1
+        mention = {"det": None, "tokens": words[start:index + 1]}
+        if _is_same_playback_device(source_np, mention, context):
+            return True
+    return False
 
 
 def _get_activity_device(clause, context):
@@ -304,8 +333,11 @@ def _collect_pronoun_evidence_step(i, sentences, context, links, mentioned_peopl
         if i + 1 == len(sentences):
             return
         next_start, following, next_question = sentences[i + 1]
+        if next_start < start + len(sent):
+            return
         boundary = context[start + len(sent):next_start]
-        if any(mark in boundary for mark in ("\n", "\r", "\u2028", "\u2029")):
+        if (any(mark in boundary for mark in ("\n", "\r", "\u2028", "\u2029"))
+                or any(ch.isalnum() for ch in boundary)):
             return
         pronoun = following.split()[0].casefold()
         if next_question or pronoun not in {"he", "she", "they"}:
@@ -799,7 +831,11 @@ def _build_passage_attribution_record(context, *, tail=""):
                 if rival:
                     rival_index = len(res.get("other_devices", ()))
                     res = dict(res, other_devices=res.get("other_devices", ()) + (rival,))
-                    adjacent = _DeviceReferent(False, (rival_index,))
+                    adjacent = (
+                        _DeviceReferent(None)
+                        if _mentions_bound_device(sent, res["np"], nfc)
+                        else _DeviceReferent(False, (rival_index,))
+                    )
                 else:
                     adjacent = _get_device_adjacency(sent, res, nfc, adjacent) if not sub_q else _DeviceReferent(None)
             if not sub_q and (actor := _get_live_override_actor(sent, nfc)):

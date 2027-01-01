@@ -1156,8 +1156,10 @@ _SPELL_CHANT_TAIL_RE = lazy_compile(
 _DREAM_VOID_LEAD_RE = lazy_compile(
     r"(?:"
     r"\b(?:in|inside|within|across|from|through)\s+(?:the|his|her|their|my|a|an)\s+"
-    r"(?:dream[\s-]?space|dreamscape|dream[\s-]?realm|dream[\s-]?void|mindscape|"
-    r"(?:white|black|dark|empty|silent|endless)\s+void|void)\b[^.!?\n]{0,60}"
+    r"(?:dream[\s-]?space|dreamscape|dream[\s-]?realm|dream[\s-]?void|mindscape)\b[^.!?\n]{0,60}"
+    r"|\b(?:in|inside|within|across|from|through)\s+(?:the|his|her|their|my|a|an)\s+"
+    r"(?:(?:white|black|dark|empty|silent|endless)\s+)?void\b"
+    r"(?:\s*,?\s*(?:a|the|an)\s+(?:voice|whisper|echo|presence|figure)\b[^.!?\n]{0,40}|\s*:)"
     r"|\b(?:the|a|an)\s+(?:dream[\s-]?voice|voice\s+(?:in|from)\s+(?:the\s+)?(?:dream|void))\s+"
     r"(?:said|spoke|whispered|answered|echoed|murmured|asked|called|replied)\b[^.!?\n]{0,30}"
     r"|\b(?:in|within)\s+(?:the|his|her|their|my)\s+dreams?\s*,\s*(?:a|the)\s+voice\s+"
@@ -1179,8 +1181,19 @@ _FOREIGN_CUE_PHRASE = (
     r"|\b(?:foreign|untranslated|ancient|old[\s-]tongue)\s+(?:phrase|words|proverb|motto|saying))"
 )
 _FOREIGN_LEAD_RE = lazy_compile(rf"{_FOREIGN_CUE_PHRASE}\s*[:,]?\s*$", re.I)
-_FOREIGN_TAIL_RE = lazy_compile(rf"^\s*[,—–-]?\s*[^.!?\n]{{0,40}}{_FOREIGN_CUE_PHRASE}\b", re.I)
+_FOREIGN_TAIL_RE = lazy_compile(
+    r"^\s*[,—–-]?\s*(?:(?:she|he|they|i|we|(?:the\s+)?[^\W\d_][\w'’-]{1,24})\s+)?"
+    r"(?:said|spoke|whispered|murmured|muttered|breathed|replied|answered|asked|added|called|"
+    r"cried|chanted|read|wrote|sighed|repeated|translated|quoted|noted)\b"
+    rf"[^.!?\n,]{{0,24}}{_FOREIGN_CUE_PHRASE}\b(?!\s*[,:]\s*[“\"«„「『])",
+    re.I,
+)
 _ITALIC_FOREIGN_RE = lazy_compile(r"\*([^*\n]{2,80})\*")
+_NON_LATIN_SCRIPT_RE = lazy_compile(
+    r"[\u0370-\u03FF\u0400-\u052F\u0590-\u05FF\u0600-\u06FF\u0750-\u077F"
+    r"\u0900-\u097F\u0E00-\u0E7F\u1100-\u11FF\u1F00-\u1FFF"
+    r"\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF]"
+)
 _PAIRED_CLOSER_MAP = {opener: closer for opener, closer in PAIRED}
 _PAIRED_CLOSER_MAP.update({"‘": "’", "'": "'"})
 _NON_BREAKING_BLOCK_LIMIT = 8000
@@ -1234,34 +1247,48 @@ def _get_preceding_cue_window(text, opener_pos):
     return "", opener_pos
 
 
-def _find_multiparagraph_quoted_block(text, opener_pos):
+def _find_multiparagraph_quoted_block(text, opener_pos, channel=None):
     opener = text[opener_pos]
     closer = _PAIRED_CLOSER_MAP.get(opener)
     if closer is None:
         return None
     limit = min(len(text), opener_pos + _NON_BREAKING_BLOCK_LIMIT)
     pos = opener_pos + 1
-    saw_blank = False
-    while pos < limit:
-        blank = BLANK_LINE.search(text, pos, limit)
-        next_close = text.find(closer, pos, limit)
-        if next_close == -1:
-            return None
-        if blank is not None and blank.start() < next_close:
-            saw_blank = True
-        if opener != closer:
-            next_open = text.find(opener, pos, next_close)
-            if next_open != -1:
-                # A reopened paragraph mark inside a multi-paragraph block continues the block
-                # only when immediately after a blank line; otherwise stop to avoid swallowing dialogue.
-                if blank is None or next_open > blank.end() + 2:
-                    return None
-        if not saw_blank:
-            return None
-        body_start, body_end = _trim_span_edges(text, opener_pos + 1, next_close)
-        if body_start < body_end:
-            return body_start, body_end
+    next_close = text.find(closer, pos, limit)
+    if next_close == -1:
         return None
+    blank = BLANK_LINE.search(text, pos, next_close)
+    if blank is None:
+        return None
+    if opener != closer:
+        saw_reopen = False
+        scan = pos
+        while True:
+            next_open = text.find(opener, scan, next_close)
+            if next_open == -1:
+                break
+            saw_reopen = True
+            # Every reopened paragraph mark must begin a paragraph immediately after a blank line.
+            para_start = _paragraph_start(text, next_open)
+            if text[para_start:next_open].strip():
+                return None
+            prior_gap = text[max(pos, para_start - 4):para_start]
+            if "\n\n" not in prior_gap and "\r\n\r\n" not in prior_gap:
+                return None
+            scan = next_open + 1
+        if saw_reopen:
+            # Do not let an unclosed quote swallow a separate closed speech ("Hello," Tom said.).
+            after_close = text[next_close + 1:_paragraph_end(text, next_close)].strip()
+            if after_close:
+                tail_ok = (
+                    (channel == "diary" and _DIARY_TAIL_RE.search(after_close))
+                    or (channel == "spell_chant" and _SPELL_CHANT_TAIL_RE.search(after_close))
+                )
+                if not tail_ok:
+                    return None
+    body_start, body_end = _trim_span_edges(text, opener_pos + 1, next_close)
+    if body_start < body_end:
+        return body_start, body_end
     return None
 
 
@@ -1295,6 +1322,11 @@ def _get_non_breaking_span_records(text, convention=None):
         tail = text[closer_pos + 1:min(len(text), closer_pos + 81)]
         tail = tail.split("\n", 1)[0]
         body = text[body_start:body_end]
+        reopened_tail_conflict = (
+            BLANK_LINE.search(body) is not None
+            and text[opener_pos] in body
+            and bool(tail.strip())
+        )
 
         in_dream_block = False
         if dream_block_tail is not None:
@@ -1305,15 +1337,18 @@ def _get_non_breaking_span_records(text, convention=None):
                 dream_block_tail = None
 
         if _DIARY_LEAD_RE.search(lead) or _DIARY_TAIL_RE.search(tail) or _DIARY_BODY_HEADER_RE.match(body):
-            add(body_start, body_end, "diary", False)
+            if not (reopened_tail_conflict and not _DIARY_TAIL_RE.search(tail)):
+                add(body_start, body_end, "diary", False)
             continue
         if _SPELL_CHANT_LEAD_RE.search(lead) or _SPELL_CHANT_TAIL_RE.search(tail):
-            add(body_start, body_end, "spell_chant", False)
+            if not (reopened_tail_conflict and not _SPELL_CHANT_TAIL_RE.search(tail)):
+                add(body_start, body_end, "spell_chant", False)
             continue
         if in_dream_block or _DREAM_VOID_LEAD_RE.search(lead) or _DREAM_VOID_BLOCK_HEADER_RE.search(lead):
-            add(body_start, body_end, "dream_void", False)
-            if _DREAM_VOID_BLOCK_HEADER_RE.search(lead) or in_dream_block:
-                dream_block_tail = closer_pos + 1
+            if not reopened_tail_conflict:
+                add(body_start, body_end, "dream_void", False)
+                if _DREAM_VOID_BLOCK_HEADER_RE.search(lead) or in_dream_block:
+                    dream_block_tail = closer_pos + 1
             continue
         if (len(body) <= 80 and len(body.split()) <= 10 and BLANK_LINE.search(body) is None
                 and (_FOREIGN_LEAD_RE.search(lead) or _FOREIGN_TAIL_RE.search(tail))):
@@ -1340,7 +1375,7 @@ def _get_non_breaking_span_records(text, convention=None):
             channel = "dream_void"
         if channel is None:
             continue
-        block = _find_multiparagraph_quoted_block(text, pos)
+        block = _find_multiparagraph_quoted_block(text, pos, channel=channel)
         if block is not None:
             add(block[0], block[1], channel, True)
 
@@ -1355,67 +1390,76 @@ def _get_non_breaking_span_records(text, convention=None):
             add(match.start(1), match.end(1), "foreign_phrase", False)
 
     # 4. Inline short secondary-script phrases embedded inside a dominant-script book.
-    script_counts = Counter()
-    for ch in text:
-        script = _letter_script(ch)
-        if script is not None:
-            script_counts[script] += 1
-    total_letters = sum(script_counts.values())
-    if total_letters >= 40 and len(script_counts) >= 2:
-        dominant_script, dominant_count = script_counts.most_common(1)[0]
-        if dominant_count / total_letters >= 0.75:
-            line_start = 0
-            for raw_line in text.splitlines(keepends=True):
-                line = raw_line.rstrip("\r\n")
-                dom_in_line = sum(1 for ch in line if _letter_script(ch) == dominant_script)
-                if dom_in_line >= 2:
-                    idx = 0
-                    line_len = len(line)
-                    while idx < line_len:
-                        sc = _letter_script(line[idx])
-                        if sc is None or sc == dominant_script:
-                            idx += 1
-                            continue
-                        run_start = idx
-                        run_end = idx
-                        letters = 0
-                        tokens = 1
+    if _NON_LATIN_SCRIPT_RE.search(text) is not None:
+        script_counts = Counter()
+        for ch in text:
+            script = _letter_script(ch)
+            if script is not None:
+                script_counts[script] += 1
+        total_letters = sum(script_counts.values())
+        if total_letters >= 40 and len(script_counts) >= 2:
+            dominant_script, dominant_count = script_counts.most_common(1)[0]
+            if dominant_count / total_letters >= 0.75:
+                existing_spans = [(item[0].start, item[0].end) for item in records]
+                line_start = 0
+                for raw_line in text.splitlines(keepends=True):
+                    line = raw_line.rstrip("\r\n")
+                    dom_in_line = sum(1 for ch in line if _letter_script(ch) == dominant_script)
+                    if dom_in_line >= 2:
+                        idx = 0
+                        line_len = len(line)
                         while idx < line_len:
-                            cur = line[idx]
-                            cur_sc = _letter_script(cur)
-                            if cur_sc == sc:
-                                letters += 1
-                                run_end = idx + 1
+                            sc = _letter_script(line[idx])
+                            if sc is None or sc == dominant_script:
                                 idx += 1
-                            elif cur in " -'’" and idx + 1 < line_len and _letter_script(line[idx + 1]) == sc:
-                                if cur == " ":
-                                    tokens += 1
-                                idx += 1
-                            else:
-                                break
-                        fragment = line[run_start:run_end]
-                        if letters >= 2 and tokens <= 6 and len(fragment) <= 48:
-                            with_stop = line[run_start:run_end + 1] if (
-                                run_end < line_len and line[run_end] in ".。!！?？"
-                            ) else fragment
-                            if is_quote_reporting_tag(fragment) or is_quote_reporting_tag(with_stop):
                                 continue
-                            before_text = line[:run_start].rstrip()
-                            after_text = line[run_end:].lstrip()
-                            starts_sentence = not before_text or before_text[-1] in ".!?。！？"
-                            ends_sentence = not after_text or after_text[0] in ".!?。！？"
-                            if starts_sentence and ends_sentence:
-                                continue
-                            if sc == "LATIN":
-                                before_ch = line[run_start - 1] if run_start > 0 else ""
-                                after_ch = line[run_end] if run_end < line_len else ""
-                                framed = (before_ch in QUOTE_MARKS or before_ch == "*") and (
-                                    after_ch in QUOTE_MARKS or after_ch == "*"
-                                )
-                                if tokens < 2 and not framed:
+                            run_start = idx
+                            run_end = idx
+                            letters = 0
+                            tokens = 1
+                            while idx < line_len:
+                                cur = line[idx]
+                                cur_sc = _letter_script(cur)
+                                if cur_sc == sc:
+                                    letters += 1
+                                    run_end = idx + 1
+                                    idx += 1
+                                elif unicodedata.category(cur) in ("Mn", "Mc"):
+                                    run_end = idx + 1
+                                    idx += 1
+                                elif cur in " -'’" and idx + 1 < line_len and _letter_script(line[idx + 1]) == sc:
+                                    if cur == " ":
+                                        tokens += 1
+                                    idx += 1
+                                else:
+                                    break
+                            fragment = line[run_start:run_end]
+                            if letters >= 2 and tokens <= 6 and len(fragment) <= 48:
+                                with_stop = line[run_start:run_end + 1] if (
+                                    run_end < line_len and line[run_end] in ".。!！?？"
+                                ) else fragment
+                                if is_quote_reporting_tag(fragment) or is_quote_reporting_tag(with_stop):
                                     continue
-                            add(line_start + run_start, line_start + run_end, "foreign_phrase", False)
-                line_start += len(raw_line)
+                                before_text = line[:run_start].rstrip()
+                                after_text = line[run_end:].lstrip()
+                                starts_sentence = not before_text or before_text[-1] in ".!?。！？"
+                                ends_sentence = not after_text or after_text[0] in ".!?。！？"
+                                if starts_sentence and ends_sentence:
+                                    continue
+                                if sc == "LATIN":
+                                    before_ch = line[run_start - 1] if run_start > 0 else ""
+                                    after_ch = line[run_end] if run_end < line_len else ""
+                                    framed = (before_ch in QUOTE_MARKS or before_ch == "*") and (
+                                        after_ch in QUOTE_MARKS or after_ch == "*"
+                                    )
+                                    if tokens < 2 and not framed:
+                                        continue
+                                abs_start = line_start + run_start
+                                abs_end = line_start + run_end
+                                if any(es <= abs_start and abs_end <= ee for es, ee in existing_spans):
+                                    continue
+                                add(abs_start, abs_end, "foreign_phrase", False)
+                    line_start += len(raw_line)
 
     records.sort(key=lambda item: (item[0].start, -item[0].end, _NON_BREAKING_CHANNEL_PRIORITY[item[0].channel]))
     return records
