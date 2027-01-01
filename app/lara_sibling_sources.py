@@ -81,6 +81,7 @@ from lara_quote_source_patterns import (
     _DEVICE_ACTIVITY,
     _DEVICE_LABEL_DESCRIPTION,
     _DEVICE_MOVE,
+    _DISTINCT_DEVICE_WORDS,
     _EVENT_RETRACTION_RE,
     _FRONTED_TIME_RE,
     _GENDER_PREDICATE_RE,
@@ -112,6 +113,7 @@ from lara_playback_devices import (
     _get_other_device_description,
     _is_bare_demonstrative,
     _is_same_playback_device,
+    _split_device_room,
 )
 from lara_quote_source_rules import (
     _classify_explicit_quote_source_arg,
@@ -248,9 +250,19 @@ def _mentions_competing_device(sentence, source_np, context):
 
 
 def _mentions_bound_device(sentence, source_np, context):
-    """True when `sentence` also names the bound playback device itself."""
+    """True when `sentence` also names or refers back to the bound playback device."""
     if not source_np or not source_np.get("tokens"):
         return False
+    if re.search(
+        r"\b(?:beside|near|by|behind|opposite|against|facing|above|below|under|beneath|"
+        r"next\s+to|across\s+from|in\s+front\s+of|close\s+to|alongside)\s+it\b",
+        sentence,
+        re.I,
+    ):
+        return True
+    src_words = tuple(w.casefold() for w in source_np["tokens"])
+    src_head = src_words[-1]
+    _, src_room = _split_device_room(src_words[:-1])
     words = re.findall(r"[\w'’-]+", sentence)
     for index, word in enumerate(words):
         if (word.casefold() in {"playback", "recording"}
@@ -258,11 +270,28 @@ def _mentions_bound_device(sentence, source_np, context):
                         or _matches_noun_set(word, _DEPICTION_OBJECT_NOUNS))):
             continue
         start = index
-        while start > 0 and index - start < 3 and words[start - 1].casefold() not in _DISPLAYED_DETERMINERS:
+        while start > 0 and index - start < 4 and words[start - 1].casefold() not in _DISPLAYED_DETERMINERS:
             start -= 1
-        mention = {"det": None, "tokens": words[start:index + 1]}
-        if _is_same_playback_device(source_np, mention, context):
-            return True
+        det = (
+            words[start - 1].casefold()
+            if start > 0 and words[start - 1].casefold() in _DISPLAYED_DETERMINERS
+            else None
+        )
+        if det in {"a", "an", "another"} or (
+            start < index and words[start].casefold() in _DISTINCT_DEVICE_WORDS
+        ):
+            continue
+        for cut in range(start, index + 1):
+            mention = {"det": det, "tokens": words[cut:index + 1]}
+            if _is_same_playback_device(source_np, mention, context):
+                return True
+        if det in {"the", "that", "this", "its"} and word.casefold() == src_head:
+            mods = tuple(w.casefold() for w in words[start:index])
+            _, mention_room = _split_device_room(mods)
+            if not (mention_room and src_room and mention_room != src_room) and not (
+                set(mods) & _DISTINCT_DEVICE_WORDS
+            ):
+                return True
     return False
 
 

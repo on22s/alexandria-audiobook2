@@ -1174,18 +1174,41 @@ _DREAM_VOID_BLOCK_HEADER_RE = lazy_compile(
     re.I,
 )
 
-_FOREIGN_CUE_PHRASE = (
-    r"(?:\bin\s+(?:Latin|Greek|French|German|Spanish|Italian|Portuguese|Russian|Japanese|Chinese|"
+_FOREIGN_LANG_BOUNDARY = (
+    r"(?:(?=$|\s*[.,;:!?—–\-)\]" + r'\"”’\'«»「」『』*])'
+    r"|\s+(?:and|or|but|then|before|after|while|as|when|until|since|because|though|although|"
+    r"without|with|to|from|for|at|by|softly|quietly|loudly|aloud|slowly|firmly|urgently|"
+    r"gently|lightly|faintly|hoarsely|dryly|flatly|warmly|coldly|sadly|angrily|again|once|too|instead)\b)"
+)
+_FOREIGN_IN_LANG_PHRASE = (
+    r"\bin\s+(?:Latin|Greek|French|German|Spanish|Italian|Portuguese|Russian|Japanese|Chinese|"
     r"Korean|Arabic|Hebrew|Sanskrit|Elvish|Dwarvish|Draconic|Arcane|"
     r"the\s+(?:old|ancient|foreign|native|elder)\s+(?:tongue|language|script))"
-    r"|\b(?:foreign|untranslated|ancient|old[\s-]tongue)\s+(?:phrase|words|proverb|motto|saying))"
+    + _FOREIGN_LANG_BOUNDARY
 )
-_FOREIGN_LEAD_RE = lazy_compile(rf"{_FOREIGN_CUE_PHRASE}\s*[:,]?\s*$", re.I)
-_FOREIGN_TAIL_RE = lazy_compile(
-    r"^\s*[,—–-]?\s*(?:(?:she|he|they|i|we|(?:the\s+)?[^\W\d_][\w'’-]{1,24})\s+)?"
+_FOREIGN_PHRASE_NOUN = (
+    r"\b(?:foreign|untranslated|ancient|old[\s-]tongue)\s+(?:phrase|words|proverb|motto|saying)\b"
+)
+_FOREIGN_CUE_PHRASE = rf"(?:{_FOREIGN_IN_LANG_PHRASE}|{_FOREIGN_PHRASE_NOUN})"
+_FOREIGN_UTTERANCE_VERB = (
     r"(?:said|spoke|whispered|murmured|muttered|breathed|replied|answered|asked|added|called|"
-    r"cried|chanted|read|wrote|sighed|repeated|translated|quoted|noted)\b"
-    rf"[^.!?\n,]{{0,24}}{_FOREIGN_CUE_PHRASE}\b(?!\s*[,:]\s*[“\"«„「『])",
+    r"cried|chanted|read|wrote|sighed|repeated|translated|quoted|noted|inscribed|carved|"
+    r"recited|uttered|sang|prayed|cursed|swore|exclaimed|greeted|thanked|recalled|thought)"
+)
+_FOREIGN_LEAD_RE = lazy_compile(
+    rf"(?:\b{_FOREIGN_UTTERANCE_VERB}\b[^.!?\n]{{0,24}}{_FOREIGN_IN_LANG_PHRASE}\s*(?:[:,]|—|–|-+)?"
+    rf"|{_FOREIGN_IN_LANG_PHRASE}\s*:"
+    rf"|{_FOREIGN_PHRASE_NOUN}\s*[:,]?)\s*$",
+    re.I,
+)
+_FOREIGN_TAIL_RE = lazy_compile(
+    r"^\s*[,—–-]?\s*(?:(?:she|he|they|i|we|"
+    r"(?!(?:and|or|but|then|while|as|when|if|for|nor|so|yet)\b)(?:the\s+)?[^\W\d_][\w'’-]{1,24})\s+)?"
+    rf"{_FOREIGN_UTTERANCE_VERB}\b"
+    r"(?:\s+(?:to\s+(?:him|her|them|me|us)"
+    r"|(?:softly|quietly|loudly|aloud|slowly|firmly|urgently|gently|lightly|faintly|hoarsely|dryly|flatly|again|back)"
+    r"|(?:the\s+)?(?!(?:about|over|from|into|onto|upon|for|with|at|on|under|through|to|of|in|by)\b)[^\W\d_][\w'’-]{1,20})){0,2}"
+    rf"\s*{_FOREIGN_CUE_PHRASE}(?!\s*(?:[,:;]|—|–|-+)\s*[“\"«„「『‘'\*])",
     re.I,
 )
 _ITALIC_FOREIGN_RE = lazy_compile(r"\*([^*\n]{2,80})\*")
@@ -1323,7 +1346,7 @@ def _get_non_breaking_span_records(text, convention=None):
         tail = tail.split("\n", 1)[0]
         body = text[body_start:body_end]
         reopened_tail_conflict = (
-            BLANK_LINE.search(body) is not None
+            "\n" in body
             and text[opener_pos] in body
             and bool(tail.strip())
         )
@@ -1380,9 +1403,12 @@ def _get_non_breaking_span_records(text, convention=None):
             add(block[0], block[1], channel, True)
 
     # 3. Explicitly cued italic foreign phrases outside quotes.
+    existing_spans = [(item[0].start, item[0].end) for item in records]
     for match in _ITALIC_FOREIGN_RE.finditer(text):
         body = match.group(1).strip()
         if not body or len(body.split()) > 10:
+            continue
+        if any(es <= match.start(1) and match.end(1) <= ee for es, ee in existing_spans):
             continue
         lead, _ = _get_preceding_cue_window(text, match.start())
         tail = text[match.end():min(len(text), match.end() + 80)].split("\n", 1)[0]
