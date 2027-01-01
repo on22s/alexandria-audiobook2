@@ -557,14 +557,14 @@ def _iter_with_endings(analyses, chunks, continues, previous="", is_marked=False
         previous = chunk
 
 
-def _is_single_speech(text, first):
+def _is_single_speech(text, first, *, before_label_doubts=False):
     """A mixed ending such as a reporting tag still needs the model and paste path."""
     marks = list(islice(_PAIRED_MARK_RE.finditer(text), 3))
     if (len(marks) != 2 or (marks[0][0], marks[1][0]) not in (("“", "”"), ('"', '"'))
             or marks[0].start() >= len(first) or marks[1].end() != len(text)
             or len(text.splitlines()) != 1):
         return False
-    whole = analyze_outer_quote_regions(text, earlier_reading=False)
+    whole = analyze_outer_quote_regions(text, earlier_reading=False, before_label_doubts=before_label_doubts)
     # With no Auto overrides the outer pair speaks. Written or disputed
     # words (for example the text on a sign) cannot prove a continuation.
     return (not whole["repairs"] and not whole.get("unverified_quote_split")
@@ -594,12 +594,16 @@ def _get_speech_records(source, records):
                 and index + 1 < len(records) and records[index + 1].get("cut_inside_quote") is True
                 and records[index + 1].get("continues_paragraph_from_previous") is True):
             continue
-        if index > first and _is_single_speech(source[opening:offset], records[first]["text"]):
-            head = AdmittedSpeechStart(records[first]["text"])
-            head.following = tuple(r["text"] for r in records[first + 1:index + 1])
-            if result is records:
-                result = records.copy()
-            result[first] = dict(records[first], text=head)
+        if index > first:
+            span = source[opening:offset]
+            is_current = _is_single_speech(span, records[first]["text"])
+            if is_current or _is_single_speech(span, records[first]["text"], before_label_doubts=True):
+                head = AdmittedSpeechStart(records[first]["text"])
+                head.following = tuple(r["text"] for r in records[first + 1:index + 1])
+                head.before_label_doubts = not is_current
+                if result is records:
+                    result = records.copy()
+                result[first] = dict(records[first], text=head)
         first = index + 1
     return records if source[offset:].strip() else result
 

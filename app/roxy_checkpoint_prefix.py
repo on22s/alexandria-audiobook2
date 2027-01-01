@@ -23,6 +23,7 @@ from dialogue_spans import _NESTED_MARK_RE, has_strong_dash_line as _has_strong_
 from roxy_quote_vocabulary import (
     QUOTE_PRESEGMENTED,
     QUOTE_PRESEGMENTED_CONTINUATION,
+    QUOTE_PRESEGMENTED_REPAIRED,
     STEP1_QUOTE_MARK_RESOLUTIONS,
     _CHECKPOINT_QUOTE_MARK,
     _CHUNK_EDGE,
@@ -1697,13 +1698,15 @@ def _iter_older_name_choices(rows, chunks, chunks_done, counts, *, marks=None, r
                 for key in ("regions", UNCLOSED_REGIONS_KEY)]
 
     def has_open_doubt(index, now, old):
-        if (not now or not now.get("final_depth")
+        if (not now or not (now.get("final_depth") or now.get("unmarked_start"))
                 or (isinstance(resolutions, list) and index < len(resolutions)
-                    and resolutions[index] != QUOTE_PRESEGMENTED_CONTINUATION)):
+                    and resolutions[index] not in (QUOTE_PRESEGMENTED_CONTINUATION, QUOTE_PRESEGMENTED_REPAIRED))):
             return False
         if segmentation == "auto" and options.get("auto_quote_roles") is True:
-            return bool(set(now.get("source_label_hints") or ()) - set((old or {}).get("source_label_hints") or ()))
-        return bool(segmentation == "lexical" and UNCLOSED_REGIONS_KEY in now
+            return bool(now.get("final_depth") and (
+                set(now.get("source_label_hints") or ()) - set((old or {}).get("source_label_hints") or ()))
+                or now.get("unmarked_start") and old and not old.get("unmarked_start"))
+        return bool(segmentation == "lexical" and now.get("final_depth") and UNCLOSED_REGIONS_KEY in now
                     and get_lexical_question(chunks[index], now)
                     and not (old and get_lexical_question(chunks[index], old)))
 
@@ -1726,11 +1729,11 @@ def _iter_older_name_choices(rows, chunks, chunks_done, counts, *, marks=None, r
                     is_lost = all((labels & older_names) - known for known in known_names) or any(
                         not labels[name, text] and read(name + text) not in words for name, text in names)
                     found[index] = found.get(index, False) or is_lost
-            if index not in found and any(
+            if not found.get(index) and any(
                     has_open_doubt(index, now, old) for now, old in (
                         (current, before),
                         (current.get(UNSETTLED_READING_KEY), before.get(UNSETTLED_READING_KEY) or before))):
-                found[index] = False
+                found[index] = isinstance(resolutions, list) and index < len(resolutions)
     lost = {index: True for index, is_lost in found.items() if is_lost}
     if lost:
         yield lost

@@ -357,6 +357,7 @@ class AdmittedSpeechStart(str):
     """
 
     following: tuple[str, ...] = ()
+    before_label_doubts: bool = False
 
 
 # The `marks` of a live reading. Each check of saved rows passes the `marks` of the run, which can be None.
@@ -427,6 +428,7 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
     for index, chunk in enumerate(chunks):
         before = chunks[index - 1] if index else previous_tail
         if (auto_quote_roles is True and isinstance(chunk, AdmittedSpeechStart)
+                and (before_label_doubts or not chunk.before_label_doubts)
                 and not depth and not unverified_parent
                 and tuple(chunks[index + 1:index + 1 + len(chunk.following)]) == chunk.following):
             speech_end = index + len(chunk.following)
