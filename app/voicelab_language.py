@@ -833,7 +833,7 @@ def _resolve_recorded_or_detected(rows: Sequence[Mapping[str, object]]) -> Datas
         language = normalize_language_code(value) if isinstance(value, str) else None
         if language != "auto":  # "auto" says that nobody knew
             recorded[(language, language or str(value).strip()[:40])] += 1
-    texts = [row.get("text") for row in rows]
+    texts = [text for row in rows if isinstance(text := row.get("text"), str)]
     if not recorded:
         return detect_language_from_transcripts(texts)
     (language, word), count = recorded.most_common(1)[0]
@@ -891,7 +891,8 @@ def _resolve_merged(rows: Sequence[Mapping[str, object]], merge_manifest: Mappin
     if len({(answer.dataset_language, answer.training_language) for answer in known}) == 1:
         # Too little text in one volume to say anything: the other volumes of the same speaker decide.
         silent = all(answers[label].source == "uncertain"
-                     and _detect_language(_get_transcript_sample(row.get("text") for row in groups[label]))[0] is None
+                     and _detect_language(_get_transcript_sample(
+                         text for row in groups[label] if isinstance(text := row.get("text"), str)))[0] is None
                      for label in labels if not answers[label].is_resolved)
         if silent:
             return known[0]
@@ -911,13 +912,17 @@ def _resolve_merged(rows: Sequence[Mapping[str, object]], merge_manifest: Mappin
     unsure = next((label for label in labels if not answers[label].is_resolved), None)
     if unsure is not None:
         question = answers[unsure]
-        return _build_question(f"{unsure}: {question.reason}" if unsure else question.reason,
+        reason = question.reason or ""
+        return _build_question(f"{unsure}: {reason}" if unsure else reason,
                                question.candidates, question.source)
     details = ", ".join(f"{label or 'other clips'} ({answers[label].dataset_language or answers[label].training_language})"
                         for label in labels)
+    candidates = dict.fromkeys(
+        lang for answer in known
+        if (lang := answer.dataset_language or answer.training_language) is not None
+    )
     return _build_question(f"The ZIPs merged into this voice are in different languages: {details}.",
-                           dict.fromkeys(answer.dataset_language or answer.training_language for answer in known),
-                           "conflict")
+                           candidates, "conflict")
 
 
 def resolve_dataset_language(
@@ -969,7 +974,8 @@ def resolve_adapter_language(
         pass
     entry = manifest_entry if isinstance(manifest_entry, Mapping) else {}
     dataset_language, trained_as = (
-        normalize_language_code(meta.get(key)) or normalize_language_code(entry.get(key))
+        normalize_language_code(meta_val if isinstance(meta_val := meta.get(key), str) else None)
+        or normalize_language_code(entry_val if isinstance(entry_val := entry.get(key), str) else None)
         for key in ("dataset_language", "language")
     )
     training_language = get_training_language(trained_as or dataset_language or "english")

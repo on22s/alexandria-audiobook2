@@ -1090,6 +1090,8 @@ def _apply_span_group_wrappers(root, segments, mapping, assigned, excluded=_XHTM
                 f"One script chunk spans multiple spine segments that cannot be grouped under one wrapper "
                 f"(first spine text {row['text'][:80]!r}): {reason}. Layout inside {where}: "
                 f"{' + '.join(layout)}.{structure} Re-split the chunk or use Qwen mode.")
+        if parent is None:
+            raise ValueError("One script chunk spans multiple spine segments without a shared parent.")
         wrapper = ET.Element(f"{{{XHTML_NS}}}div")
         first, last = positions[0], positions[-1]
         for child in children[first:last + 1]:
@@ -1201,9 +1203,7 @@ def _sentence_rows_for_segment(segment, row, script_entries, aligned_rows,
         if i in spoken_range_ids:
             continue
         neighbor = _bisect_probe.bisect_left(spoken_ranges, i)
-        prev_idx = spoken_ranges[neighbor - 1] if neighbor else None
-        next_idx = spoken_ranges[neighbor] if neighbor < len(spoken_ranges) else None
-        target = prev_idx if prev_idx is not None else next_idx
+        target = spoken_ranges[neighbor - 1] if neighbor else spoken_ranges[0]
         if target < i:
             ranges[target][1] = max(ranges[target][1], e)
         else:

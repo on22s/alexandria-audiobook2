@@ -16,6 +16,7 @@ import sys
 import tempfile
 import time
 from types import SimpleNamespace
+from typing import Any
 import weakref
 
 
@@ -40,7 +41,8 @@ def mark_unlaunched_exec_errors():
     except OSError as error:
         if error.errno in (errno.ENOENT, errno.ENOTDIR, errno.EACCES, errno.ENOEXEC,
                            getattr(errno, "ETXTBSY", errno.ENOEXEC)):
-            error.worker_not_launched = True
+            launch_error: Any = error
+            launch_error.worker_not_launched = True
         raise
 
 
@@ -52,7 +54,7 @@ def get_worker_launch_error_message(error):
 
 
 def get_worker_launch_error(message):
-    error = OSError(message.get('errno'), message['error'])
+    error: Any = OSError(message.get('errno'), message['error'])
     if message.get('worker_not_launched') is True:
         error.worker_not_launched = True
     return error
@@ -483,14 +485,15 @@ def start_owned_subprocess(command, *, gpu_lease_fd=None, task_lease_fd=None,
         admission = json.loads(response)
         if "error" in admission:
             raise get_worker_launch_error(admission)
-        process._alexandria_control = control
+        owned_process: Any = process
+        owned_process._alexandria_control = control
         worker_pid = admission.get("started")
         worker_identity = admission.get("started_identity")
         if (type(worker_pid) is int and worker_pid > 0
                 and isinstance(worker_identity, str) and worker_identity):
-            process._alexandria_worker_group = (worker_pid, worker_identity)
+            owned_process._alexandria_worker_group = (worker_pid, worker_identity)
             if isinstance(control, socket.socket):
-                process._alexandria_control = control = _OwnerControl(control, process)
+                owned_process._alexandria_control = control = _OwnerControl(control, process)
         return process
     except BaseException:
         control.close()
@@ -829,10 +832,11 @@ def ensure_pidfd_support():
     refused at admission instead of failing mid-cleanup. The error names the
     step that failed.
     """
-    if (callable(getattr(os, "pidfd_open", None))
-            and callable(getattr(signal, "pidfd_send_signal", None))):
-        pidfds = SimpleNamespace(implementation="python", pidfd_open=os.pidfd_open,
-                                 pidfd_send_signal=signal.pidfd_send_signal)
+    pidfd_open = getattr(os, "pidfd_open", None)
+    pidfd_send_signal = getattr(signal, "pidfd_send_signal", None)
+    if callable(pidfd_open) and callable(pidfd_send_signal):
+        pidfds = SimpleNamespace(implementation="python", pidfd_open=pidfd_open,
+                                 pidfd_send_signal=pidfd_send_signal)
     else:
         # Some Python builds omit these APIs even when libc provides them.
         libc = ctypes.CDLL(None, use_errno=True)

@@ -3,6 +3,7 @@ import json
 import copy
 from pathlib import Path
 import time
+from typing import Any
 
 from cpu_asr_scratch import CPUASRScratch
 from diagnostics import get_task_failure_text
@@ -44,7 +45,7 @@ def verify_finished_speech(audio_path, actual_text, language, primary_runtime,
     byte identity to the exact selected take before attaching evidence.
     """
     start = time.monotonic()
-    report = dict(version=1, status='unavailable', stage='expectation',
+    report: dict[str, Any] = dict(version=1, status='unavailable', stage='expectation',
         ambiguous_expected_regions=copy.deepcopy(ambiguous_expected_regions),
         notice='ASR and acoustic evidence require listening review; no pronunciation certification.')
 

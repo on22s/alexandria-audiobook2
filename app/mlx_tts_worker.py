@@ -25,9 +25,10 @@ import hashlib
 import json
 import os
 import sys
+from typing import TYPE_CHECKING, Any
 
 _PROTOCOL = None
-_model = {'path': None, 'value': None}
+_model: dict[str, Any] = {'path': None, 'value': None}
 MIB = 1024 * 1024
 
 
@@ -169,8 +170,12 @@ _caches = ReferenceCaches()
 
 
 def get_model(path):
-    import mlx.core as mx
-    from mlx_audio.tts.utils import load_model
+    if TYPE_CHECKING:
+        mx: Any = None
+        load_model: Any = None
+    else:
+        import mlx.core as mx
+        from mlx_audio.tts.utils import load_model
     if _model['path'] != path:
         _model['value'] = None
         _adapter.update(key=None, originals={}, info=None)
@@ -184,7 +189,7 @@ def get_model(path):
 
 LORA_TARGETS = ('q_proj', 'k_proj', 'v_proj', 'o_proj')  # what app/train_lora.py trains
 _PEFT_PREFIX, _A_SUFFIX, _B_SUFFIX = 'base_model.model.', '.lora_A.weight', '.lora_B.weight'
-_adapter = {'key': None, 'originals': {}, 'info': None}
+_adapter: dict[str, Any] = {'key': None, 'originals': {}, 'info': None}
 
 
 def get_lora_scale(config):
@@ -257,8 +262,12 @@ def ensure_adapter(model, adapter_dir, generation):
     A bf16 merge rounds away much of a small LoRA delta (measured on #1442: median 72%
     of changed elements), so the delta stays a separate fp32 path cast to the input dtype.
     """
-    import mlx.core as mx
-    import mlx.nn as nn
+    if TYPE_CHECKING:
+        mx: Any = None
+        nn: Any = None
+    else:
+        import mlx.core as mx
+        import mlx.nn as nn
 
     class LoRALinear(nn.Module):
         def __init__(self, base, lora_a, lora_b, scale):
@@ -319,15 +328,22 @@ class ensure_instruct:
 
 
 def load_reference(path, sample_rate):
-    import mlx.core as mx
-    from mlx_audio.utils import load_audio
+    if TYPE_CHECKING:
+        mx: Any = None
+        load_audio: Any = None
+    else:
+        import mlx.core as mx
+        from mlx_audio.utils import load_audio
     audio = load_audio(path, sample_rate=sample_rate)
     mx.eval(audio)
     return audio
 
 
 def generate(request):
-    import mlx.core as mx
+    if TYPE_CHECKING:
+        mx: Any = None
+    else:
+        import mlx.core as mx
     import numpy as np
     import soundfile as sf
     model = get_model(request['model'])

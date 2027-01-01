@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 import threading
+from typing import Any
 
 from audio_encoder_identity import require_ffmpeg_binary_identity
 from audio_take_history import _open_regular, _version
@@ -106,7 +107,7 @@ def run_pcm_mux_worker(directory):
     require_pcm_mux_runtime(av)
     process = reader = None
     tail, reader_errors = bytearray(), []
-    def drain():
+    def drain(process: Any):
         try:
             while block := process.stderr.read(4096):
                 tail.extend(block)
@@ -144,7 +145,7 @@ def run_pcm_mux_worker(directory):
             require_ffmpeg_binary_identity(request.encoder.binary)
             process = subprocess.Popen(command,stdin=source,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
                 close_fds=True,start_new_session=False,creationflags=0,env=environment)
-            reader = threading.Thread(target=drain,daemon=True); reader.start()
+            reader = threading.Thread(target=drain,args=(process,),daemon=True); reader.start()
             options = {'id3v2_version':'4'} if request.format == 'mp3' else {'rf64':'auto'}
             expected_codec = 'mp3' if request.format == 'mp3' else codec
             with av.open(ForwardOnlyMediaInput(process.stdout),format='nut',options={'probesize':'32768','analyzeduration':'1'}) as native, \
@@ -187,7 +188,10 @@ def run_pcm_mux_worker(directory):
                     process.kill(); process.wait(timeout=5)
             if reader is not None:
                 reader.join(timeout=5)
-            process.stdout.close(); process.stderr.close()
+            if process.stdout is not None:
+                process.stdout.close()
+            if process.stderr is not None:
+                process.stderr.close()
         if tail:
             sys.stderr.buffer.write(tail); sys.stderr.buffer.flush()
 

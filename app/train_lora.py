@@ -37,6 +37,7 @@ import shutil
 import subprocess
 import sys
 import time
+from typing import TYPE_CHECKING, Any
 
 from device_utils import (enable_rocm_optimizations, is_oom_failure,
                           normalize_device, resolve_device)
@@ -423,7 +424,10 @@ def load_dataset(data_dir, hf_model, processor, device, dtype, max_audio_seconds
     import torch
     import qwen_tts_compat
     qwen_tts_compat.ensure_qwen_tts_compat()
-    from qwen_tts.core.models.modeling_qwen3_tts import mel_spectrogram
+    if TYPE_CHECKING:
+        mel_spectrogram: Any = None
+    else:
+        from qwen_tts.core.models.modeling_qwen3_tts import mel_spectrogram
 
     if used_split:
         held = os.path.join(data_dir, "val", "metadata.jsonl")
@@ -887,7 +891,10 @@ def train(args):
     print("[TRAIN] Loading Base model...", flush=True)
     import qwen_tts_compat
     qwen_tts_compat.ensure_qwen_tts_compat()
-    from qwen_tts import Qwen3TTSModel
+    if TYPE_CHECKING:
+        Qwen3TTSModel: Any = None
+    else:
+        from qwen_tts import Qwen3TTSModel
 
     base_dir = resolve_training_base(args.model_name)
     base_metadata = get_training_base_metadata(base_dir)
@@ -959,7 +966,7 @@ def train(args):
     )
 
     talker = hf_model.talker  # Qwen3TTSTalkerForConditionalGeneration
-    peft_talker = get_peft_model(talker, lora_config)
+    peft_talker: Any = get_peft_model(talker, lora_config)
     hf_model.talker = peft_talker
 
     # Enable gradient checkpointing for memory efficiency
@@ -1195,5 +1202,5 @@ if __name__ == "__main__":
     except Exception as e:
         from review_startup import get_path_free_text
         print(f"[ERROR] {get_path_free_text(e)}", flush=True)
-        sys.excepthook(*sys.exc_info())
-        sys.exit(1)
+        sys.excepthook(type(e), e, e.__traceback__)
+        raise SystemExit(1) from e

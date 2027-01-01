@@ -85,7 +85,7 @@ _QWEN_CODE_MANIFEST = {'qwen_tts.inference.qwen3_tts_model': {'classes': {'Qwen3
  'qwen_tts.core.tokenizer_12hz.configuration_qwen3_tts_tokenizer_v2': {'classes': 'all_declared_configs',
                                                                        'functions': []}}
 
-_TRANSFORMERS_CLASS_METHODS = {
+_TRANSFORMERS_CLASS_METHODS: dict[str, dict[str, tuple[str, ...]]] = {
     'transformers.generation.utils': {'GenerationMixin': (
         'generate', '_sample', 'prepare_inputs_for_generation', '_prepare_generation_config',
         '_prepare_model_inputs', '_get_logits_processor', '_get_stopping_criteria',
@@ -228,6 +228,8 @@ def _get_native_custom_code_sha256(*, extra_callables=None, bound_roles=(), stat
         if is_all_configs:
             classes = {name: None for name, value in vars(module).items()
                        if isinstance(value, type) and value.__module__ == module_name}
+        if not isinstance(classes, dict):
+            raise RecoveryIdentityUnavailable('unavailable_native_code_contract')
         if len(classes) > 64:
             raise RecoveryIdentityUnavailable('native_class_limit')
         for name, methods in classes.items():
@@ -292,7 +294,6 @@ from dataclasses import dataclass
 from synthesis_recovery_identity import (capture_recovery_model_snapshot,
     ensure_recovery_model_snapshot_current, get_recovery_digest, RecoveryModelNamespaceGuard)
 
-_capture_model_load = ContextVar('capture_native_recovery_model_load', default=None)
 _CUSTOM_MODEL_ID = 'Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice'
 _RECOVERY_MODEL_IDS = {_CUSTOM_MODEL_ID, 'Qwen/Qwen3-TTS-12Hz-1.7B-Base'}
 
@@ -314,8 +315,12 @@ class NativeRecoveryLoadedModel:
 
 @dataclass
 class _NativeRecoveryCaptureScope:
-    stack: object
+    stack: ExitStack
     active: bool = True
+
+
+_capture_model_load: ContextVar[_NativeRecoveryCaptureScope | None] = ContextVar(
+    'capture_native_recovery_model_load', default=None)
 
 
 @contextmanager
