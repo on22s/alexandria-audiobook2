@@ -45,6 +45,132 @@ class ValuesTest(unittest.TestCase):
         self.assertIn("TODDLER (1-3)", st.TRAITS_RULE)
 
 
+class SeriesVoiceTests(unittest.TestCase):
+    def test_one_band_per_volume_uses_cast_age_until_recast(self):
+        seed = st.get_voice_snapshot([_line("male", "child")] * 10)
+        for age, change in (("teen", False), ("young_adult", True), ("adult", True)):
+            lines = [_line("male", age) for _ in range(10)]
+            lines[0]["speaker_trait_seed"] = seed
+            before = json.dumps(lines)
+            targets = st.get_persona_state_targets(lines)
+            self.assertEqual(change, bool(targets))
+            if change:
+                self.assertEqual([0], [t["from_entry"] for t in targets["X"]])
+                self.assertEqual(age, targets["X"][0]["age_group"])
+            seed = st.get_voice_snapshot(lines)
+            self.assertEqual((age, "child"), (seed["age_group"], seed["voice_anchor_age"]))
+            self.assertEqual(before, json.dumps(lines))
+        lines[0]["speaker_trait_override"] = {"voice_anchor_age": "young_adult"}
+        self.assertEqual({}, st.get_state_timeline(lines))
+        self.assertEqual("young_adult", st.get_voice_snapshot(lines)["voice_anchor_age"])
+
+    def test_overrides_apply_at_the_book_and_chapter_boundary(self):
+        lines = [_line("unknown", "unknown") for _ in range(4)]
+        lines[0]["speaker_trait_seed"] = {"gender": "male", "age_group": "child"}
+        lines[0]["speaker_trait_override"] = {"age_group": "adult"}
+        lines[2]["speaker_trait_override"] = {"gender": "female", "age_group": "middle_aged"}
+        self.assertEqual([(0, "male", "adult"), (2, "female", "middle_aged")],
+                         [(s["from_entry"], s["gender"], s["age_group"])
+                          for s in st.get_state_timeline(lines)["X"]])
+        self.assertEqual("female, middle aged", st.get_established_traits(lines)["X"])
+        self.assertTrue(st.get_state_timeline(lines)["X"][1]["possible_gender_reveal"])
+
+    def test_seed_retains_unknown_and_short_evidence_without_pinning_child_roster(self):
+        for age in st.UNANCHORED_AGES:
+            lines = [_line("unknown", "unknown")] + [_line("female", "elderly")] * 9
+            lines[0] = dict(lines[0], speaker_trait_seed={"age_group": age, "gender": "male"})
+            self.assertEqual({"X": "male"}, st.get_established_traits(lines))
+            self.assertEqual({}, st.get_state_timeline(lines))
+            self.assertEqual(age, st.get_voice_snapshot(lines)["age_group"])
+            lines.append(_line("female", "elderly"))
+            self.assertEqual([0, 1], [s["from_entry"] for s in st.get_state_timeline(lines)["X"]])
+
+    def test_ageless_freezes_seeded_aging_but_keeps_gender_review(self):
+        for inherited in (True, False):
+            lines = [_line("male", "elderly", ageless=not inherited) for _ in range(10)]
+            lines[0]["speaker_trait_seed"] = {"gender": "male", "age_group": "child", "ageless": inherited}
+            self.assertEqual({}, st.get_state_timeline(lines))
+            self.assertEqual({"X": "male, ageless"}, st.get_established_traits(lines))
+            changed = [dict(e, speaker_gender="female") for e in lines]
+            self.assertTrue(st.get_state_timeline(changed)["X"][0]["possible_gender_reveal"])
+
+    def test_reveal_compares_last_appearance_and_not_the_older_cast_anchor(self):
+        lines = [_line("female", "young_adult") for _ in range(10)]
+        lines[0]["speaker_trait_seed"] = {"gender": "male", "age_group": "teen", "voice_anchor_age": "child"}
+        self.assertTrue(st.get_state_timeline(lines)["X"][0]["possible_gender_reveal"])
+        lines[0]["speaker_trait_seed"]["age_group"] = "child"
+        self.assertFalse(st.get_state_timeline(lines)["X"][0]["possible_gender_reveal"])
+
+    def test_channels_keep_the_thinker_and_mimic_on_one_card(self):
+        from routers.voices import get_voice_rows
+        from elinalise_advanced_personas import get_state_advanced_prompt
+        channels = ["outward", "inner_monologue", "alt_timeline", "telepathy", "dream_void"]
+        schema = tp.get_attribution_response_schema(True)
+        self.assertEqual(channels, schema["schema"]["items"]["properties"]["voice_channel"]["enum"])
+        frozen = [{"type": "SPOKEN", "text": text} for text in
+                  ['"Next!"', '"I should go."', '"Later."', '"Listen."', '"Wake up."', '"Next!"']]
+        answer = [{"speaker": "KIT", "gender": "male", "age_group": "child" if c == "outward" else "adult",
+                   "voice_channel": c} for c in channels + ["outward"]]
+        answer[0]["imitated_speaker"] = "JAY"
+        script = tp.get_named_from_answer(frozen, answer, {"alias_to_name": {"KIT": "X"}}, True)
+        self.assertEqual(["X"] * 6, [e["speaker"] for e in script])
+        self.assertEqual(channels + ["outward"], [e["voice_channel"] for e in script])
+        self.assertEqual({"X": "male"}, st.get_established_traits(script))
+        rows = get_voice_rows(script, {})
+        self.assertEqual(["X"], [row["name"] for row in rows])
+        targets = rows[0]["persona_states"]
+        self.assertEqual(channels, [t["voice_channel"] for t in targets])
+        self.assertEqual([2, 1, 1, 1, 1], [t["line_count"] for t in targets])
+        self.assertEqual(5, len({t["version_id"] for t in targets}))
+        for i, target in enumerate(targets):
+            self.assertEqual([frozen[i]["text"]] * target["line_count"], st.get_state_spoken_lines(script, target))
+            self.assertIn(channels[i], get_state_advanced_prompt("Describe.", "X", target))
+            self.assertEqual([i] if i else [0, 5], [e["_source_entry_index"]
+                             for e in st.get_persona_state_entries(script, target)])
+
+    def test_channels_settle_aging_separately_and_keep_evidence_fresh(self):
+        script = []
+        for age in ("teen", "young_adult"):
+            for i in range(st.PERSIST_LINES):
+                script.extend([dict(_line("male", age), text=f"Say {age} {i}"),
+                               dict(_line("female", "adult"), voice_channel="alt_timeline", text=f"Other {i}")])
+        script[0]["speaker_trait_seed"] = {"gender": "male", "age_group": "child"}
+        script[0]["speaker_trait_override"] = {"age_group": "teen"}
+        targets = st.get_persona_state_targets(script)["X"]
+        self.assertEqual([0, 1, 20], [t["from_entry"] for t in targets])
+        self.assertEqual([10, 20, 10], [len(st.get_state_spoken_lines(script, t)) for t in targets])
+        self.assertEqual("adult", st.get_voice_snapshot(script, voice_channel="alt_timeline")["age_group"])
+        script[1]["text"] = "Revised."
+        revised = st.get_persona_state_targets(script)["X"]
+        self.assertEqual([True, False, True], [old == new for old, new in zip(targets, revised, strict=True)])
+        script[1]["voice_channel"] = "telepathy"
+        self.assertNotEqual(revised, st.get_persona_state_targets(script)["X"])
+
+    def test_overrides_reject_malformed_and_misplaced_seeds(self):
+        line = _line("male", "adult")
+        for script in ([dict(line, speaker_trait_seed=[])], [dict(line, speaker_trait_override="child")],
+                       [line, dict(line, speaker_trait_seed={"age_group": "child"})]):
+            with self.assertRaises(ValueError):
+                st.get_state_timeline(script)
+
+    def test_bad_channel_is_rejected_at_answer_and_script_boundaries(self):
+        for bad in ("narrator", "imitation", "", None, 3, [], {}):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    st.get_traits_from_answer({"voice_channel": bad})
+                with self.assertRaises(ValueError):
+                    st.get_persona_state_targets([{"speaker": "X", "voice_channel": bad}])
+
+    def test_single_book_does_not_gain_channel_or_seed_fields(self):
+        lines = [_line("male", "child")] * 10 + [_line("male", "teen")] * 10
+        self.assertEqual({"gender": "male", "age_group": "child", "lines": 20, "ageless": False,
+                          "current": {"gender": "male", "age_group": "child"}, "states": []},
+                         st.get_speaker_trait_summary(lines))
+        self.assertEqual({}, st.get_persona_state_targets(lines))
+        self.assertEqual(_line("male", "child"), {"speaker": "X", **st.get_traits_from_answer(
+            {"speaker": "X", "gender": "male", "age_group": "child"})})
+
+
 class SummaryTest(unittest.TestCase):
     def test_persistent_known_traits_fill_initial_unknowns_without_accepting_short_noise(self):
         for early, later, field in ((('male', 'unknown'), ('male', 'adult'), 'age_group'),

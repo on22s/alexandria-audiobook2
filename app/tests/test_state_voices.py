@@ -207,6 +207,33 @@ class RouteTests(unittest.TestCase):
     def saved(self):
         return json.loads(Path(self.voice_path).read_text(encoding="utf-8"))
 
+    def test_channel_returns_select_the_same_version_and_reject_wrong_boundaries(self):
+        from speaker_traits import get_persona_state_targets
+        script = [line("ZAVY", "Here.", age="child"), dict(line("ZAVY", "Wait.", "female", "unknown"),
+                  voice_channel="telepathy"), line("ZAVY", "Yes.", age="child")]
+        Path(self.script_path).write_text(json.dumps(script), encoding="utf-8")
+        Path(self.chunks_path).write_text(json.dumps(script), encoding="utf-8")
+        targets = get_persona_state_targets(script)["ZAVY"]
+        versions = {t["version_id"]: {"type": "custom", "voice": "Ryan", "age_group": t["age_group"],
+                                      "persona_state": t} for t in targets}
+        Path(self.voice_path).write_text(json.dumps({"ZAVY": {"versions": versions}}), encoding="utf-8")
+        states = asyncio.run(voices_module.get_voice_state_timeline("ZAVY"))["states"]
+        self.assertEqual(["outward", "telepathy", "outward"], [s["voice_channel"] for s in states])
+        self.assertEqual([0, 1, 2], [s["from_index"] for s in states])
+        self.assertFalse(any(s["possible_gender_reveal"] for s in states))
+        for state in states:
+            self.assertEqual([state["state_version"]], [v["version_id"] for v in state["sources"]["versions"]])
+        points = [{"from_index": s["from_index"], "version_id": s["state_version"]} for s in states]
+        self.assertEqual(points[0]["version_id"], points[2]["version_id"])
+        request = voices_module.VersionTimelineRequest(points=points)
+        asyncio.run(voices_module.save_version_timeline("ZAVY", request))
+        self.assertEqual([p["version_id"] for p in points],
+                         [p["version_id"] for p in self.saved()["ZAVY"]["version_timeline"]])
+        points[1]["version_id"] = points[0]["version_id"]
+        with self.assertRaises(HTTPException) as caught:
+            asyncio.run(voices_module.save_version_timeline("ZAVY", voices_module.VersionTimelineRequest(points=points)))
+        self.assertEqual(409, caught.exception.status_code)
+
     def test_the_suggestion_maps_states_to_chunks_and_ranks_sources(self):
         got = asyncio.run(voices_module.get_voice_state_timeline("ZAVY"))
         self.assertEqual([1, 29], [s["from_index"] for s in got["states"]])

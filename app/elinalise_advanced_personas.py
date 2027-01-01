@@ -1016,6 +1016,8 @@ def get_state_advanced_prompt(advanced_prompt, speaker, target):
     base_prompt = advanced_prompt or PERSONA_ADVANCED_PROMPT
     if base_prompt is None:
         raise RuntimeError("Persona advanced prompt is unavailable")
+    if "voice_channel" in target:
+        base_prompt += f"\nUse the {literal(target['voice_channel'])} delivery for this character."
     return base_prompt + (
         f"\nThis evidence is exclusively {literal(speaker)}'s settled {literal(target['gender'])}, "
         f"{literal(target['age_group'])} state. Use only its supplied lines; do not mix other ages or states.\n")

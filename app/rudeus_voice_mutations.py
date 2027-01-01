@@ -44,6 +44,7 @@ from timeline_anchors import TIMELINE_KEYS, build_uid_index, resolve_timeline_in
 from speaker_traits import (
     get_persona_state_chunk_indices,
     get_persona_state_targets,
+    get_persona_state_entries,
     get_speaker_trait_summary,
     is_state_version_current,
 )
@@ -376,7 +377,8 @@ def get_validated_voice_changes(speaker, before, after, *, check_timeline=False,
             target = by_id.get(point["version_id"])
             version = versions[point["version_id"]]
             if (target is None or not is_state_version_current(version, target)
-                    or mapping.get(target["from_entry"]) != resolve_timeline_index(point, uid_index)):
+                    or resolve_timeline_index(point, uid_index) not in {
+                        mapping[i] for i in target.get("from_entries", [target["from_entry"]]) if i in mapping}):
                 raise HTTPException(status_code=409, detail="State boundary is stale or lies inside an edited/merged chunk; rebuild chunks and review the timeline")
     return after
 
@@ -524,9 +526,13 @@ def get_voice_rows(script_data, voice_config):
             # server's own rule, so the cards never re-derive it (C37).
             # Each state carries its own line count (the character's spoken
             # lines inside its segment) for the card's badge.
-            row["persona_states"] = [{**target, "current": is_state_version_current(saved.get(target["version_id"]), target),
-                                      "line_count": get_script_line_counts(script_data[target["segment_start"]:target["segment_end"]]).get(name, 0)}
-                                     for target in state_targets[name]]
+            row["persona_states"] = []
+            for target in state_targets[name]:
+                evidence = (get_persona_state_entries(script_data, target) if "voice_channel" in target
+                            else script_data[target["segment_start"]:target["segment_end"]])
+                row["persona_states"].append({
+                    **target, "current": is_state_version_current(saved.get(target["version_id"]), target),
+                    "line_count": get_script_line_counts(evidence).get(name, 0)})
             row["persona_states_pending"] = any(
                 not voice_is_set(saved.get(target["version_id"])) or not state["current"]
                 for target, state in zip(state_targets[name], row["persona_states"]))
