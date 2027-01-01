@@ -219,27 +219,47 @@ def __dir__():
     return sorted({*globals(), *_LATE_RUNTIME_ATTRS, *_LATE_TRANSCRIPTION_ATTRS})
 
 
-def validate_inputs(args):
+def _missing_path_hint(flag, path):
+    """When a path isn't found, log an absolute resolved path + CWD so
+    the user can see whether they hit a relative-path-vs-CWD problem.
+    Reads as: 'we looked here, and our working dir is X, so try…'.
+    """
+    resolved = os.path.abspath(path)
+    cwd = os.getcwd()
+    logger.error(f"{flag}: file not found")
+    logger.error(f"  requested        : {path}")
+    if resolved != path:
+        logger.error(f"  resolved to      : {resolved}")
+    logger.error(f"  current dir      : {cwd}")
+    if not os.path.isabs(path):
+        logger.error("  hint: pass an absolute path, or 'cd' into the project "
+                     "directory before running this script "
+                     "(model/source paths are resolved relative to the "
+                     "working dir, not the script's location).")
+
+
+def _validate_source_input(source_path: Optional[str]) -> None:
+    """Validate --source exists, is a regular file, has a supported format, and decodes cleanly."""
+    if not source_path:
+        return
+    if not os.path.exists(source_path):
+        _missing_path_hint("--source", source_path)
+        sys.exit(1)
+    if not os.path.isfile(source_path):
+        logger.error(f"--source: not a regular file: {source_path}")
+        sys.exit(1)
+    logger.debug(f"Source file exists: {source_path}")
+    try:
+        if alignment.get_source_extension(source_path) != ".epub":
+            alignment.load_text_source(source_path)
+    except (alignment.SourceFileRefusal, OSError) as error:
+        logger.error(f"Source file cannot be used: {error}")
+        sys.exit(1)
+
+
+def validate_inputs(args, *, validate_source: bool = True):
     """Validate input files."""
     logger.info("Validating input files...")
-
-    def _missing_path_hint(flag, path):
-        """When a path isn't found, log an absolute resolved path + CWD so
-        the user can see whether they hit a relative-path-vs-CWD problem.
-        Reads as: 'we looked here, and our working dir is X, so try…'.
-        """
-        resolved = os.path.abspath(path)
-        cwd = os.getcwd()
-        logger.error(f"{flag}: file not found")
-        logger.error(f"  requested        : {path}")
-        if resolved != path:
-            logger.error(f"  resolved to      : {resolved}")
-        logger.error(f"  current dir      : {cwd}")
-        if not os.path.isabs(path):
-            logger.error(f"  hint: pass an absolute path, or 'cd' into the project "
-                         f"directory before running this script "
-                         f"(model/source paths are resolved relative to the "
-                         f"working dir, not the script's location).")
 
     if not os.path.exists(args.audio):
         _missing_path_hint("--audio", args.audio)
@@ -262,21 +282,8 @@ def validate_inputs(args):
     # Validate --source eagerly too, otherwise a typo, unsupported format,
     # or undecodable text file only surfaces after ASR transcription
     # (potentially hours into the run).
-    source_path = getattr(args, 'source', None)
-    if source_path and not os.path.exists(source_path):
-        _missing_path_hint("--source", source_path)
-        sys.exit(1)
-    if source_path:
-        if not os.path.isfile(source_path):
-            logger.error(f"--source: not a regular file: {source_path}")
-            sys.exit(1)
-        logger.debug(f"Source file exists: {source_path}")
-        try:
-            if alignment.get_source_extension(source_path) != ".epub":
-                alignment.load_text_source(source_path)
-        except (alignment.SourceFileRefusal, OSError) as error:
-            logger.error(f"Source file cannot be used: {error}")
-            sys.exit(1)
+    if validate_source:
+        _validate_source_input(getattr(args, 'source', None))
 
     try:
         info = sf.info(args.audio)
@@ -502,6 +509,14 @@ def main():
     except ValueError as error:
         parser.error(f"{error} Pass --enrich-speaker-attribution, --enrich-narration-style or --enrich-emotional-tone.")
 
+    # Validate --source before touching dataset_temp, --force cleanup,
+    # output naming, or spawning phase subprocesses. Child phases inherit the
+    # parent lock after the parent already validated the same source bytes.
+    source_validated = bool(os.environ.get(LOCK_ENV) or os.environ.get(LOCK_HANDLE_ENV))
+    if args.source and not source_validated:
+        _validate_source_input(args.source)
+        source_validated = True
+
     # Auto-derive --output filename from --source metadata when the caller left
     # the default (or another generic placeholder). Pinned names pass through.
     needs_metadata = (os.path.basename(args.output) in _NAME_GENERIC_OUTPUTS
@@ -671,7 +686,11 @@ def main():
             zanoba_preparer_runtime.log_torch_info()
 
             zanoba_preparer_runtime.progress.start("Validate inputs")
-            expected_duration = validate_inputs(args)
+            expected_duration = (
+                validate_inputs(args, validate_source=False)
+                if source_validated and args.source
+                else validate_inputs(args)
+            )
             zanoba_preparer_runtime.progress.complete()
 
             zanoba_preparer_runtime.progress.start("Load audio")

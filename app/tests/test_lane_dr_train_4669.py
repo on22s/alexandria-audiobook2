@@ -160,10 +160,14 @@ class PreparerCliEarlySourceValidationTests(unittest.TestCase):
     def test_validate_inputs_accepts_valid_txt_md_and_epub_without_double_read(self):
         cases = (
             ("utf8.txt", STORY.encode("utf-8"), 1),
+            ("UPPER.TXT", STORY.encode("utf-8"), 1),
             ("cp1252.txt", STORY.encode("cp1252"), 1),
             ("utf16.txt", STORY.encode("utf-16"), 1),
             ("notes.md", STORY.encode("utf-8"), 1),
+            ("NOTES.MD", STORY.encode("utf-8"), 1),
+            ("empty.txt", b"", 1),
             ("book.epub", b"not-parsed-as-plain-text", 0),
+            ("BOOK.EPUB", b"not-parsed-as-plain-text", 0),
         )
         for name, raw, expected_text_reads in cases:
             source = self.root / name
@@ -238,6 +242,130 @@ class PreparerCliEarlySourceValidationTests(unittest.TestCase):
         self.assertEqual(0, rc)
         self.assertEqual(1, load_text.call_count)
         transcribe.assert_called_once()
+
+    def test_validate_inputs_refuses_unreadable_source_oserror_before_audio_probe(self):
+        source = self.root / "locked.txt"
+        source.write_bytes(STORY.encode("utf-8"))
+        err = PermissionError(13, "Permission denied", str(source))
+        with patch.object(alignment, "load_text_source", side_effect=err), \
+                patch.object(preparer_cli.sf, "info", side_effect=AssertionError("must refuse before audio probe")), \
+                self.assertLogs(preparer_cli.logger, "ERROR") as logs, \
+                self.assertRaises(SystemExit) as caught:
+            preparer_cli.validate_inputs(self._make_args(source))
+        self.assertEqual(1, caught.exception.code)
+        self.assertIn("Source file cannot be used:", "\n".join(logs.output))
+        self.assertIn("Permission denied", "\n".join(logs.output))
+
+    def test_main_refuses_bad_source_before_force_deletes_or_moves_unfinished_work(self):
+        import alexandria_run_manifest as run_manifest
+
+        old_cwd = Path.cwd()
+        os.chdir(self.root)
+        self.addCleanup(os.chdir, old_cwd)
+
+        other_audio = _write_wav(self.root / "other.wav", seconds=1.5)
+        good_txt = self.root / "good.txt"
+        good_txt.write_text(STORY, encoding="utf-8")
+        bad_pdf = self.root / "bad.pdf"
+        bad_pdf.write_bytes(PDF_BYTES)
+        bad_txt = self.root / "bad.txt"
+        bad_txt.write_bytes(PDF_BYTES)
+        llm_model = self.root / "llm.gguf"
+        llm_model.write_bytes(b"fixture")
+
+        work = self.root / "dataset_temp"
+        work.mkdir()
+        identity = run_manifest.get_run_identity(SimpleNamespace(audio=self.audio, source=str(good_txt)))
+        run_manifest.ensure_run_manifest(work, identity, fresh=True)
+        sample_wav = work / "sample_0000.wav"
+        scratch_wav = work / "audio_24k_scratch.wav"
+        asr_json = work / "asr_segments.json"
+        sample_wav.write_bytes(b"saved-clip")
+        scratch_wav.write_bytes(b"saved-scratch")
+        asr_json.write_text('{"detected_lang": "en", "word_segments": []}', encoding="utf-8")
+        run_manifest.mark_artifact_complete(work, identity, "asr", asr_json)
+
+        scenarios = (
+            ("force+pdf", ["--audio", self.audio, "--model", str(self.model), "--source", str(bad_pdf), "--force"], UNSUPPORTED_FORMAT_ENGLISH),
+            ("force+bad_txt", ["--audio", self.audio, "--model", str(self.model), "--source", str(bad_txt), "--force"], UNREADABLE_TEXT_ENGLISH),
+            ("other_book+bad_txt", ["--audio", other_audio, "--model", str(self.model), "--source", str(bad_txt)], UNREADABLE_TEXT_ENGLISH),
+            ("standalone_asr+bad_txt", ["--audio", other_audio, "--source", str(bad_txt), "--phase", "asr"], UNREADABLE_TEXT_ENGLISH),
+            ("standalone_enrich+bad_txt", [
+                "--audio", self.audio, "--model", str(self.model), "--source", str(bad_txt),
+                "--phase", "enrich", "--enrich-with-llm", "--llm-model-path", str(llm_model),
+                "--enrich-narration-style",
+            ], UNREADABLE_TEXT_ENGLISH),
+        )
+        for label, argv_tail, expected_msg in scenarios:
+            with self.subTest(label=label), \
+                    patch.object(sys, "argv", ["preparer", *argv_tail]), \
+                    patch.object(zanoba_preparer_runtime, "LLAMA_CPP_AVAILABLE", True), \
+                    patch.object(zanoba_preparer_runtime, "ensure_preparer_logging", return_value="fixture.log"), \
+                    patch.object(preparer_cli, "acquire_run_lock", side_effect=AssertionError("must refuse before run lock")), \
+                    patch.object(preparer_cli, "run_phase_with_lock", side_effect=AssertionError("must refuse before spawning phases")), \
+                    patch.object(zanoba_preparer_runtime, "_lazy_import_torch", side_effect=AssertionError("must refuse before torch import")), \
+                    self.assertLogs(preparer_cli.logger, "ERROR") as logs, \
+                    self.assertRaises(SystemExit) as caught:
+                preparer_cli.main()
+            self.assertEqual(1, caught.exception.code)
+            self.assertIn(expected_msg, "\n".join(logs.output))
+            self.assertEqual(b"saved-clip", sample_wav.read_bytes())
+            self.assertEqual(b"saved-scratch", scratch_wav.read_bytes())
+            self.assertTrue(asr_json.is_file())
+            self.assertEqual([], list(self.root.glob("dataset_temp_kept_*")))
+
+    def test_orchestrated_main_reads_valid_txt_source_once_across_parent_and_asr(self):
+        old_cwd = Path.cwd()
+        os.chdir(self.root)
+        self.addCleanup(os.chdir, old_cwd)
+        source = self.root / "book.txt"
+        source.write_bytes(STORY.encode("cp1252"))
+
+        def fake_load(path, sr=None, mono=True):
+            data, rate = sf.read(path, dtype="float32")
+            return data, rate
+
+        def fake_resample(wav, orig_sr, target_sr):
+            return np.zeros(int(round(len(wav) * target_sr / orig_sr)), dtype=np.float32)
+
+        phases_run = []
+
+        def fake_run_phase(cmd, _lock_fd):
+            phase = cmd[cmd.index("--phase") + 1]
+            phases_run.append(phase)
+            if phase == "asr":
+                with patch.dict(os.environ, {preparer_cli.LOCK_ENV: "1"}), \
+                        patch.object(sys, "argv", cmd[1:]):
+                    rc = preparer_cli.main()
+                return SimpleNamespace(returncode=rc)
+            return SimpleNamespace(returncode=0)
+
+        with patch.object(sys, "argv", ["preparer", "--audio", self.audio, "--model", str(self.model), "--source", str(source)]), \
+                patch.object(zanoba_preparer_runtime, "LLAMA_CPP_AVAILABLE", True), \
+                patch.object(zanoba_preparer_runtime, "ensure_preparer_logging", return_value="fixture.log"), \
+                patch.object(preparer_cli, "acquire_run_lock", return_value=1), \
+                patch.object(preparer_cli, "get_run_identity", return_value={"audio": "a", "source": "book.txt"}), \
+                patch.object(preparer_cli, "ensure_own_work", return_value=(False, [])), \
+                patch_family((zanoba_preparer_annotation, preparer_cli), "ensure_run_manifest"), \
+                patch.object(preparer_cli, "cleanup_run_artifacts"), \
+                patch_family((zanoba_preparer_transcription, preparer_cli), "get_missing_speech_model_message", return_value=None), \
+                patch.object(preparer_cli, "validate_scratch_path"), \
+                patch.object(preparer_cli, "mark_artifact_complete"), \
+                patch.object(preparer_cli, "run_phase_with_lock", side_effect=fake_run_phase), \
+                patch.object(zanoba_preparer_runtime, "_lazy_import_torch", return_value=object()), \
+                patch.object(zanoba_preparer_runtime, "resolve_cuda_device", return_value="cpu"), \
+                patch.object(zanoba_preparer_runtime, "log_torch_info"), \
+                patch.object(zanoba_preparer_runtime, "_lazy_import_librosa",
+                             return_value=SimpleNamespace(load=fake_load, resample=fake_resample)), \
+                patch.object(preparer_cli, "choose_and_transcribe",
+                             return_value=([{"word": "harbour", "start": 0.0, "end": 0.5}], "en")), \
+                patch.object(zanoba_preparer_runtime, "clear_vram"), \
+                patch.object(alignment, "load_text_source", wraps=alignment.load_text_source) as load_text, \
+                self.assertRaises(SystemExit) as caught:
+            preparer_cli.main()
+        self.assertEqual(0, caught.exception.code)
+        self.assertEqual(["asr", "annotate"], phases_run)
+        self.assertEqual(1, load_text.call_count)
 
 
 class PreparerNeutralSourceErrorTests(unittest.TestCase):
