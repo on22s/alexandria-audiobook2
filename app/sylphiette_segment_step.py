@@ -474,6 +474,17 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
             if not speech_first and chunk.startswith(("—", "–", "--"), start))
         narrator_marks = {at for start, end in narrator_quote_ranges for at in range(start, end)
                           if chunk[at] in QUOTE_MARKS or chunk[at] == "”"}
+        def find_source_span(text, start_at):
+            """Locate the earliest match of `text` in `chunk` from `start_at`, across wrapped whitespace (#4779)."""
+            parts = text.split()
+            if not parts:
+                return None
+            if len(parts) == 1:
+                at = chunk.find(text, start_at)
+                return (at, at + len(text)) if at >= 0 else None
+            found = re.compile(r"\s+".join(map(re.escape, parts))).search(chunk, start_at)
+            return (found.start(), found.end()) if found else None
+
         cursor = 0
         quote_split = []
         for number, entry in enumerate(repaired["entries"], 1):
@@ -482,13 +493,14 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
             # occur both inside a single-quoted turn and as a separate turn.
             nested = keeps_narrator_marks = False
             if adopted or narrator_marks:
-                at = chunk.find(text, cursor)
-                if at >= 0:
-                    cursor = at + len(text)
-                    nested = any(start <= at and cursor <= end for start, end in adopted)
+                span = find_source_span(text, cursor)
+                if span is not None:
+                    at, end = span
+                    cursor = end
+                    nested = any(start <= at and end <= stop for start, stop in adopted)
                     keeps_narrator_marks = bool(narrator_marks) and all(
-                        at + offset in narrator_marks for offset, char in enumerate(text)
-                        if char in QUOTE_MARKS or char == "”")
+                        pos in narrator_marks for pos in range(at, end)
+                        if chunk[pos] in QUOTE_MARKS or chunk[pos] == "”")
             if is_model_system_row(entry, is_model_system_allowed(params)):
                 quote_split.append(entry)
                 continue

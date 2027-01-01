@@ -628,9 +628,15 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=(), *, mo
             # A cut leaves one literal SYSTEM delimiter, never an outer pair.
             keep_marks = True
         elif current_is_system():
-            keep_marks = (visible_row == current[2] or not _is_outer_system_quote(
-                source, start, end, tokens(entries[current[2]]["text"]), at_row_start=True,
-                continuations=continuations))
+            keep_marks = (
+                visible_row == current[2]
+                or (0 <= start < end < len(source)
+                    and _fold_segment_text(current[0]) == _fold_segment_text(source[start])
+                    and not tokens(source[start + 1:end]))
+                or not _is_outer_system_quote(
+                    source, start, end, tokens(entries[current[2]]["text"]), at_row_start=True,
+                    continuations=continuations)
+            )
         elif role == "SPOKEN" and (start < 0 or end == len(source)):
             # A legacy row can keep the delimiter on its exact half, also in a shared row.
             half = source[max(0, start):end + 1]

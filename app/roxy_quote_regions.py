@@ -1134,7 +1134,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                     # The cuts have the earlier reading. It took such words for a name, so the marks still settle them there.
                     once_names[opener] = not prefix
                 elif (index < len(text) or not earlier_reading and not before_label_doubts
-                      and _is_doubted_open_label(name, lead, opener, previous_tail)):
+                      and _is_doubted_open_label(name, lead, opener, previous_tail, text[opener])):
                     label_hints.add(opener)
             regions.append(entry)
         pending_source_label = None

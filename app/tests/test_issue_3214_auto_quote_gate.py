@@ -31,13 +31,13 @@ PADDED_PAUSES = ("…? ", " —…", "\u00a0…!\u00a0")
 PAUSE_CASES = (
     *((f"“{body}”", True) for body in (
         "...?", "...!", "—...", "……?", "…?!", "?…", "—…?", "…—", "–…", "-…", " …？！ ", "…？", "…！", "？…", "…–",
-        "！…", "!…", "…-")),
+        "！…", "!…", "…-", "…?!?", "?!?…")),
     *((quote, True) for quote in ("「…？」", "「…！」", "『…？』", "『…！』", "‘…’", "‘…?’", "‘ …? ’")),
     # #3320: every listed spelling is a pause too.
     *((quote, True) for quote in ("'…?'", "“– …”", "“- ...”", "“— …”", "“....?”", "“…...?”", "“?!…”", "“⋯？”",
                                   "“⋯⋯”", "「・・・」", "「。。。」", "「‥」", "“。。。”", "『―…』")),
-    *((f"“{body}”", False) for body in (".", "?", "!", "?!", "..?", ". . ?", "…?!?", "Help!", "…A", "2…", "…? Later",
-                                        "half-way…", "・", "。", "・。", "。・", "—", "– ?", "?!?…", "⋯A")),
+    *((f"“{body}”", False) for body in (".", "?", "!", "?!", "..?", ". . ?", "Help!", "…A", "2…", "…? Later",
+                                        "half-way…", "・", "。", "・。", "。・", "—", "– ?", "⋯A")),
 )
 # #3368. A pause that a cut splits, and then a single-quoted turn that a second paragraph reopens.
 REOPENED_TURN = ("«…", "—» Then ‘Stay quiet.\n\n‘Meet me")
@@ -1296,16 +1296,17 @@ class AutoQuoteGateTests(unittest.TestCase):
             self.assert_pause_reply(chunk, [half, system("“……”"), words, *tag], True, before=before)
             self.assert_pause_reply(chunk, [half, words, *tag], False, before=before, exact=half["type"] == "SYSTEM")
         # Neighbours that the pause check cannot place by their marks alone still pass.
+        # Worded SYSTEM rows drop outer quotation marks per the SYSTEM prompt (#4777).
         for chunk, rows in (
                 ("Tom looked over. “……” “…??!” “…!” “…?!” “Go on.” he said.",
                  [system("“……”"), spoken("…??!"), shout, spoken("…?!"), words]),
-                ("Tom looked over. “…?” “Go on.” “…!” he said.", [ask, system("“Go on.”"), system("…!")]),
-                ("Tom looked over. “…!” — ‘?…’ “Go on.” he said.", [shout, *narrated("—"), spoken("?…"), system("“Go on.”")]),
+                ("Tom looked over. “…?” “Go on.” “…!” he said.", [ask, system("Go on."), system("…!")]),
+                ("Tom looked over. “…!” — ‘?…’ “Go on.” he said.", [shout, *narrated("—"), spoken("?…"), system("Go on.")]),
                 ("Tom looked over. “…”“…” “Go on.” he said.", [system("“…”“…”"), words]),
-                ("Tom looked over. “...” “Halt……” “!…” he said.", [system("“...”"), system("“Halt……”"), system("“!…”")])):
+                ("Tom looked over. “...” “Halt……” “!…” he said.", [system("“...”"), system("Halt……"), system("“!…”")])):
             self.assert_pause_reply(chunk, [*lead, *rows, *tag], True)
         # A pause of two `。` or `・` is an ellipsis too.
-        level = system("“Level up.”")
+        level = system("Level up.")
         for dots in ("。。", "・・"):
             chunk = f"Tom looked over. “{dots}” “…?” “Level up.”"
             for rows, accepted in (([system(f"“{dots}”"), spoken("…?")], True), ([spoken(dots), ask], True),
@@ -1490,15 +1491,15 @@ class AutoQuoteGateTests(unittest.TestCase):
                     (("…??!", "…??!"), [{"type": "SYSTEM", "text": "“…??!”"}, spoken("…??!")], "…Go on"),
                     (("?…", "。。", "…??!"), [spoken("?…"), {"type": "SYSTEM", "text": "“。。”"}, spoken("…??!")], "Go on")):
                 chunk = gap.join(f"“{turn}”" for turn in ("Wait…", *turns, "…Go on."))
-                self.assert_pause_reply(chunk, [spoken("Wait"), *rows, spoken(last)], True, exact=False, counted=True)
+                self.assert_pause_reply(chunk, [spoken("Wait"), *rows, spoken(last)], True, exact=True, counted=True)
                 self.assert_pause_reply(chunk, [spoken("Wait"), *rows[:-1], spoken(last)], False)
 
     def test_system_row_cannot_stand_in_for_a_lost_compound_pause(self):
         for gap, pause in itertools.product(("", " ", "\n\n"), ("… —", "・・ —", "…??!")):
             notice, last = {"type": "SYSTEM", "text": f"“{pause}”"}, spoken("Go on.")
             chunk = gap.join((f"“{pause}”", f"“{pause}”", "“Go on.”"))
-            # An exact resume cannot place two equal turns with a gap. Generation then starts again.
-            self.assert_pause_reply(chunk, [notice, spoken(pause), last], True, exact=not gap, counted=True)
+            # #4777: exact resume places marked wordless SYSTEM turns in order too.
+            self.assert_pause_reply(chunk, [notice, spoken(pause), last], True, exact=True, counted=True)
             self.assert_pause_reply(chunk, [notice, last], False)
             # Also when the other pauses are at another place in the text.
             chunk = gap.join(("“…”", "“Yes.”", chunk))
@@ -1506,9 +1507,9 @@ class AutoQuoteGateTests(unittest.TestCase):
             self.assert_pause_reply(chunk, [spoken("…"), spoken("Yes."), notice, last], False)
             chunk = gap.join((f"“{pause}”", f"“{pause}”", "“Yes.”", "“…”", "“Go on.”"))
             self.assert_pause_reply(chunk, [notice, spoken("Yes."), spoken("…"), last], False)
-            # One row can join two turns that are not on the pause list.
-            chunk = gap.join((f"“{pause}”", "“．．”", "“…??!”", "“Go on.”"))
-            self.assert_pause_reply(chunk, [notice, spoken("．．…??!"), last], True, exact=not gap, counted=True)
+            # One row can join two turns that are not on the pause list (#4777 moved `．．` and `…??!` onto it).
+            chunk = gap.join((f"“{pause}”", "“・・ —”", "“… —”", "“Go on.”"))
+            self.assert_pause_reply(chunk, [notice, spoken("・・ —… —"), last], True, exact=not gap, counted=True)
             # A turn without an ellipsis at the same place does not hide them.
             chunk = gap.join(("“—”", f"“{pause}”", f"“{pause}”", "“Go on.”"))
             self.assert_pause_reply(chunk, [{"type": "SYSTEM", "text": "“—”"}, spoken(pause), last], False)
@@ -1542,9 +1543,9 @@ class AutoQuoteGateTests(unittest.TestCase):
                 # The narrator can use single quotes.
                 chunk = gap.join(("“…?”", "‘… —’", "“Go on.”"))
                 self.assert_pause_reply(chunk, [ask, *narrated("‘… —’"), last], True)
-        # But a lost turn in single quotes shows.
+        # But a lost turn in single quotes shows (including on exact resume, #4777).
         notice = {"type": "SYSTEM", "text": "“…—”"}
-        self.assert_pause_reply("“…—” ‘… —’ “Go on.”", [notice, last], False, exact=True)
+        self.assert_pause_reply("“…—” ‘… —’ “Go on.”", [notice, last], False)
         self.assert_pause_reply("“…—”‘ ?! ’‘…’“Wait.”", [spoken("…—"), spoken("?!"), spoken("Wait.")], False, system=False)
         late = {"type": "SYSTEM", "text": "“?…”"}
         for gap, pause in itertools.product(("", " ", "\n\n"), ("・・", "。。", "…")):
@@ -1577,9 +1578,8 @@ class AutoQuoteGateTests(unittest.TestCase):
                     ((pause, "…", turn), [notice, spoken("…"), spoken(turn)], 2),
                     ((pause, turn, "Yes."), [notice, spoken(turn), spoken("Yes.")], 1)):
                 chunk = gap.join(f"“{text}”" for text in (*turns, "Go on."))
-                # An exact resume cannot place two such turns with a gap. Generation then starts again.
-                self.assert_pause_reply(
-                    chunk, [*rows, last], bool(gap or lost), exact=(not gap or "…" in turns) if lost else bool(gap))
+                # #4777: unspaced marked SYSTEM turns before words now pass live, exact, and counted.
+                self.assert_pause_reply(chunk, [*rows, last], True, exact=True)
                 self.assert_pause_reply(chunk, [*rows[:lost], *rows[lost + 1:], last], False)
                 if lost == 1 and pause != "…":
                     self.assert_pause_reply(chunk, [notice, *narrated(turn), *rows[2:], last], False)
@@ -1609,11 +1609,11 @@ class AutoQuoteGateTests(unittest.TestCase):
                                 chunk, [*lead, *map(spoken, rows), last], self.params, next(pq.iter_chunk_quote_analyses([chunk])))
                             self.assertTrue(report["passed"], report["findings"])
 
-        # The narrator can have a turn in single quotes, but not one in double quotes.
+        # The narrator can have a turn in single quotes outside the pause list, not one in double quotes (#4777).
         for gap in (" ", "\n\n"):
-            for shown, accepted in (("‘……’", True), ("“……”", False)):
-                chunk = gap.join(("“…??!”", "“…??!”", shown, "“Go on.”"))
-                rows = [{"type": "SYSTEM", "text": "“…??!”"}, spoken("…??!"), *narrated("……"), last]
+            for shown, accepted in (("‘… —’", True), ("“… —”", False)):
+                chunk = gap.join(("“… —”", "“… —”", shown, "“Go on.”"))
+                rows = [{"type": "SYSTEM", "text": "“… —”"}, spoken("… —"), *narrated("… —"), last]
                 analysis = next(pq.iter_chunk_quote_analyses([chunk]))
                 with self.subTest(chunk=chunk):
                     report = worker.validate_segment_for_params(chunk, rows, self.params, analysis)
@@ -1626,22 +1626,23 @@ class AutoQuoteGateTests(unittest.TestCase):
             self.assert_pause_reply(chunk, [rows[0], *narrated("…", "……"), last], False)
 
     def test_turn_joined_beside_a_system_pause_is_not_lost(self):
-        last, options = spoken("Go on."), dict(exact=False, counted=True)
+        last, options = spoken("Go on."), dict(counted=True)
         for gap, pause in itertools.product((" ", "\n\n"), ("…??!", "!")):
             notice = {"type": "SYSTEM", "text": f"“{pause}”"}
             for first, second, printed in (("!", "——", "! ––"), ("?!", "…", "?! …"), ("！", "… —", "! … —"),
                                            ("——", "⋯", "—— …"), ("!", "・・・", "! …"), ("!", "…", "! ⋯")):
                 chunk = gap.join(f"“{text}”" for text in (pause, first, second, "Go on."))
-                self.assert_pause_reply(chunk, [notice, spoken(printed), last], True, **options)
+                self.assert_pause_reply(chunk, [notice, spoken(printed), last], True,
+                                        exact=printed == f"{first} {second}", **options)
                 self.assert_pause_reply(chunk, [notice, spoken(second), last], False)
             for turn in ("——", "?!"):
                 chunk = gap.join((f"“{pause}”", f"“{turn}”", "“… Go on.”"))
-                self.assert_pause_reply(chunk, [notice, spoken(f"{turn} … Go on.")], True, **options)
+                self.assert_pause_reply(chunk, [notice, spoken(f"{turn} … Go on.")], True, exact=True, **options)
                 self.assert_pause_reply(chunk, [notice, spoken("… Go on.")], False)
                 chunk = gap.join(("“Yes!”", f"“{turn}”", f"“{pause}”", "“Go on.”"))
                 self.assert_pause_reply(chunk, [spoken("Yes!"), notice, last], False)
         self.assert_pause_reply("“Yes!” “!” “!” “Go on.”", [spoken("Yes! !"), sign := {"type": "SYSTEM", "text": "“!”"}, last],
-                                True, **options)
+                                True, exact=True, **options)
         self.assert_pause_reply("“Yes!” “!” “!” “Go on.”", [spoken("Yes!"), sign, last], False)
 
     def test_lost_cut_half_beside_a_system_pause_is_refused(self):
@@ -1667,9 +1668,10 @@ class AutoQuoteGateTests(unittest.TestCase):
         rows = [*narrated("??!"), {"type": "SYSTEM", "text": "‘…??!’"}, spoken("・・"), spoken("…Go on.")]
         self.assert_pause_reply("??!”‘…??!’“・・”“…Go on.”", rows, False, before=("He nodded. “…", lead))
         # The half counts at the start of the chunk only, not beside the later SYSTEM pause.
+        # #4777: exact resume now accepts marked wordless SYSTEM pauses before another pause too.
         chunk = " —” “… —” “Wait.” “・・” “……” “Yes.”"
         rows = [spoken("—"), spoken("… —"), spoken("Wait."), {"type": "SYSTEM", "text": "“・・”"}, spoken("……"), spoken("Yes.")]
-        self.assert_pause_reply(chunk, rows, True, exact=False, before=("He nodded. “…", lead))
+        self.assert_pause_reply(chunk, rows, True, before=("He nodded. “…", lead))
         self.assert_pause_reply(chunk, rows[1:], False, before=("He nodded. “…", lead))
 
     def test_dropped_ellipsis_before_a_pause_and_a_system_pause_passes(self):
@@ -1749,7 +1751,7 @@ class AutoQuoteGateTests(unittest.TestCase):
         self.assert_pause_reply(
             "“…?” “。。?” “⋯” “Wait…” he said.",
             [{"type": "SYSTEM", "text": "…?"}, spoken("。。?"), {"type": "SYSTEM", "text": "“⋯”"},
-             {"type": "SYSTEM", "text": "“Wait…”"}, *tag], True)
+             {"type": "SYSTEM", "text": "Wait…"}, *tag], True)
         # The ellipsis of a worded turn beside these turns is not one of theirs.
         for turns in (("Wait…", "…!!!", "…?", "。。"), ("…!!!", "…?", "。。", "…So?")):
             chunk = " ".join(["Tom looked over.", *(f"“{turn}”" for turn in turns), "he said."])
@@ -1872,11 +1874,11 @@ class AutoQuoteGateTests(unittest.TestCase):
         self.assert_pause_reply(chunk, [*narrated("Tom said,"), notice, spoken("?…"), *narrated("…"), spoken("…So?")], True)
         self.assert_pause_reply("“?。。”\n\n“…!”\n\n“Go on.”",
                                 [spoken("?。。"), {"type": "SYSTEM", "text": "“…!”"}, spoken("Go on.")], True)
-        # A row can join two turns without a space between them. It has every mark in the source order.
+        # A row can join two turns without a space when one is outside the pause list (#4777 moved `…???`/`…??!` onto it).
         before = ("Ann waited.", narrated("Ann waited."))
-        for source, reply, first in (("“。。。” “…???”", "。。。…???", None), ("“……” “…???”", "………???", None),
-                                     ("“。。??!” “……” “…!”", "。。??! | ………!", before), ("“…??!” “?…” “…”", "…??! | ?……", None),
-                                     ("“……” “…???” “…”", "………???…", None), ("“?…” 。。 “…!”", "?…。。…!", None)):
+        for source, reply, first in (("“。。。” “… —”", "。。。… —", None), ("“……” “… —”", "……… —", None),
+                                     ("“。。 —” “……” “…!”", "。。 — | ………!", before), ("“… —” “?…” “…”", "… — | ?……", None),
+                                     ("“……” “… —” “…”", "……… —…", None), ("“?…” 。。 “…!”", "?…。。…!", None)):
             for system in (True, False):
                 rows = [*narrated("Tom looked over."), *map(spoken, reply.split(" | ")), *narrated("he said.")]
                 self.assert_pause_reply(f"Tom looked over. {source} he said.", rows, True, system=system, exact=False,
@@ -1886,8 +1888,8 @@ class AutoQuoteGateTests(unittest.TestCase):
         self.assert_pause_reply("Tom looked over. “…?” “。。” “。。?” he said.",
                                 [*narrated("Tom looked over."), notice, spoken("。。。。?"), *narrated("he said.")], True, exact=False,
                                 before=before)
-        self.assert_pause_reply("“…??!” “⋯” “…??!” “Go on.”",
-                                [{"type": "SYSTEM", "text": "“…??!”"}, spoken("⋯…??!"), spoken("Go on.")], True, exact=False)
+        self.assert_pause_reply("“… —” “⋯” “… —” “Go on.”",
+                                [{"type": "SYSTEM", "text": "“… —”"}, spoken("⋯… —"), spoken("Go on.")], True, exact=False)
         # A dash opens speech too, but the narrator's dots behind the pause are not a quoted turn.
         self.assert_pause_reply("— “。。” … he said.", [*narrated("—"), spoken("。。"), *narrated("…", "he said.")], True)
         # A quotation in the words of a turn belongs to them.
@@ -5669,7 +5671,7 @@ class AutoQuoteGateTests(unittest.TestCase):
         self.assert_pause_reply("“・・” “—…” “?…” “Yes…?” “……”", rows, True)
         rows = [*narrated("Tom looked over."), spoken("Wait…"), {"type": "SYSTEM", "text": "«。。?»"}, spoken("‥"),
                 {"type": "SYSTEM", "text": "“…—”"}, spoken("Wait…"), *narrated("he said.")]
-        self.assert_pause_reply("Tom looked over.“Wait…” «。。?»“‥” “…—”“Wait…” he said.", rows, False, exact=True)
+        self.assert_pause_reply("Tom looked over.“Wait…” «。。?»“‥” “…—”“Wait…” he said.", rows, True)
 
     def test_pause_keeps_its_own_sign_beside_a_plain_pause(self):
         # #3359. A plain pause agrees with any sign, so only the whole sequence shows that a sign moved.

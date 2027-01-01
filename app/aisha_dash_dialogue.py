@@ -2447,12 +2447,16 @@ def dash_line_unverified_ranges(text, convention=None, weak_dash=None):
     """
     ranges = []
     for match in iter_dash_lines(text, convention, weak_dash):
-        _parts, ambiguous, first_break, tails, _quotes = get_dash_line_reading(
+        parts, ambiguous, first_break, tails, _quotes = get_dash_line_reading(
             text, match.start(1), match.end(1))
         if not ambiguous:
             continue
         if tails:
             ranges.extend(tails)
         elif first_break is not None:
+            limit = len(text[:match.end(1)].rstrip(HORIZONTAL_SPACE + "\r"))
+            if (len(parts) > 1 and parts[-1][0] == "NARRATOR" and parts[-1][2] == limit
+                    and text[limit - 1] == "," and first_break[1] >= parts[0][2]):
+                continue
             ranges.append((first_break[1], match.end(1)))
     return ranges

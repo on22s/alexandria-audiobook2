@@ -80,7 +80,7 @@ from roxy_speaker_phrases import _DEVICE_NAMING_VERB_PAT
 from lara_paired_quotes import _get_outer_quote_intervals, _paired_quote_intervals
 from lara_single_quote_scan import _scan_single_quoted_speech_spans, get_single_quoted_speech_spans
 
-_PAUSE_CANDIDATE = lazy_compile(_PAUSE_OPENER + r"\s*(?:[—–―?!？！-]{1,2}\s*)?(?:[…⋯‥]|\.\s*\.|・・|。。)")
+_PAUSE_CANDIDATE = lazy_compile(_PAUSE_OPENER + r"\s*(?:(?:[—–―-]|[?!？！]+)\s*)?(?:[…⋯‥]|[.．]\s*[.．]|・・|。。)")
 
 
 def _is_pause_opener(text, start):

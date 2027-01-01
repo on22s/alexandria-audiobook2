@@ -35,6 +35,7 @@ from roxy_quote_vocabulary import (
     _SINGLE_QUOTE_MAX_SPAN,
     _SINGLE_QUOTE_OPEN_CLOSE,
     _STRAIGHT_SINGLE_ELISION,
+    _TIME_UNIT,
 )
 from roxy_quote_marks import (
     _contains_paired_quote,
@@ -43,7 +44,12 @@ from roxy_quote_marks import (
     _is_single_quote_opener,
 )
 from roxy_quote_source_evidence import _is_mixed_sibling_reporting_tag
-from roxy_auto_quote_roles import _is_auto_sentence_dot, _is_title_case_phrase
+from roxy_auto_quote_roles import (
+    _AUTO_EVENT_OR_TIME_NOUNS,
+    _is_auto_sentence_dot,
+    _is_auto_speaker_word,
+    _is_title_case_phrase,
+)
 
 
 def get_range_reach(ranges):
@@ -194,6 +200,35 @@ def _is_no_single_name(name):
     return name.split()[0].casefold().rstrip("—–―-") in _LINKING_ADVERBS or bool(_SECOND_LABEL.search(name))
 
 
+_CORNER_BRACKET_SPEAKER_WORDS = frozenset({"all", "both", "everyone", "everybody", "it"})
+_CORNER_BRACKET_THOUGHTS = frozenset({
+    "ah", "eh", "hey", "hm", "hmm", "huh", "oh", "oops", "really", "seriously",
+    "ugh", "uh", "um", "wait", "well", "whoa", "woah", "wow",
+})
+
+
+def _is_corner_bracket_thought_or_opener(name):
+    """True when a bare cue before corner brackets is a thought lead-in or sentence opener (#4778).
+
+    Genuine character cues with trailing `?` or `…` (`Girl?`, `Tomas…`, `Mara…`) and group/pronoun cues
+    (`Both`, `All`, `It`, `She`) stay preserved.
+    """
+    words = name.split()
+    first = words[0].casefold()
+    stem = first.rstrip("?？…—–-")
+    is_opener = (
+        stem not in _CORNER_BRACKET_SPEAKER_WORDS
+        and re.fullmatch(_PERSONAL_PRONOUN_SUBJECT, stem) is None
+        and (stem.capitalize() in _SENTENCE_STARTERS or stem in _SENTENCE_OPENING_WORDS
+             or stem in _LINKING_ADVERBS
+             or re.fullmatch(_AUTO_REPORT_DET, stem) is not None
+             or re.fullmatch(_AUTO_CLAUSE_PREPS, stem) is not None)
+    )
+    if len(words) == 1 and is_opener:
+        return True
+    return _holds_printed_thought(name) and (is_opener or stem in _CORNER_BRACKET_THOUGHTS)
+
+
 def _holds_printed_thought(name):
     """A script can print the unknown-speaker mark alone or after a name (`Girl???`)."""
     return any(set("?？…") & set(word.removesuffix("???")) for word in name.split())
@@ -274,8 +309,15 @@ def _ends_spoken_cue_line(text, close, speech):
 
 def _is_spoken_cue_line(text, opener, close, name, speech, *, own_line):
     """Check for a whole spoken line and seek another cue when the format is ambiguous (#4696)."""
+    words = name.split()
+    first_cf, head_cf = words[0].casefold(), words[-1].casefold()
+    is_det = len(words) >= 2 and re.fullmatch(_AUTO_REPORT_DET, first_cf) is not None
+    if is_det and (head_cf in _AUTO_EVENT_OR_TIME_NOUNS
+                   or re.fullmatch(_TIME_UNIT, head_cf) is not None
+                   or _DASH_HEADING_SHAPE.match(head_cf) is not None):
+        return False
     doubtful = _is_title_case_phrase(speech) or _is_lead_in_word(name)
-    script = own_line and name != name.upper() and not re.fullmatch(_AUTO_REPORT_DET, name.split()[0].casefold())
+    script = own_line and name != name.upper() and not (is_det and _is_auto_speaker_word(head_cf))
     if not _ends_spoken_cue_line(text, close, speech):
         # A tag or stage direction can follow a turn in a script. Stage directions can
         # support another non-doubtful turn, but neither can make a title into a name.
@@ -299,8 +341,8 @@ def _continues_previous_sentence(previous_tail, opener, raw, before):
                      or prior.endswith(".") and not _is_auto_sentence_dot(prior, len(prior) - 1)))
 
 
-def _is_doubted_open_label(name, raw, opener, previous_tail):
-    """True when #4693 or #4696 doubted an unclosed cue that did not merely wait for a closer."""
+def _is_doubted_open_label(name, raw, opener, previous_tail, mark=""):
+    """True when #4693, #4696 or #4778 doubted an unclosed cue that did not merely wait for a closer."""
     before = raw.rstrip()
     if _continues_previous_sentence(previous_tail, opener, raw, before):
         return False
@@ -308,6 +350,8 @@ def _is_doubted_open_label(name, raw, opener, previous_tail):
         return _is_cue_name(name)
     if _SINGLE_LINE_BREAK.search(raw, len(before)):
         return False
+    if mark in ("「", "『"):
+        return _is_no_single_name(name) or _is_corner_bracket_thought_or_opener(name)
     return _is_no_single_name(name) or _holds_printed_thought(name)
 
 
@@ -327,7 +371,7 @@ def _is_source_label(text, opener, close, name, raw, speech, previous_tail, next
     if _SINGLE_LINE_BREAK.search(raw, len(before)):
         return False
     if text[opener] in "「『":
-        return True
+        return before_label_doubts or not _is_corner_bracket_thought_or_opener(name)
     if not before_label_doubts and _holds_printed_thought(name):
         return False
     if (speech[:1].islower() or close >= len(text) or text[close].isspace()
@@ -607,5 +651,5 @@ _AUTO_ELLIPSIS_BODY = lazy_compile(r"(?=[\s.…]*(?:…|\.\s*\.))[\s.…]+|\s*(?
 # Take each row of dots whole. There are many ways to split one: each four dots more took almost five times longer (#3926).
 # AFTER-PY310: use possessive repeats, `\.{3,}+` instead of `\.{3,}(?!\.)`, the same for `・` and `。` (3.11)
 _PAUSE_BODY = lazy_compile(
-    r"(?P<bare>(?=[\s.…⋯‥]*(?:[…⋯‥]|\.\s*\.))[\s.…⋯‥]+|\s*(?:・{2,}|。{2,})\s*)|"
-    r"\s*(?:[—–―-]\s*|[?!？！]{1,2})?(?:[…⋯‥]|\.{3,}(?!\.)|・{2,}(?!・)|。{2,}(?!。))+(?:[?!？！]{1,2}|[—–―-])?\s*")
+    r"(?P<bare>(?=[\s.．…⋯‥]*(?:[…⋯‥]|[.．]\s*[.．]))[\s.．…⋯‥]+|\s*(?:・{2,}|。{2,})\s*)|"
+    r"\s*(?:[—–―-]\s*|[?!？！]+)?(?:[…⋯‥]|[.．]{3,}(?![.．])|・{2,}(?!・)|。{2,}(?!。))+(?:[?!？！]+|[—–―-])?\s*")

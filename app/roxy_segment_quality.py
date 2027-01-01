@@ -45,6 +45,7 @@ from roxy_single_quote_spans import (
     _fold_segment_text,
     _get_auto_quote_gate_spans,
     _get_original_analysis,
+    _iter_single_pauses,
     _walk_auto_quote_rows,
 )
 from roxy_quote_regions import analyze_outer_quote_regions
@@ -191,7 +192,7 @@ def _get_pause_groups(match, window, tail, head):
     if any(len(group) < 3 for group in groups):
         ordered = [body for body in (tail, *window, head) if body]
         if len(groups) != len(ordered) or any(
-                len(group) < 2 or (len(group) == 2 and body.strip() != "..")
+                len(group) < 2 or (len(group) == 2 and unicodedata.normalize("NFKC", body).strip() != "..")
                 for group, body in zip(groups, ordered, strict=True)):
             return [match.group()]
     groups[0] = match.string[match.start():match.start("dots")] + groups[0]
@@ -248,7 +249,7 @@ def _has_reply_ellipses(pieces):
     return all(_REPLY_ELLIPSIS.search(body) for _, body, _ in pieces if body)
 
 
-def _get_pause_row_marks(texts, label_words, windows, heads, tails, adjacent, sequences):
+def _get_pause_row_marks(texts, label_words, windows, heads, tails, adjacent, sequences, *, rows=(), model_system=False):
     # Index literal runs once, including marks inside worded rows. Count
     # the gaps with the gate's tokenizer so CJK offsets stay in sync.
     offsets = [0]
@@ -310,22 +311,19 @@ def _get_pause_row_marks(texts, label_words, windows, heads, tails, adjacent, se
             pos, sign = match.end(), match.end("dots")
         if marks[offset] and marks[offset][-1].run == number:
             marks[offset][-1] = marks[offset][-1]._replace(after=text[sign:run.end()])
-    for words, pieces in sequences.items():
-        # Match the exact ordered source sequence first. Read each row's
-        # literal marks at this word position, not its runs, so a dash or
-        # stop at a run edge keeps its place. A row holds whole pieces.
-        # Marks after the last quoted turn's own belong to the next quote, and
-        # the ordinary gate alone judges them (R40). An unmatched ellipsis
-        # that could continue the pause's spelling keeps the full comparison.
-        # The pattern for an ellipsis in a reply does not see `。。`. Beside
-        # such a turn, only the required pauses have to match.
-        split, rest = deque(), deque(pieces)
-        seen = _has_reply_ellipses(pieces)
-        needed = max((i + 1 for i, (_, _, own) in enumerate(pieces) if own or seen and own is not False), default=0)
-        read = len(pieces)
+    def match_sequence(words, seq, *, skip_optional=False):
+        split, rest = deque(), deque(seq)
+        seen = _has_reply_ellipses(seq)
+        needed = max((i + 1 for i, (_, _, own) in enumerate(seq) if own or seen and own is not False), default=0)
+        read = len(seq)
         for index, raw in runs[words]:
             literal, pos = " ".join(unicodedata.normalize("NFKC", raw).split()), 0
             joined_inner_gap = False
+            if skip_optional and len(rest) == len(seq) and offsets[index] == words:
+                while rest and rest[0][2] is False and rest[0][0] != " ":
+                    rest.popleft()
+                    if rest and rest[0][0] == " ":
+                        rest.popleft()
             while rest and pos < len(literal):
                 piece, body, mine = rest[0]
                 if literal[pos] == " ":
@@ -340,20 +338,32 @@ def _get_pause_row_marks(texts, label_words, windows, heads, tails, adjacent, se
                     rest.popleft()
                     joined_inner_gap = False
                     continue
+                if piece == " ":
+                    break
                 # A pause may also keep its own inner space (`— …`, #3320).
                 forms = {piece, " ".join(unicodedata.normalize("NFKC", body).split())} if mine is not False and body else {piece}
                 spelled = "(?:" + "|".join(map(re.escape, sorted(forms, key=len, reverse=True))) + ")"
                 own = re.compile(spelled).match(literal, pos)
-                # A single-curly pause may keep both of its own delimiters,
-                # never just one of them.
-                kept = mine == "‘" and re.compile("‘ ?" + spelled + " ?’").match(literal, pos)
-                if mine == "‘" and not kept and (
+                # A single-curly pause or a marked SYSTEM pause may keep both of
+                # its own source delimiters, never just one of them (#4777).
+                opener, closer = mine if isinstance(mine, tuple) else (None, None)
+                is_single = opener == "‘"
+                is_system_kept = (opener is not None and model_system
+                                  and index < len(rows) and is_model_system_row(rows[index], True))
+                kept = ((is_single or is_system_kept)
+                        and re.compile(re.escape(opener) + " ?" + spelled + " ?" + re.escape(closer)).match(literal, pos))
+                if is_single and not kept and (
                         literal[pos] == "‘" or own
                         and literal[own.end():].lstrip(" ").startswith("’")
                         and not (len(rest) > 1 and rest[1][0] == "’")):
                     partial.setdefault(words, index)
-                    break
-                if piece == " " or not (kept or own):
+                    return None, None, False
+                if not (kept or own):
+                    if skip_optional and pos == 0 and mine is False:
+                        rest.popleft()
+                        if rest and rest[0][0] == " ":
+                            rest.popleft()
+                        continue
                     break
                 rest.popleft()
                 joined_inner_gap = (body is not None and " " in literal[pos:(kept or own).end()]
@@ -364,20 +374,37 @@ def _get_pause_row_marks(texts, label_words, windows, heads, tails, adjacent, se
             if pos != len(literal):
                 # Only a source mark after the quoted turns can own a changed one.
                 read -= len(rest)
-                complete = needed < len(pieces) and read >= needed
+                complete = needed < len(seq) and read >= needed
                 break
             if rest and rest[0][0] == " ":
                 # A row boundary also separates the two members.
                 rest.popleft()
         else:
-            complete = len(pieces) - len(rest) >= needed
+            complete = len(seq) - len(rest) >= needed
+        early_at = None
         if complete and rest and needed:
-            last = pieces[needed - 1][0]
+            last = seq[needed - 1][0]
             if any(body and text.startswith(last[-size:])
                    for text, body, _ in rest for size in range(1, len(last) + 1)):
                 complete = False
             else:
-                early[words] = read
+                early_at = read
+        return split, early_at, complete
+
+    for words, pieces in sequences.items():
+        # Match the exact ordered source sequence first. Read each row's
+        # literal marks at this word position, not its runs, so a dash or
+        # stop at a run edge keeps its place. A row holds whole pieces.
+        # Marks after the last quoted turn's own belong to the next quote, and
+        # the ordinary gate alone judges them (R40). An unmatched ellipsis
+        # that could continue the pause's spelling keeps the full comparison.
+        # The pattern for an ellipsis in a reply does not see `。。`. Beside
+        # such a turn, only the required pauses have to match.
+        split, early_at, complete = match_sequence(words, pieces, skip_optional=False)
+        if not complete and words not in partial and any(own is False and txt != " " for txt, _, own in pieces):
+            split, early_at, complete = match_sequence(words, pieces, skip_optional=True)
+        if complete and early_at is not None:
+            early[words] = early_at
         if complete and split:
             marks[words] = split
     for words, joins in adjacent.items():
@@ -518,7 +545,7 @@ def _get_pause_sequence(source, spans, turns, first=0):
     while hi < len(source) and not source[hi].isalnum():
         hi += 1
     delimiters = {pos for span in spans for pos in span}
-    own = {start for start, _ in spans}
+    own = {start: end for start, end in spans}
     # Only a pair with both delimiters in this chunk can be half kept. The
     # cut check owns a trailing cut half, including its spelling (R48).
     cut = {start for start, end in spans if end >= len(source)}
@@ -551,7 +578,7 @@ def _get_pause_sequence(source, spans, turns, first=0):
 
     def get_opener(owner):
         if owner and owner[0] in own:
-            return owner[0] < 0 or owner[0] in cut or source[owner[0]]
+            return owner[0] < 0 or owner[0] in cut or (source[owner[0]], source[own[owner[0]]])
         if not owner or owner[0] not in turns:
             return False
         return "" if source[:owner[0]].endswith("‘") else None
@@ -637,7 +664,36 @@ def _get_joined_turn_owners(quoted, marks):
     return owners
 
 
-def _get_misplaced_pause_row(quoted, before, marks, words, offsets, *, respell_short_leaders=False):
+def _get_pause_comparison_items(quoted, before, marks, words, offsets, *, respell_short_leaders=False):
+    """-> list of (old_signs, new_signs, source_size, printed_size, mark) for ordered quoted pauses."""
+    turns = [_get_pause_signs(text) for text in quoted]
+    found = _get_pause_turn_signs(marks, turns, words, offsets, _get_pause_signs(before))
+    sizes = [(_get_pause_dot_length(text), _get_pause_dot_length(mark.text))
+             for text, mark in zip(quoted, marks, strict=True)]
+    if respell_short_leaders:
+        sizes = [(printed if printed == 3 and _REPLY_ELLIPSIS.search(text)[0] == "\u2024\u2024" else size, printed)
+                 for text, (size, printed) in zip(quoted, sizes, strict=True)]
+    return [(old, new, size, printed, mark)
+            for old, new, (size, printed), mark in zip(turns, found, sizes, marks, strict=True)]
+
+
+def _get_cross_window_misplaced_row(items):
+    """-> the row of the first pause whose sign, sign order, or dot length moved across words (#4777), or None."""
+    dropped = [Counter(old) - Counter(new) for old, new, *_ in items]
+    lost = sum(dropped, Counter())
+    reordered = [not Counter(new) - Counter(old) and _get_owned_sign_count(new, old) < len(new)
+                 for old, new, *_ in items]
+    replaced = {old for (old, *_), is_reordered in zip(items, reordered, strict=True) if is_reordered}
+    lost_sizes = {size for _, _, size, printed, _ in items if printed != size}
+    for number, (old, new, size, printed, mark) in enumerate(items):
+        added = Counter(new) - Counter(old)
+        if (added & lost or reordered[number] and new in replaced
+                or printed != size and printed in lost_sizes):
+            return mark.row
+    return None
+
+
+def _get_misplaced_pause_row(quoted, before, marks, words, offsets, *, respell_short_leaders=False, items=None):
     """-> the row of the first pause with a sign that another pause lost, or None (#3359).
 
     Several pauses at one word position have no words to tell them apart, and a turn without a question or exclamation
@@ -648,19 +704,19 @@ def _get_misplaced_pause_row(quoted, before, marks, words, offsets, *, respell_s
     in the required pauses only, so this check does it for every turn. `quoted` has the text of each quoted turn,
     `marks` has its reply mark, and `before` is the source text before these turns.
     """
-    turns = [_get_pause_signs(text) for text in quoted]
-    found = _get_pause_turn_signs(marks, turns, words, offsets, _get_pause_signs(before))
+    if items is None:
+        items = _get_pause_comparison_items(
+            quoted, before, marks, words, offsets, respell_short_leaders=respell_short_leaders)
+    turns = [old for old, *_ in items]
+    found = [new for _, new, *_ in items]
+    sizes = [(size, printed) for _, _, size, printed, _ in items]
+    marks = [mark for *_, mark in items]
     dropped = [Counter(old) - Counter(new) for old, new in zip(turns, found, strict=True)]
     lost = sum(dropped, Counter())
     # `?…` and `…?` have the same signs, so also compare the order in the turns that got no sign.
     reordered = [not Counter(new) - Counter(old) and _get_owned_sign_count(new, old) < len(new)
                  for old, new in zip(turns, found, strict=True)]
     replaced = set(itertools.compress(turns, reordered))
-    sizes = [(_get_pause_dot_length(text), _get_pause_dot_length(mark.text))
-             for text, mark in zip(quoted, marks, strict=True)]
-    if respell_short_leaders:
-        sizes = [(printed if printed == 3 and _REPLY_ELLIPSIS.search(text)[0] == "\u2024\u2024" else size, printed)
-                 for text, (size, printed) in zip(quoted, sizes, strict=True)]
     lost_sizes = {size for size, printed in sizes if printed != size}
     whole = {(old, size) for old, (size, _) in zip(turns, sizes, strict=True)}
     intact = {(mark.row, old, size) for mark, old, new, (size, printed) in zip(marks, turns, found, sizes, strict=True)
@@ -749,7 +805,7 @@ def _is_stray_closer(source, at):
     return max(source.rfind(opener, 0, at) for opener in openers) <= closed
 
 
-def _get_placed_system_marks(source, entries, analysis):
+def _get_placed_system_marks(source, entries, analysis, *, exact=False):
     """-> the offsets of the source marks that no word can place, and the (number, row) pairs left without them.
 
     That is each spoken or SYSTEM row that is a whole quotation without words (#3357), and a stray closing mark behind
@@ -760,6 +816,9 @@ def _get_placed_system_marks(source, entries, analysis):
     pieces = [(match.group(), starts[match.start()], ends[match.end() - 1], len(tokens(match.group())))
               for match in _AUTO_WORDS.finditer(scan)]
     pairs = {left: right for left, right, _ in analysis.get("outer_quote_pairs", ())}
+    for left, right in _iter_single_pauses(source):
+        if left not in pairs and not any(a <= left <= b for a, b in pairs.items()):
+            pairs[left] = right
     closed = deque((left, right + 1) for left, right in sorted(pairs.items()))
     word_starts = [len(source)] * (len(pieces) + 1)
     for index in range(len(pieces) - 1, -1, -1):
@@ -786,16 +845,45 @@ def _get_placed_system_marks(source, entries, analysis):
         is_system = is_model_system_row(row, True)
         if not words:
             own = _get_system_pieces(text)
-            holds = held and any(own == _get_system_pieces(" ".join(
-                source[start + inner:end - inner] for start, end in held)) for inner in (0, 1))
+            holds = held and (
+                own == _get_system_pieces(source[held[0][0]:held[-1][1]])
+                or any(own == _get_system_pieces(" ".join(
+                    source[start + inner:end - inner] for start, end in held)) for inner in (0, 1))
+            )
+            if exact and holds and len(held) > 1 and not is_system:
+                has_gap = any(any(c.isspace() for c in source[a[1]:b[0]]) for a, b in itertools.pairwise(held))
+                if has_gap:
+                    spaced = " ".join(source[start + 1:end - 1].strip() for start, end in held)
+                    raw_spaced = " ".join(source[start:end].strip() for start, end in held)
+                    folded_text = re.sub(r"\s+", " ", _fold_segment_text(text).strip())
+                    if folded_text not in (
+                            re.sub(r"\s+", " ", _fold_segment_text(spaced).strip()),
+                            re.sub(r"\s+", " ", _fold_segment_text(raw_spaced).strip())):
+                        holds = False
             if not is_system and row.get("type") != "SPOKEN":
                 if holds:
                     return set(), []  # Narration holds a quotation, so the refusal stands.
                 closed.extendleft(reversed(held))
+                if exact and text.strip():
+                    unquoted_gap = "".join(" " if i in taken else source[i] for i in range(at, word_starts[cursor]))
+                    if re.sub(r"\s+", " ", text.strip()) not in re.sub(r"\s+", " ", unquoted_gap):
+                        return set(), []
             elif holds:
                 taken.update(*(range(start, end) for start, end in held))
                 continue
-        if not words or not is_system:
+            elif is_system and held and own:
+                gap_pieces = _get_system_pieces(source[at:held[0][0]])
+                if len(own) <= len(gap_pieces) and all(
+                        left[0] == right[0] for left, right in zip(gap_pieces[-len(own):], own, strict=True)):
+                    closed.extendleft(reversed(held))
+            elif row.get("type") == "SPOKEN" and at == 0 and own and (
+                    closers := [pos for pos in analysis.get("outer_quote_closers", ())
+                                if 0 < pos < (held[0][0] if held else word_starts[cursor])]) and (
+                    own == _get_system_pieces(source[:closers[0]])):
+                closed.extendleft(reversed(held))
+            elif exact and row.get("type") == "SPOKEN":
+                return set(), []
+        if exact or not words or not is_system:
             kept.append((number, row))
             continue
         scanned, places, _ = _get_folded_word_offsets(text)
@@ -875,22 +963,23 @@ def _is_silent_turn_lost(source, entries, analysis):
     return False
 
 
-def _get_system_text_mismatch(source, source_tokens, entries, analysis):
+def _get_system_text_mismatch(source, source_tokens, entries, analysis, *, exact=False):
     """-> the number of the first row that breaks the text check of a SYSTEM reply, or None.
 
     `_get_model_system_mismatch` finds a row by its words, and gives the marks behind them to the row before. When it
-    refuses a reply, take out the marks that a row holds in their source order, and check the rest.
+    refuses a reply, take out the marks that a row holds in their source order, and check the rest. With `exact=True`,
+    every wordless row in `entries` must match its exact source turn and no silent turn may be lost.
     """
     mismatch = _get_model_system_mismatch(source, source_tokens, entries, analysis)
     if mismatch is None or not all(isinstance(row, dict) and isinstance(row.get("text"), str) for row in entries):
         return mismatch
-    taken, kept = _get_placed_system_marks(source, entries, analysis)
+    taken, kept = _get_placed_system_marks(source, entries, analysis, exact=exact)
     if not taken:
         return mismatch
     if _is_silent_turn_lost(source, entries, analysis):
-        unmasked = analysis.get("unmasked_analysis")
+        unmasked = analysis.get("unmasked_analysis") or analysis
         # `_validate_typed_segment_quality` runs the pause check next. If that finds the lost turn, it names a better row.
-        if unmasked is None or _get_hidden_pause_mismatch(source, entries, unmasked) is None:
+        if exact or _get_hidden_pause_mismatch(source, entries, unmasked) is None:
             return mismatch
     masked = _get_system_masked_source(analysis.get("system_masked_source", source), taken)
     rest = _get_model_system_mismatch(
@@ -1091,7 +1180,8 @@ def _get_printed_pause_mismatch(source, rows, pauses, model_system, regions, *, 
     leading_end = pauses[0][1] if pauses[0][0] < 0 else 0
     windows, adjacent, sequences, spans = _get_pause_windows(
         source, required, first, heads, _get_quoted_mark_turns(source, regions, leading_end))
-    offsets, marks, early, partial = _get_pause_row_marks(texts, label_words, windows, heads, tails, adjacent, sequences)
+    offsets, marks, early, partial = _get_pause_row_marks(
+        texts, label_words, windows, heads, tails, adjacent, sequences, rows=rows, model_system=model_system)
     if word_regions is not None:
         # Legacy recovery allows retained delimiters. Compare narration and
         # enclosing or reopened speech by their source word positions.
@@ -1105,6 +1195,8 @@ def _get_printed_pause_mismatch(source, rows, pauses, model_system, regions, *, 
     positions = iter(required)
     compact_rows = {}
     cursor = int(first and not texts[0].strip())
+    cross_window_items = []
+    cross_window_offsets = set()
     for words, window in windows.items():
         if not any(window):
             continue
@@ -1208,11 +1300,16 @@ def _get_printed_pause_mismatch(source, rows, pauses, model_system, regions, *, 
                 for number, place in zip(voiced, quoted, strict=True):
                     candidates[number] = candidates[number]._replace(optional=not places[place][1])
             lead = "".join(text for text, _, _ in itertools.takewhile(lambda piece: piece[2] is False, pieces))
-            misplaced = _get_misplaced_pause_row([places[place][0] for place in quoted], lead,
-                                                 [candidates[number] for number in voiced], words, offsets,
-                                                 respell_short_leaders=respell_short_leaders)
+            window_items = _get_pause_comparison_items(
+                [places[place][0] for place in quoted], lead, [candidates[number] for number in voiced],
+                words, offsets, respell_short_leaders=respell_short_leaders)
+            misplaced = _get_misplaced_pause_row(
+                [places[place][0] for place in quoted], lead, [candidates[number] for number in voiced],
+                words, offsets, respell_short_leaders=respell_short_leaders, items=window_items)
             if misplaced is not None:
                 return misplaced
+            cross_window_items.extend(window_items)
+            cross_window_offsets.add(words)
         elif readable and len(voiced) < len(quoted) and len(candidates) < len(places):
             owners = _get_joined_turn_owners([places[place] for place in quoted], [candidates[number] for number in voiced])
             if owners is None:
@@ -1279,6 +1376,8 @@ def _get_printed_pause_mismatch(source, rows, pauses, model_system, regions, *, 
             for extra, *_ in candidates:
                 if not spoken(rows[extra]) and not tokens(texts[extra]):
                     return extra
+    if len(cross_window_offsets) > 1:
+        return _get_cross_window_misplaced_row(cross_window_items)
     return None
 
 
@@ -1566,15 +1665,23 @@ def _validate_typed_segment_quality(source_text, entries, quote_analysis=None, *
     else:
         return _validate_segment_quality(source_text, entries, analysis, **options)
 
+    def check_unmasked_hidden(rep):
+        if (model_system and rep["passed"] and "unmasked_analysis" not in analysis
+                and any(is_model_system_row(row, True) and not tokens(row["text"]) for row in entries)):
+            hidden = _get_hidden_pause_mismatch(source_text, entries, analysis)
+            if hidden is not None:
+                return _get_pause_refusal(rep, source_text, entries, analysis, hidden)
+        return rep
+
     original = _get_original_analysis(analysis)
     report = _validate_segment_quality(source_text, entries, original, **options)
     if original is analysis:
-        return report
+        return check_unmasked_hidden(report)
     pauses = analysis.get("auto_quote_pauses")
     if not pauses:
         # The original partition already checks each neighbour. Apply the
         # same gate with just the pause roles and cut edges bound.
-        return _validate_segment_quality(source_text, entries, analysis, **options)
+        return check_unmasked_hidden(_validate_segment_quality(source_text, entries, analysis, **options))
     source = analysis.get("system_masked_source", source_text)
     if (not report["passed"] and analysis.get("auto_quote_spans")
             and all(f["code"] in _ROW_QUOTE_CODES or f["code"] == "segment_text_mismatch"
@@ -1590,7 +1697,7 @@ def _validate_typed_segment_quality(source_text, entries, quote_analysis=None, *
     mismatch = _get_pause_mismatch(source, entries, pauses, model_system, analysis["regions"],
                                    raw_source=source_text)
     if mismatch is None and (not report["passed"] or _matches_pause_route(entries, source, analysis, model_system)):
-        return report
+        return check_unmasked_hidden(report)
     return _get_pause_refusal(report, source_text, entries, analysis, mismatch)
 
 

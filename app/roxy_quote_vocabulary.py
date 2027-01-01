@@ -146,7 +146,7 @@ _AUTO_ORIGIN_PREDICATE = lazy_compile(
 # Cheap candidates only. Pairing and the whole body decide whether the
 # marks belong to a pause. A cut can leave just one dot on either side.
 _PAUSE_OPENER = "[‘'" + re.escape("".join(QUOTE_MARKS)) + "]"
-_PAUSE_HALF = r"[\s.…⋯‥・。—–―?!？！-]+"
+_PAUSE_HALF = r"[\s.．…⋯‥・。—–―?!？！-]+"
 _LEADING_PAUSE_HALF = lazy_compile(_PAUSE_HALF + "[’" + re.escape("".join(sorted(_PAIRED_CLOSERS))) + "]")
 _TRAILING_PAUSE_HALF = lazy_compile(_PAUSE_OPENER + _PAUSE_HALF + r"\Z")
 

@@ -213,18 +213,46 @@ def _get_letter_places(rows, text):
 
 def _get_mark_places(rows, text, letters):
     """-> {(row, offset): place}: the mark of `text` that each quotation mark of the rows stands for."""
-    result, typed, left = {}, [], -1
+    result, typed, left, prev_row = {}, [], -1, None
+    any_mark = f"[{re.escape(''.join(sorted(_MARKS)))}]"
 
     def place_marks(right, row):
         marks = [at for at in range(left + 1, right) if text[at] in _MARKS]
         if len(marks) != len(typed):
             # The first ones end what was said before, and the ones before the next word open it.
-            behind = [spot for spot in typed if spot[2] or spot[0] != row]
             ahead = [spot for spot in typed if not spot[2] and spot[0] == row][-len(marks):]
             for spot, at in zip(ahead, marks[-len(ahead):] if ahead else (), strict=False):
                 result[spot[:2]] = at
             marks = marks[:len(marks) - len(ahead)]
-            typed[:] = behind
+            trailing = [spot for spot in typed if spot[0] == prev_row and (spot[0] != row or spot[2])]
+            middle = [spot for spot in typed if spot[0] != prev_row and (spot[0] != row or spot[2])]
+            if middle:
+                for spot, at in zip(trailing, marks, strict=False):
+                    result[spot[:2]] = at
+                marks = marks[len(trailing):]
+                gap_cursor = (result[trailing[-1][:2]] + 1) if trailing and trailing[-1][:2] in result else left + 1
+                gap_end = marks[-1] + 1 if marks else right
+                by_row = {}
+                for spot in middle:
+                    by_row.setdefault(spot[0], []).append(spot)
+                for r_idx, row_spots in by_row.items():
+                    parts = [any_mark if char in _MARKS else re.escape(char)
+                             for char in rows[r_idx]["text"] if not char.isspace()]
+                    matched = re.compile(r"\s*".join(parts)).search(text, gap_cursor, gap_end) if parts else None
+                    if matched is not None:
+                        found = [at for at in range(matched.start(), matched.end()) if text[at] in _MARKS]
+                        if len(found) == len(row_spots):
+                            for spot, at in zip(row_spots, found, strict=True):
+                                result[spot[:2]] = at
+                            gap_cursor = matched.end()
+                            marks = [at for at in marks if at >= gap_cursor]
+                            continue
+                    for spot, at in zip(row_spots, marks, strict=False):
+                        result[spot[:2]] = at
+                    marks = marks[len(row_spots):]
+                typed.clear()
+                return
+            typed[:] = trailing
         result.update((spot[:2], at) for spot, at in zip(typed, marks, strict=False))
         typed.clear()
 
@@ -234,7 +262,7 @@ def _get_mark_places(rows, text, letters):
             if place is not None:
                 if typed:
                     place_marks(place, number)
-                left = place
+                left, prev_row = place, number
             elif char in _MARKS:
                 typed.append((number, at, bool(row["text"][:at].strip()) and not row["text"][at + 1:at + 2].isalnum()))
     if typed:
