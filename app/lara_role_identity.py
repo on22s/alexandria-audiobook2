@@ -1391,6 +1391,7 @@ class _PassageIdentityState:
         named_owner_groups = frozenset()
         active_pair = set()
         focus = set()
+        equated_source = frozenset()
 
         def _qb(text):
             esc = re.escape(text)
@@ -1426,33 +1427,61 @@ class _PassageIdentityState:
                     equated = just_equated = equated_by_naming = False
                     named_owner = None
                     named_owner_groups = frozenset()
+                    equated_source = frozenset()
 
-            matched_positive = False
+            stmt_pair = (
+                frozenset(equation)
+                if equation
+                else (frozenset((subject, name)) if naming and subject and name else frozenset())
+            )
+            direct_match = None
+            indirect_match = None
             for first, second in pos_pairs:
                 for left, right in ((first, second), (second, first)):
-                    owner_ok = bool(
+                    if equation == (left, right) or (naming and subject == left and name == right):
+                        direct_match = (first, second, left)
+                        break
+                    if indirect_match is None and (
                         owners and left in owners
                         and (possible_owner or len(group_ids) <= 1)
                         and name == right
-                    )
-                    if equation == (left, right) or owner_ok:
-                        if equated and equation != (left, right) and not (naming and subject == left and name == right):
-                            if not foreign:
-                                named_owner_groups = group_ids
-                            just_equated = False
-                            matched_positive = True
-                            break
-                        equated = not foreign
-                        equated_by_naming = bool(naming) and equated
-                        named_owner = left
-                        named_owner_groups = group_ids
-                        just_equated = equated
-                        active_pair = {first, second}
-                        focus = active_pair
-                        matched_positive = True
-                        break
-                if matched_positive:
+                    ):
+                        indirect_match = (first, second, left)
+                if direct_match is not None:
                     break
+
+            matched_positive = False
+            if direct_match is not None:
+                first, second, left = direct_match
+                equated = not foreign
+                equated_by_naming = bool(naming) and equated
+                named_owner = left
+                named_owner_groups = group_ids
+                just_equated = equated
+                active_pair = {first, second}
+                focus = active_pair
+                equated_source = stmt_pair if equated else frozenset()
+                matched_positive = True
+            elif indirect_match is not None:
+                first, second, left = indirect_match
+                if equated and not (stmt_pair and stmt_pair == equated_source):
+                    if not foreign:
+                        named_owner_groups = group_ids
+                        if naming:
+                            equated_by_naming = True
+                    just_equated = False
+                    matched_positive = True
+                else:
+                    prev_by_naming = equated_by_naming if equated else False
+                    equated = not foreign
+                    equated_by_naming = (prev_by_naming or bool(naming)) and equated
+                    named_owner = left
+                    named_owner_groups = group_ids
+                    just_equated = equated
+                    active_pair = {first, second}
+                    focus = active_pair
+                    equated_source = stmt_pair if equated else frozenset()
+                    matched_positive = True
             if matched_positive or foreign:
                 continue
 
@@ -1477,6 +1506,7 @@ class _PassageIdentityState:
                         equated = False
                         equated_by_naming = False
                         just_equated = False
+                        equated_source = frozenset()
                         matched_denial = True
                         break
                 if matched_denial:
@@ -1493,6 +1523,7 @@ class _PassageIdentityState:
                     just_equated = False
                     named_owner = None
                     named_owner_groups = frozenset()
+                    equated_source = frozenset()
                     continue
 
             if equated:
@@ -1500,6 +1531,7 @@ class _PassageIdentityState:
                     equated = False
                     equated_by_naming = False
                     just_equated = False
+                    equated_source = frozenset()
                     continue
                 just_equated = False
                 clause, _, continuation = original.partition(":")
@@ -1525,6 +1557,7 @@ class _PassageIdentityState:
                             or _ROLE_PAIR_CORRECTION_RE.match(predicate)):
                         equated = False
                         equated_by_naming = False
+                        equated_source = frozenset()
         return equated
 
 

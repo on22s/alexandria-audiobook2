@@ -1341,6 +1341,179 @@ class Issue2622SharedAttributionStateTests(unittest.TestCase):
             "Finch asked.",
             "live",
         )
+        # Score 9: direct-first matching over reversed/multi-pair equations, foreign-only scope
+        # cancellation, indirect naming promotion, and `was also named` secondary-owner retraction.
+        for score9_conflict_ctx, target_name in (
+            (
+                "The guard was named Finch. Finch is the guard. That is not true. "
+                "The next question comes from the guard.",
+                "Finch",
+            ),
+            (
+                "The guard was named Finch. The guard is Finch. That is not true. "
+                "The next question comes from the guard.",
+                "Finch",
+            ),
+            (
+                "The guard was named Finch. The guard was also named Finch. That is not true. "
+                "The next question comes from the guard.",
+                "Finch",
+            ),
+            (
+                "The guard was named Finch. The guard was also named Finch. That is not true. "
+                "The clerk is the guard. Finch was renamed Sable. The next question comes from the clerk.",
+                "Sable",
+            ),
+            (
+                "The porter Vera was named Finch. Vera is Finch. That is not true. "
+                "The next question comes from the porter Vera.",
+                "Finch",
+            ),
+            (
+                "The porter Vera was named Finch. Vera was also called Finch. That is not true. "
+                "The next question comes from the porter Vera.",
+                "Finch",
+            ),
+            (
+                "The porter Vera was named Finch. Vera was also named Finch. That is not true. "
+                "The next question comes from the porter Vera.",
+                "Finch",
+            ),
+            (
+                "The porter Vera was named Finch. Vera is known as Finch. That is not true. "
+                "The next question comes from the porter Vera.",
+                "Finch",
+            ),
+            (
+                "The porter Vera was named Finch. The clerk is the porter Vera. Vera is Finch. "
+                "That is not true. The next question comes from the porter Vera.",
+                "Finch",
+            ),
+            (
+                "The porter Vera waited. Vera is Wren. Vera was named Lark. "
+                "The next question comes from the porter Vera.",
+                "Wren",
+            ),
+            (
+                "Our team is the west team. The clerk is Lark. Only on the east team, Lark is the clerk. "
+                "The next question comes from the clerk.",
+                "Lark",
+            ),
+            (
+                "Our team is the west team. Lark is the steward. Only on the east team, Lark is the steward. "
+                "The next question comes from the steward.",
+                "Lark",
+            ),
+            (
+                "Our team is the west team. The guard was named Finch. Only on the east team, Finch is the guard. "
+                "The next question comes from the guard.",
+                "Finch",
+            ),
+            (
+                "Our team is the west team. The guard was named Finch. Finch is the guard only on the east team. "
+                "The next question comes from the guard.",
+                "Finch",
+            ),
+            (
+                "Our team is the west team. The porter Vera was named Finch. "
+                "Only on the east team, Vera is Finch. The next question comes from the porter Vera.",
+                "Finch",
+            ),
+            (
+                "Our team is the west team. The steward is the guard. The steward was named Wren. "
+                "Only on the east team, the steward was named Wren. The next question comes from the guard.",
+                "Wren",
+            ),
+            (
+                "Our team is the west team. The steward is the guard. The steward was named Wren. "
+                "Only on the east team, the steward is Wren. The next question comes from the guard.",
+                "Wren",
+            ),
+            (
+                "Our team is the west team. The steward is the guard. The steward was named Wren. "
+                "Only on the east team, Wren is the steward. The next question comes from the guard.",
+                "Wren",
+            ),
+            (
+                "Our team is the west team. The steward is the guard. The steward was also called Wren. "
+                "Only on the east team, the steward is Wren. The next question comes from the guard.",
+                "Wren",
+            ),
+            (
+                "The steward is the guard. The steward was named Wren. The steward is Wren. "
+                "That is not true. The next question comes from the guard.",
+                "Wren",
+            ),
+            (
+                "The steward is the guard. The steward was also called Wren. The steward is Wren. "
+                "That is not true. The next question comes from the guard.",
+                "Wren",
+            ),
+            (
+                "The steward is the guard. The steward is known as Wren. Wren is the steward. "
+                "That is not true. The next question comes from the guard.",
+                "Wren",
+            ),
+            (
+                "The clerk is the guard. The guard is known as Wren. The guard was named Wren. "
+                "The guard was named Lark. The next question comes from the clerk.",
+                "Wren",
+            ),
+            (
+                "The clerk is the steward. The steward is the guard. The guard is known as Wren. "
+                "The steward was named Wren. The steward was named Lark. The next question comes from the clerk.",
+                "Wren",
+            ),
+            (
+                "The guard is Finch. The clerk is the guard. The clerk was named Finch. "
+                "The clerk was named Lark. The next question comes from the guard.",
+                "Finch",
+            ),
+            (
+                "The steward is the guard. The steward was named Wren. The steward is Wren. "
+                "The steward was named Lark. The next question comes from the guard.",
+                "Wren",
+            ),
+            (
+                "The guard is Finch. The clerk is the guard. The clerk is not the guard. "
+                "The warden is the guard. The warden is Finch. The warden was renamed Sable. "
+                "The next question comes from the guard.",
+                "Finch",
+            ),
+            (
+                "The guard was named Finch. The clerk was named Wren. The guard is Wren. "
+                "The clerk was also named Finch. That is not true. The clerk is not the guard. "
+                "The next question comes from the clerk.",
+                "Finch",
+            ),
+        ):
+            self._assert_sibling_reading(score9_conflict_ctx, f"{target_name} asked.", "conflict")
+        for score9_live_ctx, live_name in (
+            (
+                "The guard was named Finch. The clerk was named Wren. The guard is Wren. "
+                "The clerk was also named Finch. That is not true. The clerk is not the guard. "
+                "The next question comes from the guard.",
+                "Finch",
+            ),
+            (
+                "The clerk is the guard. The guard was named Finch. The clerk was also called Finch. "
+                "That is not true. The next question comes from the guard.",
+                "Finch",
+            ),
+            (
+                "Our team is the west team. The guard was named Finch. The clerk was named Wren. "
+                "The guard is Wren. Only on the east team, the guard is the clerk. "
+                "The next question comes from the clerk.",
+                "Wren",
+            ),
+            (
+                "Our team is the west team. The guard is Finch. The clerk is the guard. "
+                "Only on the east team, the clerk was named Finch. The clerk was named Lark. "
+                "The next question comes from the guard.",
+                "Finch",
+            ),
+        ):
+            self._assert_sibling_reading(score9_live_ctx, f"{live_name} asked.", "live")
         retract_appositive_rename = (
             "The porter Vera was named Finch. The clerk is Vera. That is not true. "
             "Vera was renamed Wren. The next question comes from the porter Vera."
