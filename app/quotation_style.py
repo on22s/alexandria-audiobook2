@@ -25,11 +25,14 @@ STYLE_SHARE = 0.8
 QUOTATION_STYLE_KEY = "quotation_style"  # In the params of a run, in its receipt and in its checkpoint.
 _APOSTROPHES = "’'"
 _ALSO_CLOSERS = "’'\"＂”″›»"  # An opener that is also a closer somewhere counts only where an opener stands.
+_CLOSERS = frozenset("".join(STYLE_CLOSERS.values()))
 _MARKS = frozenset("".join(STYLE_CLOSERS) + "".join(STYLE_CLOSERS.values()))
-_MIDDLE_MARK_DOTS = r"(?:[.⋯‥]*[…⋯‥][.…⋯‥]*|\.(?:[ \t]*\.)+)"
-_MIDDLE_MARK_DASH = r"[—–―‒-]+"
+# Disjoint single-pass tokenizer for middle-row alignment (linear time; no nested or overlapping quantifiers).
 _MIDDLE_MARK_TOKEN = lazy_compile(
-    rf"([{re.escape(''.join(sorted(_MARKS)))}])|({_MIDDLE_MARK_DOTS})|({_MIDDLE_MARK_DASH})|(\S)"
+    rf"([{re.escape(''.join(sorted(_MARKS)))}])"
+    r"|([.．…⋯‥](?:[^\S\r\n]*[.．…⋯‥])*)"
+    r"|([—–―‒─-](?:[^\S\r\n]*[—–―‒─-])*)"
+    r"|(\S)"
 )
 # What can stand right before an opener: a space, a dash, a bracket, italics or another opener.
 _BEFORE_OPENER = frozenset(" \t\r\n\u00a0\u202f\u2009([—–-/_*“‘\"„«‹「")
@@ -216,10 +219,55 @@ def _get_letter_places(rows, text):
     return result
 
 
+def _tokenize_middle(text, start=0, end=None):
+    """-> [(kind, offset)]: linear-time spelling-folded tokens for `_get_mark_places`."""
+    tokens = []
+    for tok in _MIDDLE_MARK_TOKEN.finditer(text, start, len(text) if end is None else end):
+        if tok.group(1):
+            kind = "M"
+        elif tok.group(2):
+            raw = tok.group(2)
+            kind = raw if raw in (".", "．") else "DOTS"
+        elif tok.group(3):
+            kind = "DASH"
+        else:
+            kind = tok.group(4)
+        tokens.append((kind, tok.start()))
+    return tokens
+
+
+def _find_token_subseq(seq, pat, start, end, *, accept=None, last=False):
+    """-> index `i` in `[start, end - len(pat)]` with `seq[i:i + len(pat)] == pat`, in O(N + M) time."""
+    m = len(pat)
+    if m == 0 or end - start < m:
+        return None
+    lps = [0] * m
+    length = 0
+    for idx in range(1, m):
+        while length and pat[idx] != pat[length]:
+            length = lps[length - 1]
+        if pat[idx] == pat[length]:
+            length += 1
+            lps[idx] = length
+    found, j = None, 0
+    for idx in range(start, end):
+        while j and seq[idx] != pat[j]:
+            j = lps[j - 1]
+        if seq[idx] == pat[j]:
+            j += 1
+            if j == m:
+                pos = idx - m + 1
+                if accept is None or accept(pos):
+                    if not last:
+                        return pos
+                    found = pos
+                j = lps[j - 1]
+    return found
+
+
 def _get_mark_places(rows, text, letters):
     """-> {(row, offset): place}: the mark of `text` that each quotation mark of the rows stands for."""
     result, typed, left, prev_row = {}, [], -1, None
-    any_mark = f"[{re.escape(''.join(sorted(_MARKS)))}]"
 
     def place_marks(right, row):
         marks = [at for at in range(left + 1, right) if text[at] in _MARKS]
@@ -240,61 +288,118 @@ def _get_mark_places(rows, text, letters):
                 by_row = {}
                 for spot in middle:
                     by_row.setdefault(spot[0], []).append(spot)
-                def get_middle_parts(row_text):
-                    return [
-                        any_mark if tok.group(1) else (
-                            _MIDDLE_MARK_DOTS if tok.group(2) else (
-                                _MIDDLE_MARK_DASH if tok.group(3) else re.escape(tok.group(4))
-                            )
-                        )
-                        for tok in _MIDDLE_MARK_TOKEN.finditer(row_text)
-                    ]
-
                 first_mid = (prev_row + 1) if prev_row is not None else 0
                 last_mid = max(by_row)
+                end_mid = max(last_mid, (row - 1) if row is not None else len(rows) - 1)
+                total_mid_marks = sum(len(spots) for spots in by_row.values())
+                if prev_row is not None and not trailing:
+                    prev_text = rows[prev_row]["text"]
+                    last_alnum = max((i for i, ch in enumerate(prev_text) if ch.isalnum()), default=-1)
+                    if last_alnum >= 0:
+                        probe = gap_cursor
+                        for ch in prev_text[last_alnum + 1:]:
+                            if ch.isspace():
+                                continue
+                            while probe < gap_end and text[probe].isspace():
+                                probe += 1
+                            if probe < gap_end and text[probe] == ch:
+                                probe += 1
+                            else:
+                                probe = gap_cursor
+                                break
+                        gap_cursor = probe
+                    if (rows[prev_row].get("type") != "NARRATOR" and len(marks) > total_mid_marks
+                            and marks[0] >= gap_cursor and text[marks[0]] in _CLOSERS
+                            and "\n" not in text[gap_cursor:marks[0]] and not text[gap_cursor:marks[0]].strip()
+                            and (marks[0] == gap_cursor or marks[0] + 1 == len(text) or text[marks[0] + 1].isspace())):
+                        gap_cursor = marks[0] + 1
+                        marks = marks[1:]
+                gap_toks = _tokenize_middle(text, gap_cursor, gap_end)
+                gap_kinds = [kind for kind, _ in gap_toks]
+                prefix_marks = list(itertools.accumulate((kind == "M" for kind in gap_kinds), initial=0))
+                mark_tok_pos = [idx for idx, kind in enumerate(gap_kinds) if kind == "M"]
+                tok_cursor, tok_end = 0, len(gap_toks)
+                if (row is not None and last_mid < row and not ahead and tok_end > 0
+                        and rows[row].get("type") != "NARRATOR"
+                        and gap_kinds[tok_end - 1] == "M" and len(mark_tok_pos) > total_mid_marks
+                        and text[gap_toks[tok_end - 1][1]] in STYLE_CLOSERS
+                        and "\n" not in text[gap_toks[tok_end - 1][1] + 1:right]
+                        and (not (lead_tail := text[gap_toks[tok_end - 1][1] + 1:right].strip())
+                             or rows[row]["text"].lstrip().startswith(lead_tail))):
+                    tok_end -= 1
+                    mark_tok_pos.pop()
+                for r_idx in range(end_mid, last_mid, -1):
+                    if len(mark_tok_pos) <= total_mid_marks:
+                        break
+                    # Narration never drops outer quote marks; do not trim neighbouring marks around a divider.
+                    if rows[r_idx].get("type") == "NARRATOR":
+                        continue
+                    body = [kind for kind, _ in _tokenize_middle(rows[r_idx]["text"])]
+                    if not body:
+                        continue
+                    w_pos = _find_token_subseq(
+                        gap_kinds, ["M", *body, "M"], 0, tok_end,
+                        accept=lambda pos: prefix_marks[pos] >= total_mid_marks, last=True,
+                    )
+                    if w_pos is not None:
+                        tok_end = w_pos
+                        mark_tok_pos = [idx for idx in mark_tok_pos if idx < tok_end]
                 remaining_by_row = {}
                 needed = 0
                 for r_idx in range(last_mid, first_mid - 1, -1):
                     remaining_by_row[r_idx] = needed
                     needed += len(by_row.get(r_idx, ()))
                 for r_idx in range(first_mid, last_mid + 1):
-                    if not marks:
+                    if not mark_tok_pos:
                         break
                     row_spots = by_row.get(r_idx)
                     remaining_needed = remaining_by_row[r_idx]
                     if not row_spots:
-                        if len(marks) < remaining_needed:
+                        if len(mark_tok_pos) < remaining_needed:
                             continue
-                        parts = get_middle_parts(rows[r_idx]["text"])
-                        if parts:
-                            body = r"\s*".join(parts)
-                            skipped = re.compile(rf"(?:{any_mark}\s*{body}\s*{any_mark}|{body})").search(
-                                text, gap_cursor, marks[-remaining_needed],
+                        body = [kind for kind, _ in _tokenize_middle(rows[r_idx]["text"])]
+                        if body:
+                            limit = mark_tok_pos[-remaining_needed]
+                            # Speech can drop its own marks; marks around a narrator divider belong to neighbours.
+                            is_narrator = rows[r_idx].get("type") == "NARRATOR"
+                            w_pos = None if is_narrator else _find_token_subseq(
+                                gap_kinds, ["M", *body, "M"], tok_cursor, limit,
                             )
-                            if skipped is not None:
-                                gap_cursor = skipped.end()
-                                marks = [at for at in marks if at >= gap_cursor]
+                            b_limit = min(limit, w_pos + len(body) - 1) if w_pos is not None else limit
+                            b_pos = _find_token_subseq(
+                                gap_kinds, body, tok_cursor, b_limit,
+                                accept=None if is_narrator else (
+                                    lambda pos, cur=tok_cursor: (prefix_marks[pos] - prefix_marks[cur]) % 2 == 0
+                                ),
+                            )
+                            if b_pos is not None:
+                                tok_cursor = b_pos + len(body)
+                                mark_tok_pos = [idx for idx in mark_tok_pos if idx >= tok_cursor]
+                            elif w_pos is not None:
+                                tok_cursor = w_pos + len(body) + 2
+                                mark_tok_pos = [idx for idx in mark_tok_pos if idx >= tok_cursor]
                         continue
-                    matched = None
-                    if len(marks) >= len(row_spots) + remaining_needed:
-                        search_end = marks[-remaining_needed] if remaining_needed else gap_end
-                        parts = get_middle_parts(rows[r_idx]["text"])
-                        if parts:
-                            matched = re.compile(r"\s*".join(parts)).search(text, gap_cursor, search_end)
-                    if matched is not None:
-                        found = [at for at in range(matched.start(), matched.end()) if text[at] in _MARKS]
+                    matched_pos = None
+                    pat = []
+                    if len(mark_tok_pos) >= len(row_spots) + remaining_needed:
+                        search_end = mark_tok_pos[-remaining_needed] if remaining_needed else tok_end
+                        pat = [kind for kind, _ in _tokenize_middle(rows[r_idx]["text"])]
+                        if pat:
+                            matched_pos = _find_token_subseq(gap_kinds, pat, tok_cursor, search_end)
+                    if matched_pos is not None:
+                        found = [gap_toks[idx][1] for idx in range(matched_pos, matched_pos + len(pat)) if gap_kinds[idx] == "M"]
                         if len(found) == len(row_spots):
                             for spot, at in zip(row_spots, found, strict=True):
                                 result[spot[:2]] = at
-                            gap_cursor = matched.end()
-                            marks = [at for at in marks if at >= gap_cursor]
+                            tok_cursor = matched_pos + len(pat)
+                            mark_tok_pos = [idx for idx in mark_tok_pos if idx >= tok_cursor]
                             continue
-                    assigned = list(zip(row_spots, marks, strict=False))
-                    for spot, at in assigned:
-                        result[spot[:2]] = at
+                    assigned = list(zip(row_spots, mark_tok_pos, strict=False))
+                    for spot, tok_idx in assigned:
+                        result[spot[:2]] = gap_toks[tok_idx][1]
                     if assigned:
-                        gap_cursor = assigned[-1][1] + 1
-                    marks = marks[len(row_spots):]
+                        tok_cursor = assigned[-1][1] + 1
+                    mark_tok_pos = mark_tok_pos[len(row_spots):]
                 typed.clear()
                 return
             typed[:] = trailing

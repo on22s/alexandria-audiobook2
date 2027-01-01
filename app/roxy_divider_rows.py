@@ -928,6 +928,12 @@ def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, un
                             - get_gap_tokens(reply, typed, 0) - moved_tokens)
                 own_replacements0, _ = get_edits(slots0, at_own_places=True)
                 pos0_restores_pause = is_ornament_lost(replacements0, own_replacements0, missing0)
+            else:
+                kept_rows0 = [
+                    divider for _, left, _, divider in replacements0
+                    if not (audible_move and not is_nonverbal_text(reply[:left]) and is_scene_break_ornament(divider))
+                ]
+                pos0_restores_pause = has_audible_ornament(kept_rows0, False)
         lacking = {
             pos for pos in printed_pauses
             if ((pos > 0 or starts_after_text) and heard[pos] <= lost_pauses[pos])
