@@ -31,8 +31,10 @@ ACCEPT_TRIGRAM_NEAR_MISS_FLOOR = 0.82
 MAX_MISSING_SPANS = 3
 MIN_MISSING_SPAN_TOKENS = 5
 MISSING_SPAN_PREVIEW_TOKENS = 12
-# SequenceMatcher does one step per pair of EQUAL tokens, so this bounds its time. Real
-# text at the largest chunk size a model profile allows (30,000 characters) stays below 12 million.
+# SequenceMatcher does one step per pair of EQUAL tokens, so this bounds its time. Spaced
+# scripts and CJK text at the largest chunk size a model profile allows (30,000 characters)
+# stay below 12 million, while a 30,000-character unspaced small-alphabet script (such as
+# Thai) can exceed this cap and fall back to Levenshtein.opcodes.
 MAX_EQUAL_TOKEN_PAIRS = 20_000_000
 _CYRILLIC_RE = re.compile(r"[\u0400-\u04ff]")
 

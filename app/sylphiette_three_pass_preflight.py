@@ -6,7 +6,7 @@ Layer 7 of the three_pass_generate split (#4261); depends on layers 1-6.
 from script_recovery_facts import three_pass_manifest_path
 import math
 from dataclasses import replace
-from generate_script import LLMGenParams
+from generate_script import LLMGenParams, split_failed_chunk
 from bracket_roles import is_model_system_allowed
 from narrator_prompt import normalize_narrator_name
 from language_prompt_packs import PROMPT_LANGUAGE_KEY
@@ -38,6 +38,9 @@ from sylphiette_segment_step import (
     get_question_params,
     get_segment_request_prompts,
     get_segment_user_prompt,
+    get_split_part_analyses,
+    quote_regions_decision,
+    should_presplit_segment_chunk,
 )
 from sylphiette_annotate_steps import (
     build_instruct_request,
@@ -253,33 +256,83 @@ def build_three_pass_request_preflight(source_text, settings, context_length,
     # whose predicted output exceeds it cannot succeed at any retry, and the
     # caller should refuse the run rather than let it fail chunk by chunk.
     output_ceiling = params.hard_max_tokens
+    segment_chunks = []
+
+    def add_segment_requests(chunk, analysis, top_index=None, lexical_reading=None, cur_params=None):
+        active = params if cur_params is None else cur_params
+        asked, reading = get_question_params(chunk, active, analysis)
+        completion = min(
+            int(settings["max_tokens"]),
+            resolve_completion_ceiling(
+                max(1, len(chunk.split())), asked, source_text=chunk))
+        compact_pair = None
+        if asked.pass1_format == "compact":
+            from compact_pass1 import build_compact_prompt, get_compact_units, COMPACT_MAX_TOKENS
+            units, _ = get_compact_units(chunk, reading)
+            compact_system, compact_user = build_compact_prompt(
+                units, asked.compact_system_prompt, asked.compact_user_prompt_template,
+                chunk=chunk, quote_analysis=reading, params=asked)
+            compact_pair = (
+                compact_system,
+                get_segment_user_prompt(compact_user, reading),
+                min(completion, COMPACT_MAX_TOKENS),
+            )
+        segment_system, segment_template = get_segment_request_prompts(asked, chunk=chunk, quote_analysis=reading)
+        segment_user = get_segment_user_prompt(segment_template.format(chunk=chunk), reading)
+        ordinary_prompt = math.ceil((len(segment_system) + len(segment_user)) / 3)
+        exceeds_input = bool(
+            asked.max_input_tokens and (
+                ordinary_prompt > asked.max_input_tokens
+                or (compact_pair is not None
+                    and math.ceil((len(compact_pair[0]) + len(compact_pair[1])) / 3) > asked.max_input_tokens)
+            )
+        )
+        presplit_params, presplit_analysis = lexical_reading or (active, analysis)
+        needs_split = exceeds_input or should_presplit_segment_chunk(
+            chunk, reading, asked, run_analysis=presplit_analysis, run_params=presplit_params)
+        if needs_split:
+            parts = split_failed_chunk(chunk)
+            if parts and all(len(part) < len(chunk) for part in parts):
+                _, part_analyses = get_split_part_analyses(chunk, parts, reading, asked)
+                lexical, lexical_analysis = lexical_reading or (active, analysis)
+                lexical_parts = (
+                    [(lexical, part_read) for part_read in get_split_part_analyses(chunk, parts, lexical_analysis, lexical)[1]]
+                    if lexical is not asked else [None] * len(parts)
+                )
+                for part, part_analysis, lexical_part in zip(parts, part_analyses, lexical_parts, strict=True):
+                    if asked.segmentation != "llm":
+                        decided, _ = quote_regions_decision(
+                            asked.segmentation, part, part_analysis,
+                            asked.quoted_must_be_spoken, asked.unquoted_must_be_narrator,
+                            auto_quote_roles=asked.auto_quote_roles,
+                            model_system=is_model_system_allowed(asked))
+                        if decided is None and lexical_part is not None:
+                            decided, _ = quote_regions_decision(
+                                lexical_part[0].segmentation, part, lexical_part[1],
+                                lexical_part[0].quoted_must_be_spoken, lexical_part[0].unquoted_must_be_narrator,
+                                auto_quote_roles=lexical_part[0].auto_quote_roles,
+                                model_system=is_model_system_allowed(lexical_part[0]))
+                        if decided is not None:
+                            continue
+                    add_segment_requests(part, part_analysis, top_index=None, lexical_reading=lexical_part, cur_params=asked)
+                return
+        segment_chunks.append(chunk)
+        if compact_pair is not None:
+            add_request("segment_compact", compact_pair[0], compact_pair[1], compact_pair[2])
+        # The ordinary request remains a possible fallback after rejected labels.
+        add_request("segment", segment_system, segment_user, completion)
+        if top_index is not None:
+            requests.extend(_iter_planned_rescue_requests(
+                chunks, top_index, segment_system, params, context_windows, reserve=reserve))
+
+    for index, analysis in unresolved_analyses.items():
+        add_segment_requests(chunks[index], analysis, top_index=index)
     # A layout saved before #3433 is checked on the estimate that planned it,
     # as main admitted it. Every chunk counts: sizing cannot know whether the
     # worker resumes the saved progress or starts the same layout again.
     largest_completion = get_largest_segment_completion(
-        [chunks[index] for index in unresolved_analyses], params,
+        segment_chunks, params,
         count_unspaced_scripts=settings.get("count_unspaced_scripts", True))
-    for index, analysis in unresolved_analyses.items():
-        chunk = chunks[index]
-        asked, analysis = get_question_params(chunk, params, analysis)
-        completion = min(
-            int(settings["max_tokens"]),
-            resolve_completion_ceiling(
-                max(1, len(chunk.split())), params, source_text=chunk))
-        if params.pass1_format == "compact":
-            from compact_pass1 import build_compact_prompt, get_compact_units, COMPACT_MAX_TOKENS
-            units, _ = get_compact_units(chunk, analysis)
-            compact_system, compact_user = build_compact_prompt(
-                units, params.compact_system_prompt, params.compact_user_prompt_template,
-                chunk=chunk, quote_analysis=analysis, params=params)
-            add_request("segment_compact", compact_system, get_segment_user_prompt(compact_user, analysis),
-                        min(completion, COMPACT_MAX_TOKENS))
-        segment_system, segment_template = get_segment_request_prompts(asked, chunk=chunk, quote_analysis=analysis)
-        # The ordinary request remains a possible fallback after rejected labels.
-        add_request("segment", segment_system,
-                    get_segment_user_prompt(segment_template.format(chunk=chunk), analysis), completion)
-        requests.extend(_iter_planned_rescue_requests(
-            chunks, index, segment_system, params, context_windows, reserve=reserve))
 
     # Historical cuts were admitted before reasoning affected the Pass 2
     # and 3 forecasts. Check predicted entries on their original budget.

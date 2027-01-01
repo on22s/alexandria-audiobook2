@@ -1,5 +1,6 @@
 """Changing only the separator can invalidate a quote continuation."""
 
+from itertools import islice
 import re
 import unittest
 from dataclasses import replace
@@ -50,7 +51,7 @@ def is_speech_running_on(chunks, at, style):
     return bool(before and before[-1]["opener"] and not is_new)
 
 
-def get_fresh_size(chunks, index, start, params, is_last, *, count_open_speech=True):
+def get_fresh_size(chunks, index, start, params, is_last, *, count_open_speech=True, count_auto_note=True):
     """-> the largest request of the chunks from `index` on when each chunk is read again, or 0 without a request.
 
     `start` is the first chunk of their paragraph. Nothing is remembered from an earlier move.
@@ -63,7 +64,11 @@ def get_fresh_size(chunks, index, start, params, is_last, *, count_open_speech=T
         if runs_on or params.quotation_style and any(map(quotes._LOOSE_MARK.search, chunks[start:at])):
             analysis = {**analysis, "previous_quote_tail": chunks[at - 1][-240:], "unmarked_start": True}
         if runs_on or tp.quote_regions_decision("auto", chunks[at], analysis, auto_quote_roles=True)[0] is None:
-            largest = max(largest, get_request_size(chunks[at], analysis, params))
+            budget_analysis = analysis
+            if (count_auto_note and not analysis.get("auto_quote_spans")
+                    and len(list(islice(quotes._LOOSE_MARK.finditer(chunks[at]), 2))) == 2):
+                budget_analysis = {**analysis, "auto_quote_spans": True}
+            largest = max(largest, get_request_size(chunks[at], budget_analysis, params))
     return largest
 
 
@@ -144,11 +149,14 @@ class SpeechCutProperties(unittest.TestCase):
             def split(text, **options):
                 # The retry counts only the fixed reading and marks in this paragraph.
                 count_open_speech = layout.call_args.kwargs.get("count_open_speech", True)
+                count_auto_note = layout.call_args.kwargs.get("count_auto_note", True)
 
                 def fits(pieces, index, prior_text, is_last, start):
                     answer = options["fits_relocated_group"](pieces, index, prior_text, is_last, start)
                     needed.append(get_fresh_size([prior_text(at) for at in range(index)] + list(pieces),
-                                                 index, start, params, is_last, count_open_speech=count_open_speech))
+                                                 index, start, params, is_last,
+                                                 count_open_speech=count_open_speech,
+                                                 count_auto_note=count_auto_note))
                     self.assertEqual(params.max_input_tokens is None or needed[-1] <= params.max_input_tokens, answer)
                     return answer
 
