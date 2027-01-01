@@ -4,6 +4,7 @@ import copy
 import json
 import uuid
 from collections import defaultdict, deque
+from typing import Any
 
 from project import (CHUNK_GENERATION_FIELDS, NARRATOR_GENERATION_FIELDS,
                      get_chunk_text_key,
@@ -191,12 +192,15 @@ def apply_delivery_retry(data_dir, snapshot, entries, cancel_check=None, retry_r
             if journal.exists():
                 removals.append(journal.relative_to(root).as_posix())
         manifest_path = Path(three_pass_manifest_path(str(root / "annotated_script.json")))
-        manifest = (loads_bounded(manifest_path.read_bytes()) if manifest_path.exists()
-                    else {"status": "delivery_retry_only"})
-        if not isinstance(manifest, dict) or not isinstance(manifest.get("delivery_retries", []), list):
+        manifest: Any = (loads_bounded(manifest_path.read_bytes()) if manifest_path.exists()
+                         else {"status": "delivery_retry_only"})
+        if not isinstance(manifest, dict):
+            raise ValueError("Invalid generation manifest; delivery retry was not published.")
+        existing_retries = manifest.get("delivery_retries", [])
+        if not isinstance(existing_retries, list):
             raise ValueError("Invalid generation manifest; delivery retry was not published.")
         manifest["delivery_review"] = get_delivery_review_info(entries)
-        manifest["delivery_retries"] = manifest.get("delivery_retries", []) + [{
+        manifest["delivery_retries"] = existing_retries + [{
             "source_snapshot": snapshot["token"],
             "entries": get_delivery_review_info(snapshot["entries"])["entries"],
             "remaining": get_delivery_review_info(entries),

@@ -152,8 +152,11 @@ def _find_open_file(path):
 
 def are_long_windows_paths_enabled():
     """Whether Windows accepts more than 259 characters from this process."""
+    win_dll = getattr(ctypes, 'WinDLL', None)
+    if win_dll is None:
+        return False
     try:
-        return bool(ctypes.WinDLL('ntdll').RtlAreLongPathsEnabled() & 0xFF)
+        return bool(win_dll('ntdll').RtlAreLongPathsEnabled() & 0xFF)
     except (AttributeError, OSError):
         return False
 

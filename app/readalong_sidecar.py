@@ -227,6 +227,7 @@ def build_readalong_sidecar(*, entries, binding, includes_text, cancel_check=Non
         raise ValueError("Sidecar binding byte count is invalid.")
     prev_end = 0
     clean_entries = []
+    section_ids: set[str] = set()
     for row in entries:
         ensure_audio_export_active(cancel_check)
         if not isinstance(row, dict):
@@ -274,13 +275,14 @@ def build_readalong_sidecar(*, entries, binding, includes_text, cancel_check=Non
         if type(entry_index) is not int or entry_index < 0:
             raise ValueError("Sidecar entry index is invalid.")
         prev_end = end
+        section_ids.add(section)
         clean_entries.append({"index": entry_index,
                               "section": section, "speaker": speaker, "text": text,
                               "start_frame": start, "end_frame": end,
                               "pause_frames_after": pause, "status": status,
                               "words": words})
     sections = []
-    ordered = sorted({row["section"] for row in clean_entries})
+    ordered = sorted(section_ids)
     for sid in ordered:
         rows = [r for r in clean_entries if r["section"] == sid]
         sections.append({"id": sid, "title": None,

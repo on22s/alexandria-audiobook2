@@ -226,8 +226,8 @@ def build_tts_lora_manifest(fixtures, root_dir, repetitions=1, targets=None,
                     "seed": fixture.get("seed", 0),
                     "adapter_path": os.path.relpath(adapter_path, root_dir),
                     "adapter_artifact_sha256": artifact_hashes}
-        if any(not isinstance(selected[key], str) or not selected[key].strip()
-               for key in ("text", "instruct", "speaker")):
+        if any(not isinstance(value, str) or not value.strip()
+               for value in (selected["text"], selected["instruct"], selected["speaker"])):
             raise ValueError("LoRA text, instruct, and speaker must be non-empty")
         if not isinstance(selected["seed"], int) or selected["seed"] < 0:
             raise ValueError("LoRA seed must be a non-negative integer")

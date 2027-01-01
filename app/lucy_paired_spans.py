@@ -315,7 +315,8 @@ def _paired_spans(text, *, release_mixed=True, speaker_names=None, by_shape=True
                     # A stray mark (`起来" 她坐下。`) must not swallow the next line.
                     above = line_reopens.get(mark)
                     return above is not None and (speech_start in opening or not text[speech_start + 1].isspace()) and (
-                        above <= speech_start or text[_INDENT.match(text, above).end()] == opener)
+                        above <= speech_start
+                        or ((indent := _INDENT.match(text, above)) is not None and text[indent.end()] == opener))
 
                 def opens_term(i):
                     # `他說的"自由"，你信嗎`: no space or colon shows where a term inside

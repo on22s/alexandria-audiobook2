@@ -109,6 +109,7 @@ def get_sound_approval(raw):
     if get_sound_delivery_options(document['delivery']) != document['delivery']:
         raise ValueError('Sound approval options must be normalized')
     encoding = document['encoding']
+    template: dict[str, str | int]
     if document['delivery']['format'] == 'm4b':
         version = encoding.get('version') if isinstance(encoding,dict) else None
         if type(version) is not int or version not in (1,2,3):

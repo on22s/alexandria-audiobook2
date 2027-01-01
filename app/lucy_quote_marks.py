@@ -175,7 +175,10 @@ def _paragraph_start(text, position):
     """-> offset where the paragraph holding `position` begins."""
     offsets = _paragraph_break_offsets(text)
     index = bisect_left(offsets, position)
-    return BLANK_LINE.match(text, offsets[index - 1]).end() if index else 0
+    if not index:
+        return 0
+    match = BLANK_LINE.match(text, offsets[index - 1])
+    return match.end() if match is not None else offsets[index - 1]
 
 
 def _odd_earlier_marks(text, position, mark):

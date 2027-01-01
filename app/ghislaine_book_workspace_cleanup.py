@@ -369,7 +369,7 @@ def _cleanup_unpublished_stream_workspace(workspace, workspace_identity, staged_
                 (current.st_dev, current.st_ino) != workspace_identity):
             raise ValueError('Book staging workspace changed; cleanup was refused')
         try:
-            if anchored:
+            if anchored and directory_fd is not None:
                 os.fsync(directory_fd)
                 os.rmdir(workspace.name, dir_fd=owned_parent_fd)
                 os.fsync(owned_parent_fd)

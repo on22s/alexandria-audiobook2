@@ -190,7 +190,7 @@ def _join_fixed_width_lines(text):
                   for (at, _after), start in zip(breaks, starts, strict=False)]
         inside = Counter(width for (at, _after), width in zip(breaks, widths, strict=True)
                          if width >= 8 and _UNSPACED.match(text[at - 1]))
-        full = max(inside, key=inside.get, default=0)
+        full = max(inside, key=inside.__getitem__, default=0)
         found = sum(inside[full + step] for step in (-1, 0, 1))
         if found > count:
             # To keep a stop or a mark off a line start, a line runs up to two signs over or short.

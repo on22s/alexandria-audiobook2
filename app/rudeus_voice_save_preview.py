@@ -562,6 +562,7 @@ def build_single_voice_proposal(voices, script, source_speaker):
             "Choose a speaker with a compact direct voice, then use its voice for the book."))
     proposed = {}
     speakers = []
+    affected_lines = 0
     after_summary = _voice_asset_summary(patch_template)
     for row in rows:
         name = row["name"]
@@ -631,11 +632,13 @@ def build_single_voice_proposal(voices, script, source_speaker):
         proposed[name] = patch
         # The client renders only name/line_count/changes; before/after
         # summaries and a top-level asset copy are dead payload (#1724 C096/C097).
-        speakers.append({"name": name, "line_count": row.get("line_count", 0), "changes": changes})
+        line_count = row.get("line_count", 0)
+        affected_lines += int(line_count)
+        speakers.append({"name": name, "line_count": line_count, "changes": changes})
     return {"source_speaker": source_speaker,
             "speakers": speakers,
             "affected_speakers": len(speakers),
-            "affected_lines": sum(int(item["line_count"]) for item in speakers),
+            "affected_lines": affected_lines,
             "voices": proposed}
 
 

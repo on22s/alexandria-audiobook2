@@ -159,7 +159,7 @@ def detect_convention(text):
         "dash_lines": count_dash_lines(text),
         "label_lines": len(LABEL_LINE.findall(text)),
     }
-    best = max(counts, key=counts.get)
+    best = max(counts, key=counts.__getitem__)
     if counts[best] < MIN_CONVENTION_PAIRS:
         return None
     return best

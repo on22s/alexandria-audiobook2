@@ -5,6 +5,7 @@ import json
 import math
 import os
 import stat
+from typing import Any
 from utils import atomic_json_write, file_lock, is_same_review_file
 
 VERSION = 1
@@ -339,7 +340,7 @@ def save_durable_review_fact(output_path, direction, fact, *, top_level=None):
     """
     path = get_review_receipt_path(output_path)
     with file_lock(path):
-        document = load_review_receipt_document(output_path)
+        document: dict[str, Any] | None = load_review_receipt_document(output_path)
         if document is None or type(document.get('version')) is not int or document['version'] != VERSION:
             document = {'version': VERSION}
         if top_level:

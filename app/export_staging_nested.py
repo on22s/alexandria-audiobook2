@@ -65,7 +65,7 @@ class _CleanupBudget:
         self.depth = 0
 
 
-_BUDGET = ContextVar('export_nested_cleanup_budget', default=None)
+_BUDGET: ContextVar[_CleanupBudget | None] = ContextVar('export_nested_cleanup_budget', default=None)
 
 
 def _retire_empty_unlocked_registry(authority, expected, retirement):

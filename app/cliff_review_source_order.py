@@ -317,22 +317,22 @@ def get_review_source_length_index(source_tokens, source_rows):
             continue
         if single_length is not None:
             # Exact-key bucket: a repeat is the same row, never a collision.
-            entries = (existing,)
+            entries = None
+            matched = existing
         else:
             entries = existing if isinstance(existing, list) else [existing]
             if entries is not existing:
                 bucket[bucket_key] = entries
-        for entry in entries:
-            if entry.key == key:
-                entry.positions.append(position)
-                if entry.layouts is None:
-                    entry.layouts = {}
-                    for earlier in entry.positions:
-                        entry.layouts[tuple(source_rows[earlier])] = earlier
-                else:
-                    entry.layouts[tuple(source_rows[position])] = position
-                break
-        else:
+            matched = next((entry for entry in entries if entry.key == key), None)
+        if matched is not None:
+            matched.positions.append(position)
+            if matched.layouts is None:
+                matched.layouts = {}
+                for earlier in matched.positions:
+                    matched.layouts[tuple(source_rows[earlier])] = earlier
+            else:
+                matched.layouts[tuple(source_rows[position])] = position
+        elif entries is not None:
             entries.append(_ReviewSourceRowIndexEntry(key, position))
     return index, single_length
 

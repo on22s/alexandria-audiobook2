@@ -605,7 +605,7 @@ def _get_inserted_title_prefixes(archive_bytes, path, media_type, root, segments
         end = start
         for _, char in characters(segment['text']):
             at, actual = next(source, (None, None))
-            if char != actual:
+            if at is None or char != actual:
                 return titles
             end = at + 1
         spoken_before = False
