@@ -9,7 +9,8 @@ on:
 
 permissions:
   contents: read
-  packages: write
+
+cache-mode: none
 
 concurrency:
   group: test-env-image-${{ github.ref }}
@@ -20,6 +21,11 @@ jobs:
     name: publish-test-env
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
     defaults:
       run:
         shell: bash
@@ -134,6 +140,7 @@ jobs:
           printf '%s' "${GHCR_TOKEN}" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
 
       - name: Build and push image
+        id: build-push
         env:
           ENV_KEY: ${{ steps.envkey.outputs.env_key }}
         run: |
@@ -154,6 +161,12 @@ jobs:
           docker push "${tag_latest}"
 
           digest=$(docker inspect --format '{{index .RepoDigests 0}}' "${tag_key}")
+          digest_sha="${digest##*@}"
+          if [[ ! "${digest_sha}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Unexpected image digest from docker inspect: ${digest}"
+            exit 1
+          fi
+          echo "digest=${digest_sha}" >> "${GITHUB_OUTPUT}"
           echo "Published digest: ${digest}"
           {
             echo "### Prebaked CPU test environment image"
@@ -161,3 +174,10 @@ jobs:
             echo "- **Tag:** \`${tag_key}\`"
             echo "- **Immutable digest:** \`${digest}\`"
           } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE_REPO }}
+          subject-digest: ${{ steps.build-push.outputs.digest }}
+          push-to-registry: true

@@ -147,10 +147,9 @@ class WorkflowPermissionsTests(unittest.TestCase):
         installs = set()
         for path in self._workflow_paths():
             source = path.read_text(encoding="utf-8")
-            if path.name != "bandit.yml":
-                for line in source.splitlines():
-                    if re.match(r"^\s+(?:- )?uses: (?!\./)", line):
-                        self.assertRegex(line, r"@([0-9a-f]{40}) # v\d+\.\d+\.\d+$", path.name)
+            for line in source.splitlines():
+                if re.match(r"^\s+(?:- )?uses: (?!\./)", line):
+                    self.assertRegex(line, r"@([0-9a-f]{40}) # v\d+\.\d+\.\d+$", path.name)
             for name, job in load_workflow_yaml(source)["jobs"].items():
                 steps = job.get("steps", [])
                 commands = [i for i, step in enumerate(steps) if "uv pip install " in step.get("run", "")
