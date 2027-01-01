@@ -2259,11 +2259,14 @@ def get_generation_source_decoding(raw, strip_front_matter, recovery_proof=None)
     for previous in (get_legacy_source_text(raw), get_decoded_source_text(raw, central_european=False)):
         if previous[0] == current[0]:
             continue
-        try:
-            candidate, _, _ = get_prepared_generation_text(
-                get_normalized_source_newlines(previous[0]), strip_front_matter)
-        except ValueError:
-            continue
+        normalized = get_normalized_source_newlines(previous[0])
+        if strip_front_matter is None:
+            candidate = normalized
+        else:
+            try:
+                candidate, _, _ = get_prepared_generation_text(normalized, strip_front_matter)
+            except ValueError:
+                continue
         if hashlib.sha256(candidate.encode('utf-8')).hexdigest() == expected_prepared:
             return previous
     return current

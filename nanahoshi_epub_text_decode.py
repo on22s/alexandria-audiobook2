@@ -1269,6 +1269,87 @@ _DECODE_DAMAGE_MARK_REFERENCE_RE = re.compile(
     r'&#(?:(?:x0*fdd[01]|0*6497[67]);|[0-9]{640,};?|x[0-9a-f]{640,};?)', re.IGNORECASE)
 
 
+_XML_ILLEGAL_C0_RE = re.compile(r'[\x01-\x08\x0b\x0c\x0e-\x1f]')
+_XML_ILLEGAL_C0_BYTES_RE = re.compile(rb'[\x01-\x08\x0b\x0c\x0e-\x1f]')
+_C0_MARKER_PREFIX = '__AA2C0_'
+_C0_MARKER_PREFIX_BYTES = b'__AA2C0_'
+_C0_MARKER_ID_BYTES_RE = re.compile(rb'__AA2C0_(\d+)(?=_)')
+_C0_MARKER_ID_TEXT_RE = re.compile(r'__AA2C0_(\d+)(?=_)')
+
+
+def _preserve_c0_controls_for_xml(roots, raw):
+    """Mask XML-1.0-illegal C0 controls before lxml XML serialization (#4643).
+
+    lxml's ``etree.tostring`` replaces C0 controls (such as ``&#12`` / U+000C)
+    with ``&#xFFFD;`` in XML output, diverging from ``extract_epub_text``.
+    Masking them to a fresh marker and restoring numeric HTML references keeps
+    ``load_epub`` and import identical without altering real U+FFFD text.
+    """
+    if b'&#' not in raw and not _XML_ILLEGAL_C0_BYTES_RE.search(raw):
+        return None
+    has_control = False
+    for root in roots:
+        for node in root.iter():
+            if (isinstance(node.tag, str) and node.text and _XML_ILLEGAL_C0_RE.search(node.text)) or (
+                    node.tail and _XML_ILLEGAL_C0_RE.search(node.tail)):
+                has_control = True
+                break
+        if has_control:
+            break
+    if not has_control:
+        return None
+    has_base = _C0_MARKER_PREFIX_BYTES in raw
+    used = {m.group(1).decode('ascii') for m in _C0_MARKER_ID_BYTES_RE.finditer(raw)} if has_base else set()
+    for root in roots:
+        for node in root.iter():
+            tag = node.tag if isinstance(node.tag, str) else getattr(node, 'target', None)
+            if isinstance(tag, str) and _C0_MARKER_PREFIX in tag:
+                has_base = True
+                used.update(m.group(1) for m in _C0_MARKER_ID_TEXT_RE.finditer(tag))
+            if node.text and _C0_MARKER_PREFIX in node.text:
+                has_base = True
+                used.update(m.group(1) for m in _C0_MARKER_ID_TEXT_RE.finditer(node.text))
+            if node.tail and _C0_MARKER_PREFIX in node.tail:
+                has_base = True
+                used.update(m.group(1) for m in _C0_MARKER_ID_TEXT_RE.finditer(node.tail))
+            if node.attrib:
+                for key, val in node.attrib.items():
+                    if _C0_MARKER_PREFIX in key:
+                        has_base = True
+                        used.update(m.group(1) for m in _C0_MARKER_ID_TEXT_RE.finditer(key))
+                    if _C0_MARKER_PREFIX in val:
+                        has_base = True
+                        used.update(m.group(1) for m in _C0_MARKER_ID_TEXT_RE.finditer(val))
+    if not has_base:
+        marker = _C0_MARKER_PREFIX
+    else:
+        suffix = 0
+        while str(suffix) in used:
+            suffix += 1
+        marker = f'{_C0_MARKER_PREFIX}{suffix}_'
+    replace = lambda match: f'{marker}{ord(match.group(0)):02X}__'
+    for root in roots:
+        for node in root.iter():
+            if isinstance(node.tag, str) and node.text and _XML_ILLEGAL_C0_RE.search(node.text):
+                node.text = _XML_ILLEGAL_C0_RE.sub(replace, node.text)
+            if node.tail and _XML_ILLEGAL_C0_RE.search(node.tail):
+                node.tail = _XML_ILLEGAL_C0_RE.sub(replace, node.tail)
+    return re.compile(re.escape(marker.encode('ascii')) + rb'([0-9A-F]{2})__')
+
+
+def _restore_c0_controls_from_xml(serialized, pattern, raw):
+    if pattern is None:
+        return serialized
+
+    def restore(match):
+        code = int(match.group(1), 16)
+        if code == 12 or bytes([code]) in raw:
+            return f'&#{code};'.encode('ascii')
+        return b''
+
+    return pattern.sub(restore, serialized)
+
+
 def _get_epub_item_content(item):
     """Return what ``load_epub`` hands ``html.parser`` for one spine item.
 
@@ -1299,10 +1380,16 @@ def _get_epub_item_content(item):
         # lxml puts what follows </html> in a second root element.
         siblings = [*body.itersiblings(), *html_tree.itersiblings()]
         if not _has_visible_after_body(body, siblings):
-            return etree.tostring(
-                body, pretty_print=False, encoding='utf-8',
-                xml_declaration=True, with_tail=False,
+            c0_pattern = _preserve_c0_controls_for_xml((body,), raw)
+            return _restore_c0_controls_from_xml(
+                etree.tostring(
+                    body, pretty_print=False, encoding='utf-8',
+                    xml_declaration=True, with_tail=False,
+                ),
+                c0_pattern,
+                raw,
             )
+        c0_pattern = _preserve_c0_controls_for_xml((body, *siblings), raw)
         parts = [etree.tostring(
             body, pretty_print=False, encoding='utf-8',
             xml_declaration=True, with_tail=True,
@@ -1314,7 +1401,7 @@ def _get_epub_item_content(item):
             )
             for sibling in siblings
         )
-        return b''.join(parts)
+        return _restore_c0_controls_from_xml(b''.join(parts), c0_pattern, raw)
     return item.get_content()
 
 

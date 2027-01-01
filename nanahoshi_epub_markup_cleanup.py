@@ -852,13 +852,23 @@ HTML_PROJECTION_RE = re.compile(
     r'<!\[CDATA\[|<[^\s<>/:!?="\']+:(?:%s)[\s/>]' % '|'.join(sorted(_HTML_RULED_NAMES)), re.I)
 
 
+_CDATA_TAIL_RAWTEXT_ELEMENTS = ('textarea', 'xmp', 'iframe', 'noembed', 'noframes')
+
+
+def _get_extra_cdata_rawtext_elements(parser_cls=HTMLParser):
+    """Return rawtext/RCDATA tags missing from ``parser_cls`` on older Python 3.10 releases (#4643)."""
+    known = set(getattr(parser_cls, 'CDATA_CONTENT_ELEMENTS', ()))
+    known.update(getattr(parser_cls, 'RCDATA_CONTENT_ELEMENTS', ()))
+    return tuple(tag for tag in _CDATA_TAIL_RAWTEXT_ELEMENTS if tag not in known)
+
+
 class _HtmlCdataTailProbe(Html5CommentMixin, HTMLParser):
     """Check that the exposed end of a CDATA section cannot hide later prose."""
 
-    # AFTER-PY310: drop the raw-text fallback once all runtimes know RCDATA (3.14).
-    if not hasattr(HTMLParser, 'RCDATA_CONTENT_ELEMENTS'):
-        CDATA_CONTENT_ELEMENTS = HTMLParser.CDATA_CONTENT_ELEMENTS + (
-            'textarea', 'xmp', 'iframe', 'noembed', 'noframes')
+    # AFTER-PY310: drop the raw-text fallback once all runtimes list rawtext elements (3.14).
+    _extra_rawtext = _get_extra_cdata_rawtext_elements(HTMLParser)
+    if _extra_rawtext:
+        CDATA_CONTENT_ELEMENTS = HTMLParser.CDATA_CONTENT_ELEMENTS + _extra_rawtext
 
     def __init__(self):
         super().__init__(convert_charrefs=False)

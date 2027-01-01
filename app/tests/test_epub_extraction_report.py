@@ -331,7 +331,16 @@ class EpubReportUploadTests(unittest.IsolatedAsyncioTestCase):
         nav = ('<?xml version="1.0" encoding="GBK"?>'
                '<html xmlns:epub="http://www.idpf.org/2007/ops"><nav epub:type="toc">'
                '<a href="body.xhtml">尴尬</a></nav></html>')
-        raw = _put_member(archive(), 'nav.xhtml', nav.encode())
+        xhtml = 'xmlns="http://www.w3.org/1999/xhtml"'
+        raw = _put_member(
+            archive(body=f'<html {xhtml}><head><title>Repeated generic title</title></head><body>'
+                         '<p>Before the first target. Café 42.</p><p id="later">Later words.</p>'
+                         '<p id="first">First words.</p><p id="first">Duplicate anchor words.</p></body></html>'),
+            'second.xhtml',
+            (f'<html {xhtml}><head><title>Repeated generic title</title></head>'
+             '<body><p>Spine starts here.</p></body></html>').encode(),
+        )
+        raw = _put_member(raw, 'nav.xhtml', nav.encode())
         for combined in (False, True):
             async with uploads.UploadPublicationSourceTests().environment() as (_, directory, client):
                 book = _put_member(raw, 'OPS/./asset.css', b'') if combined else raw

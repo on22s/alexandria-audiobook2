@@ -7,17 +7,46 @@
             panel.hidden = !report;
             panel.open = false;
         }
-        function getReadaloudWarning(upload) {
-            const reader = upload.html_reader_warning;
-            if (!reader) {
-                return getNavigationWarning(upload);
+        function getControlCharacterWarning(values) {
+            if (!values) { return ''; }
+            const isText = values.source_kind === 'text';
+            if (values.count === 1) {
+                return isText
+                    ? t('script.upload.control-characters.text.one', 'Script generation refuses this book because of {count} invisible control character ({characters}). It is in {places}. Remove it from the file, then upload the book again.', values)
+                    : t('script.upload.control-characters.one', 'Script generation refuses this book because of {count} invisible control character ({characters}). It is in {places}. Remove it from the EPUB, then upload the book again.', values);
             }
-            const notice = reader.command
-                ? t('script.upload.html-package-missing', 'The package selectolax is missing or does not load, so the app reads HTML chapters with its older reader. The log names the reason. With Pinokio, stop the app and click Update. With your own Python environment, run this command in it, then restart the app: {command}', reader)
-                : t('script.upload.html-older-reader', 'The app reads some HTML chapters with its older reader, because the newer one cannot read them correctly. The log names the reason for each chapter. Chapters: {count}. First: {resource}', reader);
-            // Without another warning, readaloud_warning holds only this sentence in English.
-            const other = upload.readaloud_warning_key || upload.ambiguous_navigation_encoding;
-            return joinUiSentences([other ? getNavigationWarning(upload) : '', notice]);
+            return isText
+                ? t('script.upload.control-characters.text.many', 'Script generation refuses this book because of {count} invisible control characters ({characters}). They are in {places}. Remove them from the file, then upload the book again.', values)
+                : t('script.upload.control-characters.many', 'Script generation refuses this book because of {count} invisible control characters ({characters}). They are in {places}. Remove them from the EPUB, then upload the book again.', values);
+        }
+        function getReadaloudWarning(upload) {
+            const ctrl = upload.control_character_warning
+                || (upload.readaloud_warning_key === 'script.upload.control-characters' ? upload.readaloud_warning_values : null);
+            const ctrlNotice = ctrl ? getControlCharacterWarning(ctrl) : '';
+            const reader = upload.html_reader_warning;
+            const readerNotice = reader
+                ? (reader.command
+                    ? t('script.upload.html-package-missing', 'The package selectolax is missing or does not load, so the app reads HTML chapters with its older reader. The log names the reason. With Pinokio, stop the app and click Update. With your own Python environment, run this command in it, then restart the app: {command}', reader)
+                    : t('script.upload.html-older-reader', 'The app reads some HTML chapters with its older reader, because the newer one cannot read them correctly. The log names the reason for each chapter. Chapters: {count}. First: {resource}', reader))
+                : '';
+            const inlineNotice = upload.inline_text_warning || '';
+            const sec = upload.secondary_readaloud_warning;
+            let otherNotice = '';
+            if (sec) {
+                otherNotice = getNavigationWarning({
+                    readaloud_warning: sec.text || '',
+                    readaloud_warning_key: sec.key,
+                    readaloud_warning_values: sec.values,
+                    ambiguous_navigation_encoding: upload.ambiguous_navigation_encoding,
+                });
+            } else if (upload.readaloud_warning_key === 'script.upload.control-characters' && upload.ambiguous_navigation_encoding) {
+                otherNotice = getNavigationWarning({ readaloud_warning_key: 'script.upload.ambiguous-navigation' });
+            } else if ((upload.readaloud_warning_key && upload.readaloud_warning_key !== 'script.upload.control-characters')
+                || upload.ambiguous_navigation_encoding
+                || (!ctrlNotice && !readerNotice)) {
+                otherNotice = getNavigationWarning(upload);
+            }
+            return joinUiSentences([ctrlNotice, otherNotice, inlineNotice, readerNotice]);
         }
         function getNavigationWarning(upload) {
             if (upload.readaloud_warning_key === 'script.upload.ambiguous-navigation' || upload.ambiguous_navigation_encoding) {
