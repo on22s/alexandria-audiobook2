@@ -604,6 +604,20 @@ class Issue2622SharedAttributionStateTests(unittest.TestCase):
             )
             self._assert_sibling_reading(retract_merge, "Sable asked.", "conflict")
             self._assert_sibling_reading(retract_merge, "Finch asked.", "live")
+        for alias_sever_ctx in (
+            "The porter was named Finch. Vera was named Lark. Finch is Lark. That is not true. "
+            "Lark was renamed Sable. The next question comes from the porter.",
+            "The porter was named Finch. Vera was named Lark. Finch is Lark. Finch is not Lark. "
+            "Vera was renamed Sable. The next question comes from the porter.",
+        ):
+            self._assert_sibling_reading(alias_sever_ctx, "Sable asked.", "conflict")
+            self._assert_sibling_reading(alias_sever_ctx, "Finch asked.", "live")
+        retract_appositive_rename = (
+            "The porter Vera was named Finch. The clerk is Vera. That is not true. "
+            "Vera was renamed Wren. The next question comes from the porter Vera."
+        )
+        self._assert_sibling_reading(retract_appositive_rename, "Wren asked.", "live")
+        self._assert_sibling_reading(retract_appositive_rename, "Finch asked.", "conflict")
 
         # Kinship denials sever merged pairs locally while preserving unmerged equations and foreign scope.
         for rel_denial in ("Vera is the porter's sister.", "The porter is Vera's sister."):
@@ -621,9 +635,32 @@ class Issue2622SharedAttributionStateTests(unittest.TestCase):
             "On the red team, Vera is the porter's sister. The next question comes from Vera."
         )
         rel_unmerged = "Vera is the porter's sister. The next question comes from the porter's sister."
+        rel_post_merge_identity = (
+            "The porter was named Finch. Vera is the porter. Vera is the porter's sister. "
+            "The next question comes from the porter's sister."
+        )
+        rel_non_human = (
+            "The porter was named Finch. Vera is the porter. Vera is the porter's shadow. "
+            "The next question comes from Vera."
+        )
         self._assert_sibling_reading(rel_porter_kept, "Finch asked.", "live")
         self._assert_sibling_reading(rel_foreign, "Finch asked.", "live")
         self._assert_sibling_reading(rel_unmerged, "Vera asked.", "live")
+        self._assert_sibling_reading(rel_post_merge_identity, "Vera asked.", "live")
+        self._assert_sibling_reading(rel_post_merge_identity, "Finch asked.", "conflict")
+        self._assert_sibling_reading(rel_non_human, "Finch asked.", "live")
+        self.assertTrue(
+            rsp._has_role_identity_pairs(
+                ["The porter was named Finch", "Vera is the porter", "The porter is Vera's sister"],
+                [("vera's sister", "finch")],
+            )
+        )
+        self.assertFalse(
+            rsp._has_role_identity_pairs(
+                ["The porter was named Finch", "Vera is the porter", "The porter is Vera's sister"],
+                [("vera", "finch")],
+            )
+        )
 
         # Plural focus denials (two-sentence, colon continuation, and role-pair descriptions) sever merged pairs.
         for plural_ctx in (
@@ -637,10 +674,15 @@ class Issue2622SharedAttributionStateTests(unittest.TestCase):
             "Both porters are two different people. The next question comes from the day porter.",
         ):
             self._assert_sibling_reading(plural_ctx, "Finch asked.", "conflict")
+        plural_direct_after_merge = (
+            "The porter was named Finch. Vera is the porter. They are two different people. "
+            "Finch was renamed Wren. The next question comes from Vera."
+        )
         plural_distractor = (
             "The porter was named Finch. Vera is the porter. Vera and the porter spoke. "
             "Clara met two guards. They are two different people. The next question comes from Vera."
         )
+        self._assert_sibling_reading(plural_direct_after_merge, "Wren asked.", "conflict")
         self._assert_sibling_reading(plural_distractor, "Finch asked.", "live")
 
         # Non-edge 3-way denial, assigned-alias denial, and appositive-seeded sever preserve exact ownership.
@@ -811,11 +853,17 @@ class Issue2622SharedAttributionStateTests(unittest.TestCase):
                 f"{poss_ambig} It started playing."
             )
             self._assert_sibling_reading(poss_ctx, "Clara asked.", "conflict")
-        poss_distinct_owner = (
+        for poss_cleared in (
             "The next question comes from Vera's radio. Vera's radio was muted. "
-            "A second radio sat beside Clara's radio. It started playing."
-        )
-        self._assert_sibling_reading(poss_distinct_owner, "Nora asked.", "cleared")
+            "A second radio sat beside Clara's radio. It started playing.",
+            "The next question comes from Vera's gallery radio. Vera's gallery radio was muted. "
+            "A second radio sat beside Vera's cellar radio. It started playing.",
+            "The next question comes from Vera's radio. Vera's radio was muted. "
+            "A second radio sat beside Vera's second radio. It started playing.",
+            "The next question comes from Vera's radio. Vera's radio was muted. "
+            "A second radio sat beside her dusty second radio. It started playing.",
+        ):
+            self._assert_sibling_reading(poss_cleared, "Nora asked.", "cleared")
 
     def test_retracted_dream_rename_never_authorizes_reply(self):
         retracted = (

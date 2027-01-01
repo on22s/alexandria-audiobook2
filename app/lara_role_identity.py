@@ -674,10 +674,17 @@ class _PassageIdentityState:
                         for owner in direct_owners & comp:
                             self._add_assigned_name(cgid, name, owner_label=owner)
             elif right in group["assigned"] and left in group["assigned"]:
-                severed_labels.update(self._group_active_labels(gid))
-                group["assigned"].discard(right)
-                group["assigned_by"].pop(right, None)
-                self._assigned_to_groups.get(right, set()).discard(gid)
+                left_owners = group["assigned_by"].get(left, set()) & group["core"]
+                right_owners = group["assigned_by"].get(right, set()) & group["core"]
+                if left_owners and right_owners and not (left_owners & right_owners):
+                    severed_labels.update(
+                        self._sever_pair(sorted(left_owners)[0], sorted(right_owners)[0])
+                    )
+                else:
+                    severed_labels.update(self._group_active_labels(gid))
+                    group["assigned"].discard(right)
+                    group["assigned_by"].pop(right, None)
+                    self._assigned_to_groups.get(right, set()).discard(gid)
         return frozenset(severed_labels)
 
     def _merge_groups(self, gids):
@@ -824,6 +831,7 @@ class _PassageIdentityState:
                     self.record_direct_pronoun(label, pron)
 
         explicit_denial = None
+        relation_denial = None
         if not foreign:
             for denial_re in _ROLE_EXPLICIT_DENIAL_PATTERNS:
                 d_match = denial_re.fullmatch(denial_stmt)
@@ -836,7 +844,7 @@ class _PassageIdentityState:
                     rel_a = rel_match.group("a").removeprefix("“").removesuffix("”")
                     rel_b = rel_match.group("b").removeprefix("“").removesuffix("”")
                     if self._find_groups_for_label(rel_a) & self._find_groups_for_label(rel_b):
-                        explicit_denial = (rel_a, rel_b)
+                        relation_denial = (rel_a, rel_b)
         retracted_scope = (
             not foreign
             and self._just_group_op is not None
@@ -857,6 +865,9 @@ class _PassageIdentityState:
         is_replace_naming = False
         is_additional = False
         post_sever = None
+        if relation_denial is not None:
+            severed_labels = self._sever_pair(*relation_denial)
+            post_sever = self._make_post_sever(severed_labels)
         if naming or equation:
             if naming:
                 owner, name = naming["owner"], naming["name"]
@@ -922,22 +933,43 @@ class _PassageIdentityState:
                                     alias_subj = self._unique_appositive_alias(subject)
                                     if alias_subj and alias_subj in self._groups[gid]["core"]:
                                         anchors.add(alias_subj)
+                                target_anchors = set()
+                                for tgid in target_gids:
+                                    tgrp = self._groups[tgid]
+                                    if name in tgrp["core"]:
+                                        target_anchors.add(name)
+                                    elif name in tgrp["assigned_by"]:
+                                        target_anchors.update(tgrp["assigned_by"][name] & tgrp["core"])
+                                assigned_only_target = bool(
+                                    target_anchors
+                                    and all(name not in self._groups[tgid]["core"] for tgid in target_gids)
+                                )
                                 if target_gids - {gid}:
                                     gid = self._merge_groups(target_gids | {gid})
                                     group_ids = {gid}
-                                self._add_core_label(gid, name)
                                 added_edges = []
-                                for anchor in anchors:
-                                    if anchor != name:
-                                        edge = frozenset((anchor, name))
-                                        self._core_edges.add(edge)
-                                        added_edges.append(edge)
-                                alias_name = self._unique_appositive_alias(name)
-                                if alias_name:
-                                    self._add_core_label(gid, alias_name)
-                                    if alias_name != name:
-                                        self._core_edges.add(frozenset((name, alias_name)))
-                                self._just_group_op = ("core", gid, name, tuple(added_edges), tuple(sorted(anchors)))
+                                if assigned_only_target:
+                                    for anchor in anchors:
+                                        for t_anchor in target_anchors:
+                                            if anchor != t_anchor:
+                                                edge = frozenset((anchor, t_anchor))
+                                                self._core_edges.add(edge)
+                                                added_edges.append(edge)
+                                    op_target = sorted(target_anchors)[0]
+                                else:
+                                    self._add_core_label(gid, name)
+                                    for anchor in anchors:
+                                        if anchor != name:
+                                            edge = frozenset((anchor, name))
+                                            self._core_edges.add(edge)
+                                            added_edges.append(edge)
+                                    alias_name = self._unique_appositive_alias(name)
+                                    if alias_name:
+                                        self._add_core_label(gid, alias_name)
+                                        if alias_name != name:
+                                            self._core_edges.add(frozenset((name, alias_name)))
+                                    op_target = name
+                                self._just_group_op = ("core", gid, op_target, tuple(added_edges), tuple(sorted(anchors)))
                                 self._plural_focus = {subject, name} if subject != name else set()
                 elif len(gids) > 1:
                     # Competing owners share this alias; keep each candidate separate so len(owners) > 1.
