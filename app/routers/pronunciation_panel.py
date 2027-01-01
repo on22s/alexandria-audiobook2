@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 import tempfile
 import time
-from typing import Literal
+from typing import Any, Literal
 
 from core import ScriptJSONRoute
 from fastapi import APIRouter, HTTPException
@@ -144,7 +144,7 @@ async def generate_pronunciation_audition_endpoint(request: PronunciationAuditio
 
 def generate_pronunciation_audition(request):
     """The owned audio worker holds admission through generation and private cleanup."""
-    state = process_state['audio']
+    state: dict[str, Any] = process_state['audio']
     state['status'] = 'running'
     state['error'] = None
     state['start_time'] = time.time()

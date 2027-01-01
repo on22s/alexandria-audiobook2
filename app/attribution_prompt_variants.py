@@ -56,6 +56,7 @@ three-step instruction, and the previous chunk's predictions as context.
 import json
 from contextlib import contextmanager
 from copy import deepcopy
+from typing import Any
 
 from generate_script import call_llm_for_entries, ensure_run_request_params
 from default_prompts import load_attribute_prompts
@@ -209,13 +210,13 @@ JUDGE_INSTRUCTION = (
     "Output objects are {\"n\", \"speaker\", \"why\"}; narration entries need no why.")
 
 
-JUDGE_RESPONSE_SCHEMA = deepcopy(ATTRIBUTION_RESPONSE_SCHEMA)
+JUDGE_RESPONSE_SCHEMA: dict[str, Any] = deepcopy(ATTRIBUTION_RESPONSE_SCHEMA)
 JUDGE_RESPONSE_SCHEMA["name"] = "judge_attribution"
-_judge_item = deepcopy(ATTRIBUTION_RESPONSE_SCHEMA["schema"]["items"])
+_judge_item = deepcopy(JUDGE_RESPONSE_SCHEMA["schema"]["items"])
 _judge_item["properties"]["why"] = {"type": "string"}
 _judge_item["required"].append("why")
 JUDGE_RESPONSE_SCHEMA["schema"]["items"] = {
-    "anyOf": [deepcopy(ATTRIBUTION_RESPONSE_SCHEMA["schema"]["items"]), _judge_item]}
+    "anyOf": [deepcopy(JUDGE_RESPONSE_SCHEMA["schema"]["items"]), _judge_item]}
 
 
 def validate_judge_reasons(frozen_batch, named):
@@ -582,7 +583,7 @@ def make_provider(variant, alias_groups=None, texts=None):
         raise ValueError(f"unknown prompt variant {variant!r}; expected one of {VARIANTS}")
     import uuid
     run_id = uuid.uuid4().hex
-    memory = {"previous": [], "summary": "", "tail": []}
+    memory: dict[str, Any] = {"previous": [], "summary": "", "tail": []}
     hold_depth = 0
 
     def build_request(frozen_batch, params, roster=None, neighbor_contexts=None,
@@ -651,7 +652,7 @@ def make_provider(variant, alias_groups=None, texts=None):
             params = replace(params, response_schema=JUDGE_RESPONSE_SCHEMA)
 
             def validator(entries):
-                report = validate_entries(entries) if validate_entries else {"passed": True, "findings": []}
+                report: dict[str, Any] = validate_entries(entries) if validate_entries else {"passed": True, "findings": []}
                 if not report["passed"]:
                     return report
                 reasons = validate_judge_reasons(frozen_batch, entries)
@@ -695,15 +696,16 @@ def make_provider(variant, alias_groups=None, texts=None):
             record_judge_reasons(frozen_batch, named, run_id)
         return named
 
-    provider.supports_attribution_transform = True
-    provider.fills_immutable_narration = is_spoken_only_variant(variant)
+    entries_provider: Any = provider
+    entries_provider.supports_attribution_transform = True
+    entries_provider.fills_immutable_narration = is_spoken_only_variant(variant)
     if variant not in ("judge", "continuity"):
-        provider.remember_speakers = remember_speakers
-    provider.hold_memory = hold_memory
-    provider.commit_memory = commit_memory
-    provider.variant = variant
-    provider.build_request = build_request
-    return provider
+        entries_provider.remember_speakers = remember_speakers
+    entries_provider.hold_memory = hold_memory
+    entries_provider.commit_memory = commit_memory
+    entries_provider.variant = variant
+    entries_provider.build_request = build_request
+    return entries_provider
 
 
 def build_turn_slip_request(passage, turns, roster, alias_groups=None, narrator=None):

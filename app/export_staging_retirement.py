@@ -15,6 +15,7 @@ import secrets
 import re
 import stat
 import time
+from typing import Any
 
 from export_staging_directory import StageDirectoryChanged, identity, stage_directory, stage_owner_lock
 from export_file_io import EXPORT_RETIREMENT_DIRECTORY as DIRECTORY
@@ -36,7 +37,7 @@ class _MissingRetirementLock(FileNotFoundError):
 
 
 class PosixRetirement:
-    def __init__(self, authority=None, *, parent=None, wait=False, create=True,
+    def __init__(self, authority: Any = None, *, parent: Any = None, wait=False, create=True,
                  expected_parent_identity=None, expected_registry_identity=None):
         if (authority is None) == (parent is None):
             raise ValueError('Provide either admitted stage or recovery parent')
@@ -60,11 +61,12 @@ class PosixRetirement:
         self.lock_timeout = 10 if wait else 0
         self.authority = authority
         self.parent = Path(parent) if authority is None else authority.path.parent
-        self.parent_fd = None
+        # check() and _check_slot() refuse work while these are None.
+        self.parent_fd: Any = None
         self.stack = ExitStack()
-        self.fd = None
-        self.slot_fd = None
-        self.slot = None
+        self.fd: Any = None
+        self.slot_fd: Any = None
+        self.slot: Any = None
         self.entered = False
 
     def __enter__(self):
@@ -644,7 +646,7 @@ class PosixRetirement:
         stage.
         """
         from export_staging import PREFIXES, MARKER, _write_marker
-        owner = None
+        owner: Any = None
         entered = False
         try:
             path, expected = self.allocate_creation(kind, secrets.token_hex(16))

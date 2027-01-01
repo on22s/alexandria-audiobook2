@@ -10,6 +10,7 @@ import re
 import stat
 import tempfile
 import shutil
+from typing import Any
 
 from adapter_publication import (
     NAMING_PUBLICATION_JOURNAL, is_cli_adapter_publication_pending,
@@ -668,7 +669,7 @@ def _apply_adapter_changes_locked(models_dir, manifest_path, new_manifest, chang
     })
     workspace = tempfile.mkdtemp(prefix=".naming-", dir=models_dir)
     try:
-        journal = {"version": 2 if alias_registry is not None else 1, "phase": "collect", "workspace": os.path.basename(workspace),
+        journal: dict[str, Any] = {"version": 2 if alias_registry is not None else 1, "phase": "collect", "workspace": os.path.basename(workspace),
                    "manifest_path": os.path.abspath(manifest_path), "pairs": pairs, **journal_records}
         _validate_writable_naming_journal(journal)
         os.mkdir(_get_child_path(workspace, "adapters"))

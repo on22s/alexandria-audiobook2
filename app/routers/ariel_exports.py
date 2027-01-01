@@ -15,7 +15,8 @@ from book_state_transaction import (
 )
 from voice_storage import raise_book_fault, translate_book_storage_errors
 from windows_subprocess_owner import WindowsOwnerCleanupError
-from typing import Annotated, List, Optional
+from typing import Annotated, Any, List, Optional
+import core
 from core import (
     ScriptJSONRoute,
     AppError,
@@ -24,7 +25,6 @@ from core import (
     M4B_PATH,
     SCRIPT_PATH,
     schedule_claimed_background_task,
-    process_state,
     update_claimed_task_state,
     project_manager,
 )
@@ -72,6 +72,8 @@ from ariel_export_helpers import (
 )
 
 router = APIRouter(route_class=ScriptJSONRoute)
+# core infers each task record from its first values, which is narrower than what a task stores.
+process_state: dict[str, Any] = core.process_state
 
 
 @router.post("/api/merge")

@@ -10,7 +10,7 @@ import json
 import logging
 import os
 import re
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from unicodedata import normalize
 
 from core import BoundedJSONRoute
@@ -185,6 +185,8 @@ class CastNote(str):
     """One of the `CAST_NOTES` in English, with what the page needs to say it in another language.
 
     A `reason` is the refusal that the note is about. A narrator selection is a key of `NARRATOR_SELECTIONS`."""
+    item: dict[str, Any]
+
     def __new__(cls, key, **values):
         refusal = values.get("reason")
         english = {field: NARRATOR_SELECTIONS[values[field]] for field in ("shown", "wanted", "previous") if field in values}
@@ -689,7 +691,9 @@ def _apply_cast_mapping(lib: dict, cast_name: str, mapping: Dict[str, str],
         # Preserve the current character's book-specific parts: its alias to
         # another spelling of the same person, ready flag, versions, voice/style
         # timelines and delivery-clip lines, and the seed the cast does not set.
-        old = current_config.get(char) if isinstance(current_config.get(char), dict) else {}
+        old = current_config.get(char)
+        if not isinstance(old, dict):
+            old = {}
         if "seed" not in cfg and str(get_played_seed(old)) != "-1":
             cfg["seed"] = get_played_seed(old)  # a cast voice without a seed does not clear it, as with "Use"
         if old.get("age_group"):
@@ -1281,9 +1285,9 @@ async def voice_library_apply_bulk(request: LibraryApplyBulkRequest):
         # Preserve the existing request-level error for an initially absent cast.
         with _lock_voice_library(VOICE_LIBRARY_PATH):
             _get_cast_library(cast_name)
-        results = []
+        results: list[dict[str, Any]] = []
         sources_by_char: dict[str, set[str]] = {}
-        storage_error = None
+        storage_error: AppError | None = None
         seen = set()
         for name in request.script_names:
             if not _is_safe_saved_script_name(name) or name in seen:
@@ -1296,9 +1300,9 @@ async def voice_library_apply_bulk(request: LibraryApplyBulkRequest):
                     applied, notes, book_sources = _apply_cast_to_saved_book(
                         name, cast_name, request.mapping, request.book_tokens, request.library_token)
             except HTTPException as error:
-                result = {"name": name, "applied": [], "count": 0, "error": error.detail}
+                result: dict[str, Any] = {"name": name, "applied": [], "count": 0, "error": error.detail}
                 is_own = getattr(error, "message_key", None) in BOOK_VOICE_REFUSALS
-                if is_own or (isinstance(error, AppError) and get_book_fault_response(error.__cause__) is not None):
+                if isinstance(error, AppError) and (is_own or get_book_fault_response(error.__cause__) is not None):
                     result.update(status_code=error.status_code, message_key=error.message_key)
                     if error.message_values:
                         result["message_values"] = error.message_values

@@ -13,6 +13,7 @@ from pathlib import Path
 import stat
 import sys
 import time
+from typing import Any
 import uuid
 import weakref
 
@@ -209,19 +210,20 @@ class ChunkStatusJournal:
         # is hidden: git and the run information ignore it.
         self._generation_path = self.path.with_name(f".{self.path.name}.generation")
         self.book_identity = copy.deepcopy(book_identity)
-        self._versions = None
+        # Every method that uses one of the values typed Any loads the files first.
+        self._versions: Any = None
         self._checked_at_ns = 0
         self._journal_watch = None
         self._snapshot_sha256 = None
-        self._journal_hash = None
+        self._journal_hash: Any = None
         # The part that a repair keeps: no torn bytes, no unpublished compaction.
-        self._kept_hash = None
+        self._kept_hash: Any = None
         self._kept_size = 0
-        self._journal_start = None
-        self._rows = None
-        self._by_uid = None
-        self._uid_index = None
-        self._audio_references = None
+        self._journal_start: Any = None
+        self._rows: Any = None
+        self._by_uid: Any = None
+        self._uid_index: Any = None
+        self._audio_references: Any = None
         self._sequence = 0
         self._prefix = None
         self._compacted = False
@@ -338,7 +340,8 @@ class ChunkStatusJournal:
                 or len({row["uid"] for row in rows}) != len(rows)):
             raise ValueError("Chunk status snapshot requires unique nonempty UIDs")
         by_uid = {row["uid"]: row for row in rows}
-        sequence, prefix, compacted, start = 0, None, False, None
+        sequence, prefix, compacted = 0, None, False
+        start: Any = None
         digest = hashlib.sha256(raw).hexdigest()
         if journal is not None:
             complete = journal[:journal.rfind(b"\n") + 1]

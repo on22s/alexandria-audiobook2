@@ -4,6 +4,7 @@ import os
 import stat
 import struct
 import time
+from typing import Any
 import zipfile
 
 from archive_utils import MAX_ARCHIVE_MEMBERS
@@ -16,6 +17,8 @@ from tts import ExportCancelled, ensure_audio_export_active
 READ_BYTES = 1024 * 1024
 VERSION = 1
 SCOPE = 'audacity_structure_and_frames'
+# The record layouts are private names of zipfile, which its type stubs leave out.
+_zip_records: Any = zipfile
 
 
 def _get_plan(track_shapes, text_members):
@@ -106,28 +109,28 @@ def _directory_end(source, end):
     # Python 3.10 patch releases disagree about _ECD_LOCATION for ZIP64:
     # older releases leave it at the ordinary EOCD, newer ones move it to
     # the ZIP64 record. Use physical signatures, retaining prefix support.
-    location = end[zipfile._ECD_LOCATION]
+    location = end[_zip_records._ECD_LOCATION]
     source.seek(location)
     signature = source.read(4)
-    if signature == zipfile.stringEndArchive64:
+    if signature == _zip_records.stringEndArchive64:
         return location
-    if signature != zipfile.stringEndArchive:
+    if signature != _zip_records.stringEndArchive:
         raise ValueError('Audacity ZIP end-record signature is invalid.')
-    if end[zipfile._ECD_SIGNATURE] != zipfile.stringEndArchive64:
+    if end[_zip_records._ECD_SIGNATURE] != _zip_records.stringEndArchive64:
         return location
-    record_start = location - zipfile.sizeEndCentDir64Locator - zipfile.sizeEndCentDir64
+    record_start = location - _zip_records.sizeEndCentDir64Locator - _zip_records.sizeEndCentDir64
     if record_start < 0:
         raise ValueError('Audacity ZIP64 end record is truncated.')
     source.seek(record_start)
-    record = struct.unpack(zipfile.structEndArchive64,
-                           source.read(zipfile.sizeEndCentDir64))
-    locator = struct.unpack(zipfile.structEndArchive64Locator,
-                            source.read(zipfile.sizeEndCentDir64Locator))
+    record = struct.unpack(_zip_records.structEndArchive64,
+                           source.read(_zip_records.sizeEndCentDir64))
+    locator = struct.unpack(_zip_records.structEndArchive64Locator,
+                            source.read(_zip_records.sizeEndCentDir64Locator))
     # Our writer emits the fixed ZIP64 records, without extensible data.
-    if (record[0] != zipfile.stringEndArchive64 or record[1] != 44
-            or locator[0] != zipfile.stringEndArchive64Locator
-            or record[7] != end[zipfile._ECD_ENTRIES_TOTAL]
-            or record[8] != end[zipfile._ECD_SIZE]):
+    if (record[0] != _zip_records.stringEndArchive64 or record[1] != 44
+            or locator[0] != _zip_records.stringEndArchive64Locator
+            or record[7] != end[_zip_records._ECD_ENTRIES_TOTAL]
+            or record[8] != end[_zip_records._ECD_SIZE]):
         raise ValueError('Audacity ZIP64 end record differs from its directory.')
     return record_start
 
@@ -137,11 +140,11 @@ def _check_directory(source, expected_names, cancel_check):
     # trailer before any callback. ZipFile's second parse sees the exact same
     # metadata even if a private stage is rewritten; the final SHA still binds
     # all actual file bytes. No PCM is buffered by this view.
-    end = zipfile._EndRecData(source)
-    if (end is None or end[zipfile._ECD_SIZE] > MAX_PROBE_BYTES
-            or end[zipfile._ECD_ENTRIES_TOTAL] != len(expected_names)):
+    end = _zip_records._EndRecData(source)
+    if (end is None or end[_zip_records._ECD_SIZE] > MAX_PROBE_BYTES
+            or end[_zip_records._ECD_ENTRIES_TOTAL] != len(expected_names)):
         raise ValueError('Audacity ZIP directory differs from its bounded member plan.')
-    size = end[zipfile._ECD_SIZE]
+    size = end[_zip_records._ECD_SIZE]
     start = _directory_end(source, end) - size
     tail_size = source.size - start
     if start < 0 or tail_size > MAX_PROBE_BYTES + 65557 + 76:
@@ -155,14 +158,14 @@ def _check_directory(source, expected_names, cancel_check):
     offset, names = 0, set()
     while offset < size:
         ensure_audio_export_active(cancel_check)
-        if len(names) >= len(expected_names) or size - offset < zipfile.sizeCentralDir:
+        if len(names) >= len(expected_names) or size - offset < _zip_records.sizeCentralDir:
             raise ValueError('Audacity ZIP contains an unexpected central-directory record.')
-        entry = struct.unpack_from(zipfile.structCentralDir, directory, offset)
-        if entry[zipfile._CD_SIGNATURE] != zipfile.stringCentralDir:
+        entry = struct.unpack_from(_zip_records.structCentralDir, directory, offset)
+        if entry[_zip_records._CD_SIGNATURE] != _zip_records.stringCentralDir:
             raise ValueError('Audacity ZIP central-directory signature is invalid.')
-        name_start = offset + zipfile.sizeCentralDir
-        name_end = name_start + entry[zipfile._CD_FILENAME_LENGTH]
-        offset = name_end + entry[zipfile._CD_EXTRA_FIELD_LENGTH] + entry[zipfile._CD_COMMENT_LENGTH]
+        name_start = offset + _zip_records.sizeCentralDir
+        name_end = name_start + entry[_zip_records._CD_FILENAME_LENGTH]
+        offset = name_end + entry[_zip_records._CD_EXTRA_FIELD_LENGTH] + entry[_zip_records._CD_COMMENT_LENGTH]
         if offset > size:
             raise ValueError('Audacity ZIP central-directory record is truncated.')
         name = bytes(directory[name_start:name_end]).decode('utf-8' if entry[5] & 0x800 else 'cp437')
@@ -182,7 +185,7 @@ def validate_audacity_export(path, track_shapes, text_members, cancel_check=None
     speech content. The same ZIP bytes must survive validation and publication.
     """
     started = time.monotonic()
-    report = dict(version=VERSION, status='failed', stage='plan', format='zip',
+    report: dict[str, Any] = dict(version=VERSION, status='failed', stage='plan', format='zip',
         verification_scope=SCOPE, diagnostics=[], tracks_checked=0, members_checked=0,
         track_summaries=[], track_summaries_abbreviated=False)
     try:
