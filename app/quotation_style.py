@@ -249,8 +249,11 @@ def _get_mark_places(rows, text, letters):
                             gap_cursor = matched.end()
                             marks = [at for at in marks if at >= gap_cursor]
                             continue
-                    for spot, at in zip(row_spots, marks, strict=False):
+                    assigned = list(zip(row_spots, marks, strict=False))
+                    for spot, at in assigned:
                         result[spot[:2]] = at
+                    if assigned:
+                        gap_cursor = assigned[-1][1] + 1
                     marks = marks[len(row_spots):]
                 typed.clear()
                 return

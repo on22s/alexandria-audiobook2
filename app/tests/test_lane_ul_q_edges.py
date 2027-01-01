@@ -25,6 +25,7 @@ from generate_script import LLMGenParams
 import pass_quality as pq
 import quotation_style as qs
 from routers import script
+import roxy_checkpoint_prefix as rcp
 import roxy_divider_rows as rdr
 import roxy_quote_regions as rqr
 import roxy_system_quotes as rsq2
@@ -300,21 +301,73 @@ class Issue4777PauseBodyAndSystemShapesTests(unittest.TestCase):
             with self.subTest(label=label):
                 live, _exact, counted, recovered = _verdicts([src], [rows], 0, mode="auto", system=True)
                 self.assertEqual((False, False, False), (live, counted, recovered))
+        single_curly_src = "Tom looked over. “…” ‘…?’ “Go on.”"
+        single_curly_rows = [lead, {"type": "SYSTEM", "text": "“…”"}, {"type": "SPOKEN", "text": "‘…?’"}, go]
         self.assertEqual(
             (True,) * 4,
-            _verdicts(["Tom looked over. “…” ‘…?’ “Go on.”"],
-                      [[lead, {"type": "SYSTEM", "text": "“…”"}, {"type": "SPOKEN", "text": "‘…?’"}, go]],
-                      0, mode="auto", system=True),
+            _verdicts([single_curly_src], [single_curly_rows], 0, mode="auto", system=True),
         )
-        # Fabricated narrator punctuation before an unconsumed SYSTEM pause cannot match inside that pause on exact resume.
+        single_curly_analysis = next(tp.iter_chunk_quote_analyses([single_curly_src], auto_quote_roles=True))
+        self.assertTrue(rcp._are_exact_system_rows_matching(single_curly_rows, single_curly_src, single_curly_analysis, True))
+        # Fabricated narrator punctuation before or after a SYSTEM pause cannot match inside that pause on exact resume.
         fab_src = "Tom looked over. “…?” “Go on.”"
-        fab_rows = [lead, {"type": "NARRATOR", "text": "?"}, {"type": "SYSTEM", "text": "“…?”"}, go]
-        self.assertFalse(pq.is_completed_prefix_matching(fab_rows, [fab_src], 1, auto_quote_roles=True, model_system=True))
-        # Wordless middle rows never double-claim a mark offset already assigned to `ahead`.
+        fab_before_rows = [lead, {"type": "NARRATOR", "text": "?"}, {"type": "SYSTEM", "text": "“…?”"}, go]
+        fab_after_rows = [lead, {"type": "SYSTEM", "text": "“…?”"}, {"type": "NARRATOR", "text": "?"}, go]
+        self.assertFalse(pq.is_completed_prefix_matching(fab_before_rows, [fab_src], 1, auto_quote_roles=True, model_system=True))
+        self.assertFalse(pq.is_completed_prefix_matching(fab_after_rows, [fab_src], 1, auto_quote_roles=True, model_system=True))
+        # Wordless middle rows never double-claim a mark offset assigned to `ahead` or to an earlier fallback row.
         qs_src = "Wait. “Go.”"
         qs_rows = [{"type": "NARRATOR", "text": "Wait."}, {"type": "SYSTEM", "text": '"'}, {"type": "SPOKEN", "text": '"Go."'}]
         qs_places = qs._get_mark_places(qs_rows, qs_src, qs._get_letter_places(qs_rows, qs_src))
         self.assertEqual({(2, 0): 6, (2, 4): 10}, qs_places)
+        mixed_qs_src = "Wait. “…” 「…」 “Go.”"
+        mixed_qs_rows = [
+            {"type": "NARRATOR", "text": "Wait."},
+            {"type": "SYSTEM", "text": '"..."'},
+            {"type": "SYSTEM", "text": '"…"'},
+            {"type": "SPOKEN", "text": "Go."},
+        ]
+        mixed_places = qs._get_mark_places(mixed_qs_rows, mixed_qs_src, qs._get_letter_places(mixed_qs_rows, mixed_qs_src))
+        self.assertEqual(len(mixed_places.values()), len(set(mixed_places.values())))
+        mixed_respelled = qs.respell_marks(mixed_qs_rows, mixed_qs_src)
+        self.assertEqual(["Wait.", "“...”", "「…」", "Go."], [row["text"] for row in mixed_respelled])
+        mixed_params = LLMGenParams(
+            segmentation="auto", model_system=True, quoted_must_be_spoken=True, unquoted_must_be_narrator=True,
+        )
+        mixed_analysis = next(tp.iter_chunk_quote_analyses([mixed_qs_src], auto_quote_roles=True))
+        self.assertTrue(tp.validate_segment_for_params(mixed_qs_src, mixed_respelled, mixed_params, mixed_analysis)["passed"])
+        for style, chunk, reply, expected_texts in (
+            (
+                "‚‘",
+                "Wait. ‚…‘ “…” ‚Go.‘",
+                [
+                    {"type": "NARRATOR", "text": "Wait."},
+                    {"type": "SYSTEM", "text": '"..."'},
+                    {"type": "SYSTEM", "text": '"…"'},
+                    {"type": "SPOKEN", "text": "Go."},
+                ],
+                ["Wait.", "‚...‘", "“…”", "Go."],
+            ),
+            (
+                "｢｣",
+                "Wait. ｢…｣ ｢!｣ “…” ｢Go.｣",
+                [
+                    {"type": "NARRATOR", "text": "Wait."},
+                    {"type": "SYSTEM", "text": '"..."'},
+                    {"type": "SPOKEN", "text": "!"},
+                    {"type": "SYSTEM", "text": '"…"'},
+                    {"type": "SPOKEN", "text": "Go."},
+                ],
+                ["Wait.", "｢...｣", "!", "“…”", "Go."],
+            ),
+        ):
+            with self.subTest(style=style):
+                style_params = LLMGenParams(
+                    segmentation="auto", model_system=True, quoted_must_be_spoken=True, unquoted_must_be_narrator=True,
+                )
+                style_params.quotation_style = style
+                entries = segment_step.segment_chunk(_make_llm_client(reply), "test-model", chunk, style_params, max_retries=1)
+                self.assertEqual(expected_texts, [row["text"] for row in entries])
 
     def test_swapped_pauses_across_words_are_refused_while_valid_order_passes(self):
         for src, good_rows, swapped_rows in (
@@ -704,6 +757,40 @@ class Issue4779DashRepairAndDividerEdgeCasesTests(unittest.TestCase):
         reconciled_multiline = rdr.get_divider_reconciled_rows(src_two, rows_two_multiline)
         self.assertEqual("〇 〇 〇 [◆]", reconciled_multiline[2]["text"])
         self.assertEqual([(0, 1000), (3, 500)], _get_pauses(reconciled_multiline))
+        # A leading ornament before audible `〇 〇 〇` on the same line does not mask a later inline pause.
+        for lead_src, lead_pos0 in (
+            (src_two, "◆ 〇 〇 〇 [◆] ◆"),
+            ("◆\n\n〇 〇 〇\n\n[◆]\n\nHello world.\n\n〇 〇 〇\n\n[◆]\n\nNext line.", "◆ 〇 〇 〇 [◆] [◆] ◆"),
+        ):
+            with self.subTest(lead_pos0=lead_pos0):
+                rows_lead = [
+                    {"type": "NARRATOR", "text": lead_pos0},
+                    {"type": "NARRATOR", "text": "Hello world."},
+                    {"type": "NARRATOR", "text": "〇 〇 〇 [◆]"},
+                    {"type": "NARRATOR", "text": "Next"},
+                    {"type": "NARRATOR", "text": "***"},
+                    {"type": "NARRATOR", "text": "line."},
+                ]
+                reconciled_lead = rdr.get_divider_reconciled_rows(lead_src, rows_lead)
+                self.assertEqual("〇 〇 〇 [◆]", reconciled_lead[2]["text"])
+                self.assertEqual([(0, 1000), (3, 500)], _get_pauses(reconciled_lead))
+        # Nonverbal prefixes before a pos-0 ornament (same line or prior line) produce no audible pos-0 pause,
+        # so pos 0 remains lacking and pos 2 still restores the book's second pause.
+        for label, silent_pos0_rows in (
+            ("same-line nonverbal prefix", [{"type": "NARRATOR", "text": "— [◆] ◆"}, {"type": "NARRATOR", "text": "Hello world."}]),
+            ("prior-line nonverbal prefix", [{"type": "NARRATOR", "text": "—"}, {"type": "NARRATOR", "text": "[◆] [◆] ◆ Hello world."}]),
+        ):
+            with self.subTest(silent_pos0=label):
+                rows_nv = [
+                    *silent_pos0_rows,
+                    {"type": "NARRATOR", "text": "〇 〇 〇 [◆]"},
+                    {"type": "NARRATOR", "text": "Next"},
+                    {"type": "NARRATOR", "text": "***"},
+                    {"type": "NARRATOR", "text": "line."},
+                ]
+                reconciled_nv = rdr.get_divider_reconciled_rows(src_two, rows_nv)
+                self.assertEqual("〇 〇 〇\n\n[◆]", reconciled_nv[-4]["text"])
+                self.assertEqual([(2, 1000), (3, 500)], _get_pauses(reconciled_nv))
         # Nonverbal non-ornament text before a pos-0 ornament stays silent and does not count as audible text.
         src_silent_dash = "—\n\n[◆]\n\nHello world.\n\nNext line."
         rows_silent_dash = [

@@ -849,9 +849,13 @@ def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, un
                 if has_text:
                     return True
                 continue
-            parts = _DIVIDER_PAUSES.split(get_scene_break_text(row), maxsplit=1)
-            if len(parts) > 1 and not _get_divider_words(parts[0]) and (has_text or not is_nonverbal_text(parts[0])):
-                return True
+            parts = _DIVIDER_PAUSES.split(get_scene_break_text(row))
+            if len(parts) > 1:
+                for part in parts[:-1]:
+                    if _get_divider_words(part):
+                        return False
+                    if has_text or not is_nonverbal_text(part):
+                        return True
             if whole_pos0_line and not is_nonverbal_text(row):
                 has_text = True
         return False
