@@ -421,13 +421,17 @@ def resolve_attribution_preset(config):
     prompts.attribution_preset among the user's presets, else the builtin of
     that name, else the builtin for generation.three_pass_attribute_prompt_variant.
     `texts` is None when the preset is a builtin (send exactly the builtin)."""
-    prompts = config.get("prompts") or {}
+    raw_prompts = config.get("prompts") if isinstance(config, dict) else None
+    prompts = raw_prompts if isinstance(raw_prompts, dict) else {}
+    raw_generation = config.get("generation") if isinstance(config, dict) else None
+    generation = raw_generation if isinstance(raw_generation, dict) else {}
     name = prompts.get("attribution_preset")
     if not name:
         # a config from before presets carried the variant (#581) still says
         # which one it meant through the generation key
-        name = (config.get("generation") or {}).get("three_pass_attribute_prompt_variant") or "michel2_full"
-    for preset in config.get("prompt_presets") or []:
+        name = generation.get("three_pass_attribute_prompt_variant") or "michel2_full"
+    raw_presets = config.get("prompt_presets") if isinstance(config, dict) else None
+    for preset in (raw_presets if isinstance(raw_presets, list) else ()):
         if isinstance(preset, dict) and preset.get("name") == name and not preset.get("builtin"):
             variant = preset.get("variant") or "default"
             if variant not in USER_VARIANTS:
@@ -437,7 +441,7 @@ def resolve_attribution_preset(config):
                              "example": preset.get("example") or ""}, name
     if name in USER_VARIANTS:
         return name, None, name
-    variant = (config.get("generation") or {}).get("three_pass_attribute_prompt_variant") or "michel2_full"
+    variant = generation.get("three_pass_attribute_prompt_variant") or "michel2_full"
     return variant, None, variant
 
 

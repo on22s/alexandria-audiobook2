@@ -1232,17 +1232,34 @@ def _iter_preceding_rows(previous):
             yield previous.script[index]
 
 
+def _find_embedded_continuation_opener(text, start, end, open_mark):
+    """-> last index in [start, end) of a paragraph-continuation `open_mark`, or -1."""
+    pos = text.rfind(open_mark, start, end)
+    while pos != -1:
+        if _is_paragraph_continuation_opener(text, pos):
+            return pos
+        pos = text.rfind(open_mark, start, pos)
+    return -1
+
+
 def _count_spoken_prefix_rows(source, spans, span_pos, content_start, start, previous):
     """Match consecutive script rows back to this opener, never across a missing word.
 
     -> how many of them the closing tag speaks for, or None when they do not match.
     A repeated opening mark ends that count. It goes on with the same speech or,
-    where the closing mark before it was lost, starts another character's (#4554).
+    where the closing mark before it was lost, starts another character's (#4554, #4736).
     """
-    opener = spans[span_pos][0] - 1
+    raw_start, close = spans[span_pos]
+    opener = raw_start - 1
+    open_mark = source[opener]
     prefix = remove_silent_word_characters(source[content_start:start])
     end = len(prefix)
     tagged = None
+    tail = remove_silent_word_characters(source[start:close])
+    if open_mark in tail:
+        full = prefix + tail
+        if _find_embedded_continuation_opener(full, len(prefix), len(full), open_mark) != -1:
+            tagged = 0
     for matched, row in enumerate(_iter_preceding_rows(previous)):
         if (not isinstance(row, dict) or row.get("type") != "SPOKEN"
                 or not isinstance(row.get("text"), str)):
@@ -1251,7 +1268,7 @@ def _count_spoken_prefix_rows(source, spans, span_pos, content_start, start, pre
         boundary = end
         while end and prefix[end - 1].isspace():
             end -= 1
-        if end and prefix[end - 1] == source[opener] and _is_paragraph_continuation_opener(prefix, end - 1):
+        if end and prefix[end - 1] == open_mark and _is_paragraph_continuation_opener(prefix, end - 1):
             tagged = matched if tagged is None else tagged
             end -= 1
             while end and prefix[end - 1].isspace():
@@ -1259,7 +1276,14 @@ def _count_spoken_prefix_rows(source, spans, span_pos, content_start, start, pre
         part = remove_silent_word_characters(row["text"].strip())
         if end == boundary or not part or not prefix.endswith(part, 0, end):
             return None
-        end -= len(part)
+        part_start = end - len(part)
+        if tagged is None and open_mark in part:
+            at = _find_embedded_continuation_opener(prefix, part_start, end, open_mark)
+            if at > part_start:
+                tagged = matched
+            elif at == part_start:
+                tagged = matched + 1
+        end = part_start
         if not end:
             # An adjacent quote can supply the first words of a split prefix
             # if Step 1 dropped their repetition in this speech (#3225).

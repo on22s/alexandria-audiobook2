@@ -207,6 +207,15 @@ def get_config_change_preview(existing, proposal, get_local_profile, *, exists):
         elif absent and new is not _ABSENT:
             defaults.append(row)
 
+    def attribution_preset_default(field_default):
+        """Legacy configs without prompts.attribution_preset resolve from generation (#4739)."""
+        from attribution_prompt_variants import resolve_attribution_preset
+        try:
+            _, _, preset_name = resolve_attribution_preset(saved)
+        except ValueError:
+            return field_default
+        return preset_name
+
     for section, model in _MODELS.items():
         old = get_local_profile(saved) if section == 'llm_local' else saved.get(section)
         new = after.get(section)
@@ -216,6 +225,8 @@ def get_config_change_preview(existing, proposal, get_local_profile, *, exists):
         new = new if isinstance(new, dict) else {}
         for key, field in model.model_fields.items():
             default = _ABSENT if field.is_required() else field.get_default(call_default_factory=True)
+            if section == 'prompts' and key == 'attribution_preset':
+                default = attribution_preset_default(default)
             prior = body_baseline(section, old) if key == 'provider_extra_body' \
                 else old.get(key, _ABSENT)
             append_row(section, key, prior, new.get(key, _ABSENT),
