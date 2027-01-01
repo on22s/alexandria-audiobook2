@@ -626,7 +626,8 @@ class SliceTests(PageCase):
         self.assertEqual([], self.get_targets(self.get_exchange(6), ["NITA", "OLAF"] * 3))
 
     def test_a_slice_reaches_two_paragraphs_to_each_side(self):
-        spoken = ["NITA", "OLAF", "NITA", "OLAF", "OLAF", "NITA", "OLAF", "NITA", "OLAF"]
+        # Three-speaker non-alternating prose stops at REACH = 2; two-speaker untagged runs extend (#4867).
+        spoken = ["PETER", "OLAF", "NITA", "OLAF", "OLAF", "NITA", "PETER", "OLAF", "NITA"]
         self.assertEqual([[1, 2, 3, 4, 5, 6]], self.get_targets(self.get_exchange(9), spoken))
 
     def test_a_settled_tag_stops_the_slice_and_is_not_asked(self):
@@ -656,8 +657,8 @@ class SliceTests(PageCase):
         def get_ranges(*collisions):
             spoken, who = [], 0
             for n in range(24):
-                who = who if n in collisions else 1 - who
-                spoken.append(("NITA", "OLAF")[who])
+                who = who if n in collisions else (who + 1) % 3
+                spoken.append(("NITA", "OLAF", "PETER")[who])
             return [(piece[0], piece[-1]) for piece in self.get_targets(self.get_exchange(24), spoken)]
 
         self.assertEqual([(0, 10)], get_ranges(3, 8))            # 0-5 and 5-10
@@ -773,21 +774,21 @@ class AcceptanceTests(PageCase):
         self.assertEqual((True, ["NITA", "OLAF", "PETER", "NITA", "OLAF"]), self.judge(["UNKNOWN", "PETER", "UNKNOWN"]))
 
     def test_a_contradiction_that_only_moves_outside_the_slice_still_counts(self):
-        # Line 5 is outside the slice. Giving line 4 its speaker moves the collision there.
+        # Line 5 is outside the slice (3-speaker prose stops at REACH = 2). Giving line 4 its speaker moves the collision there.
         page = "\n\n".join(f"“Line {n}.”" for n in range(8)) + "\n"
-        spoken = ["NITA", "OLAF", "OLAF", "NITA", "OLAF", "NITA", "OLAF", "NITA"]
+        spoken = ["NITA", "OLAF", "OLAF", "PETER", "OLAF", "NITA", "PETER", "NITA"]
         record, found, indexes = self.build(page, spoken)
         piece, = slips.build_slices(record, found)
         self.assertEqual(indexes[:5], piece["targets"])
-        after = slips.get_checked_speakers(record, found, piece, ["NITA", "OLAF", "NITA", "OLAF", "NITA"], self.ROSTER)
+        after = slips.get_checked_speakers(record, found, piece, ["NITA", "OLAF", "NITA", "PETER", "NITA"], self.ROSTER)
         self.assertIs(found, after)
 
         # The same on the other side: line 2 is before the slice of lines 3 to 7.
-        spoken = ["NITA", "OLAF", "NITA", "OLAF", "NITA", "OLAF", "OLAF", "NITA"]
+        spoken = ["NITA", "PETER", "NITA", "OLAF", "PETER", "OLAF", "OLAF", "NITA"]
         record, found, indexes = self.build(page, spoken)
         piece, = slips.build_slices(record, found)
         self.assertEqual(indexes[3:], piece["targets"])
-        after = slips.get_checked_speakers(record, found, piece, ["NITA", "OLAF", "NITA", "OLAF", "NITA"], self.ROSTER)
+        after = slips.get_checked_speakers(record, found, piece, ["NITA", "PETER", "NITA", "OLAF", "NITA"], self.ROSTER)
         self.assertIs(found, after)
 
     def test_the_judge_counts_one_paragraph_to_each_side(self):
