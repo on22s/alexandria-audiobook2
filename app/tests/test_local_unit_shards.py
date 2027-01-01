@@ -1,7 +1,9 @@
 """Local readiness keeps dirty-source fidelity, ownership and exact coverage."""
 from tests.test_support import get_isolated_git_environment, isolate_git_environment
+import ast
 import contextlib
 import importlib
+import importlib.util
 import io
 import json
 import os
@@ -497,6 +499,190 @@ class NumbaWorkerTests(unittest.TestCase):
             fallback = Path(tests_pkg._prepare_numba_cache(fail_tmp))
         self.assertFalse(fallback.exists())
         self.assertIn('was not copied (', errors.getvalue())
+
+    def test_tests_package_prepare_numba_cache_cleans_up_mid_copy_failure(self):
+        import tests as tests_pkg
+
+        for path in [*self.template.rglob('*'), self.template]:
+            path.chmod(0o555 if path.is_dir() else 0o444)
+            self.addCleanup(path.chmod, 0o700)
+
+        copy_file = shutil.copyfile
+        copied = []
+        partial_existed_before_raise = []
+
+        def fail_mid_copy(source, target):
+            if not copied:
+                result = copy_file(source, target)
+                copied.append(Path(target))
+                return result
+            partial_existed_before_raise.append(copied[0].is_file())
+            raise PermissionError(13, 'Permission denied', str(source))
+
+        mid_fail_tmp = self.root / 'direct_mid_fail'
+        mid_fail_tmp.mkdir()
+        errors = io.StringIO()
+        with (patch.dict(os.environ, AA2_NUMBA_CACHE_TEMPLATE=str(self.template)),
+              patch.object(shutil, 'copyfile', side_effect=fail_mid_copy),
+              contextlib.redirect_stderr(errors)):
+            fallback = Path(tests_pkg._prepare_numba_cache(mid_fail_tmp))
+        self.assertEqual(mid_fail_tmp / 'numba', fallback)
+        self.assertTrue(copied, 'mid-copy test must copy at least one file before failing')
+        self.assertEqual([True], partial_existed_before_raise)
+        self.assertFalse(fallback.exists())
+        self.assertIn('was not copied (Error)', errors.getvalue())
+        self.assertEqual(b'index', (self.template / self.index).read_bytes())
+        self.assertEqual(b'code', (self.template / self.code).read_bytes())
+
+        for label, template_value in (('unset', None), ('empty', ''),
+                                      ('missing', str(self.root / 'absent_template')),
+                                      ('file', str(self.template / self.index))):
+            with self.subTest(template=label):
+                cold_tmp = self.root / f'direct_no_template_{label}'
+                cold_tmp.mkdir()
+                with patch.dict(os.environ, {}, clear=False):
+                    if template_value is None:
+                        os.environ.pop('AA2_NUMBA_CACHE_TEMPLATE', None)
+                    else:
+                        os.environ['AA2_NUMBA_CACHE_TEMPLATE'] = template_value
+                    cold_cache = Path(tests_pkg._prepare_numba_cache(cold_tmp))
+                self.assertEqual(cold_tmp / 'numba', cold_cache)
+                self.assertFalse(cold_cache.exists())
+
+    def test_has_prepared_librosa_cache_handles_absent_non_package_asymmetric_and_code_only_caches(self):
+        import tests as tests_pkg
+
+        def make_pkg(name, layout):
+            pkg = self.root / name
+            pkg.mkdir()
+            for subdir, filenames in layout.items():
+                if filenames is None:
+                    (pkg / subdir).mkdir()
+                    continue
+                cache_dir = pkg / subdir / '__pycache__'
+                cache_dir.mkdir(parents=True)
+                for filename in filenames:
+                    (cache_dir / filename).write_bytes(b'x')
+            return pkg
+
+        warm = make_pkg('branch_warm', {'core': ('fn.nbi', 'fn.nbc'), 'util': ('fn.nbi', 'fn.nbc')})
+        cold = make_pkg('branch_cold', {'core': ('fn.pyc',), 'util': ('fn.pyc',)})
+        core_warm_util_cold = make_pkg('core_warm_util_cold', {'core': ('fn.nbi', 'fn.nbc'), 'util': ('fn.pyc',)})
+        util_warm_core_cold = make_pkg('util_warm_core_cold', {'core': ('fn.pyc',), 'util': ('fn.nbi', 'fn.nbc')})
+        core_warm_util_no_pycache = make_pkg('core_warm_util_no_pycache', {'core': ('fn.nbi', 'fn.nbc'), 'util': None})
+        util_warm_core_no_pycache = make_pkg('util_warm_core_no_pycache', {'core': None, 'util': ('fn.nbi', 'fn.nbc')})
+        code_only_both = make_pkg('code_only_both', {'core': ('fn.nbc',), 'util': ('fn.nbc',)})
+        core_warm_util_code_only = make_pkg('core_warm_util_code_only', {'core': ('fn.nbi', 'fn.nbc'), 'util': ('fn.nbc',)})
+        util_warm_core_code_only = make_pkg('util_warm_core_code_only', {'core': ('fn.nbc',), 'util': ('fn.nbi', 'fn.nbc')})
+
+        for label, spec, expected in (
+            ('librosa_absent', None, True),
+            ('non_package_none_locations', SimpleNamespace(submodule_search_locations=None), True),
+            ('non_package_empty_locations', SimpleNamespace(submodule_search_locations=[]), True),
+            ('spec_warm_package', SimpleNamespace(submodule_search_locations=[str(warm)]), True),
+            ('spec_cold_package', SimpleNamespace(submodule_search_locations=[str(cold)]), False),
+        ):
+            with self.subTest(find_spec=label), patch.object(importlib.util, 'find_spec', return_value=spec):
+                self.assertIs(expected, tests_pkg._has_prepared_librosa_cache())
+                self.assertIs(expected, self.local.has_prepared_librosa_cache())
+
+        for path, expected in (
+            (warm, True),
+            (core_warm_util_cold, False),
+            (util_warm_core_cold, False),
+            (core_warm_util_no_pycache, False),
+            (util_warm_core_no_pycache, False),
+            (code_only_both, False),
+            (core_warm_util_code_only, False),
+            (util_warm_core_code_only, False),
+        ):
+            with self.subTest(layout=path.name):
+                self.assertIs(expected, tests_pkg._has_prepared_librosa_cache(path))
+                self.assertIs(expected, self.local.has_prepared_librosa_cache(path))
+
+    def test_missing_or_invalid_numba_cache_template_leaves_numba_cpu_name_unset(self):
+        cold_site = self.root / 'cpu_cold_site'
+        for subdir in ('core', 'util'):
+            pycache = cold_site / 'librosa' / subdir / '__pycache__'
+            pycache.mkdir(parents=True)
+            (cold_site / 'librosa' / '__init__.py').touch()
+            (pycache / 'module.cpython-310.pyc').write_bytes(b'pyc')
+
+        cases = (
+            ('unset', None),
+            ('empty', ''),
+            ('missing_dir', str(self.root / 'does_not_exist')),
+            ('regular_file', str(self.template / self.index)),
+        )
+        cmd = [sys.executable, '-B', '-c',
+               "import os, tests; "
+               "print(bool(os.environ.get('NUMBA_CACHE_DIR')), 'NUMBA_CPU_NAME' in os.environ)"]
+        for label, template_value in cases:
+            with self.subTest(direct=label):
+                env = dict(os.environ, PYTHONPATH=f'{cold_site}{os.pathsep}{APP}')
+                env.pop('NUMBA_CACHE_DIR', None)
+                env.pop('NUMBA_CPU_NAME', None)
+                if template_value is None:
+                    env.pop('AA2_NUMBA_CACHE_TEMPLATE', None)
+                else:
+                    env['AA2_NUMBA_CACHE_TEMPLATE'] = template_value
+                output = subprocess.check_output(cmd, cwd=APP, env=env, text=True, timeout=30)
+                self.assertEqual('True False', output.strip())
+
+            with self.subTest(worker=label):
+                worker_dir = self.root / f'cpu_unset_{label}'
+                temporary = worker_dir / 'temp'
+                temporary.mkdir(parents=True)
+                with patch.dict(os.environ, {}, clear=False):
+                    os.environ.pop('NUMBA_CPU_NAME', None)
+                    if template_value is None:
+                        os.environ.pop('AA2_NUMBA_CACHE_TEMPLATE', None)
+                    else:
+                        os.environ['AA2_NUMBA_CACHE_TEMPLATE'] = template_value
+                    worker_env = self.local.prepare_worker_environment(APP, worker_dir, 'common', str(temporary))
+                self.assertNotIn('NUMBA_CPU_NAME', worker_env)
+
+    def test_tests_init_reuses_top_level_importlib_util_for_inherited_gpu_lock(self):
+        import tests as tests_pkg
+
+        init_path = APP / 'tests' / '__init__.py'
+        tree = ast.parse(init_path.read_text(encoding='utf-8'), filename=str(init_path))
+        top_imports = [
+            alias.name
+            for node in tree.body
+            if isinstance(node, ast.Import)
+            for alias in node.names
+        ]
+        self.assertIn('importlib.util', top_imports)
+        helper = next(
+            node for node in tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == '_is_inherited_test_gpu_lock'
+        )
+        local_imports = [
+            alias.name
+            for node in ast.walk(helper)
+            if isinstance(node, ast.Import)
+            for alias in node.names
+        ]
+        self.assertNotIn('importlib.util', local_imports)
+
+        saved_lock_mod = sys.modules.pop('alexandria_file_lock', None)
+        try:
+            temp_lock = str(self.root / 'inherited.lock')
+            with patch.dict(os.environ, {'GPU_LOCK': temp_lock, 'AA2_TEST_GPU_LOCK_SET': '1'}):
+                self.assertTrue(tests_pkg._is_inherited_test_gpu_lock())
+            lock_mod = sys.modules.get('alexandria_file_lock')
+            if lock_mod is None:
+                spec = importlib.util.spec_from_file_location(
+                    'alexandria_file_lock', str(APP.parent / 'alexandria_file_lock.py'))
+                lock_mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(lock_mod)
+            queue_lock = lock_mod.get_default_gpu_lock_path(str(APP.parent))
+            with patch.dict(os.environ, {'GPU_LOCK': queue_lock, 'AA2_TEST_GPU_LOCK_SET': '1'}):
+                self.assertFalse(tests_pkg._is_inherited_test_gpu_lock())
+        finally:
+            if saved_lock_mod is not None:
+                sys.modules['alexandria_file_lock'] = saved_lock_mod
 
 
 class RegisteredWindowsSkipTests(unittest.TestCase):
