@@ -335,11 +335,11 @@ def _get_channel_lines(lines, channel):
     return selected
 
 
-def _get_voice_observations(states, observed, anchor):
+def _get_voice_observations(states, observed, anchor, baseline=None):
     """Include sustained returns to the cast age even when the voice starting
     at that anchor never moved. Keep the original settling rules elsewhere."""
     appearance = 0
-    age_changed_at = 0 if states and states[0][0][1] != anchor else None
+    age_changed_at = 0 if states and states[0][0][1] != (baseline or anchor) else None
     for pos, ((gender, age), index) in enumerate(states):
         if pos > 0 and states[pos - 1][0][1] != age:
             age_changed_at = index
@@ -353,7 +353,8 @@ def _get_voice_observations(states, observed, anchor):
             fresh = appearance > 0 and age_changed_at is not None and obs_index >= age_changed_at
             if age_changed_at is None or (
                     fresh and get_age_distance(age, obs_age) < STATE_CHANGE_BANDS
-                    and (age == anchor or get_age_distance(anchor, obs_age) < STATE_CHANGE_BANDS)):
+                    and (get_age_distance(anchor, age) < STATE_CHANGE_BANDS
+                         or get_age_distance(anchor, obs_age) < STATE_CHANGE_BANDS)):
                 emitted = obs_age
         yield gender, emitted, index
         if anchor is None:
@@ -392,7 +393,7 @@ def _get_voice_track(lines):
                 if "speaker_trait_seed" in first else snapshot)
         override = (_validate_continuity_snapshot(first["speaker_trait_override"])
                     if "speaker_trait_override" in first else {})
-        previous = seed
+        previous = timeline[-1] if timeline else seed
         traits = {**seed, **override}
         age = get_normalized_age_group(traits.get("age_group"))
         anchor = get_normalized_age_group(traits.get("voice_anchor_age", seed.get("age_group", age)))
@@ -408,10 +409,15 @@ def _get_voice_track(lines):
             # voice baseline. Ageless characters retain their apparent age.
             if ageless:
                 if age == "unknown":
-                    age = next((a for (_, a), _ in _get_settled_states(section) if a != "unknown"), anchor)
+                    age = anchor if anchor != "unknown" else next(
+                        (a for (_, a), _ in _get_settled_states(section) if a != "unknown"), anchor)
                 section = [dict(e, speaker_age_group=age) for e in section]
             recast = "age_group" in override and get_age_distance(age, anchor) >= STATE_CHANGE_BANDS
-            baseline = age if ageless or recast or anchor == "unknown" else anchor
+            active_distant = (timeline[-1]["age_group"]
+                              if timeline and "age_group" not in override
+                              and get_age_distance(anchor, timeline[-1]["age_group"]) >= STATE_CHANGE_BANDS
+                              else None)
+            baseline = age if ageless or recast or anchor == "unknown" else (active_distant or anchor)
             initial = (get_normalized_gender(traits.get("gender")), baseline)
         states = _get_settled_states(section, initial=initial) or [(("unknown", "unknown"), 0)]
         gender = states[-1][0][0]
@@ -438,7 +444,8 @@ def _get_voice_track(lines):
             current = state_age
         snapshot = {"gender": gender, "age_group": current, "ageless": ageless, "voice_anchor_age": anchor}
 
-        for g, a, index in _get_voice_observations(states, observed, anchor if traits else None):
+        for g, a, index in _get_voice_observations(
+                states, observed, anchor if traits else None, initial[1] if initial else None):
             state = {"gender": g, "age_group": a}
             prev_gender = get_normalized_gender(previous.get("gender"))
             gender_change = g != "unknown" and prev_gender not in ("unknown", g)
@@ -455,8 +462,8 @@ def _get_voice_track(lines):
                 # voices still require STATE_CHANGE_BANDS separation.
                 crossed = distant != last_distant
                 can_age = not ageless or "age_group" in override
-                stepped = distant and last_distant and can_age and _is_state_different(
-                    (g, a), (last["gender"], last["age_group"]))
+                stepped = (distant and last_distant and can_age
+                           and get_age_distance(a, last["age_group"]) >= STATE_CHANGE_BANDS)
                 age_change = (crossed and (not distant or can_age)) or stepped
                 if traits and not gender_change and not age_change:
                     continue

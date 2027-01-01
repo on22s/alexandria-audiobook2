@@ -268,6 +268,68 @@ class SeriesVoiceTests(unittest.TestCase):
         alternating[0]["speaker_trait_seed"] = {"gender": "male", "age_group": "child"}
         self.assertEqual("young_adult", st.get_voice_snapshot(alternating)["age_group"])
 
+    def test_seeded_gender_and_override_transitions_stay_consistent_with_summary(self):
+        # Crossing out of the anchor threshold from a non-anchor near age on a gender change keeps the distant age.
+        crossed = ([_line("male", "teen") for _ in range(12)]
+                   + [_line("female", "middle_aged") for _ in range(10)]
+                   + [_line("male", "elderly") for _ in range(12)])
+        crossed[0]["speaker_trait_seed"] = {"gender": "male", "age_group": "middle_aged", "voice_anchor_age": "adult"}
+        self.assertEqual([(0, "male", "teen"), (12, "female", "middle_aged"), (22, "male", "elderly")],
+                         [(e["from_entry"], e["gender"], e["age_group"]) for e in st.get_state_timeline(crossed)["X"]])
+        self.assertEqual("elderly", st.get_speaker_trait_summary(crossed)["current"]["age_group"])
+        # An unknown gender override on a distant voice must not emit a spurious unknown gender card.
+        unknown_ov = [_line("male", "adult") for _ in range(10)] + [_line("unknown", "adult") for _ in range(10)]
+        unknown_ov[0]["speaker_trait_seed"] = {"gender": "male", "age_group": "adult", "voice_anchor_age": "child"}
+        unknown_ov[10]["speaker_trait_override"] = {"gender": "unknown"}
+        self.assertEqual([(0, "male", "adult")],
+                         [(e["from_entry"], e["gender"], e["age_group"])
+                          for e in st.get_state_timeline(unknown_ov)["X"]])
+        # Skipped overrides keep the last emitted gender as baseline instead of fabricating duplicate near states.
+        skipped = ([_line("female", "young_adult") for _ in range(7)]
+                   + [_line("unknown", "infant") for _ in range(9)]
+                   + [_line("male", "toddler") for _ in range(14)]
+                   + [_line("unknown", "unknown") for _ in range(16)])
+        skipped[0]["speaker_trait_seed"] = {
+            "gender": "genderless", "age_group": "young_adult", "voice_anchor_age": "adult", "ageless": False}
+        skipped[7]["speaker_trait_override"] = {"gender": "unknown", "ageless": False}
+        skipped[16]["speaker_trait_override"] = {"ageless": True}
+        skipped[30]["speaker_trait_override"] = {"gender": "genderless", "age_group": "unknown", "ageless": False}
+        self.assertEqual([(0, "genderless", "young_adult"), (16, "male", "young_adult"), (30, "genderless", "adult")],
+                         [(e["from_entry"], e["gender"], e["age_group"]) for e in st.get_state_timeline(skipped)["X"]])
+        # Mid-book ageless override with unknown age keeps the known cast anchor rather than short distant labels.
+        ageless_unk = [_line("unknown", "middle_aged") for _ in range(7)] + [_line("genderless", "middle_aged") for _ in range(6)]
+        ageless_unk[0]["speaker_trait_seed"] = {
+            "gender": "genderless", "age_group": "unknown", "voice_anchor_age": "teen", "ageless": False}
+        ageless_unk[7]["speaker_trait_override"] = {"ageless": True}
+        self.assertEqual({}, st.get_state_timeline(ageless_unk))
+        self.assertEqual("teen", st.get_voice_snapshot(ageless_unk)["age_group"])
+        # Ending ageless mode mid-book keeps the active distant voice baseline for later two-band aging.
+        unfreeze = ([_line("male", "adult", ageless=True) for _ in range(10)]
+                    + [_line("male", "middle_aged") for _ in range(10)]
+                    + [_line("male", "elderly") for _ in range(10)])
+        unfreeze[0]["speaker_trait_seed"] = {
+            "gender": "male", "age_group": "adult", "voice_anchor_age": "child", "ageless": True}
+        unfreeze[10]["speaker_trait_override"] = {"ageless": False}
+        self.assertEqual([(0, "male", "adult"), (20, "male", "elderly")],
+                         [(e["from_entry"], e["gender"], e["age_group"]) for e in st.get_state_timeline(unfreeze)["X"]])
+        # Alternating near-anchor lines returning from a recast do not revert to the stale recast observation.
+        alt_return = ([_line("male", "adult") for _ in range(20)]
+                      + [_line("genderless", "teen" if i % 2 == 0 else "young_adult") for i in range(13)])
+        alt_return[0]["speaker_trait_seed"] = {"gender": "female", "age_group": "toddler", "voice_anchor_age": "teen"}
+        alt_return[20]["speaker_trait_override"] = {"age_group": "elderly"}
+        self.assertEqual([(0, "male", "adult"), (20, "genderless", "teen")],
+                         [(e["from_entry"], e["gender"], e["age_group"])
+                          for e in st.get_state_timeline(alt_return)["X"]])
+        # Moving from anchor to a mixed distant run and flipping gender keeps the settled distant age.
+        mixed_gender = ([_line("male", "child") for _ in range(10)]
+                        + [_line("male", "young_adult") for _ in range(5)]
+                        + [_line("male", "adult") for _ in range(12)]
+                        + [_line("female", "adult") for _ in range(12)])
+        mixed_gender[0]["speaker_trait_seed"] = {"gender": "male", "age_group": "child", "voice_anchor_age": "child"}
+        self.assertEqual([(0, "male", "child"), (10, "male", "young_adult"), (27, "female", "young_adult")],
+                         [(e["from_entry"], e["gender"], e["age_group"])
+                          for e in st.get_state_timeline(mixed_gender)["X"]])
+
     def test_sustained_moves_back_and_forth_across_the_cast_threshold(self):
         lines = [_line("male", age) for age in ("young_adult", "teen", "young_adult") for _ in range(10)]
         lines[0]["speaker_trait_seed"] = {"gender": "male", "age_group": "teen", "voice_anchor_age": "child"}
@@ -284,6 +346,24 @@ class SeriesVoiceTests(unittest.TestCase):
             lines = [_line("male", age) for age in ages for _ in range(10)]
             lines[0]["speaker_trait_seed"] = {"gender": "male", "age_group": "teen", "voice_anchor_age": "child"}
             self.assertEqual(want, [s["age_group"] for s in st.get_state_timeline(lines)["X"]])
+
+    def test_a_seeded_character_can_age_twice_beyond_the_cast_voice(self):
+        lines = [_line("male", age) for age in ("young_adult", "elderly") for _ in range(12)]
+        lines[0]["speaker_trait_seed"] = {"gender": "male", "age_group": "child"}
+        states = st.get_state_timeline(lines)["X"]
+        self.assertEqual([(0, "young_adult"), (12, "elderly")],
+                         [(state["from_entry"], state["age_group"]) for state in states])
+        self.assertEqual("elderly", st.get_voice_snapshot(lines)["age_group"])
+
+    def test_a_later_chapter_can_recast_an_ageless_character(self):
+        lines = [_line("female", "elderly") for _ in range(24)]
+        lines[0]["speaker_trait_seed"] = {"gender": "female", "age_group": "child", "ageless": True}
+        lines[12]["speaker_trait_override"] = {"age_group": "adult"}
+        states = st.get_state_timeline(lines)["X"]
+        self.assertEqual([(0, "child"), (12, "adult")],
+                         [(state["from_entry"], state["age_group"]) for state in states])
+        self.assertEqual({"gender": "female", "age_group": "adult", "ageless": True, "voice_anchor_age": "child"},
+                         st.get_voice_snapshot(lines))
 
     def test_explicit_ageless_with_no_seed_keeps_first_apparent_age(self):
         lines = [_line("male", age) for age in ("child", "adult") for _ in range(10)]
@@ -334,6 +414,9 @@ class SeriesVoiceTests(unittest.TestCase):
         lines[2]["voice_channel"] = "telepathy"
         self.assertEqual(expected, st.get_state_timeline(lines))
         self.assertEqual("young_adult", st.get_voice_snapshot(lines)["age_group"])
+        # Invalid channels on narration still fail validation.
+        with self.assertRaises(ValueError):
+            st.get_state_timeline([dict(lines[0], voice_channel="whisper")])
 
     def test_an_ageless_override_wins_until_the_next_one(self):
         seed = {"gender": "male", "age_group": "child", "ageless": True}
