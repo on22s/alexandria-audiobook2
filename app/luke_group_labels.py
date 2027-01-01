@@ -169,16 +169,29 @@ _KO_SURNAMES = frozenset((
     "표 명 기 반 왕 금 옥 육 인 맹 제 모 탁 국 어 은 편 용"
 ).split())
 _KO_COMPOUND_SURNAMES = frozenset("남궁 황보 제갈 선우 독고 사공 서문".split())
-_KO_JOB_ENDINGS = ("장이", "쟁이", "꾼", "사", "관", "장군", "대장", "단장")
-_KO_EXTRA_JOB_SUFFIXES = ("부", "생", "가", "객")
+_KO_JOB_ENDINGS = ("장이", "쟁이", "꾼", "사", "관", "장군", "대장", "단장", "학생", "작가", "술가")
 _KO_JOB_OR_ROLE_NOUNS = frozenset((
-    "목수 상인 시인 장인 주인 안주인 여주인 안내인 관리인 대리인 증인 죄인 범인 하인 군인 노인 "
+    "목수 상인 시인 장인 주인 안주인 여주인 안내인 관리인 대리인 증인 죄인 범인 하인 군인 "
     "주인공 목공 석공 직공 공무원 경비원 연구원 은행원 사무원 회사원 종업원 판매원 승무원 간호원 "
     "구조원 직원 점원 선원 대원 요원 회원 의원 기자 학자 환자 제자 과학자 지휘자 성직자 도망자 "
     "생존자 여행자 방문자 목격자 지도자 노동자 근로자 통역자 감시자 대표자 책임자 후계자 관계자 "
     "하녀 시녀 시종 귀족 농민 평민 주민 시민 승려 수녀 무사 도적 해적 산적 도둑 용병 경비 문지기 "
     "거지 손님 이웃 선배 후배 동료 부하 상사 선수 가수 포수 조수 죄수 간수 운전수 "
-    "부대장 부선장 부단장 부교장 부사장 부팀장 부회장 부촌장"
+    "부대장 부선장 부단장 부교장 부사장 부팀장 부회장 부촌장 "
+    "농부 어부 광부 목부 우체부 인부 마부 주부 간부 차부 "
+    "신입생 재학생 졸업생 수강생 연습생 훈련생 수련생 실습생 수험생 고시생 의대생 법대생 문하생 "
+    "화가 소설가 정치가 음악가 탐험가 모험가 건축가 조각가 사진가 사상가 철학가 역사가 평론가 "
+    "비평가 연설가 교육가 사업가 기업가 자선가 발명가 여행가 등산가 수집가 미식가 전문가 전략가 "
+    "혁명가 운동가 활동가 격투가 도예가 서예가 무용가 성악가 연주가 작곡가 번역가 만화가 수필가 "
+    "방문객 여행객 관광객 승객 고객 관객 하객 과객 자객 검객 협객 식객 문객 "
+    "왕비 황후 비서 신부님 아가씨 도련님 부인 마님 영감 나리"
+).split())
+# Kinship and demographic speaker nouns that stay two-speaker groups when paired with another speaker or role (#4820).
+_KO_PERSON_ROLE_NOUNS = frozenset((
+    "형 오빠 언니 누나 동생 남동생 여동생 어머니 아버지 엄마 아빠 아내 남편 아들 딸 "
+    "할아버지 할머니 삼촌 이모 고모 숙부 조부 사촌 시어머니 시아버지 며느리 사위 "
+    "신랑 신부 소년 소녀 아이 어린이 노인 청년 처녀 총각 남자 여자 여인 사내 "
+    "아저씨 아줌마 아주머니"
 ).split())
 _MULTILINGUAL_PAREN_TAG_RE = lazy_compile(
     r"(?:\(\s*(?:合唱|齐声|齊聲|合声|合聲|斉唱|全員|全员|众人|眾人|みんな|二人|两人|兩人|一起|共同|"
@@ -647,10 +660,7 @@ def _is_ko_job_or_role(part):
     """True for a Korean title, occupation, or role noun rather than a personal name (#4820)."""
     if not part or _is_korean_group_speaker_label(part):
         return False
-    if part in _CJK_APPOSITIVE_TITLES or part in _KO_JOB_OR_ROLE_NOUNS or part.endswith(_KO_JOB_ENDINGS):
-        return True
-    return (len(part) >= 2 and all(0xAC00 <= ord(ch) <= 0xD7A3 for ch in part)
-            and part.endswith(_KO_EXTRA_JOB_SUFFIXES))
+    return part in _CJK_APPOSITIVE_TITLES or part in _KO_JOB_OR_ROLE_NOUNS or part.endswith(_KO_JOB_ENDINGS)
 
 
 def _is_cjk_name_and_title_pair(parts):
@@ -674,7 +684,8 @@ def _is_cjk_name_and_title_pair(parts):
     if kind in ("name", "surname", "marked"):
         return True
     # Hangul personal names (2-4 syllables) or rare CJK 2-4 char names not listed as roles.
-    if _HAS_HANGUL_RE.search(other) and not _is_korean_group_speaker_label(other) and not _is_ko_job_or_role(other):
+    if (_HAS_HANGUL_RE.search(other) and not _is_korean_group_speaker_label(other)
+            and not _is_ko_job_or_role(other) and other not in _KO_PERSON_ROLE_NOUNS):
         return True
     return bool(re.fullmatch(r"[\u4e00-\u9fff]{2,4}", other)
                 and not _ZH_PERSON_NOUN_RE.fullmatch(other) and not _ZH_LISTED_PERSON_RE.search(other))
@@ -689,9 +700,11 @@ def _is_cjk_speaker_list(parts):
     if any(_HAS_HANGUL_RE.search(part) for part in parts):
         if _is_cjk_name_and_title_pair(parts):
             return False
+        if any(part in _KO_PERSON_ROLE_NOUNS for part in parts):
+            return True
         # 마을 대장장이, 조선의 장군, and Korean jobs/roles describe the person whose name is next to them (#4820).
         described = [" " in part or "의" in part[1:-1] or _is_ko_job_or_role(part) for part in parts]
-        return all(described) or not any(described)
+        return sum(not item for item in described) != 1
     kinds = ["role" if part in _CJK_PAIR_ROLES or kind in ("role", "job") else "name" if kind else None
              for part in parts for kind in (_get_dot_speaker_kind(part),)]
     return None not in kinds and len(set(kinds)) == 1
