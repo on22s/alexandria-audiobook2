@@ -4163,7 +4163,7 @@
   "script.cast_list.new-member-short": "new member",
   "script.cast_list.no-book": "Select or upload a book before building its cast list.",
   "script.cast_list.none": "No cast list yet. Build one, or add people by hand.",
-  "script.cast_list.older-version": "An older version of the app built this cast list. Newer versions fix mistakes, such as two characters in one row, misspelled names, or mis-decoded names. You can keep this list or rebuild it.",
+  "script.cast_list.older-version": "An older version of the app built this cast list. Newer versions fix mistakes, such as two characters in one row, misspelled names, mis-decoded names, or missing earlier-voice offers on older whole-book casts. You can keep this list or rebuild it.",
   "script.cast_list.pending-switch": "Wait for the cast-list request to finish before switching books.",
   "script.cast_list.rebuild": "Rebuild cast list",
   "script.cast_list.rebuild-running": "A cast list is already being built. Wait until it is done, or press Cancel.",

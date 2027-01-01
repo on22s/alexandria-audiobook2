@@ -3663,7 +3663,7 @@
   "script.cast_list.conflict-overwrite": "Sobrescribir lista del reparto guardada",
   "script.cast_list.conflict-reload": "Recargar lista del reparto más reciente",
   "script.cast_list.conflict-toast": "La lista del reparto guardada cambió. Elige Recargar o Sobrescribir en el editor del reparto.",
-  "script.cast_list.older-version": "Una versión anterior de la aplicación creó esta lista del reparto. Las versiones más nuevas corrigen errores, como dos personajes en una misma fila, nombres mal escritos o nombres mal decodificados. Puedes conservar esta lista o volver a crearla.",
+  "script.cast_list.older-version": "Una versión anterior de la aplicación creó esta lista del reparto. Las versiones más nuevas corrigen errores, como dos personajes en una misma fila, nombres mal escritos, nombres mal decodificados o voces anteriores que faltan en listas del reparto antiguas de libro completo. Puedes conservar esta lista o volver a crearla.",
   "script.cast_list.rebuild": "Volver a crear la lista del reparto",
   "script.cast_list.rebuild-running": "Ya se está creando una lista del reparto. Espera a que termine o pulsa Cancelar.",
   "script.cast_list.title": "Lista del reparto",

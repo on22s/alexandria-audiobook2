@@ -56,7 +56,9 @@ from casting_catalog import (CastingMarksCorrupt, get_casting_marks, get_casting
                             get_voice_lifecycle)
 from cast_list import get_cast_list_path
 from cliff_speaker_dedupe import _has_own_voice
-from paul_cast_parsing import _DESCRIPTION_JOIN_REASON, _GROUP_MERGE_DROPPED_REASON, _SHARED_DESCRIPTION_REASON
+from paul_cast_names import _is_legacy_unclear_description
+from paul_cast_parsing import _DESCRIPTION_JOIN_REASON, _SHARED_DESCRIPTION_REASON
+from paul_cast_parts import _DISPUTED_DESCRIPTION_OWN_ROW_REASON, _SEPARATED_DROP_REASONS
 from speaker_identity import (get_case_folded, get_normalized_speaker_label, get_speaker_identity_key,
                               remove_silent_word_characters)
 from sylphiette_cast_context import get_cast_from_data
@@ -1335,8 +1337,9 @@ async def voice_library_apply_bulk(request: LibraryApplyBulkRequest):
 # ---- The old voice after a rebuilt cast renames or separates a character (#3777) ----
 
 # Why the builder separated a row: its reasons in `dropped_aliases` that connect two real labels of the book.
-_SEPARATED_REASONS = (_DESCRIPTION_JOIN_REASON, _SHARED_DESCRIPTION_REASON, _GROUP_MERGE_DROPPED_REASON)
+_SEPARATED_REASONS = _SEPARATED_DROP_REASONS
 _DISPUTED_REASON = "more than one character claims it"
+_VALID_PROVENANCE_LABEL_KINDS = frozenset({"name", "description", "closed", "unclear"})
 
 
 def _get_offer_spelling(label):
@@ -1383,17 +1386,20 @@ def _get_offer_key_lookup(groups, built_groups):
 def _is_description(label):
     """If a label is one such as A MAN IN THE YARD. A label without an article, such as OLD MAN or WILL, can be a name."""
     text = _get_offer_spelling(label)
-    return re.match(r"the \S|an? (\d|\w[^\s.]|\w\.\w)", text) is not None  # A J RAFFLES has no article.
+    return re.match(r"the \S|an? (\d|\w[^\s.'\u2019]|\w\.\w)", text) is not None  # A J RAFFLES and A O'BRIEN have no article.
 
 
-def _get_labels_with_a_new_owner(rows, built_rows, descriptions, unclear, speaking_keys):
+def _get_labels_with_a_new_owner(rows, built_rows, descriptions, unclear, speaking_keys, *, explicit_names=frozenset()):
     """The separated labels the user gave to somebody after the build. Without the original rows the builder
     could have placed the label there, so keep the earlier offers."""
     if not built_rows:
         return set()
     built = {key: index for index, row in enumerate(built_rows) for key in row}
     now = {key for row in rows for key in row}
-    unnamed = unclear | {key for row in built_rows for key, label in row.items() if _is_description(label)}
+    unnamed = descriptions | unclear | {
+        key for row in built_rows for key, label in row.items()
+        if key not in explicit_names and _is_description(label)
+    }
     has_new_row = any(built.keys().isdisjoint(row) for row in rows)  # MABEL can be there with a new name.
 
     def is_as_built(key, new):
@@ -1414,7 +1420,8 @@ def _get_labels_with_a_new_owner(rows, built_rows, descriptions, unclear, speaki
             main = canonical in came
             whole = saved.keys() & now <= new.keys() and (main or not has_new_row)
             # Two descriptions such as THE FIANCÉE and THE FIANCEE can merge under either spelling.
-            if whole and canonical not in now and _is_description(saved[canonical]):
+            if whole and canonical not in now and (
+                    canonical in descriptions or (canonical not in explicit_names and _is_description(saved[canonical]))):
                 if any(get_person_key(label) == get_person_key(saved[canonical]) for label in new.values()):
                     return True
             return ((speaking and (clear or came & speaking)) or (main and whole)
@@ -1458,24 +1465,51 @@ def _get_connected_names(document, speakers):
         items = provenance.get(field)
         return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
     disputed = [item.get("key") for item in get_records("contested_aliases")]
-    disputes, separations, descriptions, unclear, names = [], [], set(), set(), set()
+    disputes, separations = [], []
+    descriptions, unclear, explicit_names, legacy_names = set(), set(), set(), set()
     for item in get_records("dropped_aliases"):
         labels, reason = (item.get("alias"), item.get("name")), item.get("reason")
         if all(isinstance(label, str) and label.strip() for label in labels):
             one, other = map(get_key, labels)
             if reason in _SEPARATED_REASONS:
                 separations.append((one, other))
-                descriptions.update(key for key, label in zip((one, other), labels, strict=True) if _is_description(label))
-                # The builder writes a label that was no clear name to it first for this reason, and last for a join. But if
-                # MABEL and TOBY shared a label, her name is last for both reasons. A label of a group can also be a name.
-                if reason == _SHARED_DESCRIPTION_REASON:
-                    unclear.add(one)
-                    names.add(other)
-                elif reason == _DESCRIPTION_JOIN_REASON:
-                    unclear.add(other)
+                alias_kind = item.get("alias_kind")
+                name_kind = item.get("name_kind")
+                if isinstance(alias_kind, str) and alias_kind in _VALID_PROVENANCE_LABEL_KINDS:
+                    if alias_kind in ("description", "closed"):
+                        descriptions.add(one)
+                    elif alias_kind == "unclear":
+                        unclear.add(one)
+                    else:
+                        explicit_names.add(one)
+                else:
+                    if _is_description(labels[0]):
+                        descriptions.add(one)
+                    if reason in (_SHARED_DESCRIPTION_REASON, _DISPUTED_DESCRIPTION_OWN_ROW_REASON):
+                        unclear.add(one)
+                if isinstance(name_kind, str) and name_kind in _VALID_PROVENANCE_LABEL_KINDS:
+                    if name_kind in ("description", "closed"):
+                        descriptions.add(other)
+                    elif name_kind == "unclear":
+                        unclear.add(other)
+                    else:
+                        explicit_names.add(other)
+                else:
+                    if _is_description(labels[1]):
+                        descriptions.add(other)
+                    elif reason == _SHARED_DESCRIPTION_REASON:
+                        if _is_legacy_unclear_description(labels[1]):
+                            unclear.add(other)
+                        else:
+                            legacy_names.add(other)
+                    elif reason == _DESCRIPTION_JOIN_REASON:
+                        unclear.add(other)
             # The roster can assign a label after the builder recorded its dispute.
             elif reason == _DISPUTED_REASON and one[0] in disputed and one not in listed:
                 disputes.append((one, other))
+
+    descriptions -= explicit_names
+    names = explicit_names | legacy_names
 
     # THE FIANCÉE and THE FIANCEE can name one separated card. Keep word boundaries, punctuation and row ownership.
     description_cards = {get_person_key(form) for _, form in descriptions if form is not None}
@@ -1487,7 +1521,8 @@ def _get_connected_names(document, speakers):
         return key
 
     descriptions.update(key for row in (*rows, *built_rows) for key in row if get_card_key(key) != key)
-    owned = _get_labels_with_a_new_owner(rows, built_rows, descriptions, unclear - names, set(speaker_keys.values()))
+    owned = _get_labels_with_a_new_owner(
+        rows, built_rows, descriptions, unclear - names, set(speaker_keys.values()), explicit_names=explicit_names)
     connected = {}
     for row in rows:
         links = {get_card_key(key) for key in row}

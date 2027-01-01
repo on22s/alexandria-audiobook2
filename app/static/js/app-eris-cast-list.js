@@ -193,7 +193,7 @@
                     ? t('script.cast_list.status-edited', "Generate will use this book's cast list ({count} people, edited).", {count: result.count})
                     : t('script.cast_list.status', "Generate will use this book's cast list ({count} people).", {count: result.count});
                 status.innerHTML = `<span class="text-success"><i class="fas fa-check me-1"></i>${escapeHtml(message)}</span>
-                    <div class="alert alert-info py-1 px-2 small mt-1 mb-0" id="cast-list-older-version"${result.built_by_older_version ? ' data-older-builder="true"' : ' hidden'}>${escapeHtml(t('script.cast_list.older-version', 'An older version of the app built this cast list. Newer versions fix mistakes, such as two characters in one row, misspelled names, or mis-decoded names. You can keep this list or rebuild it.'))}
+                    <div class="alert alert-info py-1 px-2 small mt-1 mb-0" id="cast-list-older-version"${result.built_by_older_version ? ' data-older-builder="true"' : ' hidden'}>${escapeHtml(t('script.cast_list.older-version', 'An older version of the app built this cast list. Newer versions fix mistakes, such as two characters in one row, misspelled names, mis-decoded names, or missing earlier-voice offers on older whole-book casts. You can keep this list or rebuild it.'))}
                         <button class="btn btn-sm btn-primary ms-1" type="button" onclick="rebuildCastList()"><i class="fas fa-redo me-1"></i>${escapeHtml(t('script.cast_list.rebuild', 'Rebuild cast list'))}</button></div>${warnings}`;
             } else {
                 status.textContent = t('script.cast_list.status-none', 'No cast list for this book. Generation finds speakers on its own; people the book never names come out as UNKNOWN.');

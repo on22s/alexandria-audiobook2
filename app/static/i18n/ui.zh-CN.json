@@ -3698,7 +3698,7 @@
   "script.cast_list.conflict-overwrite": "覆盖已保存的声音阵容列表",
   "script.cast_list.conflict-reload": "重新加载最新声音阵容列表",
   "script.cast_list.conflict-toast": "已保存的声音阵容列表已变化。请在声音阵容编辑器中选择重新加载或覆盖。",
-  "script.cast_list.older-version": "这份声音阵容列表由旧版应用构建。较新的版本修复了一些错误，例如两个角色被放在同一行，或角色名称拼写错误、解码乱码。你可以保留此列表，也可以重新构建。",
+  "script.cast_list.older-version": "这份声音阵容列表由旧版应用构建。较新的版本修复了一些错误，例如两个角色被放在同一行、角色名称拼写错误或解码乱码，以及旧版整本声音阵容列表缺少之前的声音推荐。你可以保留此列表，也可以重新构建。",
   "script.cast_list.rebuild": "重新构建声音阵容列表",
   "script.cast_list.rebuild-running": "已有一份声音阵容列表正在构建。请等待其完成，或按“取消”。",
   "script.cast_list.title": "声音阵容列表",
