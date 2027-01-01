@@ -257,6 +257,58 @@ class ReadalongSidecarPropertyTests(unittest.TestCase):
         self.assertEqual(doc, parsed)
         self.assertTrue(math.isfinite(parsed["binding"]["duration_ms"]))
 
+    @given(
+        section_ids=st.lists(
+            st.text(
+                alphabet="abcdefghijklmnopqrstuvwxyz0123456789-_",
+                min_size=1,
+                max_size=16,
+            ),
+            min_size=1,
+            max_size=8,
+        ),
+        includes_text=st.booleans(),
+    )
+    @example(section_ids=["sec-0001", "sec-0002"], includes_text=False)
+    @example(section_ids=["sec-0003", "sec-0001", "sec-0002"], includes_text=True)
+    @example(section_ids=["a", "bc", "def", "ghij", "klmno"], includes_text=False)
+    def test_bookmarks_always_bind_to_their_own_section(self, section_ids, includes_text):
+        sha = _binding()["audio_sha256"]
+        step = 100
+        entries = [
+            {
+                "index": i,
+                "section": sid,
+                "speaker": "Narrator",
+                "text": f"Line {i}" if includes_text else None,
+                "start_frame": i * step,
+                "end_frame": (i + 1) * step,
+                "pause_frames_after": 0,
+                "status": "chunk-estimated",
+                "words": None,
+            }
+            for i, sid in enumerate(section_ids)
+        ]
+        binding = {
+            "audio_sha256": sha, "audio_bytes": 100,
+            "sample_rate": 24000, "channels": 1, "sample_width": 2,
+            "frames": len(entries) * step,
+        }
+        doc, raw = build_readalong_sidecar(
+            entries=entries, binding=binding, includes_text=includes_text
+        )
+        parsed = get_validated_sidecar(raw, expected_audio_sha256=sha)
+        self.assertEqual(doc, parsed)
+        self.assertEqual(len(parsed["sections"]), len(parsed["bookmarks"]))
+        for i, (section, bookmark) in enumerate(
+            zip(parsed["sections"], parsed["bookmarks"], strict=True)
+        ):
+            self.assertEqual(f"bm-{i:04d}", bookmark["id"])
+            self.assertEqual(section["id"], bookmark["section"])
+            self.assertEqual(f"Section {section['id'][-4:]}", bookmark["label"])
+            self.assertEqual(section["start_frame"], bookmark["start_frame"])
+            self.assertEqual(section["end_frame"], bookmark["end_frame"])
+
 
 
 if __name__ == '__main__':

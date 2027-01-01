@@ -289,9 +289,9 @@ def build_readalong_sidecar(*, entries, binding, includes_text, cancel_check=Non
                          "start_frame": rows[0]["start_frame"],
                          "end_frame": rows[-1]["end_frame"],
                          "entry_count": len(rows)})
-    bookmarks = [{"id": f"bm-{i:04d}", "label": f"Section {sid[-4:]}",
+    bookmarks = [{"id": f"bm-{i:04d}", "label": f"Section {str(section['id'])[-4:]}",
                   "start_frame": section["start_frame"],
-                  "end_frame": section["end_frame"], "section": sid}
+                  "end_frame": section["end_frame"], "section": str(section["id"])}
                  for i, section in enumerate(sections)]
     try:
         duration_ms = round(1000 * total_frames / binding["sample_rate"], 3)

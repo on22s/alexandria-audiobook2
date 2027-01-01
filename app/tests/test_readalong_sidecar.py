@@ -141,6 +141,117 @@ class ReadalongSidecarTests(unittest.TestCase):
         self.assertIsNone(words)
         self.assertEqual("ambiguous", status)
 
+    def test_bookmarks_match_each_section_in_multi_section_sidecar(self):
+        binding = {**_binding(), "frames": 72000}
+        entries = [
+            {"index": 0, "section": "sec-0001", "speaker": "Narrator",
+             "text": "Opening line.", "start_frame": 0, "end_frame": 12000,
+             "pause_frames_after": 0, "status": "chunk-estimated", "words": None},
+            {"index": 1, "section": "sec-0001", "speaker": "Narrator",
+             "text": "Second line.", "start_frame": 12000, "end_frame": 24000,
+             "pause_frames_after": 240, "status": "chunk-estimated", "words": None},
+            {"index": 2, "section": "sec-0002", "speaker": "Narrator",
+             "text": "Middle line.", "start_frame": 24240, "end_frame": 48000,
+             "pause_frames_after": 240, "status": "chunk-estimated", "words": None},
+            {"index": 3, "section": "sec-0003", "speaker": "Narrator",
+             "text": "Closing line.", "start_frame": 48240, "end_frame": 72000,
+             "pause_frames_after": 0, "status": "chunk-estimated", "words": None},
+        ]
+        doc, raw = build_readalong_sidecar(
+            entries=entries, binding=binding, includes_text=True
+        )
+        parsed = get_validated_sidecar(raw, expected_audio_sha256=binding["audio_sha256"])
+        expected_bookmarks = [
+            {"id": "bm-0000", "label": "Section 0001",
+             "start_frame": 0, "end_frame": 24000, "section": "sec-0001"},
+            {"id": "bm-0001", "label": "Section 0002",
+             "start_frame": 24240, "end_frame": 48000, "section": "sec-0002"},
+            {"id": "bm-0002", "label": "Section 0003",
+             "start_frame": 48240, "end_frame": 72000, "section": "sec-0003"},
+        ]
+        self.assertEqual(expected_bookmarks, doc["bookmarks"])
+        self.assertEqual(expected_bookmarks, parsed["bookmarks"])
+
+    def test_bookmarks_match_out_of_order_and_interleaved_sections(self):
+        binding = {**_binding(), "frames": 4000}
+        entries = [
+            {"index": 0, "section": "sec-0010", "speaker": "Narrator",
+             "text": None, "start_frame": 0, "end_frame": 1000,
+             "pause_frames_after": 0, "status": "missing", "words": None},
+            {"index": 1, "section": "sec-0002", "speaker": "Narrator",
+             "text": None, "start_frame": 1000, "end_frame": 2000,
+             "pause_frames_after": 0, "status": "missing", "words": None},
+            {"index": 2, "section": "sec-0010", "speaker": "Narrator",
+             "text": None, "start_frame": 2000, "end_frame": 3000,
+             "pause_frames_after": 0, "status": "missing", "words": None},
+            {"index": 3, "section": "sec-0005", "speaker": "Narrator",
+             "text": None, "start_frame": 3000, "end_frame": 4000,
+             "pause_frames_after": 0, "status": "missing", "words": None},
+        ]
+        doc, raw = build_readalong_sidecar(
+            entries=entries, binding=binding, includes_text=False
+        )
+        parsed = get_validated_sidecar(raw, expected_audio_sha256=binding["audio_sha256"])
+        expected_bookmarks = [
+            {"id": "bm-0000", "label": "Section 0002",
+             "start_frame": 1000, "end_frame": 2000, "section": "sec-0002"},
+            {"id": "bm-0001", "label": "Section 0005",
+             "start_frame": 3000, "end_frame": 4000, "section": "sec-0005"},
+            {"id": "bm-0002", "label": "Section 0010",
+             "start_frame": 0, "end_frame": 3000, "section": "sec-0010"},
+        ]
+        self.assertEqual(
+            ["sec-0002", "sec-0005", "sec-0010"],
+            [section["id"] for section in parsed["sections"]],
+        )
+        self.assertEqual(expected_bookmarks, doc["bookmarks"])
+        self.assertEqual(expected_bookmarks, parsed["bookmarks"])
+
+    def test_bookmarks_single_section_and_short_section_ids(self):
+        single_doc, single_raw = build_readalong_sidecar(
+            entries=_entries(), binding=_binding(), includes_text=False
+        )
+        single_parsed = get_validated_sidecar(
+            single_raw, expected_audio_sha256=_binding()["audio_sha256"]
+        )
+        self.assertEqual(
+            [{"id": "bm-0000", "label": "Section 0001",
+              "start_frame": 0, "end_frame": 48000, "section": "sec-0001"}],
+            single_parsed["bookmarks"],
+        )
+        self.assertEqual(single_doc["bookmarks"], single_parsed["bookmarks"])
+
+        short_ids = ["a", "b2", "c03", "d004", "chapter-9999"]
+        binding = {**_binding(), "frames": 5000}
+        entries = [
+            {"index": i, "section": sid, "speaker": "Narrator",
+             "text": None, "start_frame": i * 1000, "end_frame": (i + 1) * 1000,
+             "pause_frames_after": 0, "status": "missing", "words": None}
+            for i, sid in enumerate(short_ids)
+        ]
+        doc, raw = build_readalong_sidecar(
+            entries=entries, binding=binding, includes_text=False
+        )
+        parsed = get_validated_sidecar(raw, expected_audio_sha256=binding["audio_sha256"])
+        expected_labels = [
+            ("a", "Section a"),
+            ("b2", "Section b2"),
+            ("c03", "Section c03"),
+            ("chapter-9999", "Section 9999"),
+            ("d004", "Section d004"),
+        ]
+        self.assertEqual(len(expected_labels), len(parsed["bookmarks"]))
+        for i, ((sid, label), section, bookmark) in enumerate(
+            zip(expected_labels, parsed["sections"], parsed["bookmarks"], strict=True)
+        ):
+            self.assertEqual(f"bm-{i:04d}", bookmark["id"])
+            self.assertEqual(sid, section["id"])
+            self.assertEqual(sid, bookmark["section"])
+            self.assertEqual(label, bookmark["label"])
+            self.assertEqual(section["start_frame"], bookmark["start_frame"])
+            self.assertEqual(section["end_frame"], bookmark["end_frame"])
+        self.assertEqual(doc["bookmarks"], parsed["bookmarks"])
+
 
 class ReadalongExportTimelineTests(unittest.TestCase):
     def test_sidecar_build_binds_to_timeline_frames(self):
@@ -187,6 +298,57 @@ class ReadalongExportTimelineTests(unittest.TestCase):
             self.assertEqual(get_silence_frame_count(10, 24000),
                              data["entries"][0]["pause_frames_after"])
             self.assertTrue(data["entries"][1]["start_frame"] >= data["entries"][0]["end_frame"])
+
+    def test_multi_chapter_sidecar_export_binds_distinct_bookmarks_per_chapter(self):
+        from pydub import AudioSegment
+        from project import ProjectManager
+        from readalong_export import build_sidecar_export, get_sidecar_output_path
+
+        def clip(frames=2400):
+            return AudioSegment(data=b"\x00\x20" * frames, sample_width=2, frame_rate=24000, channels=1)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            manager = ProjectManager(tmp)
+            texts = [
+                "Chapter 1", "First line.",
+                "Chapter 2", "Second line.",
+                "Chapter 3", "Third line.",
+            ]
+            chunks = [
+                {"id": i, "speaker": "Narrator", "text": text, "uid": f"u{i}",
+                 "audio_path": f"clip{i}.wav", "audio_revision": f"r{i}"}
+                for i, text in enumerate(texts)
+            ]
+            (Path(tmp) / "chunks.json").write_text(json.dumps(chunks), encoding="utf-8")
+            book = Path(tmp) / "book.txt"
+            book.write_bytes("\n".join(texts).encode("utf-8"))
+            (Path(tmp) / "state.json").write_text(
+                json.dumps({"input_file_path": str(book)}), encoding="utf-8")
+            (Path(tmp) / "annotated_script.json").write_text("[]", encoding="utf-8")
+            manager._load_chunks_with_audio = lambda **kwargs: (
+                [(chunk, clip()) for chunk in chunks], 0)
+            manager._load_pause_defaults = lambda: (10, 10)
+            manager.load_chunks = lambda: chunks
+            ok, msg = build_sidecar_export(
+                manager, lambda: False, includes_text=False,
+                audio_path=str(Path(tmp) / "cloned_audiobook.mp3"),
+            )
+            self.assertTrue(ok, msg)
+            raw_sidecar = Path(get_sidecar_output_path(tmp)).read_bytes()
+            data = get_validated_sidecar(raw_sidecar)
+            self.assertEqual(
+                ["sec-0001", "sec-0002", "sec-0003"],
+                [section["id"] for section in data["sections"]],
+            )
+            self.assertEqual(len(data["sections"]), len(data["bookmarks"]))
+            for i, (section, bookmark) in enumerate(
+                zip(data["sections"], data["bookmarks"], strict=True)
+            ):
+                self.assertEqual(f"bm-{i:04d}", bookmark["id"])
+                self.assertEqual(section["id"], bookmark["section"])
+                self.assertEqual(f"Section {section['id'][-4:]}", bookmark["label"])
+                self.assertEqual(section["start_frame"], bookmark["start_frame"])
+                self.assertEqual(section["end_frame"], bookmark["end_frame"])
 
 
 def _valid_doc():
