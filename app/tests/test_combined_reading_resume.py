@@ -8,6 +8,7 @@ import itertools
 import unittest
 from unittest import mock
 
+from tests import hypothesis_profile  # noqa: F401
 from hypothesis import given, strategies as st
 
 import roxy_checkpoint_prefix as prefix
