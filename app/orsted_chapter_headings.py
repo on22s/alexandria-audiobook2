@@ -7,12 +7,15 @@ from speech_policy import is_sentence_terminated
 from utils import is_nonverbal_text
 
 CHAPTER_HEADING_RE = re.compile(
-    r'^(chapter|part|book|volume|prologue|epilogue|introduction|conclusion|act|section)\b',
+    r'^(chapter|part|book|volume|prologue|epilogue|introduction|conclusion|act|section'
+    r'|глава|часть|книга|том|пролог|эпилог|введение|заключение|предисловие|послесловие|интерлюдия|акт|раздел)\b',
     re.IGNORECASE
 )
 NUMBERED_HEADING_SUFFIX_RE = re.compile(r'\s+(?:[0-9]+|[ivxlcdm]+)[.!?。！？]?$', re.IGNORECASE)
 UNNUMBERED_CHAPTER_HEADINGS = frozenset({
-    "prelude", "prologue", "epilogue", "introduction", "conclusion"})
+    "prelude", "prologue", "epilogue", "introduction", "conclusion",
+    "пролог", "эпилог", "введение", "заключение", "предисловие", "послесловие",
+})
 CHAPTER_CONTEXT_PAIRS = {
     '(': ')', '[': ']', '{': '}', '<': '>',
     '“': '”', '‘': '’', '«': '»', '「': '」', '『': '』',
@@ -22,20 +25,38 @@ CHAPTER_QUOTE_EDGE_RE = re.compile(r"(?<!\w)['‘]|['’](?!\w)")
 _NUMBER_WORD = (r"(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|"
                 r"fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|"
                 r"fifty|sixty|seventy|eighty|ninety|hundred)")
-# "Chapter 3: The Broken Lantern (2)", "Chapter Five - The Gate", "Prologue: Ash".
+_RU_NUMBER_WORD = (
+    r"(?:перв(?:ая|ый)|втор(?:ая|ой)|треть(?:я|ий)|четв[её]рт(?:ая|ый)|пят(?:ая|ый)|"
+    r"шест(?:ая|ой)|седьм(?:ая|ой)|восьм(?:ая|ой)|девят(?:ая|ый)|десят(?:ая|ый)|"
+    r"одиннадцат(?:ая|ый)|двенадцат(?:ая|ый)|тринадцат(?:ая|ый)|четырнадцат(?:ая|ый)|"
+    r"пятнадцат(?:ая|ый)|шестнадцат(?:ая|ый)|семнадцат(?:ая|ый)|восемнадцат(?:ая|ый)|"
+    r"девятнадцат(?:ая|ый)|двадцат(?:ая|ый|ь)|тридцат(?:ая|ый|ь)|сороков(?:ая|ой)|сорок|"
+    r"пятидесят(?:ая|ый)|пятьдесят)")
+# "Chapter 3: The Broken Lantern (2)", "Chapter Five - The Gate", "Prologue: Ash",
+# "Глава 1. Утро", "Глава 2: Возвращение", "Глава 3 — Буря", "Пролог. Пепел".
 # Annotation often returns a heading as the first paragraph of the narration
 # that follows it; the splitter only knew bare "Chapter 3", so a titled heading
 # was never split out and the book lost every chapter boundary (#1921).
 TITLED_CHAPTER_HEADING_RE = re.compile(
-    r"^(?:(?:chapter|part|book|volume|act|section)\s+(?:[0-9]+|(?-i:[IVXLCDM]+)|"
+    r"^(?:"
+    r"(?:(?:chapter|part|book|volume|act|section)\s+(?:[0-9]+|(?-i:[IVXLCDM]+)|"
     + _NUMBER_WORD + r"(?:-" + _NUMBER_WORD + r")?)"
     r"|prologue|epilogue|prelude|interlude|introduction|conclusion|afterword|foreword)"
-    r"\s*[:\-\u2013\u2014]\s*(\S)", re.IGNORECASE)
-# "Part One", "Preface" and a bare "1" are too weak to split chapters on, but they do open
-# a story or a front section (#4686). A year is no heading, so a number has at most 3 digits.
+    r"\s*[:\-\u2013\u2014]\s*"
+    r"|"
+    r"(?:(?:глава|часть|книга|том|акт|раздел)\s+(?:[0-9]+|(?-i:[IVXLCDM]+)|"
+    + _RU_NUMBER_WORD + r"(?:\s+" + _RU_NUMBER_WORD + r")?)"
+    r"|пролог|эпилог|введение|заключение|предисловие|послесловие|интерлюдия)"
+    r"(?:\.\s+|\s*[:\-\u2013\u2014]\s*)"
+    r")(\S)", re.IGNORECASE)
+# "Part One", "Preface", "Глава первая", "Интерлюдия" and a bare "1" are too weak to split
+# chapters on, but they do open a story or a front section (#4686). A year is no heading,
+# so a number has at most 3 digits.
 _WEAK_HEADING_RE = re.compile(
     r"(?:(?:chapter|part|book|act|section)\s+" + _NUMBER_WORD + r"(?:\s" + _NUMBER_WORD + r")?"
-    r"|preface|foreword|afterword|interlude|[0-9]{1,3}|(?-i:[IVXLC]+))[.:]?", re.IGNORECASE)
+    r"|(?:глава|часть|книга|том|акт|раздел)\s+" + _RU_NUMBER_WORD + r"(?:\s+" + _RU_NUMBER_WORD + r")?"
+    r"|preface|foreword|afterword|interlude|предисловие|послесловие|интерлюдия"
+    r"|[0-9]{1,3}|(?-i:[IVXLC]+))[.:]?", re.IGNORECASE)
 
 
 def is_weak_chapter_heading(line):

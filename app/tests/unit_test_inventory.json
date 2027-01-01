@@ -16404,6 +16404,25 @@
     , "tests.test_lane_dr_cast_followups.Issue4820MultilingualGroupGuardFollowupsTests.test_korean_personal_names_ending_in_deul_stay_single_while_plurals_stay_groups"
     , "tests.test_lane_dr_cast_followups.Issue4820MultilingualGroupGuardFollowupsTests.test_korean_surname_plus_singular_deul_given_name_never_flags_group"
   ]
+  , "test_lane_dr_knyholos_insights": [
+    "tests.test_lane_dr_knyholos_insights.M4bCoverBookSwitchTests.test_delete_m4b_cover_runs_book_state_off_event_loop"
+    , "tests.test_lane_dr_knyholos_insights.M4bCoverBookSwitchTests.test_scripts_load_clears_cover_on_different_book_and_preserves_on_same_book"
+    , "tests.test_lane_dr_knyholos_insights.M4bCoverBookSwitchTests.test_scripts_load_refusal_preserves_existing_cover"
+    , "tests.test_lane_dr_knyholos_insights.M4bCoverBookSwitchTests.test_upload_and_delete_m4b_cover_coordinate_with_book_state_and_delete_is_idempotent"
+    , "tests.test_lane_dr_knyholos_insights.M4bCoverBookSwitchTests.test_upload_and_select_upload_clear_cover_on_different_book_and_preserve_on_same_book"
+    , "tests.test_lane_dr_knyholos_insights.RussianChapterHeadingsTests.test_property_russian_titled_headings_enforce_case_and_sentence_guards"
+    , "tests.test_lane_dr_knyholos_insights.RussianChapterHeadingsTests.test_russian_book_end_to_end_chunk_and_chapter_grouping"
+    , "tests.test_lane_dr_knyholos_insights.RussianChapterHeadingsTests.test_russian_numbered_headings_recognized"
+    , "tests.test_lane_dr_knyholos_insights.RussianChapterHeadingsTests.test_russian_titled_headings_and_lowercase_sentence_guards"
+    , "tests.test_lane_dr_knyholos_insights.RussianChapterHeadingsTests.test_russian_unnumbered_and_weak_headings"
+    , "tests.test_lane_dr_knyholos_insights.SpeechStammerNormalizationTests.test_english_and_russian_stammers_and_drawn_out_dialogue_match_asr"
+    , "tests.test_lane_dr_knyholos_insights.SpeechStammerNormalizationTests.test_non_stammer_hyphenated_compounds_and_reduplications_are_preserved"
+    , "tests.test_lane_dr_knyholos_insights.SpeechStammerNormalizationTests.test_property_distinct_hyphenated_words_never_collapse"
+    , "tests.test_lane_dr_knyholos_insights.SpeechStammerNormalizationTests.test_property_hyphenated_stammer_and_drawn_out_match_base_word"
+    , "tests.test_lane_dr_knyholos_insights.SpeechStammerNormalizationTests.test_reading_break_positions_and_pronunciation_regions_stay_aligned_with_stammers"
+    , "tests.test_lane_dr_knyholos_insights.SpeechStammerNormalizationTests.test_real_word_deletion_on_stammered_word_is_still_flagged"
+    , "tests.test_lane_dr_knyholos_insights.SpeechStammerNormalizationTests.test_short_stammer_line_avoids_confirmation_pass_and_returns_no_content_candidate"
+  ]
   , "test_lane_dr_polish_4841_4848_4851": [
     "tests.test_lane_dr_polish_4841_4848_4851.DependencyReviewPermissionsTests.test_dependency_review_workflow_requests_contents_read_only"
     , "tests.test_lane_dr_polish_4841_4848_4851.PreparerLowCoverageLogTests.test_low_source_coverage_warning_uses_format_neutral_source_text_wording"

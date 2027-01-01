@@ -13,6 +13,7 @@ from voice_storage import raise_book_fault
 from task_ownership import ensure_startup_recovery
 from contextlib import ExitStack
 from core import (
+    AppError,
     ScriptJSONRoute,
     CONFIG_PATH,
     DATA_DIR,
@@ -96,6 +97,16 @@ async def get_audiobook_m4b():
                               media_type="audio/mp4", stream=stream)
 
 
+def _raise_cover_book_fault(error):
+    """Translate book-state admission failures for cover routes into path-free HTTP errors."""
+    raise_book_fault(error)
+    raise AppError(
+        409,
+        "Saved book state is unreadable. Reload or switch books before continuing; saved progress and audio have been preserved.",
+        key="error.book.chunk_snapshot_unreadable",
+    ) from error
+
+
 def _apply_m4b_cover(cover_tmp, cover_path):
     """Validate uploaded image data before publishing an MP4-compatible cover."""
     from m4b_cover import CoverValidationError, MAX_COVER_BYTES, get_normalized_cover
@@ -112,11 +123,37 @@ def _apply_m4b_cover(cover_tmp, cover_path):
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         with open(normalized, 'wb') as output:
             output.write(cover['data'])
-        os.replace(normalized, cover_path)
+        entered = False
+        try:
+            with ensure_book_state(os.path.dirname(os.path.abspath(cover_path))) as root:
+                entered = True
+                os.replace(normalized, os.path.join(str(root), os.path.basename(cover_path)))
+        except (TimeoutError, ValueError, OSError, RecursionError) as error:
+            if not entered:
+                _raise_cover_book_fault(error)
+            raise
     finally:
         for path in (cover_tmp, normalized):
-            if os.path.exists(path):
+            try:
                 os.remove(path)
+            except FileNotFoundError:
+                pass
+
+
+def _remove_m4b_cover(data_dir):
+    """Remove the active book's uploaded cover under book-state admission."""
+    entered = False
+    try:
+        with ensure_book_state(data_dir) as root:
+            entered = True
+            try:
+                os.remove(os.path.join(str(root), "m4b_cover.jpg"))
+            except FileNotFoundError:
+                pass
+    except (TimeoutError, ValueError, OSError, RecursionError) as error:
+        if not entered:
+            _raise_cover_book_fault(error)
+        raise
 
 
 @router.post("/api/m4b_cover")
@@ -130,17 +167,17 @@ async def upload_m4b_cover(file: UploadFile = File(...)):
         await _save_upload_limited(file, cover_tmp, 25 * 1024**2)
         await asyncio.to_thread(_apply_m4b_cover, cover_tmp, cover_path)
     finally:
-        if os.path.exists(cover_tmp):
+        try:
             os.remove(cover_tmp)
+        except FileNotFoundError:
+            pass
     return {"status": "uploaded", "path": "m4b_cover.jpg"}
 
 
 @router.delete("/api/m4b_cover")
 async def delete_m4b_cover():
     """Remove the uploaded cover image."""
-    cover_path = os.path.join(DATA_DIR, "m4b_cover.jpg")
-    if os.path.exists(cover_path):
-        os.remove(cover_path)
+    await asyncio.to_thread(_remove_m4b_cover, DATA_DIR)
     return {"status": "removed"}
 
 

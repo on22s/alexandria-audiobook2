@@ -135,6 +135,19 @@ _ATTACHED_REFERENCE_MARK = re.compile(r'(?<=\w)[†‡]+(?=[\s,，、،()\[\]（
 _ELONGATION = re.compile(r'(?<=\w)[' + re.escape(''.join(sorted(ELONGATION_CHARS))) + r']+')
 # "3.50～4.50" is a range like "3.50-4.50", and not a drawn-out word.
 _RANGE_TILDE = re.compile(r'(?<=\d)' + _ELONGATION.pattern + r'(?=\d)')
+_HYPHEN_SPLIT = re.compile(r'[-‐‑]')
+_HYPHEN_WORD_RUN = re.compile(
+    r"(?<!\w)([^\W\d_]+(?:['’][^\W\d_]+)*(?:[-‐‑][^\W\d_]+(?:['’][^\W\d_]+)*)+)(?!\w)",
+    re.UNICODE,
+)
+_STAMMER_VOWELS = frozenset('aeiouyаеёиоуыэюя')
+# Real single-letter hyphenated compounds whose initial matches the next word's start.
+_NON_STAMMER_COMPOUNDS = frozenset((
+    'a-arm', 'a-arms', 'b-ball', 'b-balls', 'b-boy', 'b-boys',
+    'c-clamp', 'c-clamps', 'c-cup', 'c-cups', 'd-day', 'f-flat',
+    'h-hour', 'r-rated', 's-shape', 's-shaped', 's-shapes',
+    't-test', 't-tests', 't-top', 't-tops', 'в-восьмых',
+))
 _NUMBER_WORDS = frozenset(('zero one two three four five six seven eight nine ten eleven twelve '
     'thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty '
     'seventy eighty ninety hundred thousand million billion first second third fourth fifth sixth '
@@ -2077,12 +2090,91 @@ def _get_marked_word_tokens(text, *, validate_marks):
             for word, start, end in get_word_tokens(''.join(masked))]
 
 
+def _is_stammer_vowel(char):
+    folded = char.casefold()
+    if folded in _STAMMER_VOWELS:
+        return True
+    return unicodedata.normalize('NFD', folded)[0] in 'aeiouy'
+
+
+def _fold_hyphenated_stammer_run(run):
+    """Collapse leading hyphenated stammers and drawn-out trailing letters to their base word."""
+    parts = _HYPHEN_SPLIT.split(run)
+    if len(parts) < 2:
+        return run
+
+    # Step 1: fold trailing drawn-out single-letter repetitions ("No-o-o", "so-o-o", "ah-h-h", "I-I").
+    last = parts[-1]
+    if len(last) == 1 and last.isalpha():
+        letter = last.casefold()
+        trailing = 0
+        for part in reversed(parts):
+            if len(part) == 1 and part.isalpha() and part.casefold() == letter:
+                trailing += 1
+            else:
+                break
+        if trailing == len(parts):
+            return parts[0]
+        core = parts[len(parts) - trailing - 1]
+        if (core and core[-1].isalpha() and core[-1].casefold() == letter
+                and (trailing >= 2 or (core[-1] == last
+                                       and not (len(core) > 2 and core.isupper())))):
+            parts = parts[:len(parts) - trailing]
+            if len(parts) == 1:
+                return parts[0]
+
+    # Step 2: fold leading stammer prefixes ("D-don't", "N-n-no", "st-stop", "О-о-ох", "Н-нет").
+    core = parts[-1]
+    prefixes = parts[:-1]
+    if not all(part.isalpha() and 1 <= len(part) <= 3 for part in prefixes):
+        return run
+    core_cf = core.casefold().replace('’', "'")
+    p_cf = [part.casefold() for part in prefixes]
+    if not (all(p_cf[i + 1].startswith(p_cf[i]) for i in range(len(p_cf) - 1))
+            and len(p_cf[-1]) < len(core_cf) and core_cf.startswith(p_cf[-1])):
+        return run
+    if len(prefixes) == 1:
+        prefix, pf = prefixes[0], p_cf[0]
+        if len(pf) == 1:
+            core_base = core_cf.removesuffix("'s")
+            if f'{pf}-{core_base}' in _NON_STAMMER_COMPOUNDS:
+                return run
+            return core
+        if any(_is_stammer_vowel(char) for char in pf) or (prefix.isupper() and core[0].islower()):
+            return run
+        return core
+    if (any(len(pf) > 2 and any(_is_stammer_vowel(char) for char in pf) for pf in p_cf)
+            or (len(prefixes[-1]) > 1 and prefixes[-1].isupper() and core[0].islower())):
+        return run
+    return core
+
+
+def _normalize_hyphenated_stammers(text):
+    """Fold hyphenated stammers and drawn-out letter repetitions while keeping compounds intact."""
+    if '-' not in text and '\u2010' not in text and '\u2011' not in text:
+        return text
+
+    def is_word_or_mark(char):
+        return char.isalnum() or char == '_' or unicodedata.category(char).startswith('M')
+
+    def replace(match):
+        start, end = match.span()
+        if ((start > 0 and unicodedata.category(text[start - 1]).startswith('M'))
+                or (end < len(text) and unicodedata.category(text[end]).startswith('M'))
+                or (start >= 2 and text[start - 1] in '-‐‑' and is_word_or_mark(text[start - 2]))
+                or (end + 1 < len(text) and text[end] in '-‐‑' and is_word_or_mark(text[end + 1]))):
+            return match[0]
+        return _fold_hyphenated_stammer_run(match[0])
+
+    return _HYPHEN_WORD_RUN.sub(replace, text)
+
+
 def _get_validated_tokens_with_offsets(text, *, validate_marks=True):
     if not isinstance(text, str) or len(text) > MAX_TEXT:
         raise SpeechComparisonUnavailable('text_limit')
     if any(0xD800 <= ord(char) <= 0xDFFF for char in text):
         raise SpeechComparisonUnavailable('invalid_unicode')
-    normalized = unicodedata.normalize('NFC', _get_reading_text(text))
+    normalized = _normalize_hyphenated_stammers(unicodedata.normalize('NFC', _get_reading_text(text)))
     if any(unicodedata.category(char).startswith('M') for char in normalized):
         token_rows = _get_marked_word_tokens(normalized, validate_marks=validate_marks)
     else:
