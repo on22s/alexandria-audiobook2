@@ -205,6 +205,48 @@ class OldPythonStartTests(unittest.TestCase):
                                'sys.exit(old_python_start.main("app"))'], cwd=old_python_start.APP, capture_output=True, text=True, timeout=60)
         self.assertEqual((1, 'Python 3.12 is supported. This check is for an older one.\n'), (done.returncode, done.stderr))
 
+    def test_importing_tests_loads_no_repo_module_outside_app_files(self):
+        """Importing tests.old_python_start must not pull local_unit_shards or unit_test_sharding into sys.modules."""
+        import os
+        with tempfile.TemporaryDirectory() as folder:
+            template = Path(folder) / 'template'
+            (template / 'pkg').mkdir(parents=True)
+            (template / 'pkg' / 'fn.nbi').write_bytes(b'i')
+            (template / 'pkg' / 'fn.nbc').write_bytes(b'c')
+            cold_site = Path(folder) / 'cold_site'
+            for subdir in ('core', 'util'):
+                pycache = cold_site / 'librosa' / subdir / '__pycache__'
+                pycache.mkdir(parents=True)
+                (cold_site / 'librosa' / '__init__.py').touch()
+                (pycache / 'm.cpython-310.pyc').write_bytes(b'pyc')
+            script = (
+                "import sys\n"
+                "from pathlib import Path\n"
+                "from tests import old_python_start as ops\n"
+                "assert 'local_unit_shards' not in sys.modules\n"
+                "assert 'unit_test_sharding' not in sys.modules\n"
+                "app_files = set(ops.get_app_files())\n"
+                "leaked = []\n"
+                "for module in list(sys.modules.values()):\n"
+                "    path = Path(vars(module).get('__file__') or '') if hasattr(module, '__dict__') else Path()\n"
+                "    if ops.ROOT in path.parents and not {Path(sys.prefix), ops.ROOT / 'app/tests'} & {*path.parents} and path not in app_files:\n"
+                "        leaked.append(str(path))\n"
+                "assert not leaked, f'Unexpected repo modules loaded by import tests: {leaked}'\n"
+            )
+            for label, extra_env in (
+                    ('default_unset', {}),
+                    ('template_set', {'AA2_NUMBA_CACHE_TEMPLATE': str(template)}),
+                    ('cold_librosa', {'PYTHONPATH': f'{cold_site}{os.pathsep}{old_python_start.APP}'}),
+            ):
+                with self.subTest(case=label):
+                    env = dict(os.environ, **extra_env)
+                    env.pop('NUMBA_CACHE_DIR', None)
+                    if 'AA2_NUMBA_CACHE_TEMPLATE' not in extra_env:
+                        env.pop('AA2_NUMBA_CACHE_TEMPLATE', None)
+                    done = subprocess.run([sys.executable, '-B', '-c', script], cwd=old_python_start.APP,
+                                          env=env, capture_output=True, text=True, timeout=60)
+                    self.assertEqual(0, done.returncode, done.stdout + done.stderr)
+
 
 if __name__ == '__main__':
     unittest.main()
