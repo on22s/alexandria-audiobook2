@@ -309,12 +309,45 @@ def get_publication_plan(manager, rows, before, after, token, new_voices, *, spe
         return joined.get(speaker, speaker), text
 
     # First every line as it is, then the lines that a join gave another name.
+    text_speakers = [{} for _ in range(3)]
+    for mapping_dict, items in zip(text_speakers, (previous, rows, groups), strict=True):
+        for item in items:
+            speaker, text = get_joined_key(item)
+            mapping_dict.setdefault(text, set()).add(speaker)
     matches = [([Counter(map(get_key, items)) for items in (previous, rows, groups)],
                 {get_key(group): group for group in previous},
                 {get_key(row): (index, row) for index, row in enumerate(rows)})
                for get_key in (_key, get_joined_key)]
+    previous_indices = {id(group): idx for idx, group in enumerate(previous)}
     result, retained = [], {}
-    matched = {}
+    matched, prev_matched, deferred_repeated = {}, {}, {}
+
+    def try_retain(index, group, old, old_index, row, fresh):
+        if (get_recovery_digest({**_get_script_inputs(old), 'speaker': group['speaker']})
+                != get_recovery_digest(_get_script_inputs(group))
+                or any(row.get(field) != old.get(field)
+                       for field in ('instruct', 'spoken', *NARRATOR_GENERATION_FIELDS, CHUNK_POLICY_KEY))
+                or row.get('chapter_origin', old['chapter_origin']) != old['chapter_origin']
+                or row.get('source_entry_indices', old['source_entry_indices']) != old['source_entry_indices']):
+            return
+        candidate = {**row, 'id': index, 'speaker': group['speaker']}
+        if 'source_entry_indices' in candidate:
+            candidate['source_entry_indices'] = group['source_entry_indices']
+        if old.get('pause_after') != group.get('pause_after'):
+            if row.get('pause_after') != old.get('pause_after'):
+                return
+            candidate.pop('pause_after', None)
+            if 'pause_after' in group:
+                candidate['pause_after'] = group['pause_after']
+        try:
+            # The receipts of the line name the speaker that it had.
+            if not _can_keep_row(manager, {**candidate, 'speaker': old['speaker']}, token):
+                return
+        except (OSError, ValueError, TypeError, KeyError):
+            return
+        retained[index] = old_index, fresh
+        result[index] = candidate
+
     for index, group in enumerate(groups):
         fresh = {**group, 'id': index, 'uid': _new_chunk_uid(), 'status': 'pending', 'audio_path': None}
         fresh.pop('source_entry_indices')
@@ -330,31 +363,24 @@ def get_publication_plan(manager, rows, before, after, token, new_voices, *, spe
             continue
         if row.get('status') == 'generating' and row['speaker'] != group['speaker']:
             continue  # the render that is under way was asked for the old name, so nobody would finish this row
+        prev_index = previous_indices[id(old)]
+        if any(len(speakers.get(key[-1], ())) > 1 for speakers in text_speakers):
+            # Repeated text across distinct speakers can trade speakers in a review (#4755).
+            # Resolve it only inside a unique-text gap between rock-solid anchors.
+            deferred_repeated[index] = (group, old, old_index, prev_index, row, fresh)
+            continue
         matched[old_index] = index
-        if (get_recovery_digest({**_get_script_inputs(old), 'speaker': group['speaker']})
-                != get_recovery_digest(_get_script_inputs(group))
-                or any(row.get(field) != old.get(field)
-                       for field in ('instruct', 'spoken', *NARRATOR_GENERATION_FIELDS, CHUNK_POLICY_KEY))
-                or row.get('chapter_origin', old['chapter_origin']) != old['chapter_origin']
-                or row.get('source_entry_indices', old['source_entry_indices']) != old['source_entry_indices']):
-            continue
-        candidate = {**row, 'id': index, 'speaker': group['speaker']}
-        if 'source_entry_indices' in candidate:
-            candidate['source_entry_indices'] = group['source_entry_indices']
-        if old.get('pause_after') != group.get('pause_after'):
-            if row.get('pause_after') != old.get('pause_after'):
-                continue
-            candidate.pop('pause_after', None)
-            if 'pause_after' in group:
-                candidate['pause_after'] = group['pause_after']
-        try:
-            # The receipts of the line name the speaker that it had.
-            if not _can_keep_row(manager, {**candidate, 'speaker': old['speaker']}, token):
-                continue
-        except (OSError, ValueError, TypeError, KeyError):
-            continue
-        retained[index] = old_index, fresh
-        result[index] = candidate
+        prev_matched[prev_index] = index
+        try_retain(index, group, old, old_index, row, fresh)
+
+    if deferred_repeated:
+        new_keys = [get_joined_key(group) for group in groups]
+        local_rows = _get_local_matches(matched, [get_joined_key(row) for row in rows], new_keys)
+        local_prev = _get_local_matches(prev_matched, [get_joined_key(group) for group in previous], new_keys)
+        for index, (group, old, old_index, prev_index, row, fresh) in deferred_repeated.items():
+            if local_rows.get(old_index) == index and local_prev.get(prev_index) == index:
+                matched[old_index] = index
+                try_retain(index, group, old, old_index, row, fresh)
 
     # A saved change follows its line through moves. A line that could not
     # be matched has already lost its UID, so its fallback index applies,
