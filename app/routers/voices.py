@@ -81,6 +81,7 @@ from timeline_anchors import (
 )
 from speaker_traits import (
     get_persona_state_chunk_indices,
+    get_persona_state_targets,
     get_state_version_identity,
     is_possible_gender_reveal,
     is_state_version_current,
@@ -266,6 +267,7 @@ __all__ = [
     "get_library_voice_config",
     "get_masking_override_changes",
     "get_masking_voice_overrides",
+    "get_persona_state_targets",
     "get_voice_allocation",
     "get_voice_config_revision",
     "get_voice_matching_profile",

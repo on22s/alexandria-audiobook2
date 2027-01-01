@@ -33,6 +33,9 @@ def get_voice_channel(entry) -> VoiceChannel:
     channel = entry.get("voice_channel", "outward")
     if not isinstance(channel, str) or channel not in get_args(VoiceChannel):
         raise ValueError("Invalid voice channel")
+    # A reviewed line moved to narration can retain its old delivery tag.
+    if channel != "outward" and is_narrator_label(get_entry_speaker(entry)):
+        return "outward"
     return channel
 
 
@@ -236,7 +239,8 @@ def _get_settled_states(lines, *, initial=None):
     if not known:
         return [(initial, 0)] if initial else []
     gender_states = _get_settled_trait(
-        known, _get_entry_gender, lambda first, second: first != second, initial=initial[0] if initial else None)
+        known, _get_entry_gender, lambda first, second: first != second,
+        initial=initial[0] if initial and initial[0] != "unknown" else None)
     age_states = _get_settled_trait(
         known, _get_entry_age_group,
         lambda first, second: get_age_distance(first, second) >= STATE_CHANGE_BANDS,
@@ -335,13 +339,26 @@ def _get_voice_observations(states, observed, anchor):
     """Include sustained returns to the cast age even when the voice starting
     at that anchor never moved. Keep the original settling rules elsewhere."""
     appearance = 0
+    age_changed_at = 0 if states and states[0][0][1] != anchor else None
     for pos, ((gender, age), index) in enumerate(states):
+        if pos > 0 and states[pos - 1][0][1] != age:
+            age_changed_at = index
         while appearance + 1 < len(observed) and observed[appearance + 1][1] <= index:
             appearance += 1
-        observed_age = observed[appearance][0]
-        yield gender, observed_age if age == anchor and observed_age != "unknown" else age, index
+        obs_age, obs_index = observed[appearance]
+        emitted = age
+        if anchor is not None and obs_age != "unknown":
+            # A gender-only transition must keep a sustained return to the
+            # cast age. Ignore observations older than the last voice change.
+            fresh = appearance > 0 and age_changed_at is not None and obs_index >= age_changed_at
+            if age_changed_at is None or (
+                    fresh and get_age_distance(age, obs_age) < STATE_CHANGE_BANDS
+                    and (age == anchor or get_age_distance(anchor, obs_age) < STATE_CHANGE_BANDS)):
+                emitted = obs_age
+        yield gender, emitted, index
         if anchor is None:
             continue
+        observed_age = emitted
         end = states[pos + 1][1] if pos + 1 < len(states) else observed[-1][1] + 1
         while appearance + 1 < len(observed) and observed[appearance + 1][1] < end:
             appearance += 1
@@ -403,26 +420,45 @@ def _get_voice_track(lines):
         known = [(i, e) for i, e in enumerate(section) if "speaker_gender" in e]
         observed = _get_settled_trait(known, _get_entry_age_group, lambda a, b: a != b,
                                       initial=age if traits else states[0][0][1])
-        current = observed[-1][0]
         if anchor == "unknown":
             anchor = next((a for (_, a), _ in states if a != "unknown"), "unknown")
+        current = observed[-1][0]
+        # A run of adjacent labels can settle a new voice without settling
+        # a single exact age. A later gender change must not reset that age.
+        last_age_index = 0 if initial and states[0][0][1] != initial[1] else -1
+        for pos in range(len(states) - 1, 0, -1):
+            if states[pos][0][1] != states[pos - 1][0][1]:
+                last_age_index = states[pos][1]
+                break
+        state_age = states[-1][0][1]
+        if last_age_index >= observed[-1][1] and state_age != "unknown" and (
+                get_age_distance(current, state_age) >= STATE_CHANGE_BANDS
+                or (get_age_distance(anchor, current) < STATE_CHANGE_BANDS)
+                   != (get_age_distance(anchor, state_age) < STATE_CHANGE_BANDS)):
+            current = state_age
         snapshot = {"gender": gender, "age_group": current, "ageless": ageless, "voice_anchor_age": anchor}
 
         for g, a, index in _get_voice_observations(states, observed, anchor if traits else None):
             state = {"gender": g, "age_group": a}
             prev_gender = get_normalized_gender(previous.get("gender"))
             gender_change = g != "unknown" and prev_gender not in ("unknown", g)
-            # A manual age override can recast even a timeless character.
-            # Inferred drift alone must never do that.
+            # Ageless lines all carry the same age above, so no label can move
+            # them. An age already far from the cast voice still needs its own.
             distant = get_age_distance(anchor, a) >= STATE_CHANGE_BANDS
-            changed = gender_change or (distant and (not ageless or "age_group" in override))
+            changed = gender_change or distant
             if timeline:
                 last = timeline[-1]
                 if (g, a) == (last["gender"], last["age_group"]):
                     continue
-                # Returning inside the anchor band can take just one step.
-                returned = not distant and get_age_distance(anchor, last["age_group"]) >= STATE_CHANGE_BANDS
-                if traits and not changed and not returned:
+                last_distant = get_age_distance(anchor, last["age_group"]) >= STATE_CHANGE_BANDS
+                # Crossing the cast threshold can take one step. Two distant
+                # voices still require STATE_CHANGE_BANDS separation.
+                crossed = distant != last_distant
+                can_age = not ageless or "age_group" in override
+                stepped = distant and last_distant and can_age and _is_state_different(
+                    (g, a), (last["gender"], last["age_group"]))
+                age_change = (crossed and (not distant or can_age)) or stepped
+                if traits and not gender_change and not age_change:
                     continue
             timeline.append({**state, "from_entry": start + index, "voice_change": changed,
                              "possible_gender_reveal": is_possible_gender_reveal(previous, state)})
@@ -434,7 +470,11 @@ def get_voice_snapshot(lines, *, voice_channel: VoiceChannel = "outward"):
     """Return the next book's speaker_trait_seed for one character and channel."""
     channel = get_voice_channel({"voice_channel": voice_channel})
     selected = _get_channel_lines(lines, channel)
-    return _get_voice_track(selected)[1] if selected else {}
+    if not selected:
+        return {}
+    snapshot = _get_voice_track(selected)[1]
+    # A hand-edited gender stays in its own book. A seed accepts known values only.
+    return {**snapshot, "gender": get_normalized_gender(snapshot["gender"])}
 
 
 def get_speaker_trait_summary(lines):
@@ -528,8 +568,8 @@ def get_state_timeline(script_entries, *, exact_speakers=False):
     out = {}
     for speaker, rows in by_speaker.items():
         # Narration has no channel: a line moved to the narrator can still carry one.
-        if not is_narrator_label(speaker) and (
-                any(_has_continuity(e) for _, e in rows) or _has_other_channel(e for _, e in rows)):
+        if (any(_has_continuity(e) for _, e in rows)
+                or not is_narrator_label(speaker) and _has_other_channel(e for _, e in rows)):
             channel_states = _get_channel_timeline(rows)
             if channel_states:
                 out[speaker] = channel_states

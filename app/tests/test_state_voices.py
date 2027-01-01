@@ -301,6 +301,8 @@ class RouteTests(unittest.TestCase):
                     ("generate_personas", lambda: asyncio.run(voices_module.generate_personas(
                         None, voices_module.GeneratePersonasRequest(
                             speaker="ZAVY", state_version=state_id, book_token=token)))),
+                    ("advanced_personas", lambda: asyncio.run(voices_module.generate_personas(
+                        None, voices_module.GeneratePersonasRequest(speaker="ZAVY", advanced=True, book_token=token)))),
                     ("suggest_voices", lambda: voices_module._suggest_voices_impl(
                         voices_module.SuggestVoicesRequest(
                             characters=["ZAVY"], state_version=state_id, book_token=token))),
