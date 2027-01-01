@@ -31916,6 +31916,25 @@
     , "tests.test_theme_progress_bars.SevenBarMarkupAndCompactSitesTests.test_four_compact_inline_tp_sm_sites_remain_intact"
     , "tests.test_theme_progress_bars.SevenBarMarkupAndCompactSitesTests.test_full_progress_bar_includes_vfd_well_ruler_and_status_bay"
   ]
+  , "test_therese_gliner_audit": [
+    "tests.test_therese_gliner_audit.AuditTests.test_backend_failures_discard_all_decisions_and_release"
+    , "tests.test_therese_gliner_audit.AuditTests.test_bounded_windows"
+    , "tests.test_therese_gliner_audit.AuditTests.test_cold_import_does_not_attempt_ml_imports"
+    , "tests.test_therese_gliner_audit.AuditTests.test_late_failure_discards_earlier_exclusions"
+    , "tests.test_therese_gliner_audit.AuditTests.test_no_persistent_model_reference"
+    , "tests.test_therese_gliner_audit.AuditTests.test_no_work_and_invalid_requests_do_not_load"
+    , "tests.test_therese_gliner_audit.AuditTests.test_person_veto_boundary_at_thirty_percent"
+    , "tests.test_therese_gliner_audit.AuditTests.test_scores_are_immutable_and_belong_only_to_the_exact_mention"
+    , "tests.test_therese_gliner_audit.AuditTests.test_second_mention_can_veto_first_and_unrelated_spans_cannot_vote"
+    , "tests.test_therese_gliner_audit.AuditTests.test_spoken_rows_aliases_and_late_speech_cues_win"
+    , "tests.test_therese_gliner_audit.AuditTests.test_uses_shared_profile"
+    , "tests.test_therese_gliner_audit.AuditTests.test_wrapped_mentions_keep_the_model_window_bounded"
+    , "tests.test_therese_gliner_audit.AuditTests.test_wrapped_silent_accented_apostrophe_and_titled_speech_tags_win"
+    , "tests.test_therese_gliner_audit.CastBuildTests.test_complete_build_filters_only_confirmed_nonpeople"
+    , "tests.test_therese_gliner_audit.CastBuildTests.test_default_never_imports_auditor"
+    , "tests.test_therese_gliner_audit.CastBuildTests.test_missing_package_keeps_the_cast_and_reports_why"
+    , "tests.test_therese_gliner_audit.CastBuildTests.test_partial_build_and_oversized_input_preserve_cast"
+  ]
   , "test_third_party_findings": [
     "tests.test_third_party_findings.TestBlendSpec.test_capacity_counts_asymmetric_both_ways"
     , "tests.test_third_party_findings.TestBlendSpec.test_capacity_counts_even_split_once"
