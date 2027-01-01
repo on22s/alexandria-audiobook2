@@ -215,7 +215,7 @@ def _is_corner_bracket_thought_or_opener(name):
     """
     words = name.split()
     first = words[0].casefold()
-    stem = first.rstrip("?？…—–-")
+    stem = first.rstrip("?？…—–―-")
     is_opener = (
         stem not in _CORNER_BRACKET_SPEAKER_WORDS
         and re.fullmatch(_PERSONAL_PRONOUN_SUBJECT, stem) is None
@@ -313,7 +313,8 @@ def _is_spoken_cue_line(text, opener, close, name, speech, *, own_line):
     first_cf, head_cf = words[0].casefold(), words[-1].casefold()
     is_det = len(words) >= 2 and re.fullmatch(_AUTO_REPORT_DET, first_cf) is not None
     if is_det and (head_cf in _AUTO_EVENT_OR_TIME_NOUNS
-                   or re.fullmatch(_TIME_UNIT, head_cf) is not None
+                   or (re.fullmatch(_TIME_UNIT, head_cf) is not None
+                       and not (len(words) == 2 and first_cf == "the" and head_cf == "second"))
                    or _DASH_HEADING_SHAPE.match(head_cf) is not None):
         return False
     doubtful = _is_title_case_phrase(speech) or _is_lead_in_word(name)

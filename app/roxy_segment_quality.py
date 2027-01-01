@@ -845,27 +845,36 @@ def _get_placed_system_marks(source, entries, analysis, *, exact=False):
         is_system = is_model_system_row(row, True)
         if not words:
             own = _get_system_pieces(text)
+            allow_outer = (
+                not exact
+                or is_system
+                or row.get("type") != "SPOKEN"
+                or (len(held) == 1 and source[held[0][0]] == "‘")
+            )
             holds = held and (
-                own == _get_system_pieces(source[held[0][0]:held[-1][1]])
+                (allow_outer and own == _get_system_pieces(source[held[0][0]:held[-1][1]]))
                 or any(own == _get_system_pieces(" ".join(
-                    source[start + inner:end - inner] for start, end in held)) for inner in (0, 1))
+                    source[start + inner:end - inner] for start, end in held))
+                    for inner in ((0, 1) if allow_outer else (1,)))
             )
             if exact and holds and len(held) > 1 and not is_system:
                 has_gap = any(any(c.isspace() for c in source[a[1]:b[0]]) for a, b in itertools.pairwise(held))
                 if has_gap:
                     spaced = " ".join(source[start + 1:end - 1].strip() for start, end in held)
-                    raw_spaced = " ".join(source[start:end].strip() for start, end in held)
                     folded_text = re.sub(r"\s+", " ", _fold_segment_text(text).strip())
-                    if folded_text not in (
-                            re.sub(r"\s+", " ", _fold_segment_text(spaced).strip()),
-                            re.sub(r"\s+", " ", _fold_segment_text(raw_spaced).strip())):
+                    if folded_text != re.sub(r"\s+", " ", _fold_segment_text(spaced).strip()):
                         holds = False
             if not is_system and row.get("type") != "SPOKEN":
                 if holds:
                     return set(), []  # Narration holds a quotation, so the refusal stands.
                 closed.extendleft(reversed(held))
                 if exact and text.strip():
-                    unquoted_gap = "".join(" " if i in taken else source[i] for i in range(at, word_starts[cursor]))
+                    quoted_gap = {
+                        i for start, end in closed if start < word_starts[cursor] for i in range(start, end)
+                    }
+                    unquoted_gap = "".join(
+                        " " if i in taken or i in quoted_gap else source[i] for i in range(at, word_starts[cursor])
+                    )
                     if re.sub(r"\s+", " ", text.strip()) not in re.sub(r"\s+", " ", unquoted_gap):
                         return set(), []
             elif holds:

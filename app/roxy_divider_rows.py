@@ -835,10 +835,28 @@ def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, un
         not starts_after_text and has_audible_ornament((text for _, _, text in by_word.get(0, ())), False)
     )
     pos0_end = gap(typed, 0, len(reply))[1]
-    pos0_heard_pause = not starts_after_text and has_audible_ornament(
-        reply[:pos0_end if pos0_end == len(reply) else line_starts[get_line_number(pos0_end)]].splitlines(),
-        False,
-    )
+    pos0_line = get_line_number(pos0_end) if pos0_end < len(reply) else len(line_starts) - 1
+
+    def has_pos0_heard_pause():
+        """Tell whether pos 0 already produces an audible ornament or inline pause before the first word."""
+        if starts_after_text:
+            return False
+        has_text = False
+        for line in range(pos0_line + 1):
+            row = reply[line_starts[line]:get_line_end(line)]
+            whole_pos0_line = line < pos0_line or pos0_end == len(reply)
+            if whole_pos0_line and is_scene_break_ornament(row):
+                if has_text:
+                    return True
+                continue
+            parts = _DIVIDER_PAUSES.split(get_scene_break_text(row), maxsplit=1)
+            if len(parts) > 1 and not _get_divider_words(parts[0]) and (has_text or not is_nonverbal_text(parts[0])):
+                return True
+            if whole_pos0_line and not is_nonverbal_text(row):
+                has_text = True
+        return False
+
+    pos0_heard_pause = has_pos0_heard_pause()
 
     def adds_pause(pos, left, divider):
         """Tell whether the line breaks in `divider` add a pause (`〇 〇 〇 [◆]` on one line makes none)."""
@@ -892,7 +910,7 @@ def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, un
         lacking = {
             pos for pos in printed_pauses
             if ((pos > 0 or starts_after_text) and heard[pos] <= lost_pauses[pos])
-            or (pos == 0 and pos0_printed_pause and not pos0_heard_pause and lost_pauses[0] == 0)
+            or (pos == 0 and pos0_printed_pause and not pos0_heard_pause)
         }
         # `〇 〇 〇 ◆` on one line makes a pause too, but `heard` does not count it.
         lacking -= {pos for pos, (replacements, *_) in repairs.items()

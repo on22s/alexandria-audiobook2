@@ -23,9 +23,11 @@ import aisha_dash_dialogue as add
 import core
 from generate_script import LLMGenParams
 import pass_quality as pq
+import quotation_style as qs
 from routers import script
 import roxy_divider_rows as rdr
 import roxy_quote_regions as rqr
+import roxy_system_quotes as rsq2
 import sylphiette_segment_step as segment_step
 import three_pass_generate as tp
 from tests import hypothesis_profile  # noqa: F401 - register shared profile
@@ -153,6 +155,18 @@ class Issue4777PauseBodyAndSystemShapesTests(unittest.TestCase):
         ]
         self.assertEqual((True,) * 4, _verdicts(split_chunks, split_good, 1, mode="auto", system=False))
         self.assertEqual((False,) * 4, _verdicts(split_chunks, split_bad, 0, mode="auto", system=False))
+        # Joined full-width two-dot pauses split cleanly via NFKC grouping when the reply adds a sign.
+        joined_src = "Tom looked over. “．．” “．．” “Go on.”"
+        joined_rows = [
+            {"type": "NARRATOR", "text": "Tom looked over."},
+            {"type": "SPOKEN", "text": "．． ．．!"},
+            {"type": "SPOKEN", "text": "Go on."},
+        ]
+        joined_params = LLMGenParams(
+            segmentation="auto", model_system=False, quoted_must_be_spoken=True, unquoted_must_be_narrator=True,
+        )
+        joined_analysis = next(tp.iter_chunk_quote_analyses([joined_src], auto_quote_roles=True))
+        self.assertTrue(tp.validate_segment_for_params(joined_src, joined_rows, joined_params, joined_analysis)["passed"])
 
     def test_valid_system_pause_shapes_pass_live_and_recovery(self):
         lead = {"type": "NARRATOR", "text": "Tom looked over."}
@@ -231,6 +245,24 @@ class Issue4777PauseBodyAndSystemShapesTests(unittest.TestCase):
         stray_masked = pq.get_system_quote_analysis(stray_src, stray_rows, stray_base, auto_quote_roles=True)
         self.assertEqual("Tom looked over. “…?”   “Go on.”", stray_masked.get("system_masked_source"))
         self.assertEqual((True,) * 4, _verdicts([stray_src], [stray_rows], 0, mode="auto", system=True))
+        # Unspaced wordless SYSTEM pause stops at its own closer instead of consuming the next quote opener
+        # (direct _get_model_system_mismatch check and spaced/unspaced exact resume parity).
+        unspaced_sys_src = "“…?”“Level up.”"
+        unspaced_sys_rows = [{"type": "SYSTEM", "text": "…?"}, {"type": "SYSTEM", "text": "Level up."}]
+        unspaced_sys_analysis = next(tp.iter_chunk_quote_analyses([unspaced_sys_src], auto_quote_roles=True))
+        self.assertIsNone(
+            rsq2._get_model_system_mismatch(
+                unspaced_sys_src, pq.tokens(unspaced_sys_src), unspaced_sys_rows, unspaced_sys_analysis,
+            )
+        )
+        shortened_rows = [{"type": "SPOKEN", "text": "…"}, {"type": "SYSTEM", "text": "…?"}, go]
+        for parity_src in ("“……” “…?” “Go on.”", "“……” “…?”“Go on.”"):
+            with self.subTest(parity_src=parity_src):
+                self.assertTrue(
+                    pq.is_completed_prefix_matching(
+                        shortened_rows, [parity_src], 1, auto_quote_roles=True, model_system=True,
+                    )
+                )
 
     def test_invalid_system_two_dot_and_swapped_pauses_remain_refused(self):
         # Negative controls: dropped or swapped two-dot SYSTEM pauses and narrated pauses stay refused.
@@ -251,6 +283,38 @@ class Issue4777PauseBodyAndSystemShapesTests(unittest.TestCase):
             with self.subTest(label=label):
                 live, exact, counted, recovered = _verdicts([src], [rows], 0, mode="auto", system=True)
                 self.assertEqual((False, False, False, False), (live, exact, counted, recovered))
+        # SPOKEN rows retaining outer non-single-curly marks beside a SYSTEM pause stay refused live,
+        # on counted resume, and on recovery; single-curly pauses stay allowed.
+        lead = {"type": "NARRATOR", "text": "Tom looked over."}
+        go = {"type": "SPOKEN", "text": "Go on."}
+        for label, src, rows in (
+            ("curly SPOKEN keeping outer marks", "Tom looked over. “…” “……?” “Go on.”",
+             [lead, {"type": "SYSTEM", "text": "“…”"}, {"type": "SPOKEN", "text": "“……?”"}, go]),
+            ("curly SPOKEN keeping bang marks", "Tom looked over. “…” “!” “Go on.”",
+             [lead, {"type": "SYSTEM", "text": "“…”"}, {"type": "SPOKEN", "text": "“!”"}, go]),
+            ("corner SPOKEN keeping outer marks", "Tom looked over. 「…」 「…？」 「Go on.」",
+             [lead, {"type": "SYSTEM", "text": "「…」"}, {"type": "SPOKEN", "text": "「…？」"}, go]),
+            ("straight SPOKEN keeping outer marks", 'Tom looked over. "..." "…?" "Go on."',
+             [lead, {"type": "SYSTEM", "text": '"..."'}, {"type": "SPOKEN", "text": '"…?"'}, go]),
+        ):
+            with self.subTest(label=label):
+                live, _exact, counted, recovered = _verdicts([src], [rows], 0, mode="auto", system=True)
+                self.assertEqual((False, False, False), (live, counted, recovered))
+        self.assertEqual(
+            (True,) * 4,
+            _verdicts(["Tom looked over. “…” ‘…?’ “Go on.”"],
+                      [[lead, {"type": "SYSTEM", "text": "“…”"}, {"type": "SPOKEN", "text": "‘…?’"}, go]],
+                      0, mode="auto", system=True),
+        )
+        # Fabricated narrator punctuation before an unconsumed SYSTEM pause cannot match inside that pause on exact resume.
+        fab_src = "Tom looked over. “…?” “Go on.”"
+        fab_rows = [lead, {"type": "NARRATOR", "text": "?"}, {"type": "SYSTEM", "text": "“…?”"}, go]
+        self.assertFalse(pq.is_completed_prefix_matching(fab_rows, [fab_src], 1, auto_quote_roles=True, model_system=True))
+        # Wordless middle rows never double-claim a mark offset already assigned to `ahead`.
+        qs_src = "Wait. “Go.”"
+        qs_rows = [{"type": "NARRATOR", "text": "Wait."}, {"type": "SYSTEM", "text": '"'}, {"type": "SPOKEN", "text": '"Go."'}]
+        qs_places = qs._get_mark_places(qs_rows, qs_src, qs._get_letter_places(qs_rows, qs_src))
+        self.assertEqual({(2, 0): 6, (2, 4): 10}, qs_places)
 
     def test_swapped_pauses_across_words_are_refused_while_valid_order_passes(self):
         for src, good_rows, swapped_rows in (
@@ -327,6 +391,8 @@ class Issue4778SourceLabelEdgeCasesTests(unittest.TestCase):
         for txt, expected_lead, expected_speech in (
             ("Huh? 「Wait a second.」", "Huh?", "Wait a second."),
             ("But… 『No way.』", "But…", "No way."),
+            ("But— 「No.」", "But—", "No."),
+            ("But― 「No.」", "But―", "No."),
             ("But 「Wait a second.」", "But", "Wait a second."),
             ("Then 『No way.』", "Then", "No way."),
             ("However 「Wait a second.」", "However", "Wait a second."),
@@ -366,10 +432,40 @@ class Issue4778SourceLabelEdgeCasesTests(unittest.TestCase):
                 )
                 self.assertEqual([len(header) + 2], analysis.get("source_label_hints"))
         # Time headers stay narration even beside a real neighbouring cue.
-        beside = "The Next Morning:\n\n“We leave at dawn.”\n\nAlice: “Ready when you are.”"
-        analysis = rqr.analyze_outer_quote_regions(beside, auto_quote_roles=True)
-        labels = [row.get("source_label") for row in analysis["regions"] if row.get("source_label")]
-        self.assertEqual(["Alice"], labels)
+        for header in ("The Next Morning:", "The Next Year:", "The Next Second:", "That Second:"):
+            beside = f"{header}\n\n“We leave at dawn.”\n\nAlice: “Ready when you are.”"
+            with self.subTest(beside=header):
+                analysis = rqr.analyze_outer_quote_regions(beside, auto_quote_roles=True)
+                labels = [row.get("source_label") for row in analysis["regions"] if row.get("source_label")]
+                self.assertEqual(["Alice"], labels)
+        # Bare 2-word ordinal role title "The Second:" stays a valid speaker cue (inline or beside another cue),
+        # while a lone own-line "The Second:" defers via source_label_hints.
+        lone_second = "The Second:\n\n“We leave at dawn.”"
+        lone_analysis = rqr.analyze_outer_quote_regions(lone_second, auto_quote_roles=True)
+        self.assertEqual([13], lone_analysis.get("source_label_hints"))
+        # Bare single-word opener names before corner brackets defer via source_label_hints without text loss.
+        for bare_name in ("So", "An"):
+            bare_txt = f"{bare_name} 「Go now.」"
+            bare_analysis = rqr.analyze_outer_quote_regions(bare_txt, auto_quote_roles=True)
+            self.assertEqual(
+                [{"type": "NARRATOR", "text": bare_name}, {"type": "SPOKEN", "text": "Go now."}],
+                bare_analysis["regions"],
+            )
+            self.assertEqual([len(bare_name) + 1], bare_analysis.get("source_label_hints"))
+        # Pre-#4696 older-save replay keeps both #4696 and #4778 cues resumable via before_label_doubts=True.
+        pre_4696_src = "Moreover— “We go.”\n\nHuh? 「Wait a second.」"
+        pre_4696_rows = [
+            {"type": "SPOKEN", "text": "We go.", "source_label": "Moreover—"},
+            {"type": "SPOKEN", "text": "Wait a second.", "source_label": "Huh?"},
+        ]
+        self.assertTrue(
+            pq.is_completed_prefix_matching(pre_4696_rows, [pre_4696_src], 1, auto_quote_roles=True)
+        )
+        single_4778_src = "Huh? 「Wait a second.」"
+        single_4778_old = [{"type": "SPOKEN", "text": "Wait a second.", "source_label": "Huh?"}]
+        self.assertTrue(
+            pq.is_completed_prefix_matching(single_4778_old, [single_4778_src], 1, auto_quote_roles=True)
+        )
 
     def test_positive_controls_preserve_genuine_japanese_and_english_speaker_labels(self):
         positive_cases = [
@@ -388,6 +484,10 @@ class Issue4778SourceLabelEdgeCasesTests(unittest.TestCase):
             ("The Judge:\n\n“Nobody leaves this room.”", ["The Judge"]),
             ("The Old Man:\n\n“Come in.”", ["The Old Man"]),
             ("The Guard:\n\n“Halt!”", ["The Guard"]),
+            ("The Second: “We leave at dawn.”", ["The Second"]),
+            ("The First:\n\n“Stay back.”\n\nThe Second:\n\n“We leave at dawn.”", ["The First", "The Second"]),
+            ("So: 「Go now.」\n\nRin: 「Wait.」", ["So", "Rin"]),
+            ("An: 「Go now.」\n\nRin: 「Wait.」", ["An", "Rin"]),
         ]
         for txt, expected_labels in positive_cases:
             with self.subTest(txt=txt):
@@ -472,6 +572,11 @@ class Issue4779DashRepairAndDividerEdgeCasesTests(unittest.TestCase):
         self.assertEqual([(5, 19)], add.dash_line_unverified_ranges("—Yes — no tag here."))
         self.assertEqual([(21, 29)], add.dash_line_unverified_ranges("—Yes — said Jo Hale, smiling."))
         self.assertEqual([(5, 28)], add.dash_line_unverified_ranges("— Oui, dit, — répondit Paul."))
+        self.assertEqual([(5, 28)], add.dash_line_unverified_ranges("— Oui, dit, — répondit Paul,"))
+        self.assertEqual(
+            [(5, 34)],
+            add.dash_line_unverified_ranges("—Yes — no tag here — said Jo Hale,\nand left the room."),
+        )
 
     def test_llm_only_repair_typed_preserves_wrapped_inner_single_quote_marks(self):
         chunk = "‘He yelled “run\nfast” at us,’ Tom said."
@@ -575,6 +680,42 @@ class Issue4779DashRepairAndDividerEdgeCasesTests(unittest.TestCase):
         self.assertEqual("〇 〇 〇\n\n[◆]", reconciled_two[0]["text"])
         self.assertEqual("〇 〇 〇 [◆]", reconciled_two[2]["text"])
         self.assertEqual([(0, 1000), (3, 500)], _get_pauses(reconciled_two))
+        # When pos 0 already makes an inline typed pause (single-line or multi-line), pos 0 is not lacking
+        # and does not steal the moved divider from pos 2.
+        rows_two_inline = [
+            {"type": "NARRATOR", "text": "〇 〇 〇 [◆] ◆"},
+            {"type": "NARRATOR", "text": "Hello world."},
+            {"type": "NARRATOR", "text": "〇 〇 〇 [◆]"},
+            {"type": "NARRATOR", "text": "Next"},
+            {"type": "NARRATOR", "text": "***"},
+            {"type": "NARRATOR", "text": "line."},
+        ]
+        reconciled_inline = rdr.get_divider_reconciled_rows(src_two, rows_two_inline)
+        self.assertEqual("〇 〇 〇 [◆]", reconciled_inline[2]["text"])
+        self.assertEqual([(0, 1000), (3, 500)], _get_pauses(reconciled_inline))
+        rows_two_multiline = [
+            {"type": "NARRATOR", "text": "〇 〇 〇"},
+            {"type": "NARRATOR", "text": "◆ Hello world."},
+            {"type": "NARRATOR", "text": "〇 〇 〇 [◆]"},
+            {"type": "NARRATOR", "text": "Next"},
+            {"type": "NARRATOR", "text": "***"},
+            {"type": "NARRATOR", "text": "line."},
+        ]
+        reconciled_multiline = rdr.get_divider_reconciled_rows(src_two, rows_two_multiline)
+        self.assertEqual("〇 〇 〇 [◆]", reconciled_multiline[2]["text"])
+        self.assertEqual([(0, 1000), (3, 500)], _get_pauses(reconciled_multiline))
+        # Nonverbal non-ornament text before a pos-0 ornament stays silent and does not count as audible text.
+        src_silent_dash = "—\n\n[◆]\n\nHello world.\n\nNext line."
+        rows_silent_dash = [
+            {"type": "NARRATOR", "text": "— [◆]"},
+            {"type": "NARRATOR", "text": "Hello"},
+            {"type": "NARRATOR", "text": "***"},
+            {"type": "NARRATOR", "text": "world."},
+            {"type": "NARRATOR", "text": "Next line."},
+        ]
+        reconciled_silent_dash = rdr.get_divider_reconciled_rows(src_silent_dash, rows_silent_dash)
+        self.assertEqual("—\n\n[◆]", reconciled_silent_dash[0]["text"])
+        self.assertEqual([(1, 500)], _get_pauses(reconciled_silent_dash))
 
     @given(
         first_word=st.sampled_from(("run", "stay", "come", "stop")),

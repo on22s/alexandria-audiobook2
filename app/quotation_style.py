@@ -231,11 +231,13 @@ def _get_mark_places(rows, text, letters):
                     result[spot[:2]] = at
                 marks = marks[len(trailing):]
                 gap_cursor = (result[trailing[-1][:2]] + 1) if trailing and trailing[-1][:2] in result else left + 1
-                gap_end = marks[-1] + 1 if marks else right
+                gap_end = marks[-1] + 1 if marks else gap_cursor
                 by_row = {}
                 for spot in middle:
                     by_row.setdefault(spot[0], []).append(spot)
                 for r_idx, row_spots in by_row.items():
+                    if not marks:
+                        break
                     parts = [any_mark if char in _MARKS else re.escape(char)
                              for char in rows[r_idx]["text"] if not char.isspace()]
                     matched = re.compile(r"\s*".join(parts)).search(text, gap_cursor, gap_end) if parts else None
