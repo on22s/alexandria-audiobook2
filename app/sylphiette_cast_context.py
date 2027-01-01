@@ -465,7 +465,7 @@ def is_cast_from_older_reading(document, raw):
         key = get_speaker_identity_key(word)
         return not word.isalpha() or key not in words_in_cast and (key not in new[1] or get_cast_label_attestation(word, text))
 
-    try:
+    with paul_cast_names.book_text_cache_scope():  # The server must not keep a whole book.
         if any(is_missing(part) for label, _ in left_out for word in get_misread_words(label) for part in re.split("[-'.]", word) if part):
             return True
         # The builder gets the rows that the old build left out, now with the new text. It decides which names a new build would add.
@@ -479,9 +479,3 @@ def is_cast_from_older_reading(document, raw):
         rebuilt = _finalize_whole_book_cast([{"name": name, "aliases": aliases} for name, aliases in rows.items()], text)[0]
         return any(get_speaker_identity_key(label) not in in_cast and not get_cast_label_attestation(label, before)
                    for row in rebuilt for label in (row["name"], *row["aliases"]))
-    finally:
-        for helper in vars(paul_cast_names).values():  # The server must not keep a whole book.
-            if hasattr(helper, "cache_clear"):
-                helper.cache_clear()
-        for reading in (text, before):
-            paul_cast_names._drop_attestation_tokens(reading)

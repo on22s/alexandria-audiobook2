@@ -6,6 +6,7 @@ from hypothesis import assume, example, given, strategies as st
 
 import pass_quality as pq
 from tests import hypothesis_profile  # noqa: F401 - register and load the bounded CI profile
+from tests.test_issue_3271_divider_rewrites import _get_pauses, _narrate
 
 
 _SAFE_WORDS = st.sampled_from((
@@ -27,6 +28,11 @@ _SIGNS_AHEAD = st.sampled_from(("", "(", "¿", "…", "— ", "'", "„", "»", 
 _QUOTE_PAIRS = st.sampled_from((("“", "”"), ('"', '"'), ("‘", "’"), ("「", "」"), ("«", "»")))
 _CENSORED_BLANKS = st.sampled_from(("___", "______", "________"))
 _BAD_CENSORED_EDITS = st.sampled_from((None, "---", "_______", r"\_\_\_\_\_\_"))
+# A divider that Step 1 counts as words, and what the reply types for the ornament beside it. The voice pauses at "___",
+# so a respelled ornament can stand for it as well. Only the numeral gets one.
+_DROPPED_TEXT_DIVIDERS = st.one_of(
+    st.tuples(st.sampled_from(("〇 〇 〇", "〇〇〇")), st.sampled_from((None, "***", "■"))),
+    st.tuples(st.sampled_from(("___", "__")), st.none()))
 _LITERALS = st.lists(st.sampled_from(("©", "®", "✓", "°", "☎", "👍🏻", "👩‍🚀", "➡️")), min_size=1, max_size=3)
 
 
@@ -144,6 +150,76 @@ class DividerPropertyTests(unittest.TestCase):
         rows = [{"type": "SPOKEN" if spoken else "NARRATOR", "text": text} for text, spoken in sentences]
         rows[moved]["text"] = place.format(sign=glyph, text=rows[moved]["text"])
         self.assertIs(rows, pq.get_divider_reconciled_rows(source, rows))
+
+    @given(first=_SENTENCE, second=_SENTENCE, last=_SENTENCE, dropped_and_typed=_DROPPED_TEXT_DIVIDERS,
+           kept=st.sampled_from(("***", "* * *", "■", "◆", "⁂")), moved=st.sampled_from(("***", "■", "…")),
+           glue=st.sampled_from((None, " ", "\n\n")))
+    @example(first="Rain fell.", second="Snow covered the pier.", last="The wind blew.", dropped_and_typed=("〇 〇 〇", None),
+             kept="◆", moved="***", glue=None)
+    @example(first="Rain fell.", second="Snow covered the pier.", last="The wind blew.", dropped_and_typed=("___", None),
+             kept="◆", moved="…", glue="\n\n")
+    def test_a_dropped_text_divider_never_costs_the_ornament_behind_it(
+            self, first, second, last, dropped_and_typed, kept, moved, glue):
+        dropped, typed = dropped_and_typed
+        assume(glue != " " or (typed or kept) != "⁂")  # The voice skips "⁂" inside a sentence.
+        source = "\n\n".join((first, dropped, kept, second, last))
+        around = (first, typed or kept, second)
+        reply = [{"type": "NARRATOR", "text": text}
+                 for text in (*((glue.join(around),) if glue else around), moved, last)]
+        saved = pq.get_divider_reconciled_rows(source, reply)
+        self.assertEqual([first, dropped, kept, second, moved, last],
+                         [line for row in saved for line in row["text"].splitlines() if line])
+        self.assertEqual(saved, pq.get_divider_reconciled_rows(source, saved))
+
+    @given(first=_SENTENCE, second=_SENTENCE, last=_SENTENCE, moved=st.sampled_from(("***", "■", "…")),
+           run=st.lists(st.sampled_from(("〇 〇 〇", "[◆]", "[***]", "[⁂]")), min_size=2, max_size=4),
+           layout=st.sampled_from(("{} {}|{}", "{} {} {}", "{}|{} {}", "*** {} {} {} [◆]")))
+    @example(first="Rain fell.", second="Snow covered the pier.", last="The wind blew.", moved="***",
+             run=["〇 〇 〇", "[◆]"], layout="{} {}|{}")
+    @example(first="Rain fell.", second="Snow covered the pier.", last="The wind blew.", moved="***",
+             run=["〇 〇 〇", "[◆]"], layout="*** {} {} {} [◆]")
+    def test_dividers_on_one_line_never_get_a_second_line_beside_a_moved_pause(
+            self, first, second, last, moved, run, layout):
+        line = " ".join(run)
+        assume("[" in line and "〇 〇 〇 〇" not in line)  # Two numerals on one line read as a single one.
+        reply = [{"type": "NARRATOR", "text": text} for text in (*layout.format(first, line, second).split("|"), moved, last)]
+        saved = pq.get_divider_reconciled_rows("\n\n".join((first, *run, second, last)), reply)
+        self.assertEqual(1, sum(line in part for row in saved for part in row["text"].splitlines()))
+        self.assertEqual(saved, pq.get_divider_reconciled_rows("\n\n".join((first, *run, second, last)), saved))
+
+    @given(lines=st.tuples(_SENTENCE, _SENTENCE, _SENTENCE, _SENTENCE), repeated=st.booleans(), framed=st.booleans())
+    @example(lines=("Rain fell on the pier.", "Snow covered the boats.",
+                    "The wind blew through the gate.", "Bob walked home."), repeated=False, framed=True)
+    @example(lines=("Rain fell on the pier.", "Snow covered the boats.",
+                    "The wind blew through the gate.", "Bob walked home."), repeated=False, framed=False)
+    def test_adjacent_rewrites_keep_both_pauses_when_the_shared_frame_break_disappears(self, lines, repeated, framed):
+        first, second, third, last = lines
+        source = "\n\n".join((first, "[◆]", "〇 〇 〇", second, third, "[◆]", "〇 〇 〇", last))
+        ending = "[◆] [◆]" if repeated else "[◆]"
+        opened, closed = ("*** ", " [◆]") if framed else ("", "")
+        reply = _narrate(f"{opened}{first} [◆] 〇 〇 〇 {second}{closed}", f"[◆] {third} [◆] 〇 〇 〇 {last} {ending}")
+        saved = pq.get_divider_reconciled_rows(source, reply)
+        first_pause = len(first.split())
+        next_pause = first_pause + len(second.split()) + len(third.split())
+        self.assertEqual([(first_pause, 1000), (next_pause, 1000)], _get_pauses(saved))
+        self.assertEqual(saved, pq.get_divider_reconciled_rows(source, saved))
+
+    @given(lines=st.lists(_SENTENCE, min_size=3, max_size=6), divider=_SOURCE_DIVIDERS, places=st.tuples(
+        st.integers(0, 6), st.integers(1, 5)), blank=st.integers(0, 6))
+    @example(lines=["Rain fell.", "Snow covered the pier.", "The wind blew.", "Bob walked home."], divider="***",
+             places=(1, 3), blank=0)
+    @example(lines=["Rain fell.", "Snow covered the pier.", "The wind blew."], divider="〇 〇 〇", places=(3, 1), blank=0)
+    @example(lines=["Rain fell.", "Snow covered the pier.", "The wind blew."], divider="___", places=(0, 1), blank=0)
+    def test_a_printed_ellipsis_line_never_hides_a_dropped_divider_in_a_book_that_starts_a_paragraph_on_every_line(
+            self, lines, divider, places, blank):
+        at, pause = places[0] % (len(lines) + 1), places[1] % len(lines)
+        assume(pause and at != pause)
+        printed = [text for index, line in enumerate([*lines, None]) for text in (
+            *((divider,) if index == at else ()), *(("…",) if index == pause else ()),
+            *(("",) if index == blank and index not in (at, at + 1) else ()), line) if text is not None]
+        reply = [{"type": "NARRATOR", "text": text} for text in printed if text and text != divider]
+        saved = pq.get_divider_reconciled_rows("\n".join(printed), reply)
+        self.assertEqual([text for text in printed if text], [row["text"] for row in saved])
 
     @given(first=_SENTENCE, second=_SENTENCE, quotes=_QUOTE_PAIRS,
            blank=_CENSORED_BLANKS, bad_edit=_BAD_CENSORED_EDITS)

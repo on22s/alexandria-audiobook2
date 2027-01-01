@@ -66,7 +66,7 @@ from paul_cast_parts import (
 
 # Raise this when a fix lets the builder make another cast from the same book and the same replies. The cast view then tells
 # the user that an older version built the saved cast (#3778). A cast from before this number has none.
-CAST_BUILDER_VERSION = 5
+CAST_BUILDER_VERSION = 6
 
 __all__ = (
     "CAST_BUILDER_VERSION",
@@ -293,6 +293,10 @@ def main(argv=None):
         usage_totals[field] = (sum(values) if values and all(
             type(value) is int and value >= 0 for value in values) else None)
     refused = [w for w in windows if w["status"] == "refused"]
+    whole_finish_reason = response.choices[0].finish_reason if response and getattr(response, "choices", None) else None
+    whole_missing_stop = (not settings["incremental"]) and response is not None and whole_finish_reason != "stop"
+    if whole_missing_stop:
+        log_malformed_cast_reply(whole_finish_reason, "Cast window 1/1", attempts, MAX_ATTEMPTS, "missing stop finish reason")
     provenance = {
         "written": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "builder_version": CAST_BUILDER_VERSION,
@@ -311,7 +315,8 @@ def main(argv=None):
         "source": os.path.basename(args.source_name or args.source),
         "prepared_source_sha256": hashlib.sha256(text.encode()).hexdigest(),
         "strip_front_matter": args.strip_front_matter,
-        "finish_reason": response.choices[0].finish_reason if response else None,
+        "finish_reason": whole_finish_reason,
+        **({"finish_reason_warning": True} if whole_missing_stop else {}),
         "attempts": sum(w["attempts"] for w in windows) if windows else attempts,
         **({"usage_scope": "accepted_window_responses_only", "usage": usage_totals}
            if settings["incremental"] else {
@@ -384,6 +389,9 @@ def main(argv=None):
         if reason in move_reasons or not _is_private_dropped_alias_reason(reason) and name not in refused_name_set:
             verb = "Moved" if reason in move_reasons else "Dropped alias"
             _print_safe(f"{verb} {alias} from {name}: {reason}.")
+    if whole_missing_stop:
+        _print_safe('WARNING: The provider did not report "stop", so this reply may be cut off and the saved cast '
+                    'may be missing characters. Check the cast before using it.')
     _print_safe(f"Cast list: {len(cast)} characters -> {os.path.basename(args.out)}")
     return 0
 

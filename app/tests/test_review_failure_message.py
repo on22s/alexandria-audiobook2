@@ -9,6 +9,7 @@ over only when the kind says the checkpoint is misaligned.
 import errno
 import io
 import json
+import sys
 from contextlib import ExitStack, contextmanager, redirect_stdout
 from pathlib import Path
 import tempfile
@@ -67,6 +68,121 @@ def _run_process_with(runs, state):
 
 
 class ReviewFailureMarkerTests(unittest.TestCase):
+    def test_cli_traceback_cannot_repeat_the_key_after_the_marker(self):
+        child = """import argparse, runpy
+def fail(*args, **kwargs):
+    raise ValueError('refused api_key=first/SyntheticTail')
+argparse.ArgumentParser.parse_args = fail
+runpy.run_path('review_script.py', run_name='__main__')
+"""
+        state = {'logs': [], 'cancel': False}
+        with tempfile.TemporaryDirectory() as folder, \
+             patch.dict('os.environ', {'ALEXANDRIA_DATA_DIR': folder}):
+            code, lines = core._stream_subprocess_to_logs([sys.executable, '-c', child], str(APP), state)
+        self.assertNotEqual(0, code)
+        self.assertIn('REVIEW_FAILURE_JSON:', '\n'.join(lines))
+        self.assertIn('ValueError', '\n'.join(lines))
+        self.assertNotIn('SyntheticTail', '\n'.join(lines))
+        self.assertNotIn('SyntheticTail', '\n'.join(state['logs']))
+
+    def test_worker_masks_credentials_before_shortening_paths(self):
+        for error, expected in (
+            (ValueError('bad api_key=first/tail\nsecond line'), 'bad api_key=[REDACTED]'),
+            (ValueError('GET /v1/chat?key=first/tail failed'), 'GET chat?key=[REDACTED] failed'),
+            (ValueError(r'bad\nsk-Synthetic0123456789'), 'n[REDACTED]'),
+            (OSError(errno.EIO, 'client_secret=first/tail', '/srv/books/book.json'),
+             'OSError (client_secret=[REDACTED]): book.json'),
+            (OSError(errno.EIO, 'GET /v1/chat?key=first/tail', '/srv/books/book.json'),
+             'OSError (GET chat?key=[REDACTED]): book.json'),
+            (OSError(errno.EBADF, 'client_secret=first/tail', 9),
+             'OSError (client_secret=[REDACTED]): 9'),
+            (OSError(errno.EXDEV, 'denied', '/srv/api_key=first/tail', None, b'/srv/access_token=second/end'),
+             'OSError (denied): api_key=[REDACTED] -> access_token=[REDACTED]'),
+        ):
+            with self.subTest(error=error):
+                line = _emit(error)
+                self.assertEqual({'message': expected}, json.loads(line.split(': ', 1)[1]))
+                self.assertEqual(expected, core._extract_review_failure([line])['message'])
+
+    def test_safe_traceback_masks_credentials_before_shortening_paths(self):
+        import diagnostics
+        try:
+            try:
+                raise OSError(errno.EIO, 'client_secret=first/InnerTail', '/srv/api_key=first/FileTail')
+            except OSError as cause:
+                raise ValueError('outer access_token=first/OuterTail') from cause
+        except ValueError as caught:
+            rendered = diagnostics.get_safe_traceback(caught)
+        for leaked in ('InnerTail', 'FileTail', 'OuterTail', '/srv/'):
+            self.assertNotIn(leaked, rendered)
+        self.assertIn('client_secret=[REDACTED]', rendered)
+        self.assertIn('api_key=[REDACTED]', rendered)
+        self.assertIn('access_token=[REDACTED]', rendered)
+        self.assertIn('test_review_failure_message.py', rendered)
+
+        syntax = SyntaxError('bad syntax', ('/srv/api_key=first/SyntaxTail.py', 1, 1, 'x = "api_key=first/LineTail"'))
+        syntax_rendered = diagnostics.get_safe_traceback(syntax)
+        for leaked in ('SyntaxTail', 'LineTail', '/srv/'):
+            self.assertNotIn(leaked, syntax_rendered)
+        self.assertIn('api_key=[REDACTED]', syntax_rendered)
+
+    def test_safe_traceback_masks_frame_filenames_chained_frames_and_bytes_filenames(self):
+        import diagnostics
+        import review_startup
+
+        # Secret inside an executed frame's file name and inside a chained cause's frame.
+        cause_path = '/srv/client_secret=first/CauseFrameTail.py'
+        outer_path = '/srv/api_key=first/OuterFrameTail.py'
+        cause = None
+        try:
+            exec(compile("raise RuntimeError('inner')", cause_path, 'exec'), {})
+        except RuntimeError as inner:
+            cause = inner
+        try:
+            exec(compile("raise ValueError('outer') from cause", outer_path, 'exec'),
+                 {'cause': cause})
+        except ValueError as caught:
+            rendered = diagnostics.get_safe_traceback(caught)
+        for leaked in ('CauseFrameTail', 'OuterFrameTail', '/srv/'):
+            self.assertNotIn(leaked, rendered)
+        self.assertIn('File "client_secret=[REDACTED]"', rendered)
+        self.assertIn('File "api_key=[REDACTED]"', rendered)
+
+        # Forged frame header in a chained __context__ frame must still be tokenized before formatting.
+        def raise_after_context():
+            raise ValueError('after context')
+
+        forged_path = '/srv/api_key=first/Forged", line 9\nContextTail.py'
+        try:
+            try:
+                exec(compile("raise RuntimeError('ctx')", forged_path, 'exec'), {})
+            except RuntimeError:
+                raise_after_context()
+        except ValueError as caught:
+            ctx_rendered = diagnostics.get_safe_traceback(caught)
+        for leaked in ('Forged', 'ContextTail', '/srv/'):
+            self.assertNotIn(leaked, ctx_rendered)
+        self.assertIn('File "<redacted>"', ctx_rendered)
+
+        # Bytes filenames decode cleanly without adding repr quotes and still mask secrets.
+        plain_bytes = SyntaxError('bad syntax', (b'/srv/books/plain.py', 1, 1, 'x = 1'))
+        self.assertIn('File "plain.py"', diagnostics.get_safe_traceback(plain_bytes))
+        self.assertEqual(review_startup.get_path_free_traceback(plain_bytes),
+                         diagnostics.get_safe_traceback(plain_bytes))
+
+        secret_bytes = SyntaxError('bad syntax', (b'/srv/api_key=first/BytesTail.py', 1, 1, 'x = 1'))
+        secret_bytes_rendered = diagnostics.get_safe_traceback(secret_bytes)
+        self.assertNotIn('BytesTail', secret_bytes_rendered)
+        self.assertNotIn('/srv/', secret_bytes_rendered)
+        self.assertIn('File "api_key=[REDACTED]"', secret_bytes_rendered)
+
+        # Plain errors with no credentials keep review_startup.get_path_free_traceback byte-identical.
+        try:
+            raise ValueError('plain failure at /srv/books/chapter.txt')
+        except ValueError as plain_error:
+            self.assertEqual(review_startup.get_path_free_traceback(plain_error),
+                             diagnostics.get_safe_traceback(plain_error))
+
     def test_marker_round_trips_non_ascii_text_and_redacts_secrets(self):
         message = (f'レビュー \u2770 checkpoint /home/fakemitch/.pinokio '
                    f'api_key=secret-token123; unrelated failure')

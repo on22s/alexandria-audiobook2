@@ -599,6 +599,7 @@
     "'The recovery artifacts do not belong to the same saved run; the checkpoint was preserved. Start a new run.'",
     "'The run has not written a checkpoint yet.'",
     "'The saved book changed after the collection overview was shown; show it again before loading.'",
+    "'The saved cast list changed since it was loaded. Reload the latest cast list or confirm overwriting it.'",
     "'The saved character aliases could not be read, so nothing was changed. Restore character_aliases.json from a backup, or move it to another folder to start a new list.'",
     "'The saved delivery clip assignments are malformed. Restore the voice configuration before editing.'",
     "'The script changed since this checkpoint was started. The edit and saved progress were preserved; use Start over in Generate to begin again.'",

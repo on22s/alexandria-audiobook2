@@ -98,6 +98,7 @@ class LibrarySaveRequest(BaseModel):
 
 class LibraryApplyRequest(BaseModel):
     book_token: str = Field(pattern=r"^[0-9a-f]{64}$")
+    library_token: Optional[str] = Field(default=None, pattern=r"^[0-9a-f]{64}$")  # from match: only while the voices are the reviewed ones
     cast: str
     mapping: Dict[str, str]                   # current character name -> library member key to apply
 
@@ -122,7 +123,8 @@ class LibraryApplyBulkRequest(BaseModel):
     cast: str
     mapping: Dict[str, str]                   # character name -> library member key
     script_names: List[str]                   # saved scripts to apply the mapping to
-    book_tokens: Optional[Dict[str, str]] = None  # from match_bulk: only these books, while they have the reviewed characters
+    book_tokens: Optional[Dict[str, str]] = None  # from match_bulk: only these books, while characters and voices are the reviewed ones
+    library_token: Optional[str] = Field(default=None, pattern=r"^[0-9a-f]{64}$")  # from match_bulk: only while the voices are
 
 
 # What the user reads after a cast is matched or applied, by catalog key. app-casting.js has the same sentences,
@@ -823,33 +825,50 @@ def _get_saved_script_counts(script_path):
     return counts
 
 
-def _get_book_match_token(counts):
-    """Names the characters of a saved book, which are all that a cast review shows of it."""
-    return hashlib.sha256(json.dumps(sorted(counts)).encode("utf-8")).hexdigest()
+def _get_library_token(lib, cast_name):
+    """A revision of the voices that a cast review can choose from: the cast and the shared pool (#4744).
+
+    `known_as` is left out. It changes no voice, and each apply adds the labels it remembers there."""
+    pools = [{key: {**member, "known_as": None} if isinstance(member, dict) else member for key, member in pool.items()}
+             for pool in (lib["casts"][cast_name].get("members", {}), lib["shared"])]
+    return hashlib.sha256(json.dumps(pools, sort_keys=True).encode("ascii")).hexdigest()
 
 
-def _apply_cast_to_saved_book(name, cast_name, mapping, book_tokens=None):
+def _get_book_match_token(counts, library_token):
+    """Names all that a cast review shows of a saved book: its characters and the voices they can get."""
+    return hashlib.sha256(json.dumps([sorted(counts), library_token]).encode("ascii")).hexdigest()
+
+
+def _refuse_changed_review():
+    raise AppError(409, "The cast or book changed. Reopen Apply cast before submitting these matches.",
+                   key="safety.voice.cast_changed_apply")
+
+
+def _apply_cast_to_saved_book(name, cast_name, mapping, book_tokens=None, library_token=None):
     script_path = os.path.join(SCRIPTS_DIR, f"{name}.json")
     with _lock_voice_library(VOICE_LIBRARY_PATH), \
             ensure_saved_book_state(os.path.dirname(SCRIPT_PATH), SCRIPTS_DIR), file_lock(script_path):
         lib = _get_cast_library(cast_name)
         chars = _get_saved_script_counts(script_path)
-        if book_tokens is not None and book_tokens.get(name) != _get_book_match_token(chars):
-            # Match skipped this book, or it has other characters since then: nobody reviewed them (#4227).
-            raise AppError(409, "The cast or book changed. Reopen Apply cast before submitting these matches.",
-                           key="safety.voice.cast_changed_apply")
+        current_token = _get_library_token(lib, cast_name)
+        if library_token not in (None, current_token) or (
+                book_tokens is not None and book_tokens.get(name) != _get_book_match_token(chars, current_token)):
+            # Match skipped this book, or its characters or the voices are not the reviewed ones (#4227, #4744).
+            _refuse_changed_review()
         book_id = _get_saved_book_id(name)
         return _apply_cast_to_config_file(
             os.path.join(SCRIPTS_DIR, f"{name}.voice_config.json"),
             lib, cast_name, mapping, chars=chars, book_id=book_id, require_members=True)
 
 
-def _apply_cast_to_current_book(cast_name, mapping, book_token):
+def _apply_cast_to_current_book(cast_name, mapping, book_token, library_token=None):
     with ensure_book_state(os.path.dirname(VOICE_CONFIG_PATH)), _lock_voice_library(VOICE_LIBRARY_PATH):
         snapshot = get_book_snapshot(os.path.dirname(VOICE_CONFIG_PATH), include_voices=False)
         if get_book_snapshot_token(snapshot) != book_token:
             raise HTTPException(status_code=409, detail="Active book changed; reopen Apply cast before saving")
         lib = _get_cast_library(cast_name)
+        if library_token not in (None, _get_library_token(lib, cast_name)):
+            _refuse_changed_review()
         # Member availability does not depend on existing voice assignments.
         # Keep an unmapped cast from rewriting or creating the active config.
         cast_voices, applied = _apply_cast_mapping(lib, cast_name, mapping, {}, book_id=snapshot["book_id"])
@@ -1125,7 +1144,8 @@ def _build_cast_match_response(request: CastCreateRequest):
         proposals = _build_match_proposals(counts, pool)
         warnings = _get_damaged_member_warnings(lib, cast_name)
         return {"cast": cast_name, "proposals": proposals, "choices": _get_cast_match_choices(pool), "warnings": warnings,
-                "warning_items": get_note_items(warnings), "book_token": get_book_snapshot_token(snapshot)}
+                "warning_items": get_note_items(warnings), "book_token": get_book_snapshot_token(snapshot),
+                "library_token": _get_library_token(lib, cast_name)}
 
 
 @router.post("/api/voice_library/match_bulk")
@@ -1144,6 +1164,7 @@ def _build_bulk_cast_match_response(request: CastMatchBulkRequest):
     cast_name = request.name.strip()
     lib = _get_cast_library(cast_name)
 
+    library_token = _get_library_token(lib, cast_name)
     pool = _cast_match_pool(lib, cast_name, include_all_generic=True)
 
     def _collect_counts():
@@ -1159,7 +1180,7 @@ def _build_bulk_cast_match_response(request: CastMatchBulkRequest):
                 # One book never stops the others (#3747).
                 left_out.append(CastNote("voice.cast.note.book_left_out", book=name, reason=error))
                 continue
-            book_tokens[name] = _get_book_match_token(book)
+            book_tokens[name] = _get_book_match_token(book, library_token)
             for char, n in book.items():
                 counts[char] = counts.get(char, 0) + n
         return counts, book_tokens, left_out
@@ -1175,7 +1196,7 @@ def _build_bulk_cast_match_response(request: CastMatchBulkRequest):
     warnings = left_out + _get_damaged_member_warnings(lib, cast_name)
 
     return {"cast": cast_name, "proposals": proposals, "choices": _get_cast_match_choices(pool),
-            "book_count": len(book_tokens), "book_tokens": book_tokens,
+            "book_count": len(book_tokens), "book_tokens": book_tokens, "library_token": library_token,
             "warnings": warnings, "warning_items": get_note_items(warnings)}
 
 
@@ -1220,7 +1241,7 @@ async def voice_library_apply(request: LibraryApplyRequest):
     # review's concurrent speaker-rename remap of the same file.
     with translate_book_storage_errors():
         applied, notes, sources = await asyncio.to_thread(
-            _apply_cast_to_current_book, cast_name, request.mapping, request.book_token)
+            _apply_cast_to_current_book, cast_name, request.mapping, request.book_token, request.library_token)
     warnings = notes + await asyncio.to_thread(
         _remember_labels_with_warning, cast_name, request.mapping, applied, sources)
 
@@ -1265,7 +1286,7 @@ async def voice_library_apply_bulk(request: LibraryApplyBulkRequest):
             try:
                 with _translate_unexpected_book_error(name), translate_book_storage_errors():
                     applied, notes, book_sources = _apply_cast_to_saved_book(
-                        name, cast_name, request.mapping, request.book_tokens)
+                        name, cast_name, request.mapping, request.book_tokens, request.library_token)
             except HTTPException as error:
                 result = {"name": name, "applied": [], "count": 0, "error": error.detail}
                 is_own = getattr(error, "message_key", None) in BOOK_VOICE_REFUSALS
@@ -1402,6 +1423,9 @@ def _get_labels_with_a_new_owner(rows, built_rows, descriptions, unclear, speaki
         # OTTO has lines, but alone he can be the name of OLD MAN, or of THE BAKER in the same row.
         if not is_known and (still_there or not speaking):
             return True
+        # MISS MABEL beside MABEL is no new name of HAL while HARRY, his clear name, is still in a row (#4757).
+        if is_known and not now.isdisjoint(people - unnamed or people):
+            return False
         # OTTO can also be the new name of HARRY. If he has no lines, he is one more alias of MABEL when she has lines or her name
         # is the main name of the row.
         return not people <= now and any(name not in built for name in speaking or added & {main_name} or added)
@@ -1414,7 +1438,8 @@ def _get_connected_names(document, speakers):
     """Return the card lookup and the old names each speaker can use. All speakers in a row share its links.
 
     A renamed character has its old name among its aliases. Only some reasons in dropped_aliases mean the builder
-    separated a row. Once the user assigns a separated name, its record no longer offers that voice to previous owners.
+    separated a row. Once the user assigns a separated name, its record no longer offers that voice to previous owners,
+    or the voices of those owners to the new one.
     """
     groups = get_cast_from_data(document)["alias_groups"]
     provenance = document.get("provenance") if isinstance(document, dict) else None
@@ -1468,17 +1493,93 @@ def _get_connected_names(document, speakers):
         links = {get_card_key(key) for key in row}
         for key in row:
             connected[key] = links
-    for pairs, closed in ((disputes, ()), (separations, {get_card_key(key) for key in owned})):
+    for pairs, moved in ((disputes, set()), (separations, owned)):
+        closed = {get_card_key(key) for key in moved}
         for one, other in pairs:
             for here, there in ((one, other), (other, one)):
                 target = get_card_key(there)
-                if target not in closed:
+                if here not in moved and target not in closed:
                     connected.setdefault(here, set()).add(target)
 
     def get_voice_key(name):
         return get_card_key(get_key(name))
 
-    return get_voice_key, {speaker: connected.get(key, ()) for speaker, key in speaker_keys.items()}
+    listed_voice_keys = {get_card_key(key) for key in listed}
+    row_labels = {}
+    for row in rows:
+        labels = tuple(row.values())
+        for row_key in row:
+            row_labels[row_key] = labels
+    speaker_labels = {speaker: row_labels.get(key, ()) for speaker, key in speaker_keys.items()}
+    return get_voice_key, {speaker: connected.get(key, ()) for speaker, key in speaker_keys.items()}, listed_voice_keys, speaker_labels
+
+
+_REPAIR_SOURCE_ENCODINGS = (
+    "cp1250", "iso8859_2", "cp1251", "koi8_r",
+    "utf-8", "cp932", "euc_jp", "gb18030", "big5",
+)
+_REPAIR_MISREAD_ENCODINGS = ("cp1252", "latin-1")
+
+
+def _normalize_repair_label(label):
+    """Normalize whitespace, silent characters, case, and NFC without stripping diacritics."""
+    return normalize("NFC", remove_silent_word_characters(get_normalized_speaker_label(label)).upper())
+
+
+def _get_misread_spellings(char, source_encoding, misread_encoding, is_last):
+    """How ``char`` can look in either case after the wrong decoding, longest spelling first."""
+    spellings = set()
+    for variant in (char.lower(), char.upper()):
+        try:
+            decoded = variant.encode(source_encoding).decode(misread_encoding)
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            continue
+        garbled = normalize("NFC", remove_silent_word_characters(decoded).upper()).replace("\u00a0", " ")
+        spellings.add(garbled.rstrip(" ") if is_last else garbled)
+    return tuple(sorted(spellings - {""}, key=len, reverse=True))
+
+
+def _get_misread_forms(label):
+    """Return the normalized ``label`` and, for each wrong legacy decoding, the spellings of each character (#4789).
+
+    An ASCII label has no forms, because these encodings all agree on ASCII."""
+    target = _normalize_repair_label(label)
+    forms = {}
+    if not target.isascii():
+        last = len(target) - 1
+        for source_encoding, misread_encoding in itertools.product(_REPAIR_SOURCE_ENCODINGS, _REPAIR_MISREAD_ENCODINGS):
+            form = []
+            for index, char in enumerate(target):
+                spellings = (char,) if char.isascii() else _get_misread_spellings(
+                    char, source_encoding, misread_encoding, index == last)
+                if not spellings:
+                    break
+                form.append(spellings)
+            else:
+                forms[tuple(form)] = None
+    return target, tuple(forms)
+
+
+def _is_misread_form(old_label, form):
+    pos = 0
+    for spellings in form:
+        matched = next((spelling for spelling in spellings if old_label.startswith(spelling, pos)), None)
+        if matched is None:
+            return False
+        pos += len(matched)
+    return pos == len(old_label)
+
+
+def _get_speakers_with_misread_name(name, speaker_labels, row_forms):
+    """The speakers whose name or alias turns into the old ``name`` when the book is decoded wrongly.
+
+    ``row_forms`` has the forms of each row once, because all speakers of a row have the same labels (#4753)."""
+    old_label = _normalize_repair_label(name)
+    if old_label.isascii():
+        return []
+    matched = {labels for labels, row in row_forms.items() if any(
+        old_label != target and any(_is_misread_form(old_label, form) for form in forms) for target, forms in row)}
+    return [speaker for speaker, labels in speaker_labels.items() if labels in matched]
 
 
 def _has_voice(name, card):
@@ -1491,16 +1592,21 @@ def get_earlier_voices(document, voices, speakers):
 
     An offer needs a character without a voice, and an old name that has a voice and no lines. If one of the
     characters has the old voice already, there is no offer: the voice belongs to one of them."""
-    get_voice_key, connected = _get_connected_names(document, speakers)
+    get_voice_key, connected, listed_voice_keys, speaker_labels = _get_connected_names(document, speakers)
     cards = {speaker: get_voice_card_entry(voices, speaker, same_person_only=True) for speaker in speakers}
     in_use = {get_voice_key(name) for speaker in speakers for name in (
         speaker, get_speaking_name(speaker, voices)) if name}
-    offers = []
+    offers, row_forms = [], None
     for name, card in voices.items():
         key = get_voice_key(name)
         if key in in_use or _is_damaged_voice(name, card) or not _has_voice(name, card) or get_voice_alias(card):
             continue
         related = [speaker for speaker in speakers if key in connected[speaker]]
+        if not related and key not in listed_voice_keys:
+            # A long cast has thousands of labels, so read each one once and not once for every old voice.
+            if row_forms is None:
+                row_forms = {labels: [_get_misread_forms(label) for label in labels] for labels in set(speaker_labels.values())}
+            related = _get_speakers_with_misread_name(name, speaker_labels, row_forms)
         waiting = [speaker for speaker in related if not _has_voice(*cards[speaker])
                    and not _is_damaged_voice(speaker, cards[speaker][1])]
         if waiting and not any(isinstance(cards[speaker][1], dict) and is_same_voice(cards[speaker][1], card)

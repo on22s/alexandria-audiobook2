@@ -516,16 +516,11 @@ def _get_dash_turns(text, dash_lines, wrapped, *, allow_open_end=False, single_s
         return end
 
     def is_finished_speech(at):
-        """Is this line a sentence of its own without quotations, and not a credit, a heading or a wrapped line?"""
+        """Is this line, without quotations and without a line that wraps below it, a finished sentence?"""
+        # `roxy_single_quote_spans` binds every name of this file, so the helper is at its other user.
+        from roxy_system_quotes import is_finished_dash_sentence
         end = dash_lines[at]
-        body = text[at:end].strip(_HORIZONTAL_SPACE + "\r—–")
-        name = body.rstrip(".")
-        parts = [part for part in map(str.strip, re.split("[,;()]+", name)) if part]  # `—Alexander Pope, 1815.`
-        is_credit = _is_credit_part(name) or parts and all(
-            _is_credit_part(_CREDIT_AUTHOR_LEAD.sub("", part)) for part in parts)
-        return (readings[at][4] == [] and body[-1:] in _SENTENCE_END and not body[0].islower()
-                and not is_credit and get_turn_end(at) == end
-                and not _is_wrapped_narration_dash(text, at, end, any_case=True))
+        return readings[at][4] == [] and get_turn_end(at) == end and is_finished_dash_sentence(text, at, end)
 
     wrapped_narr = {at for at, end in dash_lines.items()
                     if readings[at][4] and not is_quote_alone(at)

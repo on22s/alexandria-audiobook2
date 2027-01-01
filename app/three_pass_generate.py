@@ -2526,6 +2526,43 @@ def save_batch_output(output_path, entries, *, params, before_replace):
                       newline="\n", before_replace=save_choice_first)
 
 
+def _get_older_cast_warning(cast_path, source_path, *, owning_root=None, expected_source_sha256=None):
+    """Advisory startup notice when ``cast_path`` came from an older builder or older source reading (#4790).
+
+    Never modifies the cast file and never blocks generation if reading fails."""
+    from cast_list import is_cast_from_older_builder
+    from json_depth import SCRIPT_MAX_JSON_DEPTH
+    from json_metadata import safe_load_json
+    from script_selection_binding import _read_source_snapshot
+    from sylphiette_cast_context import is_cast_from_older_reading
+
+    try:
+        document = safe_load_json(cast_path, max_depth=SCRIPT_MAX_JSON_DEPTH, default=None, raise_on_recursion=True)
+    except (OSError, ValueError, RecursionError):
+        return None
+    if not isinstance(document, dict):
+        return None
+    provenance = document.get("provenance")
+    older_builder = is_cast_from_older_builder(provenance)
+    older_reading = False
+    if isinstance(provenance, dict) and isinstance(provenance.get("prepared_source_sha256"), str):
+        try:
+            digest, raw = _read_source_snapshot(source_path, owning_root=owning_root, include_bytes=True)
+            if isinstance(raw, bytes) and (expected_source_sha256 is None or digest == expected_source_sha256):
+                older_reading = is_cast_from_older_reading(document, raw)
+        except (OSError, ValueError, RecursionError):
+            older_reading = False
+    if not older_builder and not older_reading:
+        return None
+    reasons = []
+    if older_builder:
+        reasons.append("built by an older app version")
+    if older_reading:
+        reasons.append("built from an older source decoding")
+    return (f"Warning: cast list {get_safe_file_name(cast_path)} was {' and '.join(reasons)}; "
+            "rebuilding it on the Script tab may fix merged rows or mis-decoded names.")
+
+
 @record_run_refusal
 def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_checkpoint=None):
     parser = argparse.ArgumentParser(description="Three-pass annotated script generation.")
@@ -2778,6 +2815,12 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
                 parser.error('The admitted cast changed after this run was accepted')
         print(f"Cast list: {len(cast['names'])} characters from {get_safe_file_name(args.cast_file)} "
               f"(sha256 {cast['sha256'][:12]})")
+        if not args.preflight:
+            older_cast_warning = _get_older_cast_warning(
+                args.cast_file, source_to_prepare,
+                owning_root=owning_root, expected_source_sha256=input_source_sha256)
+            if older_cast_warning:
+                print(older_cast_warning)
     try:
         generation_settings = (dict(admitted_spec['settings']) if admitted_receipt is not None
                                else resolve_three_pass_generation_settings(
