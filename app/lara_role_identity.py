@@ -475,13 +475,16 @@ _ROLE_EXPLICIT_DENIAL_PATTERNS = (
     lazy_compile(r"(?P<a>.+?) (?:is|was) (?:a (?:different|distinct|separate) person (?:from|to)|distinct from) (?P<b>.+)$"),
     lazy_compile(r"(?P<a>.+?) (?:no longer (?:goes|went) by|(?:was|is) formerly known as) (?P<b>.+)$"),
     lazy_compile(r"(?P<a>.+?) (?:never used|did(?:n['’]t| not) use) the name (?P<b>.+)$"),
-    lazy_compile(rf"(?P<a>.+?) and (?P<b>.+?) {_ROLE_PAIR_CORRECTION_RE.pattern}$"),
+    lazy_compile(rf"(?P<a>[^:,]+?) and (?P<b>(?![^:,]*\bthey\b)[^:,]+?) {_ROLE_PAIR_CORRECTION_RE.pattern}$"),
 )
 
 
 class _PassageIdentityState:
     """Ordered passage-level identity, alias, rename, and pronoun-owner record (#2622)."""
 
+    _RELATION_DENIAL_RE = lazy_compile(
+        rf"(?P<a>.+?) (?:was|is) (?P<b>.+?)['’]s (?P<role>{_EVIDENCE_WORD_PAT}(?: {_EVIDENCE_WORD_PAT}){{0,2}})$",
+    )
     __slots__ = (
         "statements",
         "current_team",
@@ -495,6 +498,7 @@ class _PassageIdentityState:
         "_assigned_to_groups",
         "_core_edges",
         "_just_group_op",
+        "_plural_focus",
     )
 
     def __init__(self, statements=(), *, current_team=None, direct_pronoun_history=None):
@@ -510,6 +514,7 @@ class _PassageIdentityState:
         self._assigned_to_groups = {}
         self._core_edges = set()
         self._just_group_op = None
+        self._plural_focus = set()
         if statements:
             self._prescan_statements(statements)
             for idx, stmt in enumerate(statements):
@@ -716,6 +721,30 @@ class _PassageIdentityState:
                 labels.add(alias)
         return labels
 
+    def _make_post_sever(self, severed_labels):
+        if not severed_labels:
+            return None
+        return (
+            severed_labels,
+            tuple(
+                frozenset(self._group_active_labels(g))
+                for g in range(len(self._groups))
+                if self._groups[g]["core"] or self._groups[g]["assigned"]
+            ),
+        )
+
+    def _match_plural_focus_pair(self, description):
+        for group in self._groups:
+            cores = sorted(group["core"])
+            if len(cores) < 2:
+                continue
+            for idx_a in range(len(cores)):
+                for idx_b in range(idx_a + 1, len(cores)):
+                    pair = {cores[idx_a], cores[idx_b]}
+                    if _is_role_pair_description(description, pair):
+                        return pair
+        return None
+
     def record_direct_pronoun(self, subject_label, pronoun):
         """Register directly supported pronoun ownership (gesture or gendered predicate)."""
         if pronoun in self._direct_pronouns and subject_label:
@@ -801,12 +830,24 @@ class _PassageIdentityState:
                 if d_match:
                     explicit_denial = (d_match.group("a"), d_match.group("b"))
                     break
+            if explicit_denial is None:
+                rel_match = self._RELATION_DENIAL_RE.fullmatch(denial_stmt)
+                if rel_match and _matches_noun_set(rel_match["role"].split()[-1], _HUMAN_ROLE_NOUNS):
+                    rel_a = rel_match.group("a").removeprefix("“").removesuffix("”")
+                    rel_b = rel_match.group("b").removeprefix("“").removesuffix("”")
+                    if self._find_groups_for_label(rel_a) & self._find_groups_for_label(rel_b):
+                        explicit_denial = (rel_a, rel_b)
+        retracted_scope = (
+            not foreign
+            and self._just_group_op is not None
+            and _is_role_scope_retracted(denial_stmt, self.current_team)
+        )
         naming = (
-            None if explicit_denial or (foreign and not scope_only)
+            None if explicit_denial or retracted_scope or (foreign and not scope_only)
             else _ROLE_NAMING_RE.fullmatch(assertion)
         )
         equation = (
-            () if explicit_denial or naming or (foreign and not scope_only)
+            () if explicit_denial or retracted_scope or naming or (foreign and not scope_only)
             else _get_asserted_role_equation(assertion)
         )
         owners = None
@@ -860,13 +901,15 @@ class _PassageIdentityState:
                             self._add_assigned_name(gid, name, owner_label=subject)
                             if inherited_owners:
                                 self._groups[gid]["assigned_by"].setdefault(name, set()).update(inherited_owners)
-                            self._just_group_op = ("naming", gid, name, ())
+                            self._just_group_op = ("naming", gid, name, (), ())
+                            self._plural_focus = set()
                         else:
                             # Role/identity equations merge core labels; "known as / called <bare>" adds an alias.
                             target_gids = self._find_groups_for_label(name)
                             if _ROLE_EQUATION_ALIAS_RE.search(assertion) and not name.startswith("the "):
                                 self._add_assigned_name(gid, name, owner_label=subject)
-                                self._just_group_op = ("alias", gid, name, ())
+                                self._just_group_op = ("alias", gid, name, (), ())
+                                self._plural_focus = set()
                             else:
                                 anchors = set()
                                 if subject in self._groups[gid]["core"]:
@@ -893,10 +936,9 @@ class _PassageIdentityState:
                                 if alias_name:
                                     self._add_core_label(gid, alias_name)
                                     if alias_name != name:
-                                        edge = frozenset((name, alias_name))
-                                        self._core_edges.add(edge)
-                                        added_edges.append(edge)
-                                self._just_group_op = ("core", gid, name, tuple(added_edges))
+                                        self._core_edges.add(frozenset((name, alias_name)))
+                                self._just_group_op = ("core", gid, name, tuple(added_edges), tuple(sorted(anchors)))
+                                self._plural_focus = {subject, name} if subject != name else set()
                 elif len(gids) > 1:
                     # Competing owners share this alias; keep each candidate separate so len(owners) > 1.
                     owners = {
@@ -914,31 +956,59 @@ class _PassageIdentityState:
             self.naming_groups[index] = frozenset(group_ids)
         else:
             if self._just_group_op is not None and _is_role_scope_retracted(denial_stmt, self.current_team):
-                op_kind, op_gid, op_name, op_edges = self._just_group_op
+                op_kind, op_gid, op_name, op_edges, op_anchors = self._just_group_op
                 if op_kind in {"naming", "alias"}:
+                    severed_labels = frozenset(self._group_active_labels(op_gid))
                     self._groups[op_gid]["assigned"].discard(op_name)
                     self._groups[op_gid]["assigned_by"].pop(op_name, None)
                     holders = self._assigned_to_groups.get(op_name)
                     if holders is not None:
                         holders.discard(op_gid)
+                    post_sever = self._make_post_sever(severed_labels)
                 elif op_kind == "core":
-                    self._groups[op_gid]["core"].discard(op_name)
-                    holders = self._label_to_groups.get(op_name)
-                    if holders is not None:
-                        holders.discard(op_gid)
                     for edge in op_edges:
                         self._core_edges.discard(edge)
+                    if op_anchors:
+                        severed_labels = self._sever_pair(op_anchors[0], op_name)
+                    else:
+                        severed_labels = frozenset(self._group_active_labels(op_gid))
+                        self._groups[op_gid]["core"].discard(op_name)
+                        holders = self._label_to_groups.get(op_name)
+                        if holders is not None:
+                            holders.discard(op_gid)
+                    post_sever = self._make_post_sever(severed_labels)
             elif explicit_denial is not None:
                 severed_labels = self._sever_pair(*explicit_denial)
-                if severed_labels:
-                    post_sever = (
-                        severed_labels,
-                        tuple(
-                            frozenset(self._group_active_labels(g))
-                            for g in range(len(self._groups))
-                            if self._groups[g]["core"] or self._groups[g]["assigned"]
-                        ),
+                post_sever = self._make_post_sever(severed_labels)
+            elif not foreign:
+                clause, _, continuation = original.partition(":")
+                antecedent = _get_plural_role_subject(clause, self._plural_focus)
+                predicate = ""
+                if antecedent:
+                    members, predicate = antecedent
+                    if len(members) == 2:
+                        self._plural_focus = set(members)
+                    else:
+                        matched_pair = self._match_plural_focus_pair(members[0])
+                        if matched_pair is not None:
+                            self._plural_focus = matched_pair
+                        elif len(self._plural_focus) != 2 or not _is_role_pair_description(members[0], self._plural_focus):
+                            self._plural_focus = set(members)
+                elif not continuation and _has_new_plural_object(clause, self._plural_focus):
+                    self._plural_focus = set()
+                if len(self._plural_focus) == 2:
+                    pronoun_clause = next(
+                        (part for part in (
+                            _ROLE_DENIAL_LOCAL_LEAD_RE.sub("", _get_role_statement_body(clause)),
+                            continuation,
+                        ) if part.strip().casefold().startswith("they ")),
+                        "",
                     )
+                    if (_ROLE_PAIR_CORRECTION_RE.match(pronoun_clause.strip().casefold()[5:])
+                            or _ROLE_PAIR_CORRECTION_RE.match(predicate)):
+                        left_f, right_f = sorted(self._plural_focus)
+                        severed_labels = self._sever_pair(left_f, right_f)
+                        post_sever = self._make_post_sever(severed_labels)
             self._just_group_op = None
 
         self.parsed.append({

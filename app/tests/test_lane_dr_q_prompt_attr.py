@@ -199,7 +199,7 @@ class Issue4260NonBreakingDialogueSpansTests(unittest.TestCase):
         self.assertIn(("diary", "October 5. Frost on the quay,"), diary_texts)
         self.assertIn(("diary", "Day 12. Provisions ran low.\n\nDay 13. Footsteps crossed the ridge."), diary_texts)
 
-        # Nested italic foreign cue inside a diary block emits only the outer diary span.
+        # Nested italic foreign cue or stray asterisk crossing a diary boundary emits zero overlapping spans.
         diary_italic = (
             self.ANCHORS
             + 'The diary read: “October 4. He murmured in Latin, *memento mori*.”'
@@ -209,6 +209,25 @@ class Issue4260NonBreakingDialogueSpansTests(unittest.TestCase):
             [("diary", "October 4. He murmured in Latin, *memento mori*.")],
             [(s.channel, diary_italic[s.start:s.end]) for s in diary_italic_spans],
         )
+        stray_star = self.ANCHORS + 'The diary read: “He murmured in Latin, *a” and murmured in Latin, *b*.'
+        stray_spans = ds.get_non_breaking_spans(stray_star, "paired_quotes")
+        self.assertEqual([("diary", "He murmured in Latin, *a")], [(s.channel, stray_star[s.start:s.end]) for s in stray_spans])
+
+        # _FOREIGN_TAIL_RE and _FOREIGN_LEAD_RE stay linear on long space-padded inputs (no O(N^2) backtracking).
+        import time
+        tail_500 = " " * 500 + "she said softly in French" + " " * 500 + "X"
+        tail_2000 = " " * 2000 + "she said softly in French" + " " * 2000 + "X"
+        t0 = time.perf_counter()
+        self.assertIsNone(ds._FOREIGN_TAIL_RE.search(tail_500))
+        t_500 = time.perf_counter() - t0
+        t1 = time.perf_counter()
+        self.assertIsNone(ds._FOREIGN_TAIL_RE.search(tail_2000))
+        t_2000 = time.perf_counter() - t1
+        self.assertLess(t_2000, max(t_500 * 10.0, 0.1))
+        lead_2000 = "He murmured in Latin" + " " * 2000 + "X"
+        t2 = time.perf_counter()
+        self.assertIsNone(ds._FOREIGN_LEAD_RE.search(lead_2000))
+        self.assertLess(time.perf_counter() - t2, 0.1)
 
         # An unclosed diary quote (single-line, blank-line, or multi-paragraph) must not swallow standalone dialogue.
         for unclosed_diary in (
@@ -577,6 +596,81 @@ class Issue2622SharedAttributionStateTests(unittest.TestCase):
         self._assert_sibling_reading(sever_chained_rename, "Lark asked.", "live")
         self._assert_sibling_reading(sever_chained_alias, "Lark asked.", "live")
 
+        # Retracted core merges restore both entities without transferring aliases across the retracted link.
+        for retract_stmt in ("That is not true.", "That was only true on the red team."):
+            retract_merge = (
+                f"The porter was named Finch. Vera was named Lark. Vera is the porter. {retract_stmt} "
+                "Lark was renamed Sable. The next question comes from the porter."
+            )
+            self._assert_sibling_reading(retract_merge, "Sable asked.", "conflict")
+            self._assert_sibling_reading(retract_merge, "Finch asked.", "live")
+
+        # Kinship denials sever merged pairs locally while preserving unmerged equations and foreign scope.
+        for rel_denial in ("Vera is the porter's sister.", "The porter is Vera's sister."):
+            rel_ctx = (
+                f"The porter was named Finch. Vera is the porter. {rel_denial} "
+                "The next question comes from Vera."
+            )
+            self._assert_sibling_reading(rel_ctx, "Finch asked.", "conflict")
+        rel_porter_kept = (
+            "The porter was named Finch. Vera is the porter. Vera is the porter's sister. "
+            "The next question comes from the porter."
+        )
+        rel_foreign = (
+            "We are on the blue team. The porter was named Finch. Vera is the porter. "
+            "On the red team, Vera is the porter's sister. The next question comes from Vera."
+        )
+        rel_unmerged = "Vera is the porter's sister. The next question comes from the porter's sister."
+        self._assert_sibling_reading(rel_porter_kept, "Finch asked.", "live")
+        self._assert_sibling_reading(rel_foreign, "Finch asked.", "live")
+        self._assert_sibling_reading(rel_unmerged, "Vera asked.", "live")
+
+        # Plural focus denials (two-sentence, colon continuation, and role-pair descriptions) sever merged pairs.
+        for plural_ctx in (
+            "The porter was named Finch. Vera is the porter. Vera and the porter spoke. "
+            "They are two different people. The next question comes from Vera.",
+            "The porter was named Finch. Vera is the porter. Vera and the porter spoke: "
+            "they are not the same person. The next question comes from Vera.",
+            "The night porter is the day porter. The night porter was named Finch. The two porters spoke. "
+            "They are two different people. The next question comes from the day porter.",
+            "The night porter is the day porter. The night porter was named Finch. "
+            "Both porters are two different people. The next question comes from the day porter.",
+        ):
+            self._assert_sibling_reading(plural_ctx, "Finch asked.", "conflict")
+        plural_distractor = (
+            "The porter was named Finch. Vera is the porter. Vera and the porter spoke. "
+            "Clara met two guards. They are two different people. The next question comes from Vera."
+        )
+        self._assert_sibling_reading(plural_distractor, "Finch asked.", "live")
+
+        # Non-edge 3-way denial, assigned-alias denial, and appositive-seeded sever preserve exact ownership.
+        nonedge_3way = (
+            "The clerk is the porter. Vera is the porter. Vera was named Finch. "
+            "The clerk is not Vera. The next question comes from the clerk."
+        )
+        assigned_denial = (
+            "The porter was named Finch. Vera is the porter. Vera is not Finch. "
+            "The next question comes from the porter."
+        )
+        appositive_sever_clerk = (
+            "The porter Vera was named Finch. Vera is the clerk. Vera is not the clerk. "
+            "The next question comes from the clerk."
+        )
+        appositive_sever_porter = (
+            "The porter Vera was named Finch. Vera is the clerk. Vera is not the clerk. "
+            "The next question comes from the porter Vera."
+        )
+        self._assert_sibling_reading(nonedge_3way, "Finch asked.", "conflict")
+        self._assert_sibling_reading(assigned_denial, "Finch asked.", "conflict")
+        self._assert_sibling_reading(appositive_sever_clerk, "Finch asked.", "conflict")
+        self._assert_sibling_reading(appositive_sever_porter, "Finch asked.", "live")
+        self.assertTrue(
+            rsp._has_role_identity_pairs(
+                ["The porter Vera was named Finch", "Vera is the clerk", "Vera is not the clerk"],
+                [("vera", "finch")],
+            )
+        )
+
     def test_bystander_blocks_proximity_pronoun_while_direct_evidence_still_binds(self):
         # Bystander Nils present before bare proximity continuation "He nodded." -> ambiguous (conflict).
         bystander_prox = (
@@ -656,10 +750,14 @@ class Issue2622SharedAttributionStateTests(unittest.TestCase):
             "A second radio sat beside the gallery radio.",
             "A second radio sat beside the radio.",
             "A second radio sat beside the old gallery radio.",
+            "A second radio sat beside the very old brass gallery radio.",
+            "A second radio sat beside the very old muted radio.",
             "A second radio sat beside the muted radio.",
             "A second radio sat beside the first radio.",
             "A second radio sat beside it.",
             "A second radio stood near it.",
+            "A second radio sat on top of it.",
+            "A second radio was wired to it.",
         ):
             same_sentence_ambiguous = (
                 "The next question comes from the gallery radio. The gallery radio was muted. "
@@ -685,8 +783,39 @@ class Issue2622SharedAttributionStateTests(unittest.TestCase):
             "The next question comes from the gallery radio. The gallery radio was muted. "
             "A second radio sat in the lobby while it rained. It started playing."
         )
+        distinct_mod_rival = (
+            "The next question comes from the gallery radio. The gallery radio was muted. "
+            "A second radio sat beside the dusty second radio. It started playing."
+        )
+        dust_on_it_rival = (
+            "The next question comes from the gallery radio. The gallery radio was muted. "
+            "A second radio sat in the lobby with dust on it. It started playing."
+        )
         self._assert_sibling_reading(third_room_rival, "Vera asked.", "cleared")
         self._assert_sibling_reading(weather_it_rival, "Vera asked.", "cleared")
+        self._assert_sibling_reading(distinct_mod_rival, "Vera asked.", "cleared")
+        self._assert_sibling_reading(dust_on_it_rival, "Vera asked.", "cleared")
+
+        # Possessive bound devices stay ambiguous on matching owner/pronoun mentions and clear distinct owners.
+        for poss_ambig in (
+            "A second radio sat beside Vera's radio.",
+            "A second radio sat beside Vera’s radio.",
+            "A second radio touched Vera's radio.",
+            "Another radio touched Vera's radio.",
+            "A second radio sat beside Vera's old radio.",
+            "A second radio sat on a shelf beside Vera's radio.",
+            "A second radio sat beside her radio.",
+        ):
+            poss_ctx = (
+                "The next question comes from Vera's radio. Vera's radio was muted. "
+                f"{poss_ambig} It started playing."
+            )
+            self._assert_sibling_reading(poss_ctx, "Clara asked.", "conflict")
+        poss_distinct_owner = (
+            "The next question comes from Vera's radio. Vera's radio was muted. "
+            "A second radio sat beside Clara's radio. It started playing."
+        )
+        self._assert_sibling_reading(poss_distinct_owner, "Nora asked.", "cleared")
 
     def test_retracted_dream_rename_never_authorizes_reply(self):
         retracted = (

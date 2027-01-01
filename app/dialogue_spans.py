@@ -1196,19 +1196,19 @@ _FOREIGN_UTTERANCE_VERB = (
     r"recited|uttered|sang|prayed|cursed|swore|exclaimed|greeted|thanked|recalled|thought)"
 )
 _FOREIGN_LEAD_RE = lazy_compile(
-    rf"(?:\b{_FOREIGN_UTTERANCE_VERB}\b[^.!?\n]{{0,24}}{_FOREIGN_IN_LANG_PHRASE}\s*(?:[:,]|—|–|-+)?"
+    rf"(?:\b{_FOREIGN_UTTERANCE_VERB}\b[^.!?\n]{{0,24}}{_FOREIGN_IN_LANG_PHRASE}(?:\s*(?:[:,]|—|–|-+))?"
     rf"|{_FOREIGN_IN_LANG_PHRASE}\s*:"
-    rf"|{_FOREIGN_PHRASE_NOUN}\s*[:,]?)\s*$",
+    rf"|{_FOREIGN_PHRASE_NOUN}(?:\s*[:,])?)\s*$",
     re.I,
 )
 _FOREIGN_TAIL_RE = lazy_compile(
-    r"^\s*[,—–-]?\s*(?:(?:she|he|they|i|we|"
+    r"^\s*(?:[,—–-]\s*)?(?:(?:she|he|they|i|we|"
     r"(?!(?:and|or|but|then|while|as|when|if|for|nor|so|yet)\b)(?:the\s+)?[^\W\d_][\w'’-]{1,24})\s+)?"
     rf"{_FOREIGN_UTTERANCE_VERB}\b"
     r"(?:\s+(?:to\s+(?:him|her|them|me|us)"
     r"|(?:softly|quietly|loudly|aloud|slowly|firmly|urgently|gently|lightly|faintly|hoarsely|dryly|flatly|again|back)"
     r"|(?:the\s+)?(?!(?:about|over|from|into|onto|upon|for|with|at|on|under|through|to|of|in|by)\b)[^\W\d_][\w'’-]{1,20})){0,2}"
-    rf"\s*{_FOREIGN_CUE_PHRASE}(?!\s*(?:[,:;]|—|–|-+)\s*[“\"«„「『‘'\*])",
+    rf"\s+{_FOREIGN_CUE_PHRASE}(?!\s*(?:[,:;]|—|–|-+)\s*[“\"«„「『‘'\*])",
     re.I,
 )
 _ITALIC_FOREIGN_RE = lazy_compile(r"\*([^*\n]{2,80})\*")
@@ -1408,7 +1408,7 @@ def _get_non_breaking_span_records(text, convention=None):
         body = match.group(1).strip()
         if not body or len(body.split()) > 10:
             continue
-        if any(es <= match.start(1) and match.end(1) <= ee for es, ee in existing_spans):
+        if any(es < match.end(1) and match.start(1) < ee for es, ee in existing_spans):
             continue
         lead, _ = _get_preceding_cue_window(text, match.start())
         tail = text[match.end():min(len(text), match.end() + 80)].split("\n", 1)[0]
@@ -1482,7 +1482,7 @@ def _get_non_breaking_span_records(text, convention=None):
                                         continue
                                 abs_start = line_start + run_start
                                 abs_end = line_start + run_end
-                                if any(es <= abs_start and abs_end <= ee for es, ee in existing_spans):
+                                if any(es < abs_end and abs_start < ee for es, ee in existing_spans):
                                     continue
                                 add(abs_start, abs_end, "foreign_phrase", False)
                     line_start += len(raw_line)

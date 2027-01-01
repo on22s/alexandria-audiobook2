@@ -255,14 +255,18 @@ def _mentions_bound_device(sentence, source_np, context):
         return False
     if re.search(
         r"\b(?:beside|near|by|behind|opposite|against|facing|above|below|under|beneath|"
-        r"next\s+to|across\s+from|in\s+front\s+of|close\s+to|alongside)\s+it\b",
+        r"next\s+to|across\s+from|in\s+front\s+of|close\s+to|alongside|"
+        r"on\s+top\s+of|(?:wired|connected|attached|linked)\s+to|plugged\s+into)\s+it\b",
         sentence,
         re.I,
     ):
         return True
     src_words = tuple(w.casefold() for w in source_np["tokens"])
     src_head = src_words[-1]
-    _, src_room = _split_device_room(src_words[:-1])
+    src_poss_owner = _strip_possessive(src_words[0]) if len(src_words) >= 2 else None
+    src_det = (source_np.get("det") or "").casefold()
+    src_is_possessive = bool(src_poss_owner) or src_det in _POSSESSIVE_PRONOUNS
+    _, src_room = _split_device_room(src_words[1:-1] if src_poss_owner else src_words[:-1])
     words = re.findall(r"[\w'’-]+", sentence)
     for index, word in enumerate(words):
         if (word.casefold() in {"playback", "recording"}
@@ -270,8 +274,16 @@ def _mentions_bound_device(sentence, source_np, context):
                         or _matches_noun_set(word, _DEPICTION_OBJECT_NOUNS))):
             continue
         start = index
-        while start > 0 and index - start < 4 and words[start - 1].casefold() not in _DISPLAYED_DETERMINERS:
+        while (
+            start > 0
+            and index - start < 4
+            and words[start - 1].casefold() not in _DISPLAYED_DETERMINERS
+            and not _matches_noun_set(words[start - 1], _MEDIA_DEVICE_ANCHORS)
+            and not _matches_noun_set(words[start - 1], _DEPICTION_OBJECT_NOUNS)
+        ):
             start -= 1
+            if _strip_possessive(words[start].casefold()):
+                break
         det = (
             words[start - 1].casefold()
             if start > 0 and words[start - 1].casefold() in _DISPLAYED_DETERMINERS
@@ -282,13 +294,29 @@ def _mentions_bound_device(sentence, source_np, context):
         ):
             continue
         for cut in range(start, index + 1):
+            mention_words = tuple(w.casefold() for w in words[cut:index + 1])
+            mention_owner = _strip_possessive(mention_words[0]) if len(mention_words) >= 2 else None
+            if src_poss_owner and mention_owner:
+                if mention_owner == src_poss_owner and mention_words[-1] == src_head:
+                    poss_mods = mention_words[1:-1]
+                    _, poss_room = _split_device_room(poss_mods)
+                    if not (poss_room and src_room and poss_room != src_room) and not (
+                        set(poss_mods) & _DISTINCT_DEVICE_WORDS
+                    ):
+                        return True
+                continue
             mention = {"det": det, "tokens": words[cut:index + 1]}
             if _is_same_playback_device(source_np, mention, context):
                 return True
-        if det in {"the", "that", "this", "its"} and word.casefold() == src_head:
+        if word.casefold() == src_head:
             mods = tuple(w.casefold() for w in words[start:index])
-            _, mention_room = _split_device_room(mods)
-            if not (mention_room and src_room and mention_room != src_room) and not (
+            if det in {"the", "that", "this", "its"}:
+                _, mention_room = _split_device_room(mods)
+                if not (mention_room and src_room and mention_room != src_room) and not (
+                    set(mods) & _DISTINCT_DEVICE_WORDS
+                ):
+                    return True
+            elif src_is_possessive and det in _POSSESSIVE_PRONOUNS and not (
                 set(mods) & _DISTINCT_DEVICE_WORDS
             ):
                 return True
