@@ -24,6 +24,7 @@ from dialogue_spans import (
     get_guillemet_direction as _get_guillemet_direction,
     get_inner_stop as _get_inner_stop,
     get_nested_quote_matcher as _get_nested_quote_matcher,
+    is_glued_cjk_closer as _is_glued_cjk_closer,
     is_inch_mark as _is_inch_mark,
     is_measurement_continuation as _is_measurement_continuation,
     is_number_char as _is_number_char,
@@ -82,6 +83,7 @@ from roxy_single_quote_spans import (
     _get_adopted_single_quote_spans,
     _get_auto_quote_gate_spans,
     _get_auto_quote_reading,
+    _get_auto_quote_spans,
     _get_chunk_turns,
     _get_cut_pause_analysis,
     _get_dash_turns,
@@ -2219,6 +2221,34 @@ def _get_post_carry_reading(text, analysis, carried_until, reopenings, auto_quot
                         carry_text, carry_strict, carry_spans, carry_conts)
                 else:
                     carried_paired = True
+            if carried_paired and opener == "„":
+                carried_paired = not _has_ambiguous_low_high_pair(
+                    full_text, carry_spans, _classify_german_high_marks(full_text)[0])
+            if carried_paired and opener == '"':
+                carried_paired = (
+                    (start < 0 or _is_straight_opener_shaped(full_text, 0))
+                    and (_is_straight_closer_shaped(full_text, len(carry_text) - 1)
+                         or _is_glued_cjk_closer(full_text, len(carry_text) - 1))
+                    and all(_is_straight_opener_shaped(full_text, at) for at in carry_conts)
+                )
+            if carried_paired and auto_quote_roles is True:
+                next_local = (local["outer_quote_pairs"][0][0]
+                              if local.get("outer_quote_pairs") else len(text) - boundary)
+                carry_stop = len(carry_text) + next_local
+                ctx = analysis.get("chunk_quote_context", {})
+                carry_abst, carry_soft, carry_defs = [], [], []
+                carry_roles = _get_auto_quote_spans(
+                    full_text[:carry_stop], carry_spans, (), auto_quote_roles, "", full_text[carry_stop:],
+                    abstention_sink=carry_abst, default_sink=carry_defs, continuations=carry_conts,
+                    soft_hint_sink=carry_soft, is_copy=bool(ctx.get("is_copy")),
+                    before_asked_her=bool(ctx.get("before_asked_her")))
+                carried_paired = (
+                    carry_roles is not None
+                    and not carry_abst
+                    and not carry_soft
+                    and (not carry_roles or carry_roles[0][2] == "SPOKEN")
+                    and not any(_is_auto_quote_hint(full_text[:carry_stop], a, b) for a, b, _ in carry_defs)
+                )
 
     can_certify = (
         carried_paired
