@@ -1525,7 +1525,7 @@ def _get_people(cast, rows, answers, labels, text, *, repeated_leads=None, resta
     the description apart from them. ``is_finished`` is for the cast after the last reply.
     """
     # Keep both original leads for later questions and drop reports. Only this reply says they agree.
-    repeated_leads, restated = repeated_leads or {}, restated or {}
+    active_repeated_leads, active_restated = repeated_leads or {}, restated or {}
     in_crowd, rows = [item for item in rows if item[1][0] is None], _get_led_rows(rows)
     kind = {key: _get_label_kind(label, text) for key, label in labels.items()}
     order = {key: number for number, key in enumerate(labels)}
@@ -1535,14 +1535,14 @@ def _get_people(cast, rows, answers, labels, text, *, repeated_leads=None, resta
     # A later window can introduce a second Hart. Then the original rows no longer tell us which Hart was the guard, or was not.
     agreed, pending, unclear, strangers, tied, starts, nameless = {}, {}, {}, {}, {}, {}, set()
     heads = {(reply, row[0]) for reply, row in rows}
-    for number, (reply, row) in enumerate(rows if restated else ()):
+    for number, (reply, row) in enumerate(rows if active_restated else ()):
         starts.setdefault(reply, number)
         # Rows that share a restated description are about one person. Another pair in the same reply can be about somebody else.
         its = {*row}.union(*(tied.get((reply, key), ()) for key in row))
-        tied.update({(reply, key): its for key in its if (reply, key) in restated})
-    for reply, row in rows if repeated_leads else ():
-        alias = repeated_leads.get((reply, row[0]))
-        if ours := restated.get((reply, row[0])):       # The cast says whose description it is, so there is no doubt about which Hart.
+        tied.update({(reply, key): its for key in its if (reply, key) in active_restated})
+    for reply, row in rows if active_repeated_leads else ():
+        alias = active_repeated_leads.get((reply, row[0]))
+        if ours := active_restated.get((reply, row[0])):       # The cast says whose description it is, so there is no doubt about which Hart.
             # HART can have a row of his own since then. The description stays with the one whom its rows here name, and no earlier row
             # makes it the other one's. Rows that name both decide nothing, and neither do rows that name nobody.
             hers = [key for key in labels if key in ours and key in home]
@@ -1571,8 +1571,8 @@ def _get_people(cast, rows, answers, labels, text, *, repeated_leads=None, resta
     # unless another reply says whose descriptions they are.
     sure = {key for _, key in agreed}
     nameless = {at for at in nameless if sure.isdisjoint(tied[at])}
-    base_restated = {at: ours for at, ours in restated.items() if at not in nameless}
-    base_repeated = {at: alias for at, alias in repeated_leads.items() if at not in nameless}
+    base_restated = {at: ours for at, ours in active_restated.items() if at not in nameless}
+    base_repeated = {at: alias for at, alias in active_repeated_leads.items() if at not in nameless}
     # Only the link to the alias goes. THE GUARD [HART, MABEL] still says that the guard is Mabel.
     rows = [(reply, [key for key in row if key != unclear.get((reply, row[0])) and unclear.get((reply, key)) != row[0]])
             for reply, row in rows] if unclear else rows
@@ -1583,21 +1583,21 @@ def _get_people(cast, rows, answers, labels, text, *, repeated_leads=None, resta
 
     def is_apart(one, other):
         """True if an answer or a reply with a row for each label says that the two labels are two people."""
-        return one != other and (any(other not in restated.get((reply, one), ()) for reply in led.get(one, {}).keys() & led.get(other, {}).keys())
+        return one != other and (any(other not in active_restated.get((reply, one), ()) for reply in led.get(one, {}).keys() & led.get(other, {}).keys())
                                  or has_answer({one}, {other}, "two people"))
 
     def fits(key, number):
         """True if nothing tells the label and the person apart. THE GUARD [TOBY] next to MILES [] says only that Toby is not Miles."""
         return not any(key != other and (has_answer({key}, {other}, "two people") or any(
-            reply in led.get(other, ()) and repeated_leads.get((reply, key)) != other and other not in restated.get((reply, key), ())
+            reply in led.get(other, ()) and active_repeated_leads.get((reply, key)) != other and other not in active_restated.get((reply, key), ())
             and any(named[row] <= {number} for row in its_rows)
             for reply, its_rows in led.get(key, {}).items())) for other in people[number])
 
     # Admit nameless restated rows (such as THE GUARD [THE TALL MAN]) only while their anchor
     # description still belongs unambiguously to that person.
     while True:
-        restated = {at: ours for at, ours in base_restated.items() if at not in pending}
-        repeated_leads = {at: alias for at, alias in base_repeated.items() if at not in pending}
+        active_restated = {at: ours for at, ours in base_restated.items() if at not in pending}
+        active_repeated_leads = {at: alias for at, alias in base_repeated.items() if at not in pending}
         links = [(reply, [alias, row[0]] if (alias := agreed.get((reply, row[0]))) else row)
                  for reply, row in rows] if agreed else rows
         near, claims = _get_row_links(links, labels)
@@ -1617,18 +1617,18 @@ def _get_people(cast, rows, answers, labels, text, *, repeated_leads=None, resta
         named = list(about)
         owners = {key: set() for key in owners}
         others = {key: set() for key in owners}     # the people whom a row can be about too, if that is not clear
-        independent = {key: set() for _, key in repeated_leads}
+        independent = {key: set() for _, key in active_repeated_leads}
         # A split makes the old joint row ambiguous. If a later reply gives one
         # name and its description a row each, judge that pair on its own. Even
         # disagreeing rows (HART [THE GUARD], THE GUARD []) don't prove by
         # elimination that the guard belongs to the other Hart.
         paired = {(key, home[row[0]]): reply for reply, row in rows if row[0] in home
-                  for key in row[1:] if (reply, key) in heads and (reply, key) not in restated}
+                  for key in row[1:] if (reply, key) in heads and (reply, key) not in active_restated}
         overruled = []
         for number, ((reply, row), found) in enumerate(zip(rows, about, strict=True)):
             # If an earlier reply set the guard apart from Clara, their repeated
             # pair cannot give her the guard's other descriptions either.
-            if ((reply, row[0]) in agreed and (reply, row[0]) not in restated
+            if ((reply, row[0]) in agreed and (reply, row[0]) not in active_restated
                     and any(not fits(row[0], person) for person in found)):
                 overruled.append(row)
                 continue
@@ -1639,7 +1639,7 @@ def _get_people(cast, rows, answers, labels, text, *, repeated_leads=None, resta
                 others[key] |= {person for person in candidates if fits(key, person) and number >= strangers.get((key, person), 0)} - found
                 matches = {number for number in found if fits(key, number)}
                 owners[key] |= matches
-                if key in independent and (reply, key) not in repeated_leads:
+                if key in independent and (reply, key) not in active_repeated_leads:
                     independent[key] |= matches
         admitted = [
             at for at, (_, person) in pending.items()
@@ -1654,10 +1654,11 @@ def _get_people(cast, rows, answers, labels, text, *, repeated_leads=None, resta
     titles = {number: frozenset(key for key in row if key in owners and not owners[key] and _is_proof(key, row[0], near, claims))
               for number in loose for row in [rows[number][1]]}
     first, sets = len(people), {*titles.values()} - {frozenset()}
-    for keys in sorted((keys for keys in sets if not any(keys < other for other in sets)), key=lambda keys: sorted(map(order.get, keys))):
+    for keys in sorted((keys for keys in sets if not any(keys < other for other in sets)),
+                       key=lambda keys: sorted(order.get(key, -1) for key in keys)):
         for key in keys:
             owners[key].add(len(people))
-        people.append(keys)
+        people.append(set(keys))
     for number in filter(titles.get, loose):
         near_by = [person for person in range(first, len(people)) if people[person] & titles[number]]
         about[number] = {person for person in near_by if people[person] >= titles[number]} or {*near_by}

@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from typing import Any
 import uuid
 
 from macos_subprocess_kernel import MacApi, is_macos_coalition_reaped
@@ -123,7 +124,8 @@ def start_macos_owned_subprocess(command, *, gpu_lease_fd=None, task_lease_fd=No
         if type(admission.get('started')) is not int:
             raise ValueError('Malformed macOS worker admission')
         control.settimeout(None)
-        process._alexandria_control = control
+        owned_process: Any = process
+        owned_process._alexandria_control = control
         return process
     except BaseException:
         control.close()
@@ -168,10 +170,11 @@ def run_macos_task_job(address):
                 for target, descriptor in zip(targets, received[3:]):
                     os.dup2(descriptor, target)
                 options = {**options, 'pass_fds': tuple(targets)}
+                popen_cls: Any = subprocess.Popen
                 with mark_unlaunched_exec_errors():
-                    process = subprocess.Popen(configuration['command'], cwd=configuration['cwd'],
-                                               env=configuration['env'], stdin=received[0],
-                                               stdout=received[1], stderr=received[2], **options)
+                    process = popen_cls(configuration['command'], cwd=configuration['cwd'],
+                                        env=configuration['env'], stdin=received[0],
+                                        stdout=received[1], stderr=received[2], **options)
                 for target in targets:
                     os.close(target)
                 send_macos_owner_event(stable, {'started': process.pid})
@@ -222,10 +225,13 @@ def _bounded_command_output(command, *, limit, timeout):
                                env={**os.environ, 'LC_ALL': 'C'})
     deadline = time.monotonic() + timeout
     data = bytearray()
+    stdout = process.stdout
     try:
-        os.set_blocking(process.stdout.fileno(), False)
+        if stdout is None:
+            return None
+        os.set_blocking(stdout.fileno(), False)
         with selectors.DefaultSelector() as selector:
-            selector.register(process.stdout, selectors.EVENT_READ)
+            selector.register(stdout, selectors.EVENT_READ)
             while True:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
@@ -233,7 +239,7 @@ def _bounded_command_output(command, *, limit, timeout):
                 if not selector.select(min(remaining, 0.5)):
                     continue
                 try:
-                    chunk = os.read(process.stdout.fileno(), min(65536, limit + 1 - len(data)))
+                    chunk = os.read(stdout.fileno(), min(65536, limit + 1 - len(data)))
                 except BlockingIOError:
                     continue
                 if not chunk:
@@ -259,7 +265,8 @@ def _bounded_command_output(command, *, limit, timeout):
                     pass
             process.wait(timeout=5)
         finally:
-            process.stdout.close()
+            if stdout is not None:
+                stdout.close()
 
 
 def _macos_job_is_absent(label):

@@ -1524,8 +1524,8 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
                     or not (rest[0].isupper() or rest[0].isdecimal())):
                 return tag, resolve_tag_speaker(tag, span_pos, after)
         longer = _DOTTED_SPEECH_TAG.match(tail) if "." in tail else None
-        name = longer and longer["after" if tag else "before"]
-        if name and (not tag or longer.end("after") > tag.end("after")):
+        name = longer["after" if tag else "before"] if longer is not None else None
+        if longer is not None and name and (not tag or longer.end("after") > tag.end("after")):
             clean = unicodedata.normalize("NFC", remove_silent_word_characters(name))
             words = clean.split()
             letters = words[:-1] if words[-1].isdecimal() else words
@@ -1542,7 +1542,7 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
                 if has_complete_tag_ending(longer, span_pos, after):
                     speaker = resolve_dotted_subject(clean)
                 return longer, speaker
-        if not tag:
+        if not tag or not rest:
             return None, None
         # A new sentence ("Mira laughed.") leaves the short name intact.
         # An initial or abbreviation followed by a possible surname, even

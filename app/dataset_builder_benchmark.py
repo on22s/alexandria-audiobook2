@@ -9,6 +9,7 @@ import json
 import os
 import tempfile
 import time
+from typing import Any
 
 from routers import dataset_builder
 from tts import TTSEngine
@@ -35,12 +36,13 @@ def execute_payload(payload):
         original_start_worker = dataset_builder.start_claimed_task_thread
         workers = []
 
-        def start_worker(*args, **kwargs):
-            worker = original_start_worker(*args, **kwargs)
+        def start_worker(task_name, claim_id, callback, *args, **kwargs):
+            worker = original_start_worker(task_name, claim_id, callback, *args, **kwargs)
             workers.append(worker)
             return worker
 
-        dataset_builder.start_claimed_task_thread = start_worker
+        dataset_builder_mod: Any = dataset_builder
+        dataset_builder_mod.start_claimed_task_thread = start_worker
         started = time.monotonic()
         try:
             response = asyncio.run(dataset_builder.dataset_builder_generate_batch(request))
@@ -61,12 +63,12 @@ def execute_payload(payload):
                 worker.join()
             dataset_builder.DATASET_BUILDER_DIR = original_dir
             dataset_builder.project_manager.get_engine = original_get_engine
-            dataset_builder.start_claimed_task_thread = original_start_worker
+            dataset_builder_mod.start_claimed_task_thread = original_start_worker
         elapsed = time.monotonic() - started
         project_dir = get_benchmark_output_path(root, "benchmark")
         with open(get_benchmark_output_path(project_dir, "state.json"), encoding="utf-8") as source:
             saved = json.load(source)
-        outputs = []
+        outputs: list[dict[str, Any]] = []
         for index, sample in enumerate(saved.get("samples", [])):
             wav_path = get_benchmark_output_path(project_dir, f"sample_{index:03d}.wav")
             metrics = measure_wav(wav_path, 0) if os.path.isfile(wav_path) else None
@@ -88,13 +90,14 @@ def execute_payload(payload):
                           for index, output in enumerate(outputs)))
         audio_duration = sum(output["metrics"]["duration_seconds"]
                              for output in outputs if output["metrics"])
+        logs = state.get("logs")
         return {"status": "passed" if passed else "failed",
                 "elapsed_seconds": round(elapsed, 3),
                 "audio_duration_seconds": round(audio_duration, 3),
                 "audio_seconds_per_second": round(audio_duration / elapsed, 4)
                 if elapsed > 0 else 0.0,
                 "outputs": outputs,
-                "logs": list(state["logs"]), "completed": sum(
+                "logs": list(logs) if isinstance(logs, (list, tuple)) else [], "completed": sum(
                     output["state"].get("status") == "done" for output in outputs)}
 
 

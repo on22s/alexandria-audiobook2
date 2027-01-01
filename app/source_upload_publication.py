@@ -8,6 +8,7 @@ from pathlib import Path
 import stat
 import sys
 import errno
+from typing import Any
 
 from source_upload_stage import OwnedSourceUploadStage, _destination_name
 
@@ -302,7 +303,7 @@ def get_retained_epub_inventory(directory, quota_limit, *, scan_limit=4096, grou
             or type(quota_limit) is not int or scan_limit < 0
             or group_limit < 0 or quota_limit < 0):
         raise ValueError('Invalid retained EPUB inventory limits')
-    groups = {}
+    groups: dict[str, dict[str, Any]] = {}
     scanned = counted_bytes = omitted = 0
     complete = True
     unavailable = False

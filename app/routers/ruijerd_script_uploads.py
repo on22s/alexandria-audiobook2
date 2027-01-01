@@ -801,13 +801,14 @@ async def upload_file(file: UploadFile = File(...), select_active: bool = True, 
                 if reused:
                     # Reserve quota for the deferred retained attach so a
                     # companion+archive 413 leaves no new retained file.
-                    _reserve = len(epub_retained_bytes) if pending_retained_attach else 0
+                    _reserve = (len(epub_retained_bytes)
+                                if pending_retained_attach and epub_retained_bytes is not None else 0)
                     publication_update, cancelled = await await_upload_operation(asyncio.to_thread(
                         get_upload_publication_update, file_path, publication,
                         remaining - _reserve, source_limit=MAX_SCRIPT_UPLOAD_BYTES))
                     if cancelled is not None:
                         raise cancelled
-                    if pending_retained_attach:
+                    if pending_retained_attach and epub_retained_bytes is not None:
                         # A missing retained file may only be attached for an
                         # edition already present in provenance (or when no
                         # provenance exists yet). Attaching a different
@@ -892,7 +893,7 @@ async def upload_file(file: UploadFile = File(...), select_active: bool = True, 
                         f"EPUB publication is temporarily unavailable; retained EPUB "
                         f"'{os.path.basename(retained_epub_path)}' remains as recovery material.")) from error
                 raise
-        if pending_retained_attach:
+        if pending_retained_attach and epub_retained_bytes is not None:
             # No companion to reserve (unreachable for EPUB uploads with
             # publication); publish the deferred attach now.
             from source_upload_publication import get_retained_epub_path

@@ -1,7 +1,13 @@
 """Distinguish literal angle messages from HTML in the surrounding book."""
+import html.parser
 import re
 from collections import OrderedDict
-from html.parser import HTMLParser, attrfind_tolerant, tagfind_tolerant
+from html.parser import HTMLParser
+from typing import Any
+
+_html_parser: Any = html.parser
+attrfind_tolerant = _html_parser.attrfind_tolerant
+tagfind_tolerant = _html_parser.tagfind_tolerant
 
 # WHATWG HTML attribute index (https://html.spec.whatwg.org/multipage/indices.html#attributes-3).
 # Keep older book tags and table-cell nowrap. A tag with no entry beyond
@@ -187,7 +193,7 @@ def _clamp_numeric_charref(match):
 
 
 class _TagParser(HTMLParser):
-    tag = None
+    tag: tuple[str, dict[str, str | None]] | None = None
     duplicate = False
 
     def __init__(self):
@@ -373,14 +379,16 @@ def get_html_lines(chunks):
                 results[index][start] = None
             continue
         name, attrs = tag
-        adjacent = [lines[j][3] for j in (i - 1, i + 1)
-                    if 0 <= j < len(lines) and lines[j][3]]
+        adjacent = [adj_tag for j in (i - 1, i + 1)
+                    if 0 <= j < len(lines) and (adj_tag := lines[j][3]) is not None]
         neighbours = [n for n, _ in adjacent]
+        prev_tag = lines[i - 1][3] if i - 1 in pairs else None
+        next_tag = lines[i + 1][3] if i + 1 in pairs else None
         if (i in explicit or name == "!" or i in pairs or parents.get(i) in pairs
                 or (name in ("audio", "video") and attrs.get("src"))
                 or (name in _VOID and name not in _PARENTS and (
-                    (i - 1 in pairs and not lines[i - 1][3][0].startswith("/"))
-                    or (i + 1 in pairs and lines[i + 1][3][0].startswith("/"))))):
+                    (prev_tag is not None and not prev_tag[0].startswith("/"))
+                    or (next_tag is not None and next_tag[0].startswith("/"))))):
             result = "markup"
         elif not neighbours:
             result = "story"

@@ -370,11 +370,11 @@ def _is_voice_usable(card, config, busy_folders=None):
     from tts_capabilities import get_tts_backend_capabilities
     from voice_manifest import (ensure_adapter_asset_file_info, get_adapter_asset_family,
                                 get_resolved_adapter_path, get_saved_recording_file_info)
-    kind, folder = voice_category(card), None
+    kind, folder, resolved_path = voice_category(card), None, None
     busy = set() if busy_folders is None else busy_folders
 
-    def get_folder():
-        folder = get_adapter_asset_family(path) if kind == "clone" else os.path.dirname(path)
+    def get_folder(target_path):
+        folder = get_adapter_asset_family(target_path) if kind == "clone" else os.path.dirname(target_path)
         return os.path.normcase(os.path.realpath(folder)) if folder is not None else None
 
     def has_lora_files(adapter):
@@ -384,15 +384,15 @@ def _is_voice_usable(card, config, busy_folders=None):
                 return False
         return True
 
-    def get_usability_while_busy():
+    def get_usability_while_busy(target_path):
         try:
             if kind == "lora":
                 try:
-                    os.lstat(path)
+                    os.lstat(target_path)
                 except FileNotFoundError:  # The adapter may have a new name.
                     return None
-                return has_lora_files(path)
-            info = get_saved_recording_file_info(path)
+                return has_lora_files(target_path)
+            info = get_saved_recording_file_info(target_path)
         except TimeoutError:
             return None
         except (OSError, ValueError):
@@ -408,28 +408,29 @@ def _is_voice_usable(card, config, busy_folders=None):
         path = path if os.path.isabs(path) else _resolve_asset_path(path)
         if kind == "lora":
             path = os.path.abspath(path)
-        if kind == "lora" and os.path.basename(path).startswith("builtin_"):  # downloaded when a line needs it
+        resolved_path = path
+        if kind == "lora" and os.path.basename(resolved_path).startswith("builtin_"):  # downloaded when a line needs it
             return True
         # On Python 3.10 even manifest discovery can time out. Never repeat it in the timeout handler.
-        folder = get_folder()
+        folder = get_folder(resolved_path)
         if folder in busy:
-            return get_usability_while_busy()
+            return get_usability_while_busy(resolved_path)
         if kind == "clone":
-            info, _ = ensure_adapter_asset_file_info(path, recording=True, for_join=True)
+            info, _ = ensure_adapter_asset_file_info(resolved_path, recording=True, for_join=True)
             return info.st_size > 0
         try:
-            return has_lora_files(get_resolved_adapter_path(path))
+            return has_lora_files(get_resolved_adapter_path(resolved_path))
         except ValueError:
             # Recovery after a crash moves whole folders. Until it has run, judge the files under the saved name (#4235).
-            if get_adapter_publication_recovery_command(os.path.dirname(path)):
-                return get_usability_while_busy()
-            return has_lora_files(get_resolved_adapter_path(path))  # it finished just now, or the list is damaged
+            if get_adapter_publication_recovery_command(os.path.dirname(resolved_path)):
+                return get_usability_while_busy(resolved_path)
+            return has_lora_files(get_resolved_adapter_path(resolved_path))  # it finished just now, or the list is damaged
     except TimeoutError as error:
-        if error.errno == errno.ETIMEDOUT or folder is None:
+        if error.errno == errno.ETIMEDOUT or folder is None or resolved_path is None:
             return None
         # A lock timeout still allows a metadata check on the saved path.
         busy.add(folder)
-        return get_usability_while_busy()
+        return get_usability_while_busy(resolved_path)
     except (AttributeError, OSError, TypeError, ValueError):  # damaged settings must not stop the review
         return False
 
@@ -560,17 +561,21 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), is_usable=None, **o
     A join can take the voice of another speaker, who borrows from the joined card or joins another name (#4647).
     The card that this speaker needs then stays, one card at a time, as long as no other line
     loses its voice or a chosen voice for it."""
-    checked = {}
+    usable_check = None
+    if is_usable:
+        checked = {}
 
-    def is_usable_once(card):  # each plan asks about the same recordings and adapters
-        key = repr([card.get(field) for field in _USABILITY_FIELDS] if isinstance(card, dict) else card)
-        if key not in checked:
-            checked[key] = is_usable(card)
-        return checked[key]
+        def is_usable_once(card):  # each plan asks about the same recordings and adapters
+            key = repr([card.get(field) for field in _USABILITY_FIELDS] if isinstance(card, dict) else card)
+            if key not in checked:
+                checked[key] = is_usable(card)
+            return checked[key]
+
+        usable_check = is_usable_once
 
     get_spoken_lines = cache(partial(_get_spoken_lines, options.get("reviewed_entries", ())))
     shared_cache = {}
-    get_plan = partial(_get_voice_remap_plan, cfg, mapping, is_usable=is_usable and is_usable_once,
+    get_plan = partial(_get_voice_remap_plan, cfg, mapping, is_usable=usable_check,
                        get_spoken_lines=get_spoken_lines,
                        get_spoken_changes=cache(partial(_get_spoken_changes, cfg, get_spoken_lines)),
                        _shared=shared_cache, **options)
@@ -1424,7 +1429,7 @@ def _get_voice_remap_plan(cfg, mapping, *, get_spoken_lines, get_spoken_changes,
             else:
                 voice = None if cyclic else unresolved_voice
                 # Alice keeps her own versions when her link loops, so she cannot take the versions of a repaired card.
-                if voice is None and not (cyclic and own.get("versions")):
+                if voice is None and not (cyclic and own is not None and own.get("versions")):
                     for name in looping:
                         if ((repaired := get_voice_without_loops(name, root)) is not None
                                 and not breaks_working_group(root, repaired)):
@@ -1485,8 +1490,8 @@ def _get_voice_remap_plan(cfg, mapping, *, get_spoken_lines, get_spoken_changes,
                 chosen = bool(chosen_cards)  # then a default card adds only its notes
         adopted = donor or voice or own
         if voice is None:
-            result = dict(own)
-        elif cyclic and own.get("versions") and voice.get("versions"):
+            result = dict(own or {})
+        elif cyclic and own is not None and own.get("versions") and voice.get("versions"):
             # Both speakers own versions, possibly with the same ID. Borrow the
             # working voice so each speaker can still select their own presets.
             donor = next(name for name in names if cfg[name] is voice)
@@ -2217,7 +2222,7 @@ def _remap_voice_config(voice_config_path, mapping, *, return_identity=False, st
             if stage_only:
                 identity = ({'path': os.path.abspath(voice_config_path),
                              'sha256': hashlib.sha256(staged_payload).hexdigest()}
-                            if staged is not None
+                            if staged is not None and staged_payload is not None
                             else get_review_sidecar_identity(voice_config_path))
                 return result(moved, identity, staged)
             return result(moved, get_review_sidecar_identity(voice_config_path))

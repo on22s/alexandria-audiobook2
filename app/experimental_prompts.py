@@ -1,8 +1,10 @@
 """Strict preset selection for the experimental three-pass request formats."""
-import _string
 from dataclasses import dataclass
+import importlib
 import re
 from string import Formatter
+
+_formatter_field_name_split = importlib.import_module("_string").formatter_field_name_split
 
 EXPERIMENTAL_PROMPT_FIELDS = {
     "pass1_compact": "units", "pass3_gaps": "batch", "pass3_directed": "batch",
@@ -68,7 +70,7 @@ class PromptTemplateEvidenceError(ValueError):
 
 def validate_prompt_template_evidence(check):
     """Refuse a checked template that names none of its evidence placeholders."""
-    names = {_string.formatter_field_name_split(name)[0]
+    names = {_formatter_field_name_split(name)[0]
              for _, name, _, _ in Formatter().parse(check.text) if name}
     if check.evidence_fields and names.isdisjoint(check.evidence_fields):
         raise PromptTemplateEvidenceError(
@@ -97,7 +99,7 @@ def validate_prompt_template_braces(template, allowed_fields, *, step: str = "Cu
         if name is None:
             continue
         try:
-            first, rest = _string.formatter_field_name_split(name)
+            first, rest = _formatter_field_name_split(name)
             allowed_field = first in allowed_tuple and all(
                 not is_attr and isinstance(index, int) and -100 <= index <= 100
                 for is_attr, index in rest

@@ -330,8 +330,10 @@ def main():
     if args.age_group.strip():
         age_instruction = (f"\nCreate this persona for the character's {args.age_group.strip()} age profile; "
                            "keep the same identity while adapting apparent age and delivery.\n")
-        persona_user = persona_user + age_instruction
-        persona_advanced = persona_advanced + age_instruction
+        if persona_user is not None:
+            persona_user = persona_user + age_instruction
+        if persona_advanced is not None:
+            persona_advanced = persona_advanced + age_instruction
 
     # Disable compile_codec for persona previews: compilation overhead
     # outweighs benefit for single generations, and subprocess context
@@ -389,7 +391,10 @@ def main():
     with_details = {name for name in selected_speakers if (name in own_voices or name not in (requested or ())) and get_speaking_name(name, voice_config) == name
                     and has_user_settings(voice_config[name])}
     keep_card = with_details if is_requested else with_details | own_voices
-    outside = {speaker: exact_aliases[speaker] for speaker in selected_speakers if exact_aliases[speaker] not in designed_here}
+    outside = {
+        speaker: target for speaker in selected_speakers
+        if (target := exact_aliases[speaker]) is not None and target not in designed_here
+    }
     accepted = get_safe_persona_alias_proposals(
         {speaker: name for speaker, name in outside.items() if speaker not in keep_voice and not is_link_in_the_way(name, speaker, voice_config, samples.keys() - damaged, is_requested, speaker in keep_card)},
         list(voice_config) + selected_speakers, original_aliases, voice_config=voice_config)
@@ -712,6 +717,8 @@ def main():
             candidates = get_design_text_candidates(lines, *args.design_text_range, spoken_limit=True)
             allowed_ref_texts = set(candidates) | set(ref_candidates)
 
+            if persona_user is None:
+                raise RuntimeError("Persona user prompt is unavailable")
             user_prompt = persona_user.format(
                 speaker=speaker,
                 narrator_context=intro_blob,

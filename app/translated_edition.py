@@ -61,6 +61,7 @@ import stat
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any, TYPE_CHECKING
 
 from book_state_transaction import (ensure_book_state, get_book_operation_token,
                                     get_book_snapshot)
@@ -352,7 +353,10 @@ def get_installed_pairs():
     reported as ``available`` False so the UI can say so plainly.
     """
     try:
-        from argostranslate import package as argos_package
+        if TYPE_CHECKING:
+            argos_package: Any = None
+        else:
+            from argostranslate import package as argos_package
     except Exception as error:
         return {"available": False, "reason": "unavailable",
                 "error": str(error)[:200], "pairs": [],
@@ -417,7 +421,10 @@ def _unsupported_splitter(chunk_name):
 def _get_installed_package(from_code, to_code):
     """The installed Argos package for a direct pair, or None (local read)."""
     try:
-        from argostranslate import package as argos_package
+        if TYPE_CHECKING:
+            argos_package: Any = None
+        else:
+            from argostranslate import package as argos_package
         packages = argos_package.get_installed_packages()
     except Exception:
         return None
@@ -468,7 +475,10 @@ def require_local_sentence_splitter(from_code, to_code, chunk_type):
     if pkg is None:
         raise ValueError(f"Language pair is not installed: {from_code} -> {to_code}")
     try:
-        from argostranslate import sbd
+        if TYPE_CHECKING:
+            sbd: Any = None
+        else:
+            from argostranslate import sbd
     except Exception as error:
         raise ValueError("Translation runtime is unavailable") from error
     try:
@@ -666,7 +676,7 @@ def build_proposal(data_dir, *, source_language, target_language, translate_fn,
 
     rows = _get_script_rows(script_bytes)
     excerpt = rows[:row_limit]
-    proposal_rows = []
+    proposal_rows: list[dict[str, Any]] = []
     cancelled = False
     for index, row in enumerate(excerpt):
         if cancel_check is not None and cancel_check():
