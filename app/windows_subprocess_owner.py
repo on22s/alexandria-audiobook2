@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import time
+from typing import Any
 
 from json_metadata import get_unique_json_object
 
@@ -180,14 +181,15 @@ class WindowsOwnerControl:
 def _inherited_windows_environment():
     # os.environ omits hidden per-drive current-directory entries. Preserve
     # the real inherited block when adding CPython's private bootstrap value.
-    api = ctypes.WinDLL('kernel32', use_last_error=True)
+    windows: Any = ctypes
+    api = windows.WinDLL('kernel32', use_last_error=True)
     api.GetEnvironmentStringsW.argtypes = []
     api.GetEnvironmentStringsW.restype = ctypes.c_void_p
     api.FreeEnvironmentStringsW.argtypes = [ctypes.c_void_p]
     api.FreeEnvironmentStringsW.restype = ctypes.c_int
     block = api.GetEnvironmentStringsW()
     if not block:
-        raise ctypes.WinError(ctypes.get_last_error())
+        raise windows.WinError(windows.get_last_error())
     environment = {}
     try:
         offset = 0
@@ -204,11 +206,18 @@ def _inherited_windows_environment():
             environment.setdefault(entry[:split], entry[split + 1:])
     finally:
         if not api.FreeEnvironmentStringsW(block):
-            raise ctypes.WinError(ctypes.get_last_error())
+            raise windows.WinError(windows.get_last_error())
     return environment
 
 
-def _popen_owned_python(command, **kwargs):
+def _get_startup_info(inherited_handles):
+    windows: Any = subprocess
+    startup = windows.STARTUPINFO()
+    startup.lpAttributeList = {'handle_list': list(inherited_handles)}
+    return startup
+
+
+def _popen_owned_python(command, **kwargs: Any):
     # CPython's Windows multiprocessing bootstrap bypasses the venv redirector
     # this way. The redirector can start Python before its own job assignment.
     base = getattr(sys, '_base_executable', None)
@@ -279,8 +288,7 @@ def start_windows_owned_subprocess(command, *, exit_notice_path=None, terminatio
         if inherited_handles:
             if kwargs.get('startupinfo') is not None:
                 raise ValueError('Explicit inherited handles require their own startup info')
-            startup = subprocess.STARTUPINFO()
-            startup.lpAttributeList = {'handle_list': list(inherited_handles)}
+            startup = _get_startup_info(inherited_handles)
             kwargs = dict(kwargs, startupinfo=startup, close_fds=True)
             handle_args = ['--inherit-handles', json.dumps(list(inherited_handles)), '--']
         with mark_unlaunched_exec_errors():
@@ -319,7 +327,7 @@ def start_windows_owned_subprocess(command, *, exit_notice_path=None, terminatio
         process._alexandria_windows_owner = control
         return process
     except BaseException:
-        if control is not None:
+        if control is not None and process is not None:
             if not assigned:
                 # A failed assignment cannot have admitted any real worker.
                 process.kill()
@@ -351,8 +359,7 @@ def run_windows_owned_command(gate, admission, command, exit_notice_path=None, i
         raise OSError('Windows supervisor has no exclusive initial job membership')
     options = {}
     if inherited_handles:
-        startup = subprocess.STARTUPINFO()
-        startup.lpAttributeList = {'handle_list': list(inherited_handles)}
+        startup = _get_startup_info(inherited_handles)
         options = {'startupinfo': startup, 'close_fds': True}
     with mark_unlaunched_exec_errors():
         process = _popen_owned_python(command, **options)

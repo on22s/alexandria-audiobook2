@@ -453,9 +453,9 @@ def _get_auto_predicate_qualifier_reading(inner, *, qualifier_policy=False, repo
     # the parse must confirm it is the matrix verb.
     if stop < len(clause):
         bound = re.search(r"\S+$", clause[:stop])
-        if examined is not None or (
+        if bound is not None and (examined is not None or (
                 report_verbs.search(clause)
-                and not report_verbs.fullmatch(bound[0])):
+                and not report_verbs.fullmatch(bound[0]))):
             return False, (clause, bound.start(), stop)
     if examined is None:
         # The rules named no listed matrix verb: a head subordinator or noun

@@ -206,7 +206,7 @@ def _get_moved_rival_state(previous, event, referent):
         for index in referent.rivals:
             _, mods, rank = rivals[index]
             rivals[index] = (destination, mods, rank)
-    state = dict(previous, other_devices=tuple(rivals))
+    state: dict[str, object] = dict(previous, other_devices=tuple(rivals))
     if referent.bound is None:
         state.update(location=None, unlocated=True)
     return state

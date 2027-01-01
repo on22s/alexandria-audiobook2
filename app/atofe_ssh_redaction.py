@@ -2,6 +2,7 @@
 import ipaddress
 import re
 import tokenize
+from typing import TypeGuard
 
 from atofe_redaction_patterns import (
     _BRACKET_HOST_RE,
@@ -218,7 +219,7 @@ def _get_additive_ssh_and_port_redactions(line, marker, plain_marker, slots, slo
             and (is_diagnostic(host) or not _has_host_evidence(host))
         )
 
-    def is_list_item(candidate, end_limit):
+    def is_list_item(candidate: re.Match[str] | None, end_limit: int) -> TypeGuard[re.Match[str]]:
         if candidate is None:
             return False
         raw = candidate['host']

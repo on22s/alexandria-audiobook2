@@ -119,9 +119,13 @@ def _run_operation(operation, raw=None, selection=None):
             if operation == 'metadata':
                 result = _get_metadata(core.DATA_DIR)
             elif operation == 'source':
+                if selection is None:
+                    raise ValueError('Missing character source selection')
                 result = _get_source_matches(core.DATA_DIR, *selection)
             elif operation == 'undo_status':
                 result = get_character_roster_undo_status(core.DATA_DIR)
+            elif payload is None:
+                raise ValueError('Missing character review request')
             elif operation == 'preview':
                 plan = get_character_roster_preview(core.DATA_DIR, payload['proposal'], payload['imported_roster'], payload['import_id_mapping'])
                 _require_context(plan['snapshot'], payload['context_revision'])

@@ -254,7 +254,7 @@ def _split_evidence_sentences_with_spans(nfc):
             sentences.append((buf_start + lead_ws, stripped, "?" in delim or "？" in delim))
         buf = ""
         buf_start = None
-    if buf.strip():
+    if buf_start is not None and buf.strip():
         lead_ws = len(buf) - len(buf.lstrip())
         sentences.append((buf_start + lead_ws, buf.strip(), False))
     return sentences

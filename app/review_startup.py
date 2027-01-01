@@ -111,7 +111,7 @@ __all__ = (
     'worker_environment',
 )
 
-CURRENT = ContextVar('review_startup_trace', default=None)
+CURRENT: ContextVar['ReviewStartupTrace | None'] = ContextVar('review_startup_trace', default=None)
 MAX_BYTES = 256 * 1024
 ENV_ID = 'ALEXANDRIA_REVIEW_STARTUP_ID'
 ENV_PATH = 'ALEXANDRIA_REVIEW_STARTUP_PATH'
@@ -128,7 +128,8 @@ _failure_limit_lock = threading.Lock()
 
 def report_diagnostic_sink_failure(error):
     try:
-        sys.__stderr__.write('Diagnostic sink failed (' + type(error).__name__[:64] + ')\n')
+        if sys.__stderr__ is not None:
+            sys.__stderr__.write('Diagnostic sink failed (' + type(error).__name__[:64] + ')\n')
     except Exception:
         pass
 
@@ -143,7 +144,7 @@ def emit_diagnostic_log(logger, level, message, *args):
 class ReviewStartupTrace:
     def __init__(self, path, correlation=None):
         self.path = Path(path)
-        self.correlation = correlation if re.fullmatch(r'[a-f0-9]{32}', correlation or '') else uuid.uuid4().hex
+        self.correlation = correlation if correlation and re.fullmatch(r'[a-f0-9]{32}', correlation) else uuid.uuid4().hex
         self.started = time.monotonic()
 
     def event(self, stage, error=None, **options):
@@ -613,7 +614,7 @@ def get_path_free_text(text, *, syntax_source=False, frame_source=False):
                 paths[-1] = (paths[-1][0], len(pieces))
             escaped = token == '\\' and (not escaped or bool(gap))
             pieces.append(token)
-            if closing:
+            if closing and quote is not None:
                 pieces.append(quote)
         pieces.append(line[end:])
         if paths:
@@ -623,7 +624,7 @@ def get_path_free_text(text, *, syntax_source=False, frame_source=False):
             cuts = [(paths[0][0], paths[-1][1])]
             if len(quotes) == 2 and len(paths) > 1:
                 quoted = (quotes[0] + 1, quotes[1])
-                if paths[-1] == quoted and paths[-2][1] < quotes[0]:
+                if paths[-1] == quoted and paths[-2][1] is not None and paths[-2][1] < quotes[0]:
                     cuts = [(paths[0][0], paths[-2][1]), quoted]
                 elif paths[0] == quoted and quotes[1] + 1 < paths[1][0]:
                     cuts = [quoted, (paths[1][0], paths[-1][1])]
