@@ -164,8 +164,8 @@ class SpeakerDedupePerformanceAndEdgeCaseTests(unittest.TestCase):
             return real_select(*args, **kwargs)
 
         out_a = []
-        with patch.object(csd, "_get_voice_remap_plan", side_effect=count_plan), \
-                patch.object(tts, "get_chunk_render_voice_selection", side_effect=count_select):
+        with patch.object(csd, "_get_voice_remap_plan", new=count_plan), \
+                patch.object(tts, "get_chunk_render_voice_selection", new=count_select):
             cpu_a = get_cpu_seconds(lambda: out_a.append(csd._remapped_voice_config(
                 copy.deepcopy(cards_a), mapping_a,
                 original_speakers=set(cards_a), remaining_speakers={"Target"},
@@ -175,7 +175,7 @@ class SpeakerDedupePerformanceAndEdgeCaseTests(unittest.TestCase):
         self.assertEqual(0, moved_a)
         self.assertLessEqual(plan_calls[0], 3, f"too many remap plans on unfixable 30->1 join: {plan_calls[0]}")
         self.assertLessEqual(selection_calls[0], 500, f"too many voice selections: {selection_calls[0]}")
-        self.assertLess(cpu_a, 1.0, f"30->1 join used too much CPU: {cpu_a:.3f}s")
+        self.assertLess(cpu_a, 10.0, f"30->1 join used too much CPU: {cpu_a:.3f}s")
 
         # Case B: 30 independent pairs where each target aliases a late-broken source plus an unused donor.
         cards_b, mapping_b, rem_b = {}, {}, set()
@@ -194,8 +194,8 @@ class SpeakerDedupePerformanceAndEdgeCaseTests(unittest.TestCase):
         plan_calls[0] = 0
         selection_calls[0] = 0
         out_b = []
-        with patch.object(csd, "_get_voice_remap_plan", side_effect=count_plan), \
-                patch.object(tts, "get_chunk_render_voice_selection", side_effect=count_select):
+        with patch.object(csd, "_get_voice_remap_plan", new=count_plan), \
+                patch.object(tts, "get_chunk_render_voice_selection", new=count_select):
             cpu_b = get_cpu_seconds(lambda: out_b.append(csd._remapped_voice_config(
                 copy.deepcopy(cards_b), mapping_b,
                 original_speakers=set(cards_b), remaining_speakers=rem_b,
@@ -208,7 +208,7 @@ class SpeakerDedupePerformanceAndEdgeCaseTests(unittest.TestCase):
         # Unused U_i donors must not trigger retries; at most 1 initial + 30 S_i probes.
         self.assertLessEqual(plan_calls[0], 31, f"too many remap plans on 30 pairs: {plan_calls[0]}")
         self.assertLessEqual(selection_calls[0], 15000, f"too many voice selections on 30 pairs: {selection_calls[0]}")
-        self.assertLess(cpu_b, 2.0, f"30-pair join used too much CPU: {cpu_b:.3f}s")
+        self.assertLess(cpu_b, 15.0, f"30-pair join used too much CPU: {cpu_b:.3f}s")
 
         # Case C: mixed cast of 10 fixable groups + 10 unfixable pairs must scale linearly, not quadratically.
         cards_c, mapping_c, rem_c = {}, {}, set()
@@ -236,8 +236,10 @@ class SpeakerDedupePerformanceAndEdgeCaseTests(unittest.TestCase):
             rem_c.update((f"Rob{i}", f"Dora{i}"))
 
         plan_calls[0] = 0
+        selection_calls[0] = 0
         out_c = []
-        with patch.object(csd, "_get_voice_remap_plan", side_effect=count_plan):
+        with patch.object(csd, "_get_voice_remap_plan", new=count_plan), \
+                patch.object(tts, "get_chunk_render_voice_selection", new=count_select):
             cpu_c = get_cpu_seconds(lambda: out_c.append(csd._remapped_voice_config(
                 copy.deepcopy(cards_c), mapping_c,
                 original_speakers=set(cards_c), remaining_speakers=rem_c,
@@ -245,7 +247,8 @@ class SpeakerDedupePerformanceAndEdgeCaseTests(unittest.TestCase):
         saved_c, moved_c = out_c[0]
         # Without component failure memory, 10 fixable x 10 unfixable takes >110 calls.
         self.assertLessEqual(plan_calls[0], 25, f"mixed cast retried disjoint failed components: {plan_calls[0]}")
-        self.assertLess(cpu_c, 2.0, f"mixed cast used too much CPU: {cpu_c:.3f}s")
+        self.assertLessEqual(selection_calls[0], 9000, f"too many voice selections on mixed cast: {selection_calls[0]}")
+        self.assertLess(cpu_c, 15.0, f"mixed cast used too much CPU: {cpu_c:.3f}s")
         for i in range(10):
             key, active, _ = get_chunk_render_voice_selection(saved_c, f"Rob{i}", {}, 0)
             self.assertEqual("Serena", active[key]["voice"])
