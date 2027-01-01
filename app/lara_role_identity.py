@@ -1397,6 +1397,10 @@ class _PassageIdentityState:
             esc = re.escape(text)
             return rf"(?:{esc}|“{esc}”)"
 
+        def _canon_source(label):
+            alias = self._unique_appositive_alias(label)
+            return alias if alias and alias.startswith("the ") else label
+
         for entry in self.parsed:
             index = entry["index"]
             original = entry["original"]
@@ -1430,15 +1434,15 @@ class _PassageIdentityState:
                     equated_source = frozenset()
 
             stmt_pair = (
-                frozenset(equation)
-                if equation
-                else (frozenset((subject, name)) if naming and subject and name else frozenset())
+                frozenset((_canon_source(subject), _canon_source(name)))
+                if (naming or equation) and subject and name
+                else frozenset()
             )
             direct_match = None
             indirect_match = None
             for first, second in pos_pairs:
                 for left, right in ((first, second), (second, first)):
-                    if equation == (left, right) or (naming and subject == left and name == right):
+                    if equation == (left, right) or ((naming or equation) and subject == left and name == right):
                         direct_match = (first, second, left)
                         break
                     if indirect_match is None and (

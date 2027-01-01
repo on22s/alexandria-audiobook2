@@ -1514,6 +1514,147 @@ class Issue2622SharedAttributionStateTests(unittest.TestCase):
             ),
         ):
             self._assert_sibling_reading(score9_live_ctx, f"{live_name} asked.", "live")
+        # Score 10: resolved pronoun-subject equations, canonicalized unique-appositive provenance,
+        # and first-indirect-pair precedence.
+        for score10_conflict_ctx, target_name in (
+            (
+                "The juror was named “Wren”. We play for the home team. The juror was the only woman present. "
+                "She is “Wren” only on the visiting team. The next question comes from the juror.",
+                "Wren",
+            ),
+            (
+                "The juror was named “Wren”. The juror was the only woman present. She is “Wren”. "
+                "That is not true. The next question comes from the juror.",
+                "Wren",
+            ),
+            (
+                "The juror was named “Wren”. We play for the home team. The juror was the only woman present. "
+                "Only on the visiting team, she is known as “Wren”. The next question comes from the juror.",
+                "Wren",
+            ),
+            (
+                "The juror was named “Wren”. We play for the home team. The juror was the only woman present. "
+                "Only on the visiting team, she was also called “Wren”. The next question comes from the juror.",
+                "Wren",
+            ),
+            (
+                "We play for the home team. The steward is the juror. The steward was the only woman present. "
+                "She is known as “Wren”. Only on the visiting team, the steward is “Wren”. "
+                "The next question comes from the juror.",
+                "Wren",
+            ),
+            (
+                "Our team is the west team. The steward is Wren. The steward is the only man here. "
+                "Only on the east team, he is Wren. The next question comes from the steward.",
+                "Wren",
+            ),
+            (
+                "Our team is the west team. The steward is the guard. The steward is the only man here. "
+                "He is Wren. Only on the east team, the steward is Wren. The next question comes from the guard.",
+                "Wren",
+            ),
+            (
+                "The steward is the guard. The steward was named Wren. The steward is the only man here. "
+                "He is Wren. That is not true. The next question comes from the guard.",
+                "Wren",
+            ),
+            (
+                "Vera raised her hand. Vera was renamed Finch. She is Finch. That is not true. "
+                "The next question comes from Vera.",
+                "Finch",
+            ),
+            (
+                "Our team is the west team. Vera raised her hand. Vera was renamed Finch. "
+                "Only on the east team, she is Finch. The next question comes from Vera.",
+                "Finch",
+            ),
+            (
+                "Our team is the west team. Vera is the porter. Vera raised her hand. She is known as Finch. "
+                "Only on the east team, Vera is Finch. The next question comes from the porter.",
+                "Finch",
+            ),
+            (
+                "Our team is the west team. The clerk is the porter Vera. The porter Vera was named Finch. "
+                "Only on the east team, Vera is Finch. The next question comes from the clerk.",
+                "Finch",
+            ),
+            (
+                "The clerk is the porter Vera. The porter Vera was named Finch. Vera is Finch. "
+                "That is not true. The next question comes from the clerk.",
+                "Finch",
+            ),
+            (
+                "Our team is the west team. The clerk is the porter Vera. Vera was named Finch. "
+                "Only on the east team, the porter Vera is Finch. The next question comes from the clerk.",
+                "Finch",
+            ),
+            (
+                "Our team is the west team. The porter Vera was named Finch. Vera was the only woman present. "
+                "Only on the east team, she is Finch. The next question comes from the porter Vera.",
+                "Finch",
+            ),
+            (
+                "Our team is the west team. The clerk is the porter Vera. The porter Vera was named Finch. "
+                "Vera was the only woman present. Only on the east team, she is Finch. "
+                "The next question comes from the clerk.",
+                "Finch",
+            ),
+            (
+                "The clerk is the porter Vera. The clerk is Wren. The porter Vera was named Lark. "
+                "The next question comes from the porter Vera.",
+                "Wren",
+            ),
+            (
+                "Our team is the west team. The steward is the juror. The steward was named Wren. "
+                "The juror was the only woman present. Only on the east team, she is Wren. "
+                "The next question comes from the juror.",
+                "Wren",
+            ),
+            (
+                "Our team is the west team. The steward is the guard. The steward was named Wren. "
+                "Only on the east team, the guard was named Wren. The next question comes from the guard.",
+                "Wren",
+            ),
+            (
+                "Our team is the west team. The steward is the porter Vera. The clerk Finch waited. "
+                "The steward is Finch. Only on the east team, the steward is the clerk Finch. "
+                "The next question comes from the porter Vera.",
+                "Finch",
+            ),
+        ):
+            self._assert_sibling_reading(score10_conflict_ctx, f"{target_name} asked.", "conflict")
+        for score10_live_ctx, live_name in (
+            (
+                "The juror was named “Wren”. We play for the home team. The juror was the only woman present. "
+                "The next question comes from the juror.",
+                "Wren",
+            ),
+            (
+                "We play for the home team. The steward is the juror. The steward was the only woman present. "
+                "She is known as “Wren”. The next question comes from the juror.",
+                "Wren",
+            ),
+            (
+                "Our team is the west team. The clerk is the porter Vera. The porter Vera was named Finch. "
+                "The next question comes from the clerk.",
+                "Finch",
+            ),
+            (
+                "The clerk is the porter Vera. The clerk was named Finch. Vera was also called Finch. "
+                "That is not true. The next question comes from the clerk.",
+                "Finch",
+            ),
+            (
+                "The porter Vera was named Finch. The clerk is the porter Vera. The clerk was also called Finch. "
+                "That is not true. The next question comes from the porter Vera.",
+                "Finch",
+            ),
+            (
+                "Vera raised her hand. Vera was renamed Finch. The next question comes from Vera.",
+                "Finch",
+            ),
+        ):
+            self._assert_sibling_reading(score10_live_ctx, f"{live_name} asked.", "live")
         retract_appositive_rename = (
             "The porter Vera was named Finch. The clerk is Vera. That is not true. "
             "Vera was renamed Wren. The next question comes from the porter Vera."
