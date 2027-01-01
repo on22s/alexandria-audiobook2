@@ -1415,5 +1415,198 @@ class ResidueTests(ImportMixin):
 
 
 
+class CleanupBeforeReleaseTests(ImportMixin):
+    """No one may see a capture end, or take its slot, while its file is still staged (#4891)."""
+
+    def assert_cleanup_comes_first(self, token, expected_status):
+        """Hold the worker inside its cleanup and look at the service from outside."""
+        cleaning, proceed = threading.Event(), threading.Event()
+        self.addCleanup(proceed.set)
+        real_discard = opds.discard_capture
+
+        def held_discard(captured):
+            cleaning.set()
+            self.assertTrue(proceed.wait(15))
+            real_discard(captured)
+
+        with mock.patch.object(opds, "discard_capture", side_effect=held_discard) as discard:
+            job = self.service.start_capture(token)
+            self.assertTrue(cleaning.wait(15))
+            held = self.service.get_capture_status(job)
+            self.assertEqual(len(self.staging_files()), 1)
+            self.assertEqual((held["status"], held["error"]), ("capturing", ""))
+            with self.assertRaises(importer.ImportRefused) as refused:
+                self.service.start_capture(token)
+            self.assertEqual(refused.exception.status, 409)
+            self.assertIn("already in progress", str(refused.exception))
+            proceed.set()
+            status = self.wait_captured(job)
+            self.assertEqual(self.staging_files(), [])
+            self.assertEqual(discard.call_count, 1)
+        self.assertEqual(status["status"], expected_status)
+        self.assertIsNone(status["confirmation_token"])
+        return status
+
+    def assert_next_capture_works(self, token):
+        """Start at once; a leftover file or a slot still held would refuse this with a 409."""
+        status = self.wait_captured(self.service.start_capture(token))
+        self.assertEqual(status["status"], "captured")
+        self.service.discard_capture(status["confirmation_token"])
+        self.assertEqual(self.staging_files(), [])
+
+    def test_a_refused_capture_deletes_its_file_before_it_reports_failed(self):
+        token = self.browse_preview()
+        with mock.patch.object(importer, "_validate_epub_bytes",
+                               side_effect=importer.ImportRefused("EPUB archive refused: synthetic")):
+            status = self.assert_cleanup_comes_first(token, "failed")
+        self.assertEqual(status["error"], "EPUB archive refused: synthetic")
+        self.assert_next_capture_works(token)
+
+    def test_an_unexpected_error_deletes_the_file_before_it_reports_failed(self):
+        token = self.browse_preview()
+        with mock.patch.object(importer, "_fd_sha256_and_bytes", side_effect=OSError("boom")):
+            status = self.assert_cleanup_comes_first(token, "failed")
+        self.assertEqual(status["error"], "Capture failed: OSError")
+        self.assert_next_capture_works(token)
+
+    def test_a_cancelled_capture_deletes_its_file_before_it_reports_cancelled(self):
+        token = self.browse_preview()
+        with mock.patch.object(
+                importer, "_validate_epub_bytes",
+                side_effect=lambda raw: self.service.cancel_capture(self.service._live_job)):
+            status = self.assert_cleanup_comes_first(token, "cancelled")
+        self.assertEqual(status["error"], "Capture cancelled.")
+        self.assert_next_capture_works(token)
+
+    def test_a_cleanup_error_keeps_the_first_error_and_frees_the_slot(self):
+        token = self.browse_preview()
+        endings = (
+            ("failed", "EPUB archive refused: synthetic",
+             importer.ImportRefused("EPUB archive refused: synthetic")),
+            ("failed", "Capture failed: RuntimeError", RuntimeError("synthetic")),
+            ("cancelled", "Capture cancelled.", opds.CancelledError("cancelled")),
+        )
+        for cleanup_error in (PermissionError(13, "Permission denied"), RuntimeError("cleanup")):
+            for expected_status, expected_error, failure in endings:
+                with self.subTest(cleanup=type(cleanup_error).__name__, error=expected_error):
+                    seen = []
+
+                    def failing_discard(_captured, cleanup_error=cleanup_error, seen=seen):
+                        live = self.service._live_job
+                        seen.append(live and self.service.get_capture_status(live)["status"])
+                        raise cleanup_error
+
+                    with (mock.patch.object(importer, "_validate_epub_bytes", side_effect=failure),
+                          mock.patch.object(opds, "discard_capture", side_effect=failing_discard)):
+                        job = self.service.start_capture(token)
+                        status = self.wait_captured(job)
+                    self.assertEqual(seen, ["capturing"])
+                    self.assertEqual((status["status"], status["error"]),
+                                     (expected_status, expected_error))
+                    # The file that could not be deleted still blocks the next capture.
+                    self.assertEqual(len(self.staging_files()), 1)
+                    with self.assertRaises(importer.ImportRefused) as refused:
+                        self.service.start_capture(token)
+                    self.assertEqual(refused.exception.status, 409)
+                    self.assertIn("residue", str(refused.exception))
+                    for name in self.staging_files():
+                        (Path(self.data_dir) / "calibre_staging" / name).unlink()
+        self.assert_next_capture_works(token)
+
+    def test_a_new_capture_can_start_as_soon_as_the_last_one_shows_its_end(self):
+        token = self.browse_preview()
+        review = opds.CrossOriginReviewRequired("https://other.example")
+        endings = (
+            ("failed", "capture_epub", opds.OpdsError("synthetic")),
+            ("cancelled", "capture_epub", opds.CancelledError("cancelled")),
+            ("review_required", "capture_epub", review),
+            ("failed", "discard_capture", OSError("synthetic")),
+        )
+        real_release = self.service._release_live
+        for expected_status, name, failure in endings:
+            with self.subTest(status=expected_status, where=name):
+                seen = []
+
+                def look_from_outside(job, seen=seen):
+                    # A held lock hides the job; without it, others see it now.
+                    if self.service._lock.acquire(blocking=False):
+                        seen.append(self.service.get_capture_status(job)["status"])
+                        self.service._lock.release()
+
+                def release_with_rival(job, look_from_outside=look_from_outside):
+                    rival = threading.Thread(target=look_from_outside, args=(job,))
+                    rival.start()
+                    rival.join(15)
+                    real_release(job)
+
+                with (mock.patch.object(opds, name, side_effect=failure),
+                      mock.patch.object(importer, "_validate_epub_bytes",
+                                        side_effect=importer.ImportRefused("synthetic")),
+                      mock.patch.object(self.service, "_release_live",
+                                        side_effect=release_with_rival) as release):
+                    status = self.wait_captured(self.service.start_capture(token))
+                self.assertEqual(status["status"], expected_status)
+                self.assertEqual(release.call_count, 1)
+                self.assertEqual(seen, [])
+                for leftover in self.staging_files():
+                    (Path(self.data_dir) / "calibre_staging" / leftover).unlink()
+        self.assert_next_capture_works(token)
+
+    def test_no_other_path_frees_the_slot_while_the_file_is_still_there(self):
+        def import_ok(status):
+            self.service.import_confirmed(
+                status["confirmation_token"], status["sha256"], lambda raw, name: {})
+
+        def import_failing(status):
+            with self.assertRaisesRegex(RuntimeError, "synthetic"):
+                self.service.import_confirmed(
+                    status["confirmation_token"], status["sha256"],
+                    mock.Mock(side_effect=RuntimeError("synthetic")))
+
+        def expire(_status):
+            with mock.patch.object(self.service, "_ttl", -1.0):
+                self.service.purge_expired()
+
+        token = self.browse_preview()
+        endings = {
+            "discard": lambda status: self.service.discard_capture(status["confirmation_token"]),
+            "import": import_ok,
+            "failed import": import_failing,
+            "config change": lambda status: self.service.on_config_changed(),
+            "expiry": expire,
+        }
+        real_delete = self.service._delete_owned
+        for name, end_capture in endings.items():
+            with self.subTest(name):
+                status = self.wait_captured(self.service.start_capture(token))
+                self.assertEqual(status["status"], "captured")
+                refusals = []
+
+                def try_new_capture(refusals=refusals):
+                    # A held lock makes a new capture wait for the delete. Without
+                    # it, the new capture runs now and must not meet the old file.
+                    if self.service._lock.acquire(blocking=False):
+                        self.service._lock.release()
+                        try:
+                            self.service.start_capture(token)
+                        except importer.ImportRefused as exc:
+                            refusals.append(str(exc))
+
+                def delete_with_rival(path, try_new_capture=try_new_capture):
+                    rival = threading.Thread(target=try_new_capture)
+                    rival.start()
+                    rival.join(15)
+                    self.assertFalse(rival.is_alive())
+                    return real_delete(path)
+
+                with mock.patch.object(self.service, "_delete_owned",
+                                       side_effect=delete_with_rival) as delete:
+                    end_capture(status)
+                self.assertEqual(delete.call_count, 1)
+                self.assertEqual(refusals, [])
+                self.assertEqual(self.staging_files(), [])
+        self.assert_next_capture_works(token)
+
+
 if __name__ == "__main__":
     unittest.main()
