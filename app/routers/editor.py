@@ -37,7 +37,7 @@ import uuid
 import zipfile
 from bisect import bisect_right
 from contextlib import contextmanager, ExitStack
-from typing import Annotated, List, Optional
+from typing import TYPE_CHECKING, Annotated, List, Optional
 from core import ScriptJSONRoute
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, Path as PathParameter
 from fastapi.responses import Response
@@ -719,9 +719,16 @@ class OutlierCheckRequest(BaseModel):
     expected_book_token: str = Field(pattern=r'^[0-9a-f]{64}$')
 
 
+# FastAPI injects a Request. Direct Python callers can omit it.
+if TYPE_CHECKING:
+    _AudiobookRequest = Request | None
+else:
+    _AudiobookRequest = Request
+
+
 @router.head("/api/audiobook")
 @router.get("/api/audiobook")
-async def get_audiobook(request: Request = None):
+async def get_audiobook(request: _AudiobookRequest = None):
     expected = get_export_reader_identity(DATA_DIR)
     _require_export_download(AUDIOBOOK_PATH, "Audiobook not found",
                              probe=request is not None and request.method == "HEAD")
