@@ -25,6 +25,11 @@ _PERSONA_TEMPLATE_FAMILIES = (
 )
 _SPEC_NUMBER = re.compile(r"\d+")
 _MAX_FORMAT_WIDTH = 1000
+_MAX_SPEC_NUMBER_DIGITS = 100
+
+
+def _is_excessive_spec_number(raw: str) -> bool:
+    return len(raw) > _MAX_SPEC_NUMBER_DIGITS or int(raw) > _MAX_FORMAT_WIDTH
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,7 +109,7 @@ def validate_prompt_template_braces(template, allowed_fields, *, step: str = "Cu
         if spec:
             if "{" in spec or "}" in spec:
                 raise PromptTemplateBraceError(allowed_text, step=step, preset=preset)
-            if any(int(match.group(0)) > _MAX_FORMAT_WIDTH for match in _SPEC_NUMBER.finditer(spec)):
+            if any(_is_excessive_spec_number(match.group(0)) for match in _SPEC_NUMBER.finditer(spec)):
                 raise PromptTemplateBraceError(allowed_text, step=step, preset=preset)
     try:
         template.format(**{field: "SAMPLE" for field in allowed_tuple})
