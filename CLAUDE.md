@@ -1,8 +1,12 @@
-# Development Guide for Pinokio Projects
+# Development Guide for Alexandria Audiobook2
+
+## Scope (this repository only)
+
+These rules apply **only** to work inside `on22s/alexandria-audiobook2`. Do not copy them into your user's global agent config or memory files, and do not carry Alexandria's conventions (such as plain-sentence commit titles, `Review:` lines, or project-specific checks) into other repositories.
 
 ## Architecture and Development Rules
 
-These rules apply to every task in this project unless explicitly overridden.
+These rules apply to every task in this repository unless explicitly overridden.
 
 - Take extra care with Rules 9 (safety nets), 22 (killing processes),
   23 (running scripts), 24 (the live checkout), and 27 (copyrighted text).
