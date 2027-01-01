@@ -247,10 +247,11 @@ def _build_source_state(source_path: str,
     try:
         source_text = alignment.load_source(source_path)
     except alignment.EpubMarkupRefusal as error:
-        # A source EPUB with markup the pipeline refuses (a UTF-32 member, or
-        # a document starting with U+0000) cannot guide chunking (#2448).
+        # A source file that the pipeline refuses (unsupported format,
+        # undecodable text, or refused EPUB markup such as UTF-32 / leading
+        # U+0000) cannot guide chunking (#2448, #4652, #4653, #4669).
         # Name it and exit non-zero instead of a traceback.
-        sys.exit(f"Source EPUB cannot be used for guided chunking: {error}")
+        sys.exit(f"Source file cannot be used for guided chunking: {error}")
     source_text = alignment.clean_source_text(source_text)
     logger.info(f"  ├─ Source: {len(source_text):,} characters")
 
