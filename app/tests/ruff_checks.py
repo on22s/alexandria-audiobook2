@@ -17,7 +17,7 @@ from unittest.mock import patch
 
 import ruff_gate
 from tests.old_python_start import OLD_PYTHON_PROMISE
-from tests.test_support import get_isolated_git_environment
+from tests.test_support import app_python_files, get_isolated_git_environment
 
 
 def _is_import_of(node, module):
@@ -151,7 +151,7 @@ class RuffGateTests(unittest.TestCase):
     def test_every_hypothesis_test_uses_the_shared_profile(self):
         tests = Path(__file__).parent
         found = {path: get_hypothesis_imports_without_profile(path.read_text(encoding="utf-8"))
-                 for path in sorted(tests.rglob("*.py")) if path != tests / "hypothesis_profile.py"}
+                 for path in app_python_files(tests) if path != tests / "hypothesis_profile.py"}
         self.assertGreater(len(found), 1000, "the search must find the test modules")
         self.assertEqual([], [f"{path.relative_to(tests.parent).as_posix()}:{line}" for path, lines in found.items() for line in lines],
                          "Add `from tests import hypothesis_profile` above the tests. Without it, a run can be slow, can differ "
