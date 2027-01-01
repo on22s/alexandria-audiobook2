@@ -234,6 +234,86 @@ class RouteTests(unittest.TestCase):
             asyncio.run(voices_module.save_version_timeline("ZAVY", voices_module.VersionTimelineRequest(points=points)))
         self.assertEqual(409, caught.exception.status_code)
 
+    def test_a_gender_review_shows_once_and_a_damaged_channel_is_refused(self):
+        script = []
+        for i in range(10):
+            script += [line("ZAVY", f"Here {i}.", "female", "adult"),
+                       dict(line("ZAVY", f"Wait {i}.", "female", "adult"), voice_channel="telepathy")]
+        script[0]["speaker_trait_seed"] = {"gender": "male", "age_group": "adult"}
+        for path in (self.script_path, self.chunks_path):
+            Path(path).write_text(json.dumps(script), encoding="utf-8")
+        states = asyncio.run(voices_module.get_voice_state_timeline("ZAVY"))["states"]
+        self.assertEqual([0], [s["from_entry"] for s in states if s["possible_gender_reveal"]])
+        script[1]["voice_channel"] = "whisper"
+        Path(self.script_path).write_text(json.dumps(script), encoding="utf-8")
+        with self.assertRaises(HTTPException):
+            asyncio.run(voices_module.get_voice_state_timeline("ZAVY"))
+
+    def test_malformed_voice_channel_returns_client_error_across_state_routes(self):
+        for metadata in ({"voice_channel": "bogus"}, {"speaker_trait_seed": {"gender": 3}}):
+            with self.subTest(metadata=metadata):
+                self.check_invalid_metadata(metadata)
+
+    def check_invalid_metadata(self, metadata):
+        from book_state_transaction import ensure_book_state, get_book_snapshot, get_book_snapshot_token
+        with tempfile.TemporaryDirectory() as book_dir:
+            sp = os.path.join(book_dir, "annotated_script.json")
+            vp = os.path.join(book_dir, "voice_config.json")
+            cp = os.path.join(book_dir, "chunks.json")
+            bad_script = [dict(line("ZAVY", "Here.", age="child"), **metadata)]
+            Path(sp).write_text(json.dumps(bad_script), encoding="utf-8")
+            Path(cp).write_text(json.dumps([{"speaker": "ZAVY", "text": "Here."}]), encoding="utf-8")
+            state_id = "state_000000000000000000000000"
+            Path(vp).write_text(json.dumps({
+                "ZAVY": {"type": "custom", "voice": "Ryan",
+                         "versions": {state_id: {"type": "custom", "voice": "Ryan",
+                                                 "persona_state": {"from_entry": 0}}}}
+            }), encoding="utf-8")
+            book_patches = [patch_family(VOICE_ROUTE_MODULES, "SCRIPT_PATH", sp),
+                            patch_family(VOICE_ROUTE_MODULES, "VOICE_CONFIG_PATH", vp),
+                            patch_family(VOICE_ROUTE_MODULES, "CHUNKS_PATH", cp)]
+            for patcher in book_patches:
+                patcher.__enter__()
+            try:
+                with ensure_book_state(book_dir):
+                    token = get_book_snapshot_token(
+                        get_book_snapshot(book_dir, allow_missing_script=True, include_voices=False))
+                with self.assertRaises(HTTPException) as refused:
+                    asyncio.run(voices_module.get_voices())
+                self.assertEqual(400, refused.exception.status_code)
+                before = Path(vp).read_bytes()
+                for label, action in (
+                    ("state_timeline", lambda: asyncio.run(voices_module.get_voice_state_timeline("ZAVY"))),
+                    ("persona_steps", lambda: asyncio.run(voices_module.get_persona_steps())),
+                    ("save_persona_step", lambda: asyncio.run(voices_module.save_persona_step(
+                        voices_module.PersonaDescriptionRequest(
+                            speaker="ZAVY", version_id=state_id, book_token=token, description="Warm")))),
+                    ("design_lines", lambda: asyncio.run(voices_module.get_voice_design_lines(
+                        "ZAVY", version_id=state_id, book_token=token))),
+                    ("save_version", lambda: asyncio.run(voices_module.save_voice_version(
+                        "ZAVY", voices_module.VoiceVersionRequest(
+                            version_id=state_id, config={"type": "custom", "voice": "Ryan"}, book_token=token)))),
+                    ("remove_version", lambda: asyncio.run(voices_module.remove_voice_version(
+                        "ZAVY", state_id, book_token=token))),
+                    ("approval", lambda: asyncio.run(voices_module.set_voice_approval(
+                        "ZAVY", voices_module.VoiceApprovalRequest(
+                            version_id=state_id, persona_status="approved", book_token=token)))),
+                    ("generate_personas", lambda: asyncio.run(voices_module.generate_personas(
+                        None, voices_module.GeneratePersonasRequest(
+                            speaker="ZAVY", state_version=state_id, book_token=token)))),
+                    ("suggest_voices", lambda: voices_module._suggest_voices_impl(
+                        voices_module.SuggestVoicesRequest(
+                            characters=["ZAVY"], state_version=state_id, book_token=token))),
+                ):
+                    with self.subTest(route=label):
+                        with self.assertRaises(HTTPException) as caught:
+                            action()
+                        self.assertEqual(409, caught.exception.status_code)
+                self.assertEqual(before, Path(vp).read_bytes())
+            finally:
+                for patcher in reversed(book_patches):
+                    patcher.__exit__(None, None, None)
+
     def test_the_suggestion_maps_states_to_chunks_and_ranks_sources(self):
         got = asyncio.run(voices_module.get_voice_state_timeline("ZAVY"))
         self.assertEqual([1, 29], [s["from_index"] for s in got["states"]])

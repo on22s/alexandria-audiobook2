@@ -81,7 +81,6 @@ from timeline_anchors import (
 )
 from speaker_traits import (
     get_persona_state_chunk_indices,
-    get_persona_state_targets,
     get_state_version_identity,
     is_possible_gender_reveal,
     is_state_version_current,
@@ -137,6 +136,7 @@ from rudeus_voice_common import (
     _get_book_voice_manager,
     _get_lora_adapter_id,
     _get_saved_candidates,
+    _get_validated_persona_state_targets,
     _get_voice_json_or_default,
     _get_voice_with_checked_archive,
     _read_voice_json,
@@ -626,10 +626,7 @@ async def get_voice_state_timeline(speaker: str):
     def build_suggestions(script, chunks, voice_config, name, entry, applied):
         # One pass, exact speaker identity: the same targets every state route
         # and the validator use (C14: "Lee" and "LEE" are different people).
-        try:
-            state_targets = get_persona_state_targets(script)
-        except ValueError as exc:
-            _refuse_unverified_timeline_chunks(exc)
+        state_targets = _get_validated_persona_state_targets(script)
         targets = state_targets.get(name.strip(), [])
         targets_by_entry = {index: target for target in targets
                             for index in target.get("from_entries", [target["from_entry"]])}

@@ -62,6 +62,7 @@ from rudeus_voice_common import (
     _enter_read_admission,
     _get_book_voice_manager,
     _get_lora_adapter_id,
+    _get_validated_persona_state_targets,
     _get_voice_json_or_default,
     _refuse_reserved_delivery_version,
     _require_book_token,
@@ -360,7 +361,7 @@ def get_validated_voice_changes(speaker, before, after, *, check_timeline=False,
     if not changed_states and not state_points:
         return after
     script = _get_voice_json_or_default(SCRIPT_PATH, [])
-    targets = get_persona_state_targets(script)
+    targets = _get_validated_persona_state_targets(script)
     if speaker == "NARRATOR":
         speaker = get_script_narrator_speaker()
     by_id = {target["version_id"]: target for target in targets.get(speaker, [])}

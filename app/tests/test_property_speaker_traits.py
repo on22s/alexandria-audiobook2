@@ -89,6 +89,9 @@ class SpeakerTraitsPropertyTests(unittest.TestCase):
     @example(["outward", "inner_monologue", "outward"])
     def test_channel_evidence_partitions_exact_speaker_lines(self, channels):
         lines = [dict(_line("male", "adult"), voice_channel=c, text=str(i)) for i, c in enumerate(channels)]
+        if set(channels) == {"outward"}:
+            self.assertEqual({}, traits.get_persona_state_targets(lines))
+            return
         targets = traits.get_persona_state_targets(lines)["KAI"]
         self.assertEqual(len(set(channels)), len(targets))
         for target in targets:
