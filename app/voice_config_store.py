@@ -33,9 +33,9 @@ class _CompactJSONEncoder(json.JSONEncoder):
         super().__init__(**options)
 
 
-def _get_encoded_voices(config, limit, newline, *, is_compact):
+def _get_encoded_voices(config, limit, newline, *, is_compact, allow_nan=False):
     """-> the JSON bytes, or None as soon as they pass `limit`. Indents can turn 1 MiB of deep lists into 80 MiB."""
-    encoder = json.JSONEncoder(ensure_ascii=False, allow_nan=False, indent=None if is_compact else 2,
+    encoder = json.JSONEncoder(ensure_ascii=False, allow_nan=allow_nan, indent=None if is_compact else 2,
                                separators=(",", ":") if is_compact else None)
     payload = bytearray()
     for piece in encoder.iterencode(config):
@@ -60,14 +60,14 @@ def get_voice_config_write_options(config, path, *, needs_indents=False):
     A file that is too large already can still be saved while the app can read it, so the user can make it smaller.
     `needs_indents` is for `atomic_json_write_pair`, which has no encoder."""
     from project_scope_files import MAX_SCOPE_METADATA_BYTES
-    if _get_encoded_voices(config, MAX_VOICE_CONFIG_BYTES, os.linesep, is_compact=False) is not None:
+    if _get_encoded_voices(config, MAX_VOICE_CONFIG_BYTES, os.linesep, is_compact=False, allow_nan=True) is not None:
         return {}
     try:
         is_already_too_large = os.path.getsize(path) > MAX_VOICE_CONFIG_BYTES
     except OSError:
         is_already_too_large = False
     limit = MAX_SCOPE_METADATA_BYTES if is_already_too_large else MAX_VOICE_CONFIG_BYTES
-    if _get_encoded_voices(config, limit, os.linesep, is_compact=not needs_indents) is None:
+    if _get_encoded_voices(config, limit, os.linesep, is_compact=not needs_indents, allow_nan=True) is None:
         raise VoiceConfigTooLargeError(
             f"The voices were not saved, because their file would be larger than {limit // 1024**2} MiB and the app could "
             "not read it again. Remove saved voices or long notes that you no longer need, then try again.")

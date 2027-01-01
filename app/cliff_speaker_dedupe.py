@@ -337,6 +337,8 @@ def _has_own_voice(name, card):
 def _is_voice_finished(card):
     """Whether the recording, the adapter, the description or the group of the kind of voice that was picked is there."""
     from tts import voice_category
+    if not isinstance(card, dict):
+        return False
     needed = {"clone": ("ref_audio", "ref_text"), "lora": ("adapter_path",), "design": ("description",), "ensemble": ("members",)}
     return all(card.get(field) for field in needed.get(voice_category(card), ()))
 
@@ -346,12 +348,15 @@ def _is_voice_missing(card, is_usable):
 
     The local model speaks a design voice without a description, and a voice change can bring a finished voice."""
     from tts import active_version_id, get_voice_alias, get_voice_change_lines, get_voice_config_for_version, voice_category
+    if not isinstance(card, dict):
+        return False
     try:
         used = [get_voice_config_for_version(card, active_version_id(card, line)) for line in get_voice_change_lines({"": card})]
-    except ValueError:  # a damaged voice change, which generation reports
+    except (AttributeError, TypeError, ValueError):  # a damaged voice change, which generation reports
         used = [card]
     return not (any(get_voice_alias(voice) or _is_voice_finished(voice) for voice in (card, *used))
-                or any(voice_category(voice) == "design" and (is_usable is None or is_usable(voice)) for voice in used))
+                or any(isinstance(voice, dict) and voice_category(voice) == "design" and (is_usable is None or is_usable(voice))
+                       for voice in used))
 
 
 def _is_voice_usable(card, config, busy_folders=None):
@@ -470,6 +475,85 @@ def _get_take_change_lines(*casts):
     return sorted(lines)
 
 
+def _build_retry_component_finder(cfg, mapping, remaining_speakers):
+    """Build iterative union-find components over cards, joins, links, and shared speaker identities (#4723)."""
+    from speaker_identity import get_joined_names, get_person_key, get_speaker_identity_key
+    from tts import get_ensemble_member_names, get_voice_alias, get_voice_config_for_version, voice_category
+
+    parent = {}
+
+    def find(node):
+        if node not in parent:
+            return None
+        root = node
+        while parent[root] != root:
+            root = parent[root]
+        cur = node
+        while cur != root:
+            nxt = parent[cur]
+            parent[cur] = root
+            cur = nxt
+        return root
+
+    def union(a, b):
+        if a not in parent:
+            parent[a] = a
+        if b not in parent:
+            parent[b] = b
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    known = set(cfg) if isinstance(cfg, dict) else set()
+    if mapping:
+        try:
+            joins = get_joined_names(mapping)
+        except ValueError:
+            joins = mapping
+        known.update(joins)
+        known.update(joins.values())
+    else:
+        joins = {}
+    for sp in remaining_speakers or ():
+        known.add(sp)
+    for name in known:
+        parent.setdefault(name, name)
+
+    if isinstance(cfg, dict):
+        for name, card in cfg.items():
+            if not isinstance(card, dict):
+                continue
+            versions = card.get("versions")
+            for version in (None, *(versions if isinstance(versions, dict) else ())):
+                try:
+                    state = get_voice_config_for_version(card, version)
+                except (AttributeError, TypeError, ValueError):
+                    continue
+                alias = get_voice_alias(state)
+                if alias and alias in known:
+                    union(name, alias)
+                elif isinstance(state, dict) and voice_category(state) == "ensemble":
+                    for member in get_ensemble_member_names(state):
+                        if member in known:
+                            union(name, member)
+    for src, dst in joins.items():
+        union(src, dst)
+    by_person = {}
+    by_identity = {}
+    for name in list(parent):
+        person = get_person_key(name)
+        if person:
+            first = by_person.setdefault(person, name)
+            if first != name:
+                union(first, name)
+        identity = get_speaker_identity_key(name)
+        if identity:
+            first = by_identity.setdefault(identity, name)
+            if first != name:
+                union(first, name)
+    return find
+
+
 def _remapped_voice_config(cfg, mapping, *, keep_sources=(), is_usable=None, **options):
     """Return (remapped_config, moved) without touching `cfg`. `_get_voice_remap_plan` has the rules and the options.
 
@@ -485,27 +569,46 @@ def _remapped_voice_config(cfg, mapping, *, keep_sources=(), is_usable=None, **o
         return checked[key]
 
     get_spoken_lines = cache(partial(_get_spoken_lines, options.get("reviewed_entries", ())))
-    get_plan = partial(_get_voice_remap_plan, cfg, mapping, is_usable=is_usable and is_usable_once, get_spoken_lines=get_spoken_lines,
-                       get_spoken_changes=cache(partial(_get_spoken_changes, cfg, get_spoken_lines)), **options)
+    shared_cache = {}
+    get_plan = partial(_get_voice_remap_plan, cfg, mapping, is_usable=is_usable and is_usable_once,
+                       get_spoken_lines=get_spoken_lines,
+                       get_spoken_changes=cache(partial(_get_spoken_changes, cfg, get_spoken_lines)),
+                       _shared=shared_cache, **options)
     kept = set(keep_sources or ())
     result, moved, silent, needed = get_plan(keep_sources=kept)
+    find_component = _build_retry_component_finder(cfg, mapping, options.get("remaining_speakers", ())) if needed else None
+    failed_by_component = {}
     while needed:
+        chosen = None
         for name in needed:
+            comp = find_component(name) if find_component is not None else None
+            if comp is not None and name in failed_by_component.get(comp, ()):
+                continue
             try:
                 plan = get_plan(keep_sources={*kept, name}, accepted=(result, silent))
             except (AttributeError, TypeError, ValueError):  # a damaged card must not stop a join that has a plan
+                if comp is not None:
+                    failed_by_component.setdefault(comp, set()).add(name)
                 continue
             if plan[2] < silent:
+                chosen = name
                 break
-        else:
+            if comp is not None:
+                failed_by_component.setdefault(comp, set()).add(name)
+        if chosen is None:
             break
-        kept.add(name)
+        kept.add(chosen)
+        comp = find_component(chosen) if find_component is not None else None
+        if comp is None:
+            failed_by_component.clear()
+        else:
+            failed_by_component.pop(comp, None)
         result, moved, silent, needed = plan
     return result, moved
 
 
 def _get_voice_remap_plan(cfg, mapping, *, get_spoken_lines, get_spoken_changes, keep_sources=(), remaining_speakers=(),
-                          original_speakers=None, is_usable=None, reviewed_entries=(), accepted=None):
+                          original_speakers=None, is_usable=None, reviewed_entries=(), accepted=None, _shared=None):
     """Return (remapped_config, moved, silent, needed).
 
     `silent` has each speaker and voice change without a voice, where the speaker or a name joined into them had one.
@@ -531,28 +634,43 @@ def _get_voice_remap_plan(cfg, mapping, *, get_spoken_lines, get_spoken_changes,
     """
     from delivery_clips import get_spoken_version_id, is_delivery_version_id
     from replaced_voice_lines import get_person_words, get_voice_card_entry
-    from speaker_identity import get_joined_names, get_person_key
+    from speaker_identity import get_joined_names, get_person_key, get_speaker_identity_key
     from timeline_anchors import TIMELINE_KEYS, get_style_timeline_index, resolve_timeline_anchors
     from tts import (VERSION_OVERLAY_EXCLUDED, active_version_id, get_chunk_render_voice_selection,
                      get_effective_saved_alias, get_ensemble_member_names, get_materialized_voice_entry,
                      get_resolved_speaker, get_shared_voice_name, get_version_fields, get_voice_alias,
                      get_voice_change_lines, get_voice_config_for_version, get_voice_config_key,
-                     get_voice_render_identity, iter_dispatch_voice_names, resolve_flat_ensemble_members,
-                     voice_category)
+                     get_voice_render_identity, is_narrator_name, iter_dispatch_voice_names,
+                     resolve_flat_ensemble_members, voice_category)
     from voice_candidates import get_refused_fields
     from voice_collisions import get_saved_spellings, get_split_people, is_split_person
 
     if is_voice_config_depth_exceeded(cfg):
         raise ValueError("Voice configuration nesting exceeds maximum supported depth")
 
+    shared = {} if _shared is None else _shared
+
     # Read changes at their actual lines. Keep the original points, including
     # their fallback indices, on every card that we write back.
-    scheduled = resolve_timeline_anchors(cfg)
+    if "scheduled" not in shared:
+        shared["scheduled"] = resolve_timeline_anchors(cfg)
+    scheduled = shared["scheduled"]
 
     def get_scheduled(voices):
-        return scheduled if voices is cfg else resolve_timeline_anchors(voices)
+        return scheduled if voices is cfg or voices is scheduled else resolve_timeline_anchors(voices)
+
+    cfg_stored_keys = shared.setdefault("cfg_stored_keys", {})
 
     def get_stored_key(speaker, voices):
+        if voices is scheduled or voices is cfg:
+            if speaker in cfg_stored_keys:
+                return cfg_stored_keys[speaker]
+            try:
+                key = get_voice_config_key(speaker, scheduled)
+            except AttributeError:
+                key = None
+            cfg_stored_keys[speaker] = key
+            return key
         try:
             return get_voice_config_key(speaker, voices)
         except AttributeError:  # Generation reports a malformed legacy style on its own line.
@@ -568,13 +686,14 @@ def _get_voice_remap_plan(cfg, mapping, *, get_spoken_lines, get_spoken_changes,
             remaining.setdefault(key, set()).add(speaker)
         elif key == speaker:
             unbound[speaker] = get_person_key(speaker)
-    sources, protected = {}, set()
+    sources, protected, script_sources = {}, set(), {}
     for name, root in script_joins.items():
         try:
             source, _ = get_voice_card_entry(scheduled, name, same_person_only=True)
         except AttributeError:  # Leave the implicated saved cards available for repair.
             continue
         if source is not None:
+            script_sources[name] = source
             if source not in sources or name == source:
                 sources[source] = root
             if name in (keep_sources or ()):
@@ -584,15 +703,157 @@ def _get_voice_remap_plan(cfg, mapping, *, get_spoken_lines, get_spoken_changes,
     for source, root in sources.items():
         by_root.setdefault(root, []).append(source)
 
+    def _inspect_voices_graph(voices):
+        """Precompute card reference edges, alias edges, and per-card change lines for one resolved map."""
+        edges, alias_edges, card_lines, bad_cards, narrator_cards = {}, {}, {}, set(), set()
+        for key, card in voices.items():
+            if is_narrator_name(key):
+                narrator_cards.add(key)
+            if not isinstance(card, dict):
+                continue
+            if card.get("narrator_strategy"):
+                narrator_cards.add(key)
+            lines_for_card = set()
+            for field in (*TIMELINE_KEYS, "delivery_lines"):
+                points = card.get(field)
+                if not points:
+                    continue
+                if not isinstance(points, (list, tuple)):
+                    bad_cards.add(key)
+                    continue
+                for point in points:
+                    try:
+                        lines_for_card.add(get_style_timeline_index(point))
+                    except (AttributeError, TypeError, ValueError):
+                        bad_cards.add(key)
+            if lines_for_card:
+                card_lines[key] = lines_for_card
+            versions = card.get("versions")
+            if versions is not None and not isinstance(versions, dict):
+                bad_cards.add(key)
+            for version in (None, *(versions if isinstance(versions, dict) else ())):
+                try:
+                    state = get_voice_config_for_version(card, version)
+                except (AttributeError, TypeError, ValueError):
+                    bad_cards.add(key)
+                    continue
+                if not isinstance(state, dict):
+                    continue
+                if state.get("narrator_strategy"):
+                    narrator_cards.add(key)
+                alias = get_voice_alias(state)
+                if alias:
+                    edges.setdefault(key, set()).add(alias)
+                    alias_edges.setdefault(key, set()).add(alias)
+                elif voice_category(state) == "ensemble":
+                    members = get_ensemble_member_names(state)
+                    if members:
+                        edges.setdefault(key, set()).update(members)
+        return edges, alias_edges, card_lines, bad_cards, narrator_cards
+
+    voices_graph_cache = {}
+    if "scheduled_graph" not in shared:
+        shared["scheduled_graph"] = _inspect_voices_graph(scheduled)
+    voices_graph_cache[id(scheduled)] = (scheduled, shared["scheduled_graph"])
+
+    def get_voices_graph(voices):
+        cached = voices_graph_cache.get(id(voices))
+        if cached is not None and cached[0] is voices:
+            return cached[1]
+        info = _inspect_voices_graph(voices)
+        voices_graph_cache[id(voices)] = (voices, info)
+        return info
+
+    def get_subgraph_info(voices, names):
+        """-> (reached_keys, local_lines_or_None, is_pure_subgraph).
+
+        `is_pure_subgraph` is False when a narrator/narrator_strategy or malformed timeline is reached,
+        so callers fall back to global change lines with zero semantic drift.
+        """
+        edges, _, card_lines, bad_cards, narrator_cards = get_voices_graph(voices)
+        pending = []
+        for n in names:
+            if n is not None:
+                pending.append(n)
+                stored = get_stored_key(n, voices)
+                if stored is not None and stored != n:
+                    pending.append(stored)
+        reached = set()
+        lines = {0}
+        pure = True
+        while pending:
+            key = pending.pop()
+            if key in reached:
+                continue
+            reached.add(key)
+            if key in narrator_cards or key in bad_cards or is_narrator_name(key):
+                pure = False
+            if key in card_lines:
+                lines.update(card_lines[key])
+            if key not in voices:
+                stored = get_stored_key(key, voices)
+                if stored is not None and stored not in reached:
+                    pending.append(stored)
+            pending.extend(edges.get(key, ()))
+        return reached, (sorted(lines) if pure else None), pure
+
+    def can_reach_alias_cycle(start, target=None):
+        """Whether `start` can reach `target` or any cycle in `scheduled`'s static alias graph."""
+        cache_cycles = shared.setdefault("cfg_alias_cycle", {})
+        cache_key = (start, target)
+        if cache_key in cache_cycles:
+            return cache_cycles[cache_key]
+        _, alias_edges, _, bad_cards, _ = shared["scheduled_graph"]
+        if start in bad_cards or (target is not None and start == target):
+            cache_cycles[cache_key] = True
+            return True
+        state = {}  # 1: visiting, 2: done-no-cycle
+        stack = [(start, iter(alias_edges.get(start, ())))]
+        state[start] = 1
+        while stack:
+            node, it = stack[-1]
+            try:
+                nxt = next(it)
+            except StopIteration:
+                state[node] = 2
+                stack.pop()
+                continue
+            if nxt not in scheduled:
+                stored = get_stored_key(nxt, scheduled)
+                if stored is not None:
+                    nxt = stored
+            if nxt in bad_cards or (target is not None and nxt == target) or state.get(nxt) == 1:
+                cache_cycles[cache_key] = True
+                return True
+            if nxt not in state:
+                state[nxt] = 1
+                stack.append((nxt, iter(alias_edges.get(nxt, ()))))
+        cache_cycles[cache_key] = False
+        return False
+
     def get_line_voices(voices, name, line):
         speaker, cards, _ = get_chunk_render_voice_selection(voices, name, {}, line)
         voice = cards.get(speaker)
-        if not voice:
+        if not voice or not isinstance(voice, dict):
             return ()
         members = resolve_flat_ensemble_members(cards, voice) if voice_category(voice) == "ensemble" else ()
-        return (voice, *(cards[member] for member in members))
+        line_voices = (voice, *(cards[member] for member in members))
+        return line_voices if all(isinstance(item, dict) for item in line_voices) else ()
+
+    cfg_has_voice_cache = shared.setdefault("cfg_has_voice", {})
+    cfg_line_usable_cache = shared.setdefault("cfg_line_usable", {})
 
     def has_voice(voices, name, line):
+        if voices is scheduled:
+            key = (name, line)
+            if key in cfg_has_voice_cache:
+                return cfg_has_voice_cache[key]
+            try:
+                val = bool(get_line_voices(voices, name, line))
+            except (AttributeError, TypeError, ValueError):
+                val = False
+            cfg_has_voice_cache[key] = val
+            return val
         try:
             return bool(get_line_voices(voices, name, line))
         except (AttributeError, TypeError, ValueError):  # damaged card, loop or missing member
@@ -601,18 +862,32 @@ def _get_voice_remap_plan(cfg, mapping, *, get_spoken_lines, get_spoken_changes,
     def get_lost_voices(before, after, names, moved=None):
         """Speakers losing a working interval, including after selecting a saved version."""
         before, after = get_scheduled(before), get_scheduled(after)
-        lines = set(get_voice_change_lines(before)).union(get_voice_change_lines(after))
+        global_lines = None
 
-        def loses_interval(old, new, name, target):
-            return any(not has_voice(new, target, line) and has_voice(old, name, line) for line in lines)
+        def get_all_lines():
+            nonlocal global_lines
+            if global_lines is None:
+                global_lines = sorted(set(get_voice_change_lines(before)).union(get_voice_change_lines(after)))
+            return global_lines
+
+        def loses_interval(old, new, name, target, check_lines):
+            return any(not has_voice(new, target, line) and has_voice(old, name, line) for line in check_lines)
 
         lost = set()
         for name in names:
             target = moved.get(name, name) if moved else name
+            reached_before, lines_before, pure_before = get_subgraph_info(before, (name,))
+            reached_after, lines_after, pure_after = get_subgraph_info(after, (target,))
+            if (name == target and pure_before and pure_after
+                    and get_stored_key(name, before) == get_stored_key(target, after)
+                    and all(before.get(k) == after.get(k) for k in reached_before)):
+                continue
+            check_lines = (sorted(set(lines_before) | set(lines_after))
+                           if pure_before and pure_after else get_all_lines())
             # Compare surviving speakers and the donor whose voice moved.
             # Other removed spellings yield to the destination's own voice.
             if ((name == target or adopted[joined[name]] is cfg[name])
-                    and loses_interval(before, after, name, target)):
+                    and loses_interval(before, after, name, target, check_lines)):
                 lost.add(name)
                 continue
             versions = before[name].get("versions") if isinstance(before.get(name), dict) else None
@@ -626,35 +901,69 @@ def _get_voice_remap_plan(cfg, mapping, *, get_spoken_lines, get_spoken_changes,
                 saved = card.get("versions") if isinstance(card, dict) else None
                 selected = (get_voice_config_for_version(card, version)
                             if isinstance(saved, dict) and isinstance(saved.get(version), dict) else None)
-                if loses_interval(old, {**after, target: selected}, name, target):
+                if loses_interval(old, {**after, target: selected}, name, target, check_lines):
                     lost.add(name)
                     break
         return lost
+
+    cfg_usability_cache = shared.setdefault("cfg_voice_usability", {})
+    cfg_can_speak_any_cache = shared.setdefault("cfg_can_speak_any", {})
+    change_lines_cache = {}
+
+    def get_cached_change_lines(voices):
+        if voices is scheduled:
+            if "cfg_change_lines" not in shared:
+                shared["cfg_change_lines"] = get_voice_change_lines(scheduled)
+            return shared["cfg_change_lines"]
+        cached = change_lines_cache.get(id(voices))
+        if cached is not None and cached[0] is voices:
+            return cached[1]
+        result_lines = get_voice_change_lines(voices)
+        change_lines_cache[id(voices)] = (voices, result_lines)
+        return result_lines
 
     def get_voice_usability(name, voices=cfg, *, previous=None):
         """Whether generation can use the voice of `name` on every line. One that it refuses must not replace a voice that works.
 
         Returns True when verified usable, False when refused, or None when an adapter lock prevented checking.
         The renderer itself says which cards it reads, so links, groups and voice changes count at every depth."""
+        if voices is cfg and previous is None and name in cfg_usability_cache:
+            return cfg_usability_cache[name]
+        is_base_cfg = voices is cfg and previous is None
         voices = get_scheduled(voices)
         card = voices[name]
         if not isinstance(card, dict) or get_refused_fields(card) or not isinstance(card.get("character_style") or "", str):
+            if is_base_cfg:
+                cfg_usability_cache[name] = False
             return False
         used = {}
         try:
-            for line in get_voice_change_lines(voices):
+            all_lines = get_cached_change_lines(voices)
+            _, local_lines, pure = get_subgraph_info(voices, (name,))
+            if previous is not None:
+                _, prev_lines, prev_pure = get_subgraph_info(previous, (name,))
+                check_lines = sorted(set(local_lines) | set(prev_lines)) if pure and prev_pure else all_lines
+            else:
+                check_lines = local_lines if pure else all_lines
+            for line in check_lines:
                 if previous is not None and not has_voice(previous, name, line):
                     continue  # A redirect need not fix an unrelated broken preset.
                 line_voices = get_line_voices(voices, name, line)
                 if not line_voices:
+                    if is_base_cfg:
+                        cfg_usability_cache[name] = False
                     return False
                 for voice in line_voices:
                     used[repr([voice.get(field) for field in _USABILITY_FIELDS])] = voice
         except (AttributeError, TypeError, ValueError):  # a damaged card, links that form a loop, or a member without a voice
+            if is_base_cfg:
+                cfg_usability_cache[name] = False
             return False
         unresolved = False
         for voice in used.values():
             if not _is_voice_finished(voice):
+                if is_base_cfg:
+                    cfg_usability_cache[name] = False
                 return False
             if is_usable is None:
                 continue
@@ -662,38 +971,68 @@ def _get_voice_remap_plan(cfg, mapping, *, get_spoken_lines, get_spoken_changes,
             if usable is None:
                 unresolved = True
             elif not usable:
+                if is_base_cfg:
+                    cfg_usability_cache[name] = False
                 return False
-        return None if unresolved else True
+        verdict = None if unresolved else True
+        if is_base_cfg:
+            cfg_usability_cache[name] = verdict
+        return verdict
 
     def can_speak(name, voices=cfg):
         return get_voice_usability(name, voices) is not False
 
     def is_line_usable(voices, name, line):
         """Whether generation can use the voice of `name` on this single line."""
+        if voices is scheduled:
+            key = (name, line)
+            if key in cfg_line_usable_cache:
+                return cfg_line_usable_cache[key]
         try:
             line_voices = get_line_voices(voices, name, line)
         except (AttributeError, TypeError, ValueError):
+            if voices is scheduled:
+                cfg_line_usable_cache[(name, line)] = False
             return False
         if not line_voices:
+            if voices is scheduled:
+                cfg_line_usable_cache[(name, line)] = False
             return False
         for voice in line_voices:
             if not _is_voice_finished(voice):
+                if voices is scheduled:
+                    cfg_line_usable_cache[(name, line)] = False
                 return False
             if is_usable is not None and is_usable(voice) is False:
+                if voices is scheduled:
+                    cfg_line_usable_cache[(name, line)] = False
                 return False
+        if voices is scheduled:
+            cfg_line_usable_cache[(name, line)] = True
         return True
 
     def can_speak_any_line(name, voices=cfg):
         """Whether `name` has a valid card that can speak on at least one change line."""
+        if voices is cfg and name in cfg_can_speak_any_cache:
+            return cfg_can_speak_any_cache[name]
+        is_base_cfg = voices is cfg
         voices = get_scheduled(voices)
         card = voices.get(name)
         if not isinstance(card, dict) or get_refused_fields(card) or not isinstance(card.get("character_style") or "", str):
+            if is_base_cfg:
+                cfg_can_speak_any_cache[name] = False
             return False
         try:
-            lines = get_voice_change_lines(voices)
+            all_lines = get_cached_change_lines(voices)
         except (AttributeError, TypeError, ValueError):
+            if is_base_cfg:
+                cfg_can_speak_any_cache[name] = False
             return False
-        return any(is_line_usable(voices, name, line) for line in lines)
+        _, local_lines, pure = get_subgraph_info(voices, (name,))
+        verdict = any(is_line_usable(voices, name, line) for line in (local_lines if pure else all_lines))
+        if is_base_cfg:
+            cfg_can_speak_any_cache[name] = verdict
+        return verdict
 
     def is_circular(voices, name, line, seen=()):
         """Whether the links of `name` on this line lead back to a name on the way, or to one in `seen`."""
@@ -713,6 +1052,9 @@ def _get_voice_remap_plan(cfg, mapping, *, get_spoken_lines, get_spoken_changes,
 
         `root` speaks as `name` did. On a line in a loop, `root` keeps the voice from before that line.
         If the first line is in a loop, the first voice of `name` starts there."""
+        own = cfg.get(name)
+        if not isinstance(own, dict) or not can_reach_alias_cycle(name, root):
+            return None
         # A delivery clip is another take for one line. The join moves it separately.
         plain = {key: {**card, "delivery_lines": None} if isinstance(card, dict) else card for key, card in cfg.items()}
         voices, points = get_scheduled(plain), {}
@@ -743,7 +1085,7 @@ def _get_voice_remap_plan(cfg, mapping, *, get_spoken_lines, get_spoken_changes,
                         return point["from_uid"]
             return None
 
-        own, heard, spoken, proposals = cfg[name], [], [], []
+        heard, spoken, proposals = [], [], []
         loops = get_linked_card(own, root)[1]
         for line in lines:
             if has_voice(voices, name, line):
@@ -1135,6 +1477,8 @@ def _get_voice_remap_plan(cfg, mapping, *, get_spoken_lines, get_spoken_changes,
             )
             if fallback is not None:
                 voice = fallback
+            elif not chosen_cards and own_key in cfg and cfg[own_key] is not None and not isinstance(cfg[own_key], dict):
+                return cfg[own_key], False, None
             else:
                 first = (chosen_cards or cards)[0]
                 own = get_linked_card(first, root)[0] or first
@@ -1317,7 +1661,7 @@ def _get_voice_remap_plan(cfg, mapping, *, get_spoken_lines, get_spoken_changes,
             links = get_reachable(reverse.get(name, ()), reverse)
             if person and all(get_person_key(owner) == person for owner in links):
                 required.remove(name)
-            elif (name in script_joins and cards[name].get("version_timeline")
+            elif (name in script_joins and isinstance(cards[name], dict) and cards[name].get("version_timeline")
                   and get_voice_usability(moves[name], cards) is True):
                 required.remove(name)
         active = get_reachable(owners, edges)
@@ -1404,7 +1748,8 @@ def _get_voice_remap_plan(cfg, mapping, *, get_spoken_lines, get_spoken_changes,
         self_member = {name for name, root in moves.items()
                        if root in base_groups and name in get_reachable(base_groups[root], edges)}
         redirects = {name: root for name, root in moves.items()
-                     if name not in used or (name not in required and name not in nested)}
+                     if (isinstance(cards.get(root), dict) or root not in cfg)
+                     and (name not in used or (name not in required and name not in nested))}
         retained = moves.keys() - redirects.keys() - self_member
         follow = {owner: set() for owner in owners if (alias := get_voice_alias(cards.get(owner))) in retained
                   and get_person_key(owner) == get_person_key(moves[alias])}
@@ -1530,12 +1875,18 @@ def _get_voice_remap_plan(cfg, mapping, *, get_spoken_lines, get_spoken_changes,
                    and ((owner in remaining or owner in sources) if remaining_speakers else owner not in moves)
                    for owner in get_reachable(borrowers.get(key, ()), borrowers))
 
+    cfg_line_sound_cache = shared.setdefault("cfg_line_sound", {})
+
     def get_line_sound(voices, speaker, line):
         """-> (what the line is heard with, whether somebody chose it). None: generation can't use it.
 
         The seed counts only for a voice that is designed from a description. Any other voice gets one for each speaker.
         A delivery clip, such as a whisper, counts as the recording it was made for, as in `get_voice_sound`."""
+        if voices is scheduled and (speaker, line) in cfg_line_sound_cache:
+            return cfg_line_sound_cache[(speaker, line)]
         if not is_line_usable(voices, speaker, line):
+            if voices is scheduled:
+                cfg_line_sound_cache[(speaker, line)] = None
             return None
         owner, cards, _ = get_chunk_render_voice_selection(voices, speaker, {}, line)
         sounds = []
@@ -1548,7 +1899,10 @@ def _get_voice_remap_plan(cfg, mapping, *, get_spoken_lines, get_spoken_changes,
             if isinstance(clip, dict):
                 sound["ref_audio"] = clip.get("for_ref_audio")
             sounds.append(sound)
-        return sounds, _has_own_voice(owner, {**cards[owner], "version_timeline": None})
+        result_sound = sounds, _has_own_voice(owner, {**cards[owner], "version_timeline": None})
+        if voices is scheduled:
+            cfg_line_sound_cache[(speaker, line)] = result_sound
+        return result_sound
 
     def get_harm(before, after):
         """-> each line that loses its voice or a chosen voice from `before` to `after`, and each person who gets two.
@@ -1557,7 +1911,31 @@ def _get_voice_remap_plan(cfg, mapping, *, get_spoken_lines, get_spoken_changes,
         before, after = get_scheduled(before), get_scheduled(after)
         harm, changes = set(), _get_take_change_lines(scheduled, before, after)
         for speaker in remaining_speakers:
-            for line in _get_used_changes(changes, get_spoken_lines().get(speaker, ())) if reviewed_entries else changes:
+            reached_before, lines_before, pure_before = get_subgraph_info(before, (speaker,))
+            reached_after, lines_after, pure_after = get_subgraph_info(after, (speaker,))
+            if (pure_before and pure_after
+                    and get_stored_key(speaker, before) == get_stored_key(speaker, after)
+                    and all(before.get(k) == after.get(k) for k in reached_before)):
+                continue
+            speaker_changes = _get_used_changes(changes, get_spoken_lines().get(speaker, ())) if reviewed_entries else changes
+            if pure_before and pure_after:
+                _, lines_sched, pure_sched = get_subgraph_info(scheduled, (speaker,))
+                if pure_sched:
+                    local = sorted(set(lines_before) | set(lines_after) | set(lines_sched))
+                    evaluated = {}
+                    for line in speaker_changes:
+                        bucket = local[bisect_right(local, line) - 1]
+                        if bucket not in evaluated:
+                            old, new = get_line_sound(before, speaker, bucket), get_line_sound(after, speaker, bucket)
+                            if old is None or new and (new[0] == old[0] or not old[1]):
+                                evaluated[bucket] = False
+                            else:
+                                own = get_line_sound(scheduled, speaker, bucket)
+                                evaluated[bucket] = not new or not own or new[0] != own[0]
+                        if evaluated[bucket]:
+                            harm.add((speaker, line))
+                    continue
+            for line in speaker_changes:
                 old, new = get_line_sound(before, speaker, line), get_line_sound(after, speaker, line)
                 if old is None or new and (new[0] == old[0] or not old[1]):
                     continue
@@ -1568,22 +1946,43 @@ def _get_voice_remap_plan(cfg, mapping, *, get_spoken_lines, get_spoken_changes,
                    for voices in (before, after)]
         return harm | divided[1] - divided[0]
 
-    def get_silent_lines(voices):
+    def get_silent_lines(voices, deferred_causes):
         """-> `silent` and `needed`, see above."""
         def get_way(cards, speaker, line):
             return iter_dispatch_voice_names(cards, get_stored_key(speaker, cards), line)
+
+        def is_usable_at_lines(cards, name, lines_to_check):
+            _, local, pure = get_subgraph_info(cards, (name,))
+            if not pure:
+                return {line: is_line_usable(cards, name, line) for line in lines_to_check}
+            by_bucket = {}
+            out = {}
+            for line in lines_to_check:
+                bucket = local[bisect_right(local, line) - 1]
+                if bucket not in by_bucket:
+                    by_bucket[bucket] = is_line_usable(cards, name, bucket)
+                out[line] = by_bucket[bucket]
+            return out
 
         donors = {speaker: {speaker, *(name for name, root in script_joins.items() if root == speaker)}
                   for speaker in remaining_speakers}
         starts = set()
         try:
-            voices, changes = get_scheduled(voices), get_voice_change_lines(scheduled)
-            silent = {(speaker, line) for speaker in donors for line in changes
-                      if not is_line_usable(voices, speaker, line)
-                      and any(is_line_usable(scheduled, name, line) for name in donors[speaker])}
-            if silent and reviewed_entries:
-                spoken = get_spoken_changes()
-                silent = {(speaker, line) for speaker, line in silent if line in spoken.get(speaker, ())}
+            voices, changes = get_scheduled(voices), get_cached_change_lines(scheduled)
+            spoken = get_spoken_changes() if reviewed_entries else None
+            silent = set()
+            for speaker, speaker_donors in donors.items():
+                speaker_lines = changes if spoken is None else [line for line in changes if line in spoken.get(speaker, ())]
+                if not speaker_lines:
+                    continue
+                after_usable = is_usable_at_lines(voices, speaker, speaker_lines)
+                candidate_lines = [line for line in speaker_lines if not after_usable[line]]
+                if not candidate_lines:
+                    continue
+                donor_usable = [is_usable_at_lines(scheduled, name, candidate_lines) for name in speaker_donors]
+                for line in candidate_lines:
+                    if any(table[line] for table in donor_usable):
+                        silent.add((speaker, line))
             for speaker, line in silent:
                 own = cfg.get(get_stored_key(speaker, scheduled))
                 # A chosen voice that was broken before the join stays for repair, whatever happens to the other cards.
@@ -1595,10 +1994,29 @@ def _get_voice_remap_plan(cfg, mapping, *, get_spoken_lines, get_spoken_changes,
         except (AttributeError, TypeError, ValueError):  # Generation reports a damaged voice change.
             return {"damaged"} if accepted else set(), []
         reached = get_reachable(starts, cfg_edges)
-        return silent, [name for name in script_joins if name in reached and name not in protected]
+        active_people = {get_person_key(sp) for sp in (*remaining, *cards_of_roots)} - {None, ()}
+        active_identities = {get_speaker_identity_key(sp) for sp in (*remaining, *cards_of_roots)} - {""}
+
+        def can_keeping_help(name):
+            source = script_sources.get(name)
+            if source is None or source in protected:
+                return False
+            target = joined.get(source)
+            if target is None:
+                return False
+            return (source in borrowers
+                    or source in cfg_groups
+                    or source in deferred_causes
+                    or adopted.get(target) is cfg.get(source)
+                    or unfinished_fallbacks.get(target) == source
+                    or get_person_key(source) in active_people
+                    or get_speaker_identity_key(source) in active_identities)
+
+        return silent, [name for name in script_joins if name in reached and can_keeping_help(name)]
 
     affected = get_reachable(set(joined) | set(joined.values()), borrowers) & cfg.keys()
     unified_people = set()
+    deferred_causes = set()
     while True:
         result, conflicts, gone, unchanged_targets = get_plan()
         # A borrowed version can point back to the new owner. Check the
@@ -1615,6 +2033,12 @@ def _get_voice_remap_plan(cfg, mapping, *, get_spoken_lines, get_spoken_changes,
         # a speaker who lost a voice, then those into any saved card. A name without a card would lose its only voice.
         broken = related & lost or related & cfg.keys() or related
         if broken:
+            for name, root in joined.items():
+                if root in broken and (
+                    adopted.get(root) is cfg.get(name)
+                    or not lost.isdisjoint(get_reachable((name,), borrowers))
+                ):
+                    deferred_causes.add(name)
             for key in broken:
                 if key in cfg:
                     proposed[key] = cfg[key]
@@ -1673,6 +2097,7 @@ def _get_voice_remap_plan(cfg, mapping, *, get_spoken_lines, get_spoken_changes,
                 previous = None
             # Defer each destination at most once. Its source cards stay,
             # so rebuild references before checking another conflict.
+            deferred_causes.update(name for name, root in joined.items() if root in targets)
             for key in targets:
                 original = shared_targets.get(key, key)
                 if cfg.get(original):
@@ -1686,13 +2111,17 @@ def _get_voice_remap_plan(cfg, mapping, *, get_spoken_lines, get_spoken_changes,
         if not retry:
             break
 
+    gone_roots = set(gone.values())
     moved = len(gone) + len({root for name, root in joined.items()
-                            if name not in gone and root not in unchanged_targets
+                            if name not in gone and root not in gone_roots
+                            and root not in unchanged_targets
                             and root in proposed and (root not in cfg or result[root] != cfg[root])})
     if not moved and result != cfg:
-        moved = 1  # A spelling now needs its own card, even if no source moved.
+        moved = len(result.keys() - cfg.keys()) + sum(
+            1 for key in result.keys() & cfg.keys() if result[key] != cfg[key]
+        )
     try:
-        return copy.deepcopy(result), moved, *get_silent_lines(result)
+        return copy.deepcopy(result), moved, *get_silent_lines(result, deferred_causes)
     except RecursionError as error:
         raise ValueError("Voice configuration nesting exceeds maximum supported depth") from error
 

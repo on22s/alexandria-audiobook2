@@ -1110,6 +1110,172 @@ def verify_review_source_spans(entries, source_text):
         previous_end = end
 
 
+_CJK_BOUNDARY_CLOSERS = '”’"\')]}…—'
+_CJK_BOUNDARY_OPENERS = '“‘"\'([{…—'
+
+
+def _is_unspaced_cjk_char(char):
+    """Return True for Chinese/Japanese script or CJK/fullwidth punctuation that joins without ASCII spaces."""
+    code = ord(char)
+    return (
+        0x3000 <= code <= 0x303F      # CJK Symbols and Punctuation
+        or 0x3040 <= code <= 0x30FF   # Hiragana and Katakana
+        or 0x3100 <= code <= 0x312F   # Bopomofo
+        or 0x31A0 <= code <= 0x31BF   # Bopomofo Extended
+        or 0x31F0 <= code <= 0x31FF   # Katakana Phonetic Extensions
+        or 0x3400 <= code <= 0x4DBF   # CJK Unified Ideographs Extension A
+        or 0x4E00 <= code <= 0x9FFF   # CJK Unified Ideographs
+        or 0xF900 <= code <= 0xFAFF   # CJK Compatibility Ideographs
+        or 0xFE10 <= code <= 0xFE1F   # Vertical Forms
+        or 0xFE30 <= code <= 0xFE6F   # CJK Compatibility and Small Form Variants
+        or 0xFF01 <= code <= 0xFF60   # Fullwidth ASCII and Punctuation
+        or 0xFF61 <= code <= 0xFF9F   # Halfwidth CJK Punctuation and Katakana
+        or 0xFFE0 <= code <= 0xFFE6   # Fullwidth Symbols
+        or 0x20000 <= code <= 0x2EBEF # CJK Unified Ideographs Extensions B-F
+        or 0x30000 <= code <= 0x323AF # CJK Unified Ideographs Extensions G-H
+    )
+
+
+def _is_cjk_join_boundary(left, right):
+    """Return True when `left` and `right` can legitimately meet without an ASCII space in CJK text (#4803)."""
+    if not left or not right:
+        return False
+    if _is_unspaced_cjk_char(left[-1]) or _is_unspaced_cjk_char(right[0]):
+        return True
+    if left[-1] in _CJK_BOUNDARY_CLOSERS:
+        left_inner = left.rstrip(_CJK_BOUNDARY_CLOSERS)
+        if left_inner and _is_unspaced_cjk_char(left_inner[-1]):
+            return True
+    if right[0] in _CJK_BOUNDARY_OPENERS:
+        right_inner = right.lstrip(_CJK_BOUNDARY_OPENERS)
+        if right_inner and _is_unspaced_cjk_char(right_inner[0]):
+            return True
+    return False
+
+
+def _align_review_texts(original_texts, reviewed_texts):
+    """Align normalized original and reviewed entry texts, permitting unspaced CJK boundaries (#4803).
+
+    Returns ``(source_intervals, reviewed_intervals)`` in one shared coordinate space,
+    or ``None`` if the ordered text differs or a non-CJK boundary omitted an ASCII space.
+    """
+    if not original_texts or not reviewed_texts:
+        return ([], []) if not original_texts and not reviewed_texts else None
+    if any(not text for text in original_texts) or any(not text for text in reviewed_texts):
+        return None
+    source_intervals = []
+    reviewed_intervals = []
+    oi = op = ri = rp = pos = 0
+    orig_start = rev_start = 0
+    while oi < len(original_texts) and ri < len(reviewed_texts):
+        orig = original_texts[oi]
+        rev = reviewed_texts[ri]
+        step = min(len(orig) - op, len(rev) - rp)
+        if orig[op:op + step] != rev[rp:rp + step]:
+            return None
+        op += step
+        rp += step
+        pos += step
+        orig_done = op == len(orig)
+        rev_done = rp == len(rev)
+        if orig_done and rev_done:
+            source_intervals.append((orig_start, pos))
+            reviewed_intervals.append((rev_start, pos))
+            oi += 1
+            ri += 1
+            op = rp = 0
+            if oi < len(original_texts) and ri < len(reviewed_texts):
+                pos += 1
+                orig_start = rev_start = pos
+        elif rev_done:
+            reviewed_intervals.append((rev_start, pos))
+            ri += 1
+            rp = 0
+            if ri >= len(reviewed_texts):
+                return None
+            if orig[op] == ' ':
+                op += 1
+                pos += 1
+            elif not _is_cjk_join_boundary(reviewed_texts[ri - 1], reviewed_texts[ri]):
+                return None
+            rev_start = pos
+        else:
+            source_intervals.append((orig_start, pos))
+            oi += 1
+            op = 0
+            if oi >= len(original_texts):
+                return None
+            if rev[rp] == ' ':
+                rp += 1
+                pos += 1
+            elif not _is_cjk_join_boundary(original_texts[oi - 1], original_texts[oi]):
+                return None
+            orig_start = pos
+    if oi != len(original_texts) or ri != len(reviewed_texts):
+        return None
+    return source_intervals, reviewed_intervals
+
+
+def _get_review_source_span_fragments(source_text, original_text, source_span, fragments, *,
+                                      non_breaking_spans=None):
+    """Map an ordered partition within one source interval, supporting unspaced CJK fragment splits (#4803)."""
+    try:
+        return get_source_span_fragments(
+            source_text,
+            ' '.join(fragments) if original_text is None else original_text,
+            source_span,
+            fragments,
+            non_breaking_spans=non_breaking_spans,
+        )
+    except SourceSpanError as error:
+        if len(fragments) <= 1 or error.reason_code not in ('fragment_partition_mismatch', 'source_text_mismatch'):
+            raise
+    from dialogue_spans import _normalize, _normalize_with_offsets
+    start, end = source_span
+    normalized, offsets = _normalize_with_offsets(source_text[start:end])
+    if original_text is not None and (not normalized or normalized != _normalize(original_text)):
+        raise SourceSpanError('source_text_mismatch', fragment_number=1)
+    needles = [_normalize(fragment) for fragment in fragments]
+    spans, cursor, previous_end, had_space = [], 0, start, True
+    for number, needle in enumerate(needles, 1):
+        if not needle or not normalized.startswith(needle, cursor):
+            raise SourceSpanError('fragment_partition_mismatch', fragment_number=number)
+        left = start + offsets[cursor]
+        right = start + offsets[cursor + len(needle) - 1] + 1
+        if (not start <= left < right <= end or left < previous_end
+                or _normalize(source_text[left:right]) != needle):
+            raise SourceSpanError('fragment_offsets_unverified', fragment_number=number)
+        if number > 1 and not had_space:
+            gap = source_text[previous_end:left]
+            if not (_is_cjk_join_boundary(needles[number - 2], needle)
+                    or any(_is_unspaced_cjk_char(ch) for ch in gap)):
+                raise SourceSpanError('fragment_partition_mismatch', fragment_number=number - 1)
+        spans.append([left, right])
+        previous_end = right
+        cursor += len(needle)
+        if number < len(needles):
+            if normalized[cursor:cursor + 1] == ' ':
+                cursor += 1
+                had_space = True
+            else:
+                had_space = False
+    if cursor != len(normalized):
+        raise SourceSpanError('fragment_partition_mismatch', fragment_number=len(needles))
+    if len(spans) > 1:
+        protected = (
+            [(item[0], item[1]) for item in non_breaking_spans]
+            if non_breaking_spans is not None
+            else [(item.start, item.end) for item in get_non_breaking_spans(source_text)]
+        )
+        for nb_start, nb_end in protected:
+            if nb_end <= start or nb_start >= end:
+                continue
+            for number, (left, right) in enumerate(spans, 1):
+                if (nb_start < right < nb_end) or (nb_start < left < nb_end):
+                    raise SourceSpanError('non_breaking_span_split', fragment_number=number)
+    return spans
+
+
 def get_review_source_entries(entries, source_text):
     """Resolve inherited parent intervals only through a complete exact partition."""
     resolved = []
@@ -1124,8 +1290,8 @@ def get_review_source_entries(entries, source_text):
         if len(group) > 1:
             texts = [row['text'] for row in group]
             try:
-                spans = get_source_span_fragments(
-                    source_text, ' '.join(texts), entry['source_span'], texts, non_breaking_spans=())
+                spans = _get_review_source_span_fragments(
+                    source_text, None, entry['source_span'], texts, non_breaking_spans=())
             except SourceSpanError as error:
                 raise SourceSpanError(error.reason_code, entry_number=position + 1,
                                       fragment_number=error.fragment_number) from error
@@ -1189,8 +1355,8 @@ def get_review_scope_coverage(text, entries):
         if len(group) > 1:
             texts = [row['text'] for row in group]
             try:
-                spans.extend(get_source_span_fragments(
-                    text, ' '.join(texts), list(span), texts, non_breaking_spans=()))
+                spans.extend(_get_review_source_span_fragments(
+                    text, None, list(span), texts, non_breaking_spans=()))
             except SourceSpanError as error:
                 raise ValueError('Scoped row intervals do not partition') from error
         else:
@@ -1585,13 +1751,17 @@ def get_review_source_binding(batch_entries, entries, literal_source_preserving=
     reviewed_texts = [" ".join(entry["text"].split()) for entry in entries]
     original_text = " ".join(original_texts)
     reviewed_text = " ".join(reviewed_texts)
-    if literal_source_preserving and reviewed_text == original_text:
+    aligned_intervals = None
+    if reviewed_text != original_text:
+        aligned_intervals = _align_review_texts(original_texts, reviewed_texts)
+    text_matched = reviewed_text == original_text or aligned_intervals is not None
+    if literal_source_preserving and text_matched:
         audit = audit_literal_words(original_text, entries)
         if not audit['passed']:
             return None, {"passed": False, "findings": [{
                 "code": "literal_source_word_mismatch",
                 "message": "Review narration words could not be verified.", "details": audit}]}
-    if reviewed_text != original_text:
+    if not text_matched:
         try:
             source_ids = [get_review_text_identity(entry['text']) for entry in batch_entries]
             reply_ids = [get_review_text_identity(entry['text']) for entry in entries]
@@ -1618,16 +1788,24 @@ def get_review_source_binding(batch_entries, entries, literal_source_preserving=
                 "punctuation-only label recovery requires unique, unchanged entry correspondence.")})
         return None, {"passed": False, "findings": findings}
 
-    source_spans = []
-    position = 0
-    for original, text in zip(batch_entries, original_texts):
-        source_spans.append((position, position + len(text), original))
-        position += len(text) + 1
+    if aligned_intervals is None:
+        source_spans = []
+        position = 0
+        for original, text in zip(batch_entries, original_texts, strict=True):
+            source_spans.append((position, position + len(text), original))
+            position += len(text) + 1
+        reviewed_intervals = []
+        position = 0
+        for text in reviewed_texts:
+            reviewed_intervals.append((position, position + len(text)))
+            position += len(text) + 1
+    else:
+        source_intervals, reviewed_intervals = aligned_intervals
+        source_spans = [(start, stop, original)
+                        for (start, stop), original in zip(source_intervals, batch_entries, strict=True)]
     source_numbers = {start: number for number, (start, _, _) in enumerate(source_spans, 1)}
     bound, warnings, span_fragments = [], [], {}
-    position = 0
-    for number, (entry, text) in enumerate(zip(entries, reviewed_texts), 1):
-        end = position + len(text)
+    for number, (entry, (position, end)) in enumerate(zip(entries, reviewed_intervals, strict=True), 1):
         sources = [(start, stop, original) for start, stop, original in source_spans
                    if start < end and stop > position]
         metadata = [{key: value for key, value in original.items()
@@ -1686,7 +1864,6 @@ def get_review_source_binding(batch_entries, entries, literal_source_preserving=
                     warnings.append({**bracket_warning, 'entry_number': number})
                 if warning:
                     warnings.append({**warning, 'entry_number': number})
-        position = end + 1
     if any(fragment['changed'] for fragment in span_fragments.values()):
         fragment_errors = []
         non_breaking_spans = get_non_breaking_spans(source_text) if isinstance(source_text, str) else None
@@ -1695,9 +1872,10 @@ def get_review_source_binding(batch_entries, entries, literal_source_preserving=
                 continue
             original, rows = fragment['original'], fragment['rows']
             try:
-                spans = get_source_span_fragments(source_text, original['text'], original['source_span'],
-                                                  [row['text'] for row in rows],
-                                                  non_breaking_spans=non_breaking_spans)
+                spans = _get_review_source_span_fragments(
+                    source_text, original['text'], original['source_span'],
+                    [row['text'] for row in rows],
+                    non_breaking_spans=non_breaking_spans)
             except SourceSpanError as error:
                 fragment_errors.append(get_review_source_span_finding(
                     error, entry_number=fragment['entry_number']))
