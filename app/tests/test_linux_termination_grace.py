@@ -491,7 +491,8 @@ class LinuxTerminationGraceTest(unittest.TestCase):
             pid_path = Path(tmp) / "capture_worker.pid"
             code = (
                 "import os, pathlib, sys, time; "
-                "pathlib.Path(sys.argv[1]).write_text(str(os.getpid()), encoding='utf-8'); "
+                "p = pathlib.Path(sys.argv[1]); tmp = p.with_suffix('.tmp'); "
+                "tmp.write_text(str(os.getpid()), encoding='utf-8'); os.replace(tmp, p); "
                 "time.sleep(60)"
             )
             real_start = ownership.start_owned_subprocess
@@ -517,7 +518,8 @@ class LinuxTerminationGraceTest(unittest.TestCase):
             eof_pid_path = Path(tmp) / "eof_worker.pid"
             eof_code = (
                 "import os, pathlib, sys, time; "
-                "pathlib.Path(sys.argv[1]).write_text(str(os.getpid()), encoding='utf-8'); "
+                "p = pathlib.Path(sys.argv[1]); tmp = p.with_suffix('.tmp'); "
+                "tmp.write_text(str(os.getpid()), encoding='utf-8'); os.replace(tmp, p); "
                 "os.close(1); os.close(2); time.sleep(60)"
             )
             eof_started = []

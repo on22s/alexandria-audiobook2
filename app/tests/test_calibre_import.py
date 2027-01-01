@@ -510,9 +510,32 @@ class EvictionAndBoundsTests(ImportMixin):
         for idx in range(5):
             self._seed_conf(svc3, f"c_orphan_{idx}", job_token=f"j_missing_{idx}",
                             created_at=now - 25 + idx, import_started=False)
-        job_live = svc3.start_capture(token)
-        self.assertLessEqual(len(svc3._confirmations), 1)
-        self.assertIn("c_active", svc3._confirmations)
+        allow_capture = threading.Event()
+        abort_capture = threading.Event()
+        worker_done = threading.Event()
+        real_run_capture = svc3._run_capture
+
+        def gated_run_capture(*args):
+            try:
+                if allow_capture.wait(timeout=15.0) and not abort_capture.is_set():
+                    real_run_capture(*args)
+            finally:
+                worker_done.set()
+
+        job_live = None
+        try:
+            with mock.patch.object(svc3, "_run_capture", gated_run_capture):
+                job_live = svc3.start_capture(token)
+            self.assertLessEqual(len(svc3._confirmations), 1)
+            self.assertEqual(set(svc3._confirmations), {"c_active"})
+            self.assertIn("c_active", svc3._confirmations)
+        except BaseException:
+            abort_capture.set()
+            raise
+        finally:
+            allow_capture.set()
+            if job_live is not None and abort_capture.is_set():
+                worker_done.wait(timeout=5.0)
         deadline = time.monotonic() + 15.0
         st = None
         while time.monotonic() < deadline:
@@ -522,9 +545,11 @@ class EvictionAndBoundsTests(ImportMixin):
             time.sleep(0.05)
         self.assertEqual(st["status"], "captured")
         self.assertLessEqual(len(svc3._confirmations), 2)
+        self.assertEqual(set(svc3._confirmations), {"c_active", st["confirmation_token"]})
         self.assertIn("c_active", svc3._confirmations)
         self.assertIn(st["confirmation_token"], svc3._confirmations)
         svc3.discard_capture(st["confirmation_token"])
+        self.assertTrue(worker_done.wait(timeout=5.0))
 
     def test_eviction_priority_and_max_jobs_validation_and_failed_unlink(self):
         for bad_max in (0, -1, True):

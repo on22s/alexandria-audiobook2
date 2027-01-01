@@ -82,14 +82,19 @@ class ScriptRouteRefusalTests(unittest.TestCase):
         self.schedule.assert_not_called()
 
     def test_presets_cannot_expose_a_host_path_or_trace_in_localized_values(self):
-        for name in (str(self.root / "preset"), "legacy\nTraceback (most recent call last):"):
+        cases = (
+            ("/srv/books/preset", "/srv/books", "preset"),
+            (r"C:\books\preset", r"C:\books", "preset"),
+            ("legacy\nTraceback (most recent call last):", "Traceback", "<redacted>"),
+        )
+        for name, secret, expected in cases:
             self.save_preset("{chunk[abc]}", name=name)
             for action in ("preflight", "start"):
                 response = self.post_batch(action)
                 self.assertEqual(400, response.status_code)
                 self.assertNotIn(str(self.root), response.text)
+                self.assertNotIn(secret, response.text)
                 self.assertNotIn("Traceback", response.text)
-                expected = "preset" if name.isprintable() else "<redacted>"
                 self.assertEqual(expected, response.json()["message_values"]["preset"])
 
     def test_sizing_keeps_the_string_contract_and_does_not_relabel_caller_errors(self):
