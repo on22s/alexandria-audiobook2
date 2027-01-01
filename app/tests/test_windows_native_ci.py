@@ -2852,23 +2852,23 @@ def _assert_workflow_contract(case):
     case.assertEqual(['app/a.py', 'app/b.py'], _declared_paths(quoted_trigger))
 
     matrix_only_in_comment = _replace(
-        sound_assets, '[ubuntu-latest, windows-latest, macos-latest]',
-        '[ubuntu-latest, macos-latest]  # windows-latest')
+        sound_assets, '[ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest]',
+        '[ubuntu-latest, ubuntu-24.04-arm, macos-latest]  # windows-latest')
     message = _refuses(matrix_only_in_comment, 'must run on windows-latest')
-    case.assertIn("['ubuntu-latest', 'macos-latest']", message)
+    case.assertIn("['ubuntu-latest', 'ubuntu-24.04-arm', 'macos-latest']", message)
     sibling_key = _replace(
-        sound_assets, '[ubuntu-latest, windows-latest, macos-latest]',
-        '[ubuntu-latest, macos-latest]\n        python: [windows-latest]')
+        sound_assets, '[ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest]',
+        '[ubuntu-latest, ubuntu-24.04-arm, macos-latest]\n        python: [windows-latest]')
     message = _refuses(sibling_key, 'must run on windows-latest')
-    case.assertIn("['ubuntu-latest', 'macos-latest']", message)
+    case.assertIn("['ubuntu-latest', 'ubuntu-24.04-arm', 'macos-latest']", message)
     run_mention = _replace(
-        sound_assets, '[ubuntu-latest, windows-latest, macos-latest]',
-        '[ubuntu-latest, macos-latest]')
+        sound_assets, '[ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest]',
+        '[ubuntu-latest, ubuntu-24.04-arm, macos-latest]')
     run_mention = _replace(
         run_mention, '        run: python -m tests.xplat_native select',
         '        run: echo windows-latest  # python -m tests.xplat_native select')
     message = _refuses(run_mention, 'must run on windows-latest')
-    case.assertIn("['ubuntu-latest', 'macos-latest']", message)
+    case.assertIn("['ubuntu-latest', 'ubuntu-24.04-arm', 'macos-latest']", message)
     entry = '      - ' + quote + 'app/upload_operation.py' + quote
     case.assertIn(entry, sound_assets)
     commented_path = _replace(sound_assets, entry, '      #' + entry)

@@ -42,15 +42,17 @@ permissions:
   contents: read
 
 # The caller's workflow name keeps sibling PR checks independent. GitHub
-# replaces pending runs even with cancellation off, so isolate non-PR runs.
+# replaces pending runs even with cancellation off, and forbids combining
+# concurrency.queue: max with cancel-in-progress: true, so isolate non-PR runs.
 concurrency:
-  group: tests-${{ github.workflow }}-${{ github.ref }}${{ github.event_name != 'pull_request' && format('-{0}', github.run_id) || '' }}
+  group: ${{ case(github.event_name == 'pull_request', format('tests-{0}-{1}', github.workflow, github.ref), format('tests-{0}-{1}-{2}', github.workflow, github.ref, github.run_id)) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   same-tree:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    cache-mode: none
     timeout-minutes: 5
     outputs:
       skip: ${{ steps.check.outputs.skip }}
@@ -198,7 +200,7 @@ jobs:
 
       - name: Upload runner identity
         if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: runner-identity-run-${{ github.run_id }}-attempt-${{ github.run_attempt }}-shard-${{ strategy.job-index }}
           path: |
@@ -344,7 +346,7 @@ jobs:
 
       - name: Upload verification report
         if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           # A shard name contains "/", which artifact names forbid.
           # Keep historical reports, but never download two attempts into one directory.
@@ -359,6 +361,7 @@ jobs:
     needs: [same-tree]
     if: ${{ !cancelled() && needs.same-tree.outputs.skip != 'true' && !(github.event_name == 'schedule' && github.workflow == 'tests') }}
     runs-on: ${{ inputs.linux_runner || 'ubuntu-24.04' }}
+    cache-mode: none
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -397,6 +400,7 @@ jobs:
     needs: [same-tree, unit, derived-files, windows-portability]
     if: always() && !(github.event_name == 'schedule' && github.workflow == 'tests')
     runs-on: ${{ inputs.linux_runner || 'ubuntu-24.04' }}
+    cache-mode: none
     timeout-minutes: 10
     defaults:
       run:
@@ -466,6 +470,7 @@ jobs:
   sparse-census:
     if: github.event_name == 'schedule' && github.workflow == 'tests'
     runs-on: ubuntu-24.04
+    cache-mode: read
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -592,7 +597,7 @@ jobs:
         run: python ../tools/diagnostics/windows_import_checks.py
       - name: Retain Windows startup and lock evidence
         if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-startup-and-locks
           path: app/windows_import_result.json
@@ -754,7 +759,7 @@ jobs:
         run: python tests/native_windows_readiness_checks.py --suite-group symlink --json-report native_windows_symlink_result.json
       - name: Retain native Windows portability evidence
         if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-windows-readiness
           path: |

@@ -31,10 +31,18 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual("", self.workflow["on"]["merge_group"])
         self.assertEqual({"branches": ["main"]}, self.workflow["on"]["push"])
         self.assertEqual({
-            "group": "tests-${{ github.workflow }}-${{ github.ref }}"
-                     "${{ github.event_name != 'pull_request' && format('-{0}', github.run_id) || '' }}",
+            "group": "${{ case(github.event_name == 'pull_request', "
+                     "format('tests-{0}-{1}', github.workflow, github.ref), "
+                     "format('tests-{0}-{1}-{2}', github.workflow, github.ref, github.run_id)) }}",
             "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
         }, self.workflow["concurrency"])
+        for job_name, expected_mode in (
+            ("same-tree", "none"),
+            ("derived-files", "none"),
+            ("test", "none"),
+            ("sparse-census", "read"),
+        ):
+            self.assertEqual(expected_mode, self.jobs[job_name].get("cache-mode"), job_name)
         names = [_load_workflow(name)["name"] for name in ("tests.yml", "oldest-python.yml", "rolling-ubuntu.yml")]
         self.assertEqual(["tests", "oldest Python tests", "rolling Ubuntu qualification"], names)
 

@@ -146,15 +146,16 @@ concurrency:
 
 jobs:
   native:
-    name: ${{ matrix.os == 'ubuntu-latest' && 'xplat-linux' || matrix.os == 'windows-latest' && 'xplat-windows' || 'xplat-macos' }}
+    name: ${{ case(matrix.os == 'ubuntu-latest', 'xplat-linux', matrix.os == 'ubuntu-24.04-arm', 'xplat-linux-arm64', matrix.os == 'windows-latest', 'xplat-windows', 'xplat-macos') }}
     runs-on: ${{ matrix.os }}
     # Allow the serial fallback to finish. Each suite keeps its own timeout.
     timeout-minutes: 65
     strategy:
       fail-fast: false
       matrix:
-        # Sound assets move from Ubuntu 24.04 to 26.04 with the other Linux suites.
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # Sound assets move from Ubuntu 24.04 to 26.04 with the other Linux suites;
+        # ubuntu-24.04-arm adds native Linux ARM64 coverage on free public runners.
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest]
     defaults:
       run:
         working-directory: app
@@ -199,7 +200,7 @@ jobs:
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ~/apt-archives
-          key: apt-ffmpeg-${{ steps.codec-deps.outputs.image }}-v1
+          key: apt-ffmpeg-${{ steps.codec-deps.outputs.image }}-${{ runner.arch }}-v1
       - name: Install FFmpeg on Linux
         if: steps.select.outputs.audio == 'true' && runner.os == 'Linux' && steps.codec-deps.outputs.needed == 'true'
         run: |

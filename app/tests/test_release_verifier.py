@@ -137,7 +137,7 @@ class CiEnvParityTests(unittest.TestCase):
         self.assertEqual(8, count)
         self.assertEqual([f"{i}/{count}" for i in range(1, count + 1)], shards)
         self.assertIn(f"python check_shard_reports.py ../shard-reports --shards {count}", workflow)
-        self.assertIn("actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0", workflow)
+        self.assertIn("actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2", workflow)
         identity = "release-verification-report-run-${{ github.run_id }}-sha-${{ github.sha }}"
         self.assertIn(f"name: {identity}-attempt-${{{{ github.run_attempt }}}}-shard-${{{{ strategy.job-index }}}}", workflow)
         self.assertIn(f"pattern: {identity}-attempt-*-shard-*", workflow)

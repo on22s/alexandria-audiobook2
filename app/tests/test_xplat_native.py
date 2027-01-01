@@ -45,11 +45,16 @@ class NativeWorkflowTests(unittest.TestCase):
         self.assertEqual({'pull_request', 'merge_group'}, set(workflow[True]))
         self.assertEqual(['native'], list(workflow['jobs']))
         job = workflow['jobs']['native']
-        self.assertEqual({'fail-fast': False, 'matrix': {'os': ['ubuntu-latest', 'windows-latest', 'macos-latest']}},
+        self.assertEqual({'fail-fast': False,
+                          'matrix': {'os': ['ubuntu-latest', 'ubuntu-24.04-arm', 'windows-latest', 'macos-latest']}},
                          job['strategy'])
         self.assertEqual('${{ matrix.os }}', job['runs-on'])
-        self.assertEqual("${{ matrix.os == 'ubuntu-latest' && 'xplat-linux' || matrix.os == 'windows-latest' "
-                         "&& 'xplat-windows' || 'xplat-macos' }}", job['name'])
+        self.assertEqual(
+            "${{ case(matrix.os == 'ubuntu-latest', 'xplat-linux', "
+            "matrix.os == 'ubuntu-24.04-arm', 'xplat-linux-arm64', "
+            "matrix.os == 'windows-latest', 'xplat-windows', 'xplat-macos') }}",
+            job['name'],
+        )
         self.assertEqual('macos-15', get_workflow('macos-owner-probe')['jobs']['native-prerequisites']['runs-on'])
         self.assertEqual('app', job['defaults']['run']['working-directory'])
         self.assertNotIn('if', job)
@@ -78,7 +83,8 @@ class NativeWorkflowTests(unittest.TestCase):
         self.assertIs(False, steps[4]['with']['enable-cache'])
         for step in steps[4:-1]:
             self.assertTrue(step['if'].startswith("steps.select.outputs.audio == 'true'"), step)
-        self.assertEqual("apt-ffmpeg-${{ steps.codec-deps.outputs.image }}-v1", steps[6]['with']['key'])
+        self.assertEqual("apt-ffmpeg-${{ steps.codec-deps.outputs.image }}-${{ runner.arch }}-v1",
+                         steps[6]['with']['key'])
         self.assertIn("runner.os == 'macOS'", steps[8]['if'])
         self.assertIn("runner.os == 'Windows'", steps[9]['if'])
         self.assertIn("('ffmpeg', 'ffprobe')", steps[10]['run'])
