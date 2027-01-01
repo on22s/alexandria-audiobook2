@@ -16614,6 +16614,24 @@
     , "tests.test_lane_ul_cast_prov.Issue4788PerformanceAndParityTests.test_skip_redundant_preview_when_joined_equals_rows_and_when_prior_empty"
     , "tests.test_lane_ul_cast_prov.Issue4788PerformanceAndParityTests.test_titled_unowned_leads_stay_linear_and_pass_order_matches_base"
   ]
+  , "test_lane_ul_q_version": [
+    "tests.test_lane_ul_q_version.ExplicitReadingPolicyOptionsTests.test_explicit_reading_policy_threads_through_readers_and_gate"
+    , "tests.test_lane_ul_q_version.ExplicitReadingPolicyOptionsTests.test_narrated_term_dash_index_cache_isolates_different_reading_policies"
+    , "tests.test_lane_ul_q_version.ExplicitReadingPolicyOptionsTests.test_no_ambient_contextvar_or_str_subclass_reading_markers_remain"
+    , "tests.test_lane_ul_q_version.MemoizationAndRecoveryLockTests.test_compact_prefix_memoization_does_not_poison_saved_single_quote_roles"
+    , "tests.test_lane_ul_q_version.MemoizationAndRecoveryLockTests.test_equivalent_reading_policy_options_share_single_memo_entry"
+    , "tests.test_lane_ul_q_version.MemoizationAndRecoveryLockTests.test_is_completed_prefix_matching_shares_memoized_analyses_across_compact_and_prefix_checks"
+    , "tests.test_lane_ul_q_version.MemoizationAndRecoveryLockTests.test_recovery_get_caches_unchanged_reads_and_recomputes_when_checkpoint_or_source_changes"
+    , "tests.test_lane_ul_q_version.MemoizationAndRecoveryLockTests.test_recovery_get_does_not_hold_book_lock_across_slow_verification"
+    , "tests.test_lane_ul_q_version.MemoizationAndRecoveryLockTests.test_recovery_get_refuses_symlink_run_cast_when_no_cast_was_admitted"
+    , "tests.test_lane_ul_q_version.Step1ReadingPolicyMarkerTests.test_invalid_or_unknown_step1_reading_fails_closed"
+    , "tests.test_lane_ul_q_version.Step1ReadingPolicyMarkerTests.test_manual_recovery_on_older_auto_policy_omits_null_step1_reading_and_stays_valid"
+    , "tests.test_lane_ul_q_version.Step1ReadingPolicyMarkerTests.test_manual_recovery_stamps_step1_reading_without_api_leakage"
+    , "tests.test_lane_ul_q_version.Step1ReadingPolicyMarkerTests.test_marked_checkpoint_strictly_refuses_hand_edited_older_readings_without_fallback_loops"
+    , "tests.test_lane_ul_q_version.Step1ReadingPolicyMarkerTests.test_marked_lexical_refuses_pre_4305_asked_her_edit"
+    , "tests.test_lane_ul_q_version.Step1ReadingPolicyMarkerTests.test_mixed_legacy_and_marked_chunks_accept_legacy_prefix_and_enforce_strict_new_chunk"
+    , "tests.test_lane_ul_q_version.Step1ReadingPolicyMarkerTests.test_worker_persists_step1_reading_in_deltas_snapshots_and_never_leaks"
+  ]
   , "test_language_prompt_packs": [
     "tests.test_language_prompt_packs.AutoDetectorTests.test_asturian_aragonese_and_occitan_do_not_select_spanish_pack"
     , "tests.test_language_prompt_packs.AutoDetectorTests.test_auto_rejects_galician_and_catalan_even_when_shared_words_dominate"

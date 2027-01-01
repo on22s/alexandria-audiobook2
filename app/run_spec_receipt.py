@@ -38,10 +38,12 @@ def _finite_float(value):
 
 
 def load_receipt(data_dir):
-    path = receipt_path(data_dir)
-    try:
-        raw = Path(path).read_bytes()
-    except FileNotFoundError:
+    if not os.path.lexists(str(data_dir)):
+        return None
+    from project_scope_files import MAX_SCOPE_METADATA_BYTES, capture_scope_file
+    _, raw = capture_scope_file(str(data_dir), RECEIPT_NAME,
+                                limit=MAX_SCOPE_METADATA_BYTES, include_bytes=True)
+    if raw is None:
         return None
     return _load_bytes(raw)
 

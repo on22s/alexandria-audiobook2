@@ -104,6 +104,7 @@ from pass_quality import (
     analyze_outer_quote_regions,
     split_outer_quote_regions,
 )
+from roxy_quote_vocabulary import get_step1_reading_version, update_step1_reading
 from language_prompt_packs import PROMPT_LANGUAGE_MODES, detect_book_language
 from lilia_turn_slip import (
     build_recheck_plan,
@@ -1172,6 +1173,10 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                         if is_missing_resolutions(state)
                         else saved_resolutions[:resume_chunks]
                         if isinstance(saved_resolutions, list) else saved_resolutions)
+                    saved_reading = state.get("step1_reading")
+                    effective_reading = (
+                        saved_reading[:resume_chunks]
+                        if isinstance(saved_reading, list) else saved_reading)
                     if not is_completed_prefix_matching(
                             state["segmented"][:resume_entries], chunks, resume_chunks,
                             auto_quote_roles=get_segment_auto_quote_policy(controls),
@@ -1180,7 +1185,8 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                             segment_controls=controls,
                             quote_resolutions=quote_resolutions,
                             resolutions=effective_resolutions,
-                            segment_chunk_counts=None):
+                            segment_chunk_counts=None,
+                            step1_reading=effective_reading):
                         raise RuntimeError(
                             "Invalid three-pass checkpoint: saved diagnostic_segment_resume "
                             "prefix does not match completed source chunks; saved progress was preserved.")
@@ -1213,6 +1219,11 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
     segment_chunk_counts = (list(state["segment_chunk_counts"])
                             if state and isinstance(state.get("segment_chunk_counts"), list)
                             else ([] if chunks_done == 0 else None))
+    step1_reading = (list(state["step1_reading"])
+                     if state and isinstance(state.get("step1_reading"), list)
+                     else (state["step1_reading"]
+                           if state and isinstance(state.get("step1_reading"), str)
+                           else None))
     if state:
         # Say so: a run that silently picks up mid-book reads as "it skipped
         # the start" to someone who cancelled and pressed Generate again (#597).
@@ -1301,6 +1312,8 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
         resolutions = resolutions[:chunks_done]
         if segment_chunk_counts is not None:
             segment_chunk_counts = segment_chunk_counts[:chunks_done]
+        if isinstance(step1_reading, list):
+            step1_reading = step1_reading[:chunks_done]
         diagnostic_failures = []
     if state and run_spec_receipt is None and state['stage'] in ('segment', 'attribute', 'instruct'):
         try:
@@ -1363,6 +1376,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                                          pass2_keep_scope=keep_scope,
                                          checkpoint_spec_digest=checkpoint_spec_digest,
                                          segment_chunk_counts=segment_chunk_counts,
+                                         step1_reading=step1_reading,
                                          turn_slip=turn_slip,
                                          reasoning_allowance=(reasoning_allowance.current()
                                                               if reasoning_allowance.has_observations
@@ -1597,6 +1611,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                                             "source": chunks[i], **details})
                 if segment_chunk_counts is not None:
                     segment_chunk_counts.append(0)
+                step1_reading = update_step1_reading(step1_reading, chunks_done, None)
                 if progress and not by_marks:
                     progress.note_dropped(1)
                 chunks_done = i + 1
@@ -1651,6 +1666,8 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
         segmented.extend(seg)
         if segment_chunk_counts is not None:
             segment_chunk_counts.append(len(seg))
+        chunk_reading = get_step1_reading_version(quote_analyses[i])
+        step1_reading = update_step1_reading(step1_reading, chunks_done, chunk_reading)
         chunks_done = i + 1
         elapsed_s["segment"] = seg_base + time.time() - seg_start
         save("segment")
@@ -2272,6 +2289,21 @@ def get_generation_source_decoding(raw, strip_front_matter, recovery_proof=None)
     return current
 
 
+def get_prepared_source_from_bytes(raw, digest, path, strip_front_matter=True,
+                                   report=lambda message: None,
+                                   expected_source_sha256=None,
+                                   recovery_proof=None):
+    """Prepare already-snapshotted raw source bytes through the shared pipeline."""
+    from script_selection_binding import _digest
+    if expected_source_sha256 is not None and digest != _digest(expected_source_sha256):
+        raise ValueError('Selected source changed before it was read for generation')
+    book, source_encoding = get_generation_source_decoding(raw, strip_front_matter, recovery_proof)
+    book = get_normalized_source_newlines(book)
+    if source_encoding not in ("utf-8", "utf-8-sig"):
+        report(f"Read {get_safe_file_name(path)} as {source_encoding} (not valid UTF-8)")
+    return get_prepared_generation_text(book, strip_front_matter, report)
+
+
 def get_prepared_source_with_preprocessing(path, strip_front_matter=True,
                                           report=lambda message: None,
                                           expected_source_sha256=None,
@@ -2295,16 +2327,12 @@ def get_prepared_source_with_preprocessing(path, strip_front_matter=True,
     # (which pass no expected digest) can never build a cast from
     # outside bytes generation would refuse. The expected digest is
     # compared only when supplied.
-    from script_selection_binding import _read_source_snapshot, _digest
+    from script_selection_binding import _read_source_snapshot
     digest, raw = _read_source_snapshot(path, include_bytes=True,
                                         owning_root=owning_root)
-    if expected_source_sha256 is not None and digest != _digest(expected_source_sha256):
-        raise ValueError('Selected source changed before it was read for generation')
-    book, source_encoding = get_generation_source_decoding(raw, strip_front_matter, recovery_proof)
-    book = get_normalized_source_newlines(book)
-    if source_encoding not in ("utf-8", "utf-8-sig"):
-        report(f"Read {get_safe_file_name(path)} as {source_encoding} (not valid UTF-8)")
-    return get_prepared_generation_text(book, strip_front_matter, report)
+    return get_prepared_source_from_bytes(
+        raw, digest, path, strip_front_matter, report=report,
+        expected_source_sha256=expected_source_sha256, recovery_proof=recovery_proof)
 
 
 def get_prepared_generation_text(book, strip_front_matter, report=lambda message: None):

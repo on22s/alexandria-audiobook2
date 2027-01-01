@@ -84,7 +84,6 @@ from lara_quoted_labels import (
     _text_outside_nested_quotes,
 )
 from roxy_single_quote_spans import (
-    EarlierText,
     LEGACY_AUTO_QUOTE_ROLES,
     _AUTO_HINT_SPEECH_VERB,
     _follows_sentence_end,
@@ -115,6 +114,10 @@ from roxy_single_quote_spans import (
     get_single_quoted_speech_spans,
     matches_auto_quote_roles,
 )
+from roxy_quote_vocabulary import (
+    BEFORE_SETTLED_MARKS,
+    normalize_iter_reading_policy,
+)
 from roxy_quote_regions import (
     BEFORE_DAMAGED_MARKS,
     BEFORE_LABEL_DOUBTS,
@@ -126,7 +129,6 @@ from roxy_quote_regions import (
     _get_text_without_marks,
     _is_enclosing_cut_speech,
     analyze_outer_quote_regions,
-    is_older_quote_reading_applied,
 )
 
 
@@ -262,7 +264,7 @@ def _read_single_marks(text, is_cut, next_head):
             # Behind narration, the only quotation, cut by the chunk edge, can be a passage that the narrator quotes.
             doubts.append(Doubt(start, end, (), True, False, True, ()))
     # The saved rows of a book are read in its copy, so the copy cannot change (#3245).
-    for start, stop, role in _get_open_speech_roles(EarlierText(text), open_ranges, spans, next_head):
+    for start, stop, role in _get_open_speech_roles(text, open_ranges, spans, next_head, before_paragraph_join=True):
         copy[start] = "“"
         if role.ends and not role.runs_on:
             copy[role.ends[-1]] = "”"
@@ -367,7 +369,8 @@ _NEW_ROWS = object()
 def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=True, bracket_roles=None,
                               initial_depth=0, initial_outer_opener=None, allow_open_end=False,
                               unverified_parent=False, previous_tail="", after_pause=False, earlier_reading=False,
-                              style=None, marks=_NEW_ROWS, before_paragraph_join=False, before_label_doubts=False):
+                              style=None, marks=_NEW_ROWS, before_paragraph_join=False, before_label_doubts=False,
+                              reading_policy=None):
     """Carry quote evidence across admitted cuts and adaptive splits.
 
     `style` is the quotation style of the book (`get_book_style`), or "" for a book without one and for a run that was saved
@@ -383,11 +386,21 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
     No build had the rules since `BEFORE_SETTLED_MARKS` without those three, so this reading is without them too.
     `BEFORE_LABEL_DOUBTS` behind any of these names gives that reading with `before_label_doubts`. The cut planner asks for it
     separately, to keep the same request sizes and source cuts as older runs.
+    `reading_policy` supplies an explicit immutable `QuoteReadingPolicy` without ambient state (#4785).
     """
     is_saved, marks = marks is not _NEW_ROWS, None if marks is _NEW_ROWS else marks
-    if isinstance(earlier_reading, str) and earlier_reading.endswith(BEFORE_LABEL_DOUBTS):
-        earlier_reading, before_label_doubts = earlier_reading.removesuffix(BEFORE_LABEL_DOUBTS) or False, True
-    is_unsettled = earlier_reading == BEFORE_SETTLED_MARKS
+    policy = normalize_iter_reading_policy(
+        reading_policy=reading_policy,
+        earlier_reading=earlier_reading,
+        before_paragraph_join=before_paragraph_join,
+        before_label_doubts=before_label_doubts,
+    )
+    earlier_reading = policy.earlier_reading
+    before_paragraph_join = policy.before_paragraph_join
+    before_label_doubts = policy.before_label_doubts
+    before_post_carry = policy.before_post_carry
+    before_asked_her = policy.before_asked_her
+    is_unsettled = policy.before_settled_marks and not earlier_reading
     asked_reading, earlier_reading = not is_unsettled and earlier_reading, earlier_reading is True
     if auto_quote_roles is True and marks is None and not (earlier_reading or initial_depth or previous_tail):
         chunks = list(chunks)
@@ -470,6 +483,10 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
             context[BEFORE_SETTLED_MARKS] = True
         if before_paragraph_join:
             context["before_paragraph_join"] = True
+        if before_post_carry:
+            context["before_post_carry"] = True
+        if before_asked_her:
+            context["before_asked_her"] = True
         analysis = None
         if unverified_parent and not unverified and auto_quote_roles is True and not earlier_reading:
             # The model decides each part of a split chunk, but single-quoted speech still needs the check of every
@@ -599,9 +616,7 @@ def iter_saved_quote_analyses(chunks, older_chunks, *, older_names=frozenset(), 
 SETTLED_SINGLE_ROLES_KEY = "settled_single_roles"
 # The split of a run without a model where a speech lost its closer, or None. Only a reading of #3244 or later has this key.
 UNCLOSED_REGIONS_KEY = "unclosed_quote_regions"
-# The reading from right before #3073, #4275, #4292 and #4605, as `earlier_reading` and in a `chunk_quote_context`.
-BEFORE_SETTLED_MARKS = "before_settled_marks"
-# The options of `analyze_outer_quote_regions` for the readings from before that one. So each of them is without its rules too.
+# The options of `analyze_outer_quote_regions` for the readings from before `BEFORE_SETTLED_MARKS`. So each of them is without its rules too.
 _OLDER_READINGS = ("earlier_reading", "before_post_carry", "before_asked_her", "before_paragraph_join")
 _CJK_WORD = lazy_compile(rf"{_CJK_LETTER.pattern}+")
 _CJK_SIGN = lazy_compile(r"[\u3000-\u3004\u3006-\u303f\uff01-\uff60]")  # their brackets, stops and full-width signs
@@ -783,7 +798,7 @@ def _analyze_chunk_quotes(chunk, context, auto_quote_roles, lines, bracket_roles
     settled_lines = context.pop("settled_lines", None)
     # A saved row can have the reading without the rules since #3073, #4275, #4292 and #4605. Each older reading and each
     # older Auto policy is without them.
-    is_older = context.pop(BEFORE_SETTLED_MARKS, False) or is_older_quote_reading_applied() or any(
+    is_older = context.pop(BEFORE_SETTLED_MARKS, False) or any(
         context.get(key) for key in _OLDER_READINGS)
     is_settling = not is_older and auto_quote_roles in (True, False)
     if context.get("previous_tail"):

@@ -1,6 +1,8 @@
 """Shared quote marks, word lists, constants, and lazy patterns for pass_quality."""
 
 import re
+from types import MappingProxyType
+from typing import NamedTuple
 from lazy_regex import lazy_compile
 from qwen_align import DOTTED_TITLE_PREFIXES
 from silent_word_characters import SILENT_WORD_CHARACTERS
@@ -893,3 +895,220 @@ _ROLE_ASSERTION_TIME_RE = lazy_compile(
 # quotation starts its own line the line break is a new turn, not a
 # continuation of the tag before it (#2391 r6 BLOCKER 1).
 _CONTINUATION_LINE_WRAP = lazy_compile(rf"[ \t]*{_LINE_BREAK}[ \t]*")
+
+# Historical reading-policy names shared across Step 1 readers and checkpoints (#4781, #4785).
+BEFORE_LATER_MARKS = "before_later_marks"
+BEFORE_DAMAGED_MARKS = "before_damaged_marks"
+BEFORE_LABEL_DOUBTS = "before_label_doubts"
+BEFORE_SETTLED_MARKS = "before_settled_marks"
+_OLDER_READING_CONTEXT_KEYS = (
+    "earlier_reading",
+    "before_post_carry",
+    "before_asked_her",
+    "before_paragraph_join",
+)
+
+
+class QuoteReadingPolicy(NamedTuple):
+    """Immutable Step 1 quote-reading policy threaded explicitly across readers and caches (#4785)."""
+
+    earlier_reading: bool | str = False
+    before_post_carry: bool = False
+    before_asked_her: bool = False
+    before_paragraph_join: bool = False
+    before_settled_marks: bool = False
+    before_label_doubts: bool = False
+    joins_paragraphs: bool = False
+
+    def is_before_settled_marks(self) -> bool:
+        return bool(
+            self.before_settled_marks
+            or self.before_paragraph_join
+            or self.earlier_reading
+            or self.before_post_carry
+            or self.before_asked_her
+        )
+
+    def is_before_paragraph_join(self) -> bool:
+        return not self.joins_paragraphs and bool(
+            self.before_paragraph_join
+            or self.earlier_reading
+            or self.before_post_carry
+            or self.before_asked_her
+        )
+
+    def as_standalone_kwargs(self, *, default_earlier: bool = True) -> dict:
+        """Keyword arguments for standalone `analyze_outer_quote_regions` calls."""
+        kwargs: dict = {
+            "before_post_carry": self.before_post_carry,
+            "before_asked_her": self.before_asked_her,
+            "before_paragraph_join": self.before_paragraph_join,
+            "before_label_doubts": self.before_label_doubts,
+            "joins_paragraphs": self.joins_paragraphs,
+        }
+        if isinstance(self.earlier_reading, str):
+            kwargs["earlier_reading"] = self.earlier_reading
+        elif not default_earlier:
+            kwargs["earlier_reading"] = bool(self.earlier_reading)
+        return kwargs
+
+
+DEFAULT_QUOTE_READING_POLICY = QuoteReadingPolicy()
+STEP1_READING_CURRENT = "v1"
+STEP1_READING_POLICIES = MappingProxyType({
+    STEP1_READING_CURRENT: DEFAULT_QUOTE_READING_POLICY,
+})
+
+
+def coerce_quote_reading_policy(policy=None) -> QuoteReadingPolicy:
+    """Normalize an explicit reading policy to an immutable `QuoteReadingPolicy`."""
+    if policy is None:
+        return DEFAULT_QUOTE_READING_POLICY
+    if isinstance(policy, QuoteReadingPolicy):
+        return policy
+    raise TypeError(f"Expected QuoteReadingPolicy or None, got {type(policy).__name__}")
+
+
+def normalize_iter_reading_policy(
+    *,
+    reading_policy=None,
+    earlier_reading=False,
+    before_paragraph_join: bool = False,
+    before_label_doubts: bool = False,
+    before_post_carry: bool = False,
+    before_asked_her: bool = False,
+) -> QuoteReadingPolicy:
+    """Combine `iter_chunk_quote_analyses` kwargs and an explicit `QuoteReadingPolicy` into one canonical key."""
+    base = coerce_quote_reading_policy(reading_policy)
+    eff_earlier = earlier_reading if earlier_reading is not False else base.earlier_reading
+    eff_bpj = bool(before_paragraph_join or base.before_paragraph_join)
+    eff_bld = bool(before_label_doubts or base.before_label_doubts)
+    eff_bpc = bool(before_post_carry or base.before_post_carry)
+    eff_bah = bool(before_asked_her or base.before_asked_her)
+    eff_settled = bool(base.before_settled_marks)
+    if isinstance(eff_earlier, str) and eff_earlier.endswith(BEFORE_LABEL_DOUBTS):
+        eff_earlier = eff_earlier.removesuffix(BEFORE_LABEL_DOUBTS) or False
+        eff_bld = True
+    if eff_earlier == BEFORE_SETTLED_MARKS:
+        eff_earlier = False
+        eff_settled = True
+    if eff_bpj or eff_earlier or eff_bpc or eff_bah:
+        eff_settled = True
+    return QuoteReadingPolicy(
+        earlier_reading=eff_earlier,
+        before_post_carry=eff_bpc,
+        before_asked_her=eff_bah,
+        before_paragraph_join=eff_bpj,
+        before_settled_marks=eff_settled,
+        before_label_doubts=eff_bld,
+        joins_paragraphs=base.joins_paragraphs,
+    )
+
+
+def get_quote_reading_policy(analysis_or_context=None, *, before_paragraph_join: bool = False) -> QuoteReadingPolicy:
+    """Extract the explicit immutable `QuoteReadingPolicy` from an analysis dict or `chunk_quote_context`."""
+    if isinstance(analysis_or_context, QuoteReadingPolicy):
+        if before_paragraph_join and not analysis_or_context.before_paragraph_join:
+            return analysis_or_context._replace(before_paragraph_join=True, before_settled_marks=True)
+        return analysis_or_context
+    analysis = analysis_or_context if isinstance(analysis_or_context, dict) else None
+    context = analysis.get("chunk_quote_context") if analysis and "chunk_quote_context" in analysis else analysis
+    older_auto = bool(
+        analysis is not None
+        and ("auto_quote_spans" in analysis or "auto_quote_unverified" in analysis)
+        and "later_quote_reading" not in analysis
+    )
+    if not isinstance(context, dict):
+        if before_paragraph_join:
+            return QuoteReadingPolicy(before_paragraph_join=True, before_settled_marks=True)
+        if older_auto:
+            return QuoteReadingPolicy(before_settled_marks=True)
+        return DEFAULT_QUOTE_READING_POLICY
+    earlier = context.get("earlier_reading", False)
+    before_settled = bool(context.get(BEFORE_SETTLED_MARKS, False) or older_auto)
+    if isinstance(earlier, str) and earlier.endswith(BEFORE_LABEL_DOUBTS):
+        earlier = earlier.removesuffix(BEFORE_LABEL_DOUBTS) or False
+        before_label = True
+    else:
+        before_label = False
+    if earlier == BEFORE_SETTLED_MARKS:
+        earlier = False
+        before_settled = True
+    bpj = bool(before_paragraph_join or context.get("before_paragraph_join", False))
+    bpc = bool(context.get("before_post_carry", False))
+    bah = bool(context.get("before_asked_her", False))
+    bld = bool(before_label or context.get("before_label_doubts", False))
+    if bpj or earlier or bpc or bah:
+        before_settled = True
+    return QuoteReadingPolicy(
+        earlier_reading=earlier,
+        before_post_carry=bpc,
+        before_asked_her=bah,
+        before_paragraph_join=bpj,
+        before_settled_marks=before_settled,
+        before_label_doubts=bld,
+    )
+
+
+def resolve_quote_reading_policy(
+    reading_policy=None,
+    analysis=None,
+    *,
+    before_paragraph_join: bool = False,
+) -> QuoteReadingPolicy:
+    """Resolve explicit `reading_policy`, falling back to `analysis["chunk_quote_context"]` when omitted."""
+    if reading_policy is not None:
+        return get_quote_reading_policy(reading_policy, before_paragraph_join=before_paragraph_join)
+    return get_quote_reading_policy(analysis, before_paragraph_join=before_paragraph_join)
+
+
+def get_step1_reading_version(analysis) -> str | None:
+    """Return the persisted `step1_reading` version tag for `analysis`, or None if non-current."""
+    if not isinstance(analysis, dict):
+        return None
+    policy = get_quote_reading_policy(analysis)
+    for version, registered in STEP1_READING_POLICIES.items():
+        if policy == registered:
+            return version
+    return None
+
+
+def update_step1_reading(existing, chunks_before: int, chunk_version: str | None):
+    """Advance a checkpoint's `step1_reading` marker for the next chunk (#4781).
+
+    Homogeneous runs keep a compact scalar version string (`"v1"`); mixed
+    legacy or diagnostic-failure runs expand to a per-chunk list.
+    """
+    if existing is None:
+        if chunk_version is None:
+            return None
+        return chunk_version if chunks_before == 0 else [None] * chunks_before + [chunk_version]
+    if isinstance(existing, str):
+        if chunk_version == existing:
+            return existing
+        return [existing] * chunks_before + [chunk_version]
+    readings = list(existing[:chunks_before])
+    while len(readings) < chunks_before:
+        readings.append(None)
+    readings.append(chunk_version)
+    if chunk_version is not None and all(value == chunk_version for value in readings):
+        return chunk_version
+    return readings
+
+
+def normalize_step1_reading(step1_reading, chunks_done: int) -> tuple[bool, tuple[str | None, ...] | None]:
+    """Validate and normalize a checkpoint's `step1_reading` marker into per-chunk version tags."""
+    if step1_reading is None:
+        return True, None
+    if isinstance(step1_reading, str):
+        if step1_reading in STEP1_READING_POLICIES:
+            return True, (step1_reading,) * chunks_done
+        return False, None
+    if isinstance(step1_reading, (list, tuple)):
+        if len(step1_reading) != chunks_done:
+            return False, None
+        if all(value is None or (isinstance(value, str) and value in STEP1_READING_POLICIES)
+               for value in step1_reading):
+            return True, tuple(step1_reading)
+        return False, None
+    return False, None

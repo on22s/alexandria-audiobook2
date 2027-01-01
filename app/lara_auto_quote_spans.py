@@ -135,17 +135,10 @@ def _get_auto_quoted_lead(text, spans, index):
     return (text[max(floor, 0):max(pos, 0)] + "".join(reversed(parts)))[-_AUTO_LEAD_WINDOW:]
 
 
-class EarlierText(str):
-    """A text that Auto reads as before #3245, when a silent character split the verb of a reporting tag.
-
-    Saved rows and the American copy of a book were made with that reading.
-    """
-
-
 def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, after, *, abstention_sink=None,
                           default_sink=None, label_hints=(), continuations=(), soft_hint_sink=None, open_ranges=(),
                           spoken_openers=(), keeps_defaults=False, is_copy=False, earlier_reading=False,
-                          before_asked_her=False):
+                          before_asked_her=False, before_paragraph_join=False):
     """-> one `(open, close, role)` per outer quote of `paired` and `single_spans`.
 
     Each `(start, stop, role)` of `open_ranges` is one span too, with that role for its rows. A quotation that opens at
@@ -204,7 +197,7 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
             # Match the tag as one word, but keep all span offsets in the
             # original text. Saved readings predate this check (#3245). In the
             # American copy of a book, its single marks are double ones.
-            if (single or is_copy) and auto_quote_roles is True and not (earlier_reading or isinstance(text, EarlierText)):
+            if (single or is_copy) and auto_quote_roles is True and not (earlier_reading or before_paragraph_join):
                 prefix = remove_silent_word_characters(prefix)
                 suffix = remove_silent_word_characters(suffix)
             attached = auto_quote_roles != GROUNDED_AUTO_QUOTE_ROLES
@@ -307,7 +300,7 @@ def _get_nearest_single_pairs(text):
     return sorted(pairs)
 
 
-def _get_open_speech_roles(text, open_ranges, single_spans, next_head):
+def _get_open_speech_roles(text, open_ranges, single_spans, next_head, *, before_paragraph_join=False):
     """-> [(start, stop, OpenSpeech)] for the `open_ranges` of `_get_single_speeches`, beside the closed `single_spans`.
 
     The quotations inside a range count behind the speech. A rule can settle that one is speech. All other ones are
@@ -324,7 +317,10 @@ def _get_open_speech_roles(text, open_ranges, single_spans, next_head):
 
     def get_settled_speeches(paired, singles):
         guesses = []
-        spans = _get_auto_quote_spans(text, paired, singles, True, "", "", default_sink=guesses, keeps_defaults=True) or ()
+        spans = _get_auto_quote_spans(
+            text, paired, singles, True, "", "", default_sink=guesses, keeps_defaults=True,
+            before_paragraph_join=before_paragraph_join,
+        ) or ()
         return {span[:2] for span in spans if span[2] == "SPOKEN"}.difference(span[:2] for span in guesses)
 
     paired = [pair for pair in _paired_quote_intervals(text, 0, len(text), []) or () if is_inside(*pair)]

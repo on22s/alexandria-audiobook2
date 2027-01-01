@@ -48,8 +48,11 @@ class QuoteReadingVersionTests(unittest.TestCase):
                 self.assertEqual(first["regions"], read(before_paragraph_join=True, earlier_reading=quotes.BEFORE_SETTLED_MARKS)["regions"])
 
     def test_a_part_that_the_gate_reads_for_the_oldest_build_has_none_of_the_rules(self):
-        with prefix.apply_older_quote_reading(True):
-            reading = next(pq.iter_chunk_quote_analyses([BOTH], auto_quote_roles=False, style=""))
+        from roxy_quote_vocabulary import QuoteReadingPolicy
+
+        reading = next(pq.iter_chunk_quote_analyses(
+            [BOTH], auto_quote_roles=False, style="",
+            reading_policy=QuoteReadingPolicy(before_paragraph_join=True)))
         self.assertNotIn("reads_settled_marks", reading)
         self.assertTrue(quotes.is_before_settled_marks(reading))
         self.assertIn("reads_settled_marks", next(pq.iter_chunk_quote_analyses([BOTH], auto_quote_roles=False, style="")))
