@@ -44,6 +44,8 @@ def ensure_remote_server_running(ssh_alias, port, timeout=30):
 class _SettingsFailure(str):
     """Keep the original CLI message for the settings UI and a category for logs."""
 
+    category: str
+
     def __new__(cls, message, category):
         result = super().__new__(cls, message)
         result.category = category
@@ -90,7 +92,7 @@ def apply_lmstudio_settings(model_name, ideal=True, ttl=3600):
                 [lms, "load", model_name,
                  "--context-length", str(settings["context_length"]),
                  "--parallel", str(settings["parallel"]),
-                 "--gpu", settings["gpu"],
+                 "--gpu", str(settings["gpu"]),
                  "--identifier", model_name,
                  "--ttl", str(ttl),
                  "-y"],

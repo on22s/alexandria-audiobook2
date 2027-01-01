@@ -814,6 +814,8 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
                 attempt_record["rejection_evidence"] = get_chunk_rejection_evidence(quality, piece_start)
 
     def record_acceptance():
+        if attempt_record is None:
+            return
         attempt_record["outcome"] = "accepted"
         if segment_piece:
             # Raw-array and regex salvage can recover the same reply.

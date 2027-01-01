@@ -666,13 +666,13 @@ def get_recorded_source_normalizations(script_path, source_txt=None, cancel_chec
     from generate_script import get_generation_quality_path
     from script_recovery_facts import three_pass_manifest_path
 
-    saved_script = _is_saved_script_source(source_txt)
+    saved_script_name = _saved_script_source_name(source_txt)
     candidates = []
-    if not saved_script and isinstance(script_path, str) and script_path:
+    if saved_script_name is None and isinstance(script_path, str) and script_path:
         candidates.append((three_pass_manifest_path(script_path), "three_pass"))
         candidates.append((get_generation_quality_path(script_path), "quality"))
-    if saved_script:
-        candidates.append((os.path.splitext(source_txt)[0] + ".meta.json", "saved"))
+    if saved_script_name is not None:
+        candidates.append((os.path.splitext(saved_script_name)[0] + ".meta.json", "saved"))
     for path, kind in candidates:
         doc, error = _read_bounded_json_document(path, cancel_check)
         if error is not None:

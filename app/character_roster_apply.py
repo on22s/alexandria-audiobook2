@@ -23,7 +23,7 @@ from script_recovery_guard import get_stale_recovery_state
 import json
 
 MAX_UNDO_BYTES = 16 * 1024**2
-_admitted = ContextVar('character_roster_admission', default=())
+_admitted: ContextVar[tuple[tuple[object, object], ...]] = ContextVar('character_roster_admission', default=())
 
 
 def get_character_roster_error_detail(error, limit=300):
@@ -120,8 +120,9 @@ def _get_character_undo(root, *, require_cast_lock=True):
         encoded = undo['before'][key]
         if encoded is not None and not isinstance(encoded, str):
             raise ValueError('Invalid saved character undo bytes')
-        before[key] = base64.b64decode(encoded, validate=True) if encoded is not None else None
-        if before[key] is not None and len(before[key]) > (MAX_CAST_BYTES if key == 'cast' else MAX_ROSTER_BYTES):
+        decoded = base64.b64decode(encoded, validate=True) if encoded is not None else None
+        before[key] = decoded
+        if decoded is not None and len(decoded) > (MAX_CAST_BYTES if key == 'cast' else MAX_ROSTER_BYTES):
             raise ValueError('Character undo bytes exceed their supported limit')
         if get_roster_digest(before[key]) != undo['before_sha256'][key]:
             raise ValueError('Saved character undo bytes changed; inspect the preserved undo record')

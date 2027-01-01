@@ -608,10 +608,11 @@ def _parse_cast_value(data, *, mark_mapping_rows=False):
             else:
                 raise ValueError("ambiguous cast wrapper")
     if isinstance(data, list) and data and all(isinstance(item, str) for item in data):
-        if any(item.lstrip().startswith("{") for item in data):
-            data = [loads_bounded(item, max_depth=SCRIPT_MAX_JSON_DEPTH, object_pairs_hook=tuple) for item in data]
+        strings = [item for item in data if isinstance(item, str)]
+        if any(item.lstrip().startswith("{") for item in strings):
+            data = [loads_bounded(item, max_depth=SCRIPT_MAX_JSON_DEPTH, object_pairs_hook=tuple) for item in strings]
         else:
-            data = [_get_cast_label(item) for item in data]
+            data = [_get_cast_label(item) for item in strings]
     elif (isinstance(data, list) and data and isinstance(data[0], str)
           and any(isinstance(item, list) for item in data)
           and all(isinstance(item, (str, list)) for item in data)):
@@ -643,11 +644,17 @@ def _parse_cast_value(data, *, mark_mapping_rows=False):
                 and all(isinstance(a, str) and _is_utf8_encodable(a) for a in x["aliases"])))
             for x in data):
         raise ValueError("reply is not a list of {name, aliases}")
-    return [{"name": str(x["name"]).strip().upper(),
-             "aliases": [str(a).strip().upper() for a in x.get("aliases") or []
-                         if get_normalized_speaker_label(a)],
-             **({_FROM_MAPPING_KEY: True} if mark_mapping_rows and x.get(_FROM_MAPPING_KEY) else {})}
-            for x in data]
+    parsed = []
+    for x in data:
+        raw_aliases = x.get("aliases")
+        aliases = raw_aliases if isinstance(raw_aliases, list) else []
+        row = {"name": str(x["name"]).strip().upper(),
+               "aliases": [str(a).strip().upper() for a in aliases
+                           if get_normalized_speaker_label(a)]}
+        if mark_mapping_rows and x.get(_FROM_MAPPING_KEY):
+            row[_FROM_MAPPING_KEY] = True
+        parsed.append(row)
+    return parsed
 
 
 def parse_cast_list(content, *, _mark_mapping_rows=False):

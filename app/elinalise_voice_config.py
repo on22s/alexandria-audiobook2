@@ -61,7 +61,7 @@ class StatePublisher:
         current_card = current.get(speaker)
         current_versions = current_card.get("versions") if isinstance(current_card, dict) else None
         completed = current_versions.get(version_id) if isinstance(current_versions, dict) else None
-        if completed is not None and speaker not in self.base:  # a new card: all its states came with this save
+        if completed is not None and isinstance(current_versions, dict) and speaker not in self.base:  # a new card: all its states came with this save
             previous_versions = copy.deepcopy(current_versions)
         if completed is not None:
             previous_versions[version_id] = copy.deepcopy(completed)

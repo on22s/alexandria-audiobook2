@@ -16,7 +16,7 @@ def is_multilingual_whisper_cpp_model(path, least_tokens=51865):
     return magic == 0x67676d6c and tokens >= least_tokens
 
 
-def _get_multilingual_model(root, least_tokens):
+def _get_multilingual_model(root: Path, least_tokens: int) -> str:
     """Return the best multilingual model that the user has put in place, or an empty string."""
     # The first folder is the one that the Preparer names to the user.
     for folder in ('models/whisper.cpp', 'whisper.cpp/models'):

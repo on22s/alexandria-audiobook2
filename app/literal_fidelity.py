@@ -147,16 +147,15 @@ def audit_literal_words(source_text, entries):
             not isinstance(e,dict) or not isinstance(e.get('text'),str)
             or not e['text'].strip() for e in entries):
         return {**report,'reason':'unverifiable_entries'}
-    missing=object()
     left=_words(source_text)
     right=chain.from_iterable(_words(e['text']) for e in entries)
     try:
-        for index,(source,output) in enumerate(zip_longest(left,right,fillvalue=missing)):
+        for index,(source,output) in enumerate(zip_longest(left,right,fillvalue=None)):
             if source!=output:
                 # Bounded evidence; a giant token never enters a report unbounded.
                 return {**report,'reason':'ordered_word_mismatch','word_index':index,
-                        'expected':None if source is missing else source[:80],
-                        'output':None if output is missing else output[:80]}
+                        'expected':None if source is None else source[:80],
+                        'output':None if output is None else output[:80]}
             report['matched_words']+=1
     except UnverifiableLexeme:
         return {**report,'reason':'unverifiable_unicode_lexeme'}

@@ -331,7 +331,11 @@ def _apply_audio_cancel(batch_token=None):
             if batch_token is not None and core._task_claims.get("audio", {}).get("batch_token") != batch_token:
                 return _block_late_batch_start(batch_token, "different_task")
             set_running_task_flag(process_state["audio"], "cancel")
-            process_state["audio"]["logs"].append("[CANCEL] Cancellation requested")
+            logs = process_state["audio"].get("logs")
+            if not isinstance(logs, list):
+                logs = []
+                process_state["audio"]["logs"] = logs
+            logs.append("[CANCEL] Cancellation requested")
             return {"status": "cancelling"}
         return None
 

@@ -57,6 +57,7 @@ import tempfile
 import wave
 from functools import lru_cache
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from direct_path_admission import get_canonical_plain_path, is_plain_path
 from qwen_runtime import MAX_RESULT_BYTES
@@ -595,8 +596,9 @@ def _apply_encoder_mask_adapter(model):
             return _orig(hidden, cu_seqlens,
                          attention_mask=attention_mask, **kwargs)
 
-        forward._aa2_mask_wrapped = True
-        layer.forward = forward
+        wrapped: Any = forward
+        wrapped._aa2_mask_wrapped = True
+        layer.forward = wrapped
     return impl
 
 
@@ -918,8 +920,12 @@ def _run_main(job_path, result_path):
         return 1
 
     try:
-        import torch
-        from qwen_asr import Qwen3ForcedAligner
+        if TYPE_CHECKING:
+            torch: Any = None
+            Qwen3ForcedAligner: Any = None
+        else:
+            import torch
+            from qwen_asr import Qwen3ForcedAligner
         from qwen_score_decoder import decode_timestamp_bins
     except ImportError as error:
         _write_result(result_path, _worker_error(

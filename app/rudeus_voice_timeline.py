@@ -2,6 +2,7 @@
 
 import re
 from collections import defaultdict, deque
+from typing import NoReturn
 from pydantic import ValidationError
 from editor_poll_snapshot import get_snapshot_digest
 from voice_config_store import ensure_voice_config_storable
@@ -48,7 +49,7 @@ def _refuse_invalid_timeline_uid(cause):
                    key='error.voice.timeline_invalid_uid') from cause
 
 
-def _refuse_timeline_write_conflict(cause=None):
+def _refuse_timeline_write_conflict(cause=None) -> NoReturn:
     raise AppError(409, 'The change point could not be saved. Reload voices and Editor, then try again.',
                    key='error.voice.timeline_write_conflict') from cause
 

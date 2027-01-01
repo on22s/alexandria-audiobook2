@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from typing import Any
 from xml.etree.ElementTree import ParseError
 
 from audio_generation_owner import AudioGenerationCancelled
@@ -90,7 +91,7 @@ def build_sidecar_export(manager, cancel_check, progress_callback=None, *,
             total_frames = data["total_frames"]
             live_map = data["live_map"]
             resolved_book_token, resolved_runtime = _resolve_word_runtime(manager, book_token, runtime)
-            entries = []
+            entries: list[dict[str, Any]] = []
             for position, ((chunk, _segment, _start_ms), (start_frame, end_frame)) in enumerate(
                     zip(timeline, bounds, strict=True)):
                 ensure_audio_export_active(cancel_check)
@@ -379,7 +380,7 @@ def build_epub_export(manager, cancel_check, progress_callback=None, *, chunks=N
             epub_sha256 = hashlib.sha256(epub_bytes).hexdigest()
             if fresh["sha256"] != hashlib.sha256(fresh_bytes).hexdigest():
                 raise ValueError("Fresh MP3 changed during EPUB build; refusing to publish.")
-            if timing_summary.get("mode") == "qwen":
+            if timing_summary.get("mode") == "qwen" and timing is not None:
                 _require_qwen_provider_current(timing_runtime, capability, timing, cancel_check)
                 require_timing_preference_unchanged(
                     timing.get("preference"), manager.root_dir)

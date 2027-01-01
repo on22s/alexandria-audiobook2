@@ -13,6 +13,7 @@ the same number as before, and a longer ID (ReFS) tells more files apart. On
 Linux, macOS and older Python versions, nothing changes.
 """
 import functools
+import importlib
 import os
 import sys
 from threading import Lock
@@ -73,5 +74,4 @@ def ensure_windows_file_identity():
 
 
 if __package__:
-    from ._local_flat_module import ensure_flat_module_alias
-    ensure_flat_module_alias(__name__, __file__)
+    importlib.import_module("._local_flat_module", __package__).ensure_flat_module_alias(__name__, __file__)

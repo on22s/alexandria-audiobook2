@@ -1,5 +1,6 @@
 """JSON for chunk snapshots, status records and the editor's saved data."""
 from functools import cache
+import importlib
 import json
 
 from json_depth import SCRIPT_MAX_JSON_DEPTH, check_json_depth
@@ -9,7 +10,7 @@ from json_depth import SCRIPT_MAX_JSON_DEPTH, check_json_depth
 def _get_json_codec():
     # Minimal startup installs omit msgspec. Avoid an import search per log line.
     try:
-        import msgspec
+        msgspec = importlib.import_module("msgspec")
     except ImportError:
         return None, None
     return msgspec.json.Decoder(float_hook=float).decode, msgspec.json.encode

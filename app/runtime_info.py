@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import platform
 import subprocess
+from typing import Any
 
 
 RUNTIME_PACKAGES = ("torch", "qwen-tts", "transformers", "peft", "fastapi")
@@ -118,5 +119,6 @@ def get_runtime_info(root_dir: str) -> dict:
         root_dir, configured_revision, revision, branch, dirty))
 
 
-get_runtime_info.cache_clear = _get_runtime_info_for_revision.cache_clear
-get_runtime_info.cache_info = _get_runtime_info_for_revision.cache_info
+_runtime_info_api: Any = get_runtime_info
+_runtime_info_api.cache_clear = _get_runtime_info_for_revision.cache_clear
+_runtime_info_api.cache_info = _get_runtime_info_for_revision.cache_info

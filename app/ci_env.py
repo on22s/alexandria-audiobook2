@@ -6,6 +6,7 @@ blocking remains available to exercise missing-dependency failure paths.
 Keep BLOCKED_MODULES aligned with .github/workflows/tests.yml.
 """
 
+from collections.abc import Iterable
 import os
 import sys
 import time
@@ -15,7 +16,7 @@ from unit_test_sharding import get_test_module_key
 from utils import atomic_json_write
 
 # CI now installs every ML import required for CPU structural checks.
-BLOCKED_MODULES = ()
+BLOCKED_MODULES: tuple[str, ...] = ()
 
 class _BlockedImportFinder:
     """Raise ImportError for BLOCKED_MODULES and anything under them."""
@@ -32,7 +33,7 @@ class _BlockedImportFinder:
         return None  # not ours; let the normal finders handle it
 
 
-def block_ml_imports(blocked=BLOCKED_MODULES):
+def block_ml_imports(blocked: Iterable[str] = BLOCKED_MODULES):
     """Apply the current policy with one finder. Drop already-imported modules so a module
     imported before this call cannot mask the block."""
     blocked = tuple(dict.fromkeys(blocked))
@@ -254,7 +255,7 @@ def main(argv=None):
             runner = ShardedProgram(module=None, argv=["python -m ci_env"] + argv,
                                     testRunner=RecordedRunner, exit=False)
         if sentinel is not None:
-            check_runtime_reads(runner.result.last_module)
+            check_runtime_reads(getattr(runner.result, "last_module", None))
     except BaseException as error:
         publish(status='interrupted' if isinstance(error, KeyboardInterrupt) else 'crashed', force=True)
         raise

@@ -1,6 +1,7 @@
 """One source decoding policy for single-pass and three-pass generation."""
 import codecs
 from collections import Counter
+import importlib
 from pathlib import Path
 import re
 from string import ascii_letters
@@ -56,7 +57,11 @@ def _get_cjk_chapter_encodings(raw: bytes) -> list[str]:
 
 def _detect_legacy_source(raw: bytes) -> tuple[str, str] | None:
     try:
-        from charset_normalizer import from_bytes
+        charset_normalizer = importlib.import_module("charset_normalizer")
+        try:
+            from_bytes = charset_normalizer.from_bytes
+        except AttributeError as error:
+            raise ImportError("cannot import name 'from_bytes' from 'charset_normalizer'") from error
     except ImportError:
         return None
 
@@ -235,7 +240,11 @@ def get_decoded_source_text(raw: bytes, *, central_european: bool = True) -> tup
         if re.search(r"[\x80-\x9f\udc80-\udc9f]", restored):
             return text, encoding
     try:
-        from ftfy import fix_and_explain
+        ftfy = importlib.import_module("ftfy")
+        try:
+            fix_and_explain = ftfy.fix_and_explain
+        except AttributeError as error:
+            raise ImportError("cannot import name 'fix_and_explain' from 'ftfy'") from error
     except ImportError:
         return text, encoding
 

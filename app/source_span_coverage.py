@@ -67,9 +67,10 @@ def get_span_coverage_findings(spans, entries):
             entry_tokens.append(None)
         else:
             entry_tokens.append(tokens(text))
-    if any(part is None for part in entry_tokens):
+    resolved_tokens = [part for part in entry_tokens if part is not None]
+    if len(resolved_tokens) != len(entry_tokens):
         return findings
-    output_tokens = [token for part in entry_tokens for token in part]
+    output_tokens = [token for part in resolved_tokens for token in part]
     if output_tokens != source_tokens:
         findings.append({"code": "source_span_text_mismatch",
                          "source_token_count": len(source_tokens),
@@ -82,7 +83,7 @@ def get_span_coverage_findings(spans, entries):
     # Exact ordered tokens give unambiguous offsets even for repeated sentences.
     ends = [end for _, end, _ in ranges]
     offset = 0
-    for number, (entry, part) in enumerate(zip(entries or [], entry_tokens), 1):
+    for number, (entry, part) in enumerate(zip(entries or [], resolved_tokens, strict=True), 1):
         end = offset + len(part)
         actual = []
         index = bisect_right(ends, offset)

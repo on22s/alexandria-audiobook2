@@ -55,7 +55,7 @@ class ExportFileResponse(FileResponse):
             if (self.status_code != 200 or http_range is None
                     or (scope_type == 'http' and method not in ('GET', 'HEAD'))
                     or (http_if_range is not None and not self._should_use_range(http_if_range))):
-                await self._handle_simple(send, send_header_only, False)
+                await self._send_simple(send, send_header_only)
             else:
                 try:
                     ranges = self._parse_range_header(http_range, self.stat_result.st_size)
@@ -67,13 +67,13 @@ class ExportFileResponse(FileResponse):
                         headers={'Content-Range': f'bytes */{exc.max_size}'},
                     )(scope, receive, send)
                 if not ranges:
-                    await self._handle_simple(send, send_header_only, False)
+                    await self._send_simple(send, send_header_only)
                 elif len(ranges) == 1:
                     start, end = ranges[0]
-                    await self._handle_single_range(
+                    await self._send_single_range(
                         send, start, end, self.stat_result.st_size, send_header_only)
                 else:
-                    await self._handle_multiple_ranges(
+                    await self._send_multiple_ranges(
                         send, ranges, self.stat_result.st_size, send_header_only)
             if self.background is not None:
                 await self.background()
@@ -89,13 +89,15 @@ class ExportFileResponse(FileResponse):
             start += len(block)
             await send({'type':'http.response.body', 'body':block, 'more_body':True})
 
-    async def _handle_simple(self, send, send_header_only, send_pathsend):
+    async def _send_simple(self, send, send_header_only):
         await send({'type':'http.response.start', 'status':self.status_code, 'headers':self.raw_headers})
         if not send_header_only:
+            if self.stat_result is None:
+                raise RuntimeError('Export download requires a stat result')
             await self._send_range(send, 0, self.stat_result.st_size)
         await send({'type':'http.response.body', 'body':b'', 'more_body':False})
 
-    async def _handle_single_range(self, send, start, end, file_size, send_header_only):
+    async def _send_single_range(self, send, start, end, file_size, send_header_only):
         headers = MutableHeaders(raw=list(self.raw_headers))
         headers['content-range'] = f'bytes {start}-{end - 1}/{file_size}'
         headers['content-length'] = str(end - start)
@@ -104,7 +106,7 @@ class ExportFileResponse(FileResponse):
             await self._send_range(send, start, end)
         await send({'type':'http.response.body', 'body':b'', 'more_body':False})
 
-    async def _handle_multiple_ranges(self, send, ranges, file_size, send_header_only):
+    async def _send_multiple_ranges(self, send, ranges, file_size, send_header_only):
         boundary = token_hex(13)
         def make_header(start, end):
             return (f'--{boundary}\r\nContent-Type: {self.headers["content-type"]}\r\n'
