@@ -414,6 +414,92 @@ class Issue4777PauseBodyAndSystemShapesTests(unittest.TestCase):
              [{"type": "NARRATOR", "text": "Wait."}, {"type": "SYSTEM", "text": '"—"'},
               {"type": "SYSTEM", "text": '"--"'}, {"type": "SPOKEN", "text": "!"}, {"type": "SPOKEN", "text": "Go."}],
              ["Wait.", "“—”", "「--」", "!", "Go."]),
+            ("nbsp ellipsis folds past earlier mismatched dropped quote", "Wait. “?!” 「.\u00a0.\u00a0.」 “Go.”",
+             [{"type": "NARRATOR", "text": "Wait."}, {"type": "SPOKEN", "text": "!"},
+              {"type": "SYSTEM", "text": '". . ."'}, {"type": "SPOKEN", "text": "Go."}],
+             ["Wait.", "!", "「. . .」", "Go."]),
+            ("trailing trim chooses rightmost match instead of earlier duplicate", "Wait. “。” “!” 「…」 “!” “Go.”",
+             [{"type": "NARRATOR", "text": "Wait."}, {"type": "SPOKEN", "text": "?"},
+              {"type": "SYSTEM", "text": '"…"'}, {"type": "SPOKEN", "text": "!"}, {"type": "SPOKEN", "text": "Go."}],
+             ["Wait.", "?", "「…」", "!", "Go."]),
+            ("trailing trim respects prefix mark budget", "Wait. “!” 「。。」 “?” “Go.”",
+             [{"type": "NARRATOR", "text": "Wait."}, {"type": "SYSTEM", "text": '"…"'},
+              {"type": "SPOKEN", "text": "!"}, {"type": "SPOKEN", "text": "Go."}],
+             ["Wait.", "“…”", "!", "Go."]),
+            ("left closer trim removes dropped closer before fallback pause", "「Halt!」 「。。」 「…」 「Go.」",
+             [{"type": "SPOKEN", "text": "Halt!"}, {"type": "SYSTEM", "text": '"…"'},
+              {"type": "SYSTEM", "text": '"…"'}, {"type": "SPOKEN", "text": "Go."}],
+             ["Halt!", "「…」", "「…」", "Go."]),
+            ("left closer trim never trims opener after narrator row", "Wait.« … » 「…」 “Go.”",
+             [{"type": "NARRATOR", "text": "Wait."}, {"type": "SYSTEM", "text": '"…"'},
+              {"type": "SYSTEM", "text": '"…"'}, {"type": "SPOKEN", "text": "Go."}],
+             ["Wait.", "«…»", "「…」", "Go."]),
+            ("left closer trim never crosses newline for prev punctuation", "Wait\n\n! “!” 「!」 “Go.”",
+             [{"type": "NARRATOR", "text": "Wait!"}, {"type": "SPOKEN", "text": "!"},
+              {"type": "SYSTEM", "text": '"!"'}, {"type": "SPOKEN", "text": "Go."}],
+             ["Wait!", "!", "“!”", "Go."]),
+            ("left closer trim keeps inner quotes after em-dash or space", "“Wait—‘…’” “Go.”",
+             [{"type": "SPOKEN", "text": "Wait—"}, {"type": "SYSTEM", "text": "'…'"}, {"type": "SPOKEN", "text": "Go."}],
+             ["Wait—", "‘…’", "Go."]),
+            ("left closer trim keeps spaced inner guillemets and ascii quotes", '“Wait! " ... "” “Go.”',
+             [{"type": "SPOKEN", "text": "Wait!"}, {"type": "SYSTEM", "text": '"..."'}, {"type": "SPOKEN", "text": "Go."}],
+             ["Wait!", '"..."', "Go."]),
+            ("left closer trim keeps no-space inner ascii quote after em-dash", '„Wait—"— —"“ „Go.“',
+             [{"type": "SPOKEN", "text": "Wait—"}, {"type": "SYSTEM", "text": '"──"'}, {"type": "SPOKEN", "text": "Go."}],
+             ["Wait—", '"──"', "Go."]),
+            ("left closer trim keeps French spaced inner double quote", "« Wait! “ … ” » « Go. »",
+             [{"type": "SPOKEN", "text": "Wait!"}, {"type": "SYSTEM", "text": '"…"'}, {"type": "SPOKEN", "text": "Go."}],
+             ["Wait!", "“…”", "Go."]),
+            ("left closer trim strips French closer before fallback pause", "« Halt ! » « 。。 » « … » « Go. »",
+             [{"type": "SPOKEN", "text": "Halt !"}, {"type": "SYSTEM", "text": '"…"'},
+              {"type": "SYSTEM", "text": '"…"'}, {"type": "SPOKEN", "text": "Go."}],
+             ["Halt !", "«…»", "«…»", "Go."]),
+            ("left closer trim keeps adjacent CJK closer stripped before no-space pause", "「Halt!」「。。」「…」「Go.」",
+             [{"type": "SPOKEN", "text": "Halt!"}, {"type": "SYSTEM", "text": '"…"'},
+              {"type": "SYSTEM", "text": '"…"'}, {"type": "SPOKEN", "text": "Go."}],
+             ["Halt!", "「…」", "「…」", "Go."]),
+            ("right opener trim never strips mark before narrator row", "Wait. 「!」 “Go.",
+             [{"type": "NARRATOR", "text": "Wait."}, {"type": "SPOKEN", "text": "!"},
+              {"type": "SYSTEM", "text": '"'}, {"type": "NARRATOR", "text": "Go."}],
+             ["Wait.", "!", "“", "Go."]),
+            ("right opener trim never strips mark followed by space before spoken row", "Wait. 「!」 “ go.",
+             [{"type": "NARRATOR", "text": "Wait."}, {"type": "SPOKEN", "text": "!"},
+              {"type": "SYSTEM", "text": '"'}, {"type": "SPOKEN", "text": "go."}],
+             ["Wait.", "!", "“", "go."]),
+            ("right opener trim strips adjacent non-closer opener after previous quote", "Wait. 「。。」“…”“Go.”",
+             [{"type": "NARRATOR", "text": "Wait."}, {"type": "SYSTEM", "text": '"…"'},
+              {"type": "SYSTEM", "text": '"'}, {"type": "SPOKEN", "text": "Go."}],
+             ["Wait.", "「…」", "“", "Go."]),
+            ("right opener trim never crosses newline before spoken row", "Wait. 「!」 «\nGo.»",
+             [{"type": "NARRATOR", "text": "Wait."}, {"type": "SPOKEN", "text": "!"},
+              {"type": "SYSTEM", "text": '"'}, {"type": "SPOKEN", "text": "Go."}],
+             ["Wait.", "!", "«", "Go."]),
+            ("right opener trim checks leading punctuation match", "Wait. 「!」 “! Go.”",
+             [{"type": "NARRATOR", "text": "Wait."}, {"type": "SPOKEN", "text": "!"},
+              {"type": "SYSTEM", "text": '"'}, {"type": "SPOKEN", "text": "Go."}],
+             ["Wait.", "!", "“", "Go."]),
+            ("right opener trim keeps closing mark of inner pause before spoken tail", "‘He said «!» “…”—go.’",
+             [{"type": "SPOKEN", "text": "He said"}, {"type": "SPOKEN", "text": "!"},
+              {"type": "SYSTEM", "text": '"…"'}, {"type": "SPOKEN", "text": "—go."}],
+             ["He said", "!", "“…”", "—go."]),
+            ("forward wrapped search never straddles adjacent quotes", "Wait. “?!” ! 「…」 「Go.」",
+             [{"type": "NARRATOR", "text": "Wait."}, {"type": "SPOKEN", "text": "?"},
+              {"type": "SPOKEN", "text": "!"}, {"type": "SYSTEM", "text": '"…"'},
+              {"type": "NARRATOR", "text": "Go."}],
+             ["Wait.", "?", "!", "「…」", "Go."]),
+            ("forward wrapped search requires compatible closer for opener", "Wait. “!「…」 「Go.」",
+             [{"type": "NARRATOR", "text": "Wait."}, {"type": "SPOKEN", "text": "!"},
+              {"type": "SYSTEM", "text": '"…"'}, {"type": "NARRATOR", "text": "Go."}],
+             ["Wait.", "!", "「…」", "Go."]),
+            ("trailing narrator row never trims quoted match needed by earlier pause", "Wait. “?!” 「* * *」 “Go.”",
+             [{"type": "NARRATOR", "text": "Wait."}, {"type": "SYSTEM", "text": '"* * *"'},
+              {"type": "NARRATOR", "text": "* * *"}, {"type": "SPOKEN", "text": "Go."}],
+             ["Wait.", "「* * *」", "* * *", "Go."]),
+            ("forward narrator row advances past unclosed quote mark before fallback", "Wait. “?! ◇◇◇ 「。。」 「…」 “Go.”",
+             [{"type": "NARRATOR", "text": "Wait."}, {"type": "SPOKEN", "text": "?"},
+              {"type": "NARRATOR", "text": "◇◇◇"}, {"type": "SYSTEM", "text": '"…"'},
+              {"type": "SYSTEM", "text": '"…"'}, {"type": "SPOKEN", "text": "Go."}],
+             ["Wait.", "?", "◇◇◇", "「…」", "「…」", "Go."]),
         ):
             with self.subTest(resp_label=resp_label):
                 self.assertEqual(expected_resp, [row["text"] for row in qs.respell_marks(resp_rows, resp_src)])
@@ -431,6 +517,15 @@ class Issue4777PauseBodyAndSystemShapesTests(unittest.TestCase):
              [{"type": "NARRATOR", "text": "Wait."}, {"type": "SYSTEM", "text": '"……"'},
               {"type": "SYSTEM", "text": '"…"'}, {"type": "SPOKEN", "text": "…"}, {"type": "SPOKEN", "text": "Go."}],
              ["Wait.", "“……”", "「…」", "…", "Go."]),
+            ("inner pause before continuing spoken tail keeps exact marks", "“He said ‘!’ “…” go.”",
+             [{"type": "SPOKEN", "text": "He said"}, {"type": "SPOKEN", "text": "!"},
+              {"type": "SYSTEM", "text": '"…"'}, {"type": "SPOKEN", "text": "go."}],
+             ["He said", "!", "“…”", "go."]),
+            ("trailing unmarked row never straddles closer and opener across quotes", "Wait. 「?」 “...” ! “??” Go.",
+             [{"type": "NARRATOR", "text": "Wait."}, {"type": "SPOKEN", "text": "?"},
+              {"type": "SYSTEM", "text": '"..."'}, {"type": "SPOKEN", "text": "!"},
+              {"type": "SPOKEN", "text": "?!"}, {"type": "NARRATOR", "text": "Go."}],
+             ["Wait.", "?", "“...”", "!", "?!", "Go."]),
         ):
             with self.subTest(nbsp_label=nbsp_label):
                 nbsp_respelled = qs.respell_marks(nbsp_rows, nbsp_src)
@@ -501,7 +596,48 @@ class Issue4777PauseBodyAndSystemShapesTests(unittest.TestCase):
         ]
         adj_fb_places = qs._get_mark_places(adj_fb_rows, adj_fb_src, qs._get_letter_places(adj_fb_rows, adj_fb_src))
         self.assertEqual({(1, 0): 6, (1, 5): 10, (2, 0): 11}, adj_fb_places)
+        inner_cont_src = "‘He said “!” “…” go.’"
+        inner_cont_rows = [
+            {"type": "SPOKEN", "text": "He said"},
+            {"type": "SPOKEN", "text": "!"},
+            {"type": "SYSTEM", "text": '"…"'},
+            {"type": "SPOKEN", "text": "go."},
+        ]
+        self.assertEqual(
+            {(2, 0): 13, (2, 2): 15},
+            qs._get_mark_places(inner_cont_rows, inner_cont_src, qs._get_letter_places(inner_cont_rows, inner_cont_src)),
+        )
         for style, chunk, reply, expected_texts in (
+            (
+                "‘’",
+                "‘Wait—“…”’ ‘Go.’",
+                [
+                    {"type": "SPOKEN", "text": "Wait—"},
+                    {"type": "SYSTEM", "text": '"…"'},
+                    {"type": "SPOKEN", "text": "Go."},
+                ],
+                ["Wait—", "“…”", "Go."],
+            ),
+            (
+                "‚‘",
+                "‚Wait—“…”‘ ‚Go.‘",
+                [
+                    {"type": "SPOKEN", "text": "Wait—"},
+                    {"type": "SYSTEM", "text": '"…"'},
+                    {"type": "SPOKEN", "text": "Go."},
+                ],
+                ["Wait—", "“…”", "Go."],
+            ),
+            (
+                "「」",
+                "「Wait—“…”」 「Go.」",
+                [
+                    {"type": "SPOKEN", "text": "Wait—"},
+                    {"type": "SYSTEM", "text": '"…"'},
+                    {"type": "SPOKEN", "text": "Go."},
+                ],
+                ["Wait—", "“…”", "Go."],
+            ),
             (
                 "‘’",
                 "‘Halt!’\n\n* * *\n\n‘…’\n\n‘Go.’",
@@ -633,6 +769,19 @@ class Issue4777PauseBodyAndSystemShapesTests(unittest.TestCase):
                 style_params.quotation_style = style
                 entries = segment_step.segment_chunk(_make_llm_client(reply), "test-model", chunk, style_params, max_retries=1)
                 self.assertEqual(expected_texts, [row["text"] for row in entries])
+        # A pause in one row with the next words must not save with its marks reversed.
+        for chunk, joined in (
+            ("‘Halt!’\n\n‘…’\n\n‘Go.’", "‘…’ ‘Go.’"),
+            ("‘Halt!’\n\n‘…!’\n\nThen rain.", "‘…!’ Then rain."),
+        ):
+            with self.subTest(joined=joined):
+                reply = [{"type": "SPOKEN", "text": "Halt!"}, {"type": "SYSTEM", "text": joined}]
+                style_params = LLMGenParams(
+                    segmentation="auto", model_system=True, quoted_must_be_spoken=True, unquoted_must_be_narrator=True,
+                )
+                style_params.quotation_style = "‘’"
+                saved = segment_step.segment_chunk(_make_llm_client(reply), "test-model", chunk, style_params, max_retries=1)
+                self.assertFalse(saved)
 
     def test_swapped_pauses_across_words_are_refused_while_valid_order_passes(self):
         for src, good_rows, swapped_rows in (

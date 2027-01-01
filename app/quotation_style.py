@@ -265,9 +265,22 @@ def _find_token_subseq(seq, pat, start, end, *, accept=None, last=False):
     return found
 
 
+def _is_middle_opener(text, at):
+    """True when `text[at]` sits at an opening quotation boundary rather than a closing mark."""
+    ch = text[at]
+    if ch not in STYLE_CLOSERS:
+        return False
+    if text[at + 1:at + 2].isspace() and ch not in "«‹":
+        return False
+    if not at:
+        return True
+    prev = text[at - 1]
+    return prev in _BEFORE_OPENER or (ch not in _ALSO_CLOSERS and prev in _MARKS) or _CJK.match(prev) is not None
+
+
 def _get_mark_places(rows, text, letters):
     """-> {(row, offset): place}: the mark of `text` that each quotation mark of the rows stands for."""
-    result, typed, left, prev_row = {}, [], -1, None
+    result, typed, left, prev_row, row_open = {}, [], -1, None, {}
 
     def place_marks(right, row):
         marks = [at for at in range(left + 1, right) if text[at] in _MARKS]
@@ -292,7 +305,8 @@ def _get_mark_places(rows, text, letters):
                 last_mid = max(by_row)
                 end_mid = max(last_mid, (row - 1) if row is not None else len(rows) - 1)
                 total_mid_marks = sum(len(spots) for spots in by_row.values())
-                if prev_row is not None and not trailing:
+                # A row that holds a pause and the next words keeps every mark: its own marks are not all in `middle`.
+                if prev_row is not None and not trailing and last_mid != row:
                     prev_text = rows[prev_row]["text"]
                     last_alnum = max((i for i, ch in enumerate(prev_text) if ch.isalnum()), default=-1)
                     if last_alnum >= 0:
@@ -300,7 +314,7 @@ def _get_mark_places(rows, text, letters):
                         for ch in prev_text[last_alnum + 1:]:
                             if ch.isspace():
                                 continue
-                            while probe < gap_end and text[probe].isspace():
+                            while probe < gap_end and text[probe].isspace() and text[probe] not in "\r\n":
                                 probe += 1
                             if probe < gap_end and text[probe] == ch:
                                 probe += 1
@@ -308,10 +322,13 @@ def _get_mark_places(rows, text, letters):
                                 probe = gap_cursor
                                 break
                         gap_cursor = probe
+                    open_ch = row_open.get(prev_row)
                     if (rows[prev_row].get("type") != "NARRATOR" and len(marks) > total_mid_marks
-                            and marks[0] >= gap_cursor and text[marks[0]] in _CLOSERS
+                            and marks[0] >= gap_cursor
+                            and (text[marks[0]] in STYLE_CLOSERS[open_ch] if open_ch is not None else text[marks[0]] in _CLOSERS)
                             and "\n" not in text[gap_cursor:marks[0]] and not text[gap_cursor:marks[0]].strip()
-                            and (marks[0] == gap_cursor or marks[0] + 1 == len(text) or text[marks[0] + 1].isspace())):
+                            and (marks[0] == gap_cursor or open_ch in ("«", "‹") or text[marks[0]] not in STYLE_CLOSERS)
+                            and (marks[0] + 1 == len(text) or text[marks[0] + 1].isspace() or text[marks[0] + 1] in _MARKS)):
                         gap_cursor = marks[0] + 1
                         marks = marks[1:]
                 gap_toks = _tokenize_middle(text, gap_cursor, gap_end)
@@ -322,12 +339,18 @@ def _get_mark_places(rows, text, letters):
                 if (row is not None and last_mid < row and not ahead and tok_end > 0
                         and rows[row].get("type") != "NARRATOR"
                         and gap_kinds[tok_end - 1] == "M" and len(mark_tok_pos) > total_mid_marks
-                        and text[gap_toks[tok_end - 1][1]] in STYLE_CLOSERS
+                        and _is_middle_opener(text, gap_toks[tok_end - 1][1])
                         and "\n" not in text[gap_toks[tok_end - 1][1] + 1:right]
                         and (not (lead_tail := text[gap_toks[tok_end - 1][1] + 1:right].strip())
                              or rows[row]["text"].lstrip().startswith(lead_tail))):
                     tok_end -= 1
                     mark_tok_pos.pop()
+
+                def is_wrapped(pos, body_len):
+                    open_at = gap_toks[pos][1]
+                    close_at = gap_toks[pos + body_len + 1][1]
+                    return _is_middle_opener(text, open_at) and text[close_at] in STYLE_CLOSERS.get(text[open_at], "")
+
                 for r_idx in range(end_mid, last_mid, -1):
                     if len(mark_tok_pos) <= total_mid_marks:
                         break
@@ -337,9 +360,11 @@ def _get_mark_places(rows, text, letters):
                     body = [kind for kind, _ in _tokenize_middle(rows[r_idx]["text"])]
                     if not body:
                         continue
+                    body_len = len(body)
                     w_pos = _find_token_subseq(
                         gap_kinds, ["M", *body, "M"], 0, tok_end,
-                        accept=lambda pos: prefix_marks[pos] >= total_mid_marks, last=True,
+                        accept=lambda pos, bl=body_len: prefix_marks[pos] >= total_mid_marks and is_wrapped(pos, bl),
+                        last=True,
                     )
                     if w_pos is not None:
                         tok_end = w_pos
@@ -362,8 +387,10 @@ def _get_mark_places(rows, text, letters):
                             limit = mark_tok_pos[-remaining_needed]
                             # Speech can drop its own marks; marks around a narrator divider belong to neighbours.
                             is_narrator = rows[r_idx].get("type") == "NARRATOR"
+                            body_len = len(body)
                             w_pos = None if is_narrator else _find_token_subseq(
                                 gap_kinds, ["M", *body, "M"], tok_cursor, limit,
+                                accept=lambda pos, bl=body_len: is_wrapped(pos, bl),
                             )
                             b_limit = min(limit, w_pos + len(body) - 1) if w_pos is not None else limit
                             b_pos = _find_token_subseq(
@@ -412,6 +439,12 @@ def _get_mark_places(rows, text, letters):
             if place is not None:
                 if typed:
                     place_marks(place, number)
+                if number not in row_open:
+                    line_floor = max(left, text.rfind("\n", left + 1, place))
+                    open_at = next((m for m in range(place - 1, line_floor, -1) if text[m] in _MARKS), None)
+                    row_open[number] = (
+                        text[open_at] if open_at is not None and _is_middle_opener(text, open_at) else None
+                    )
                 left, prev_row = place, number
             elif char in _MARKS:
                 typed.append((number, at, bool(row["text"][:at].strip()) and not row["text"][at + 1:at + 2].isalnum()))
