@@ -886,5 +886,191 @@ class VotedProviderMemoryTests(unittest.TestCase):
         self.assertEqual(2 if variant == "continuity" else 0, len(client.summary_prompts))
 
 
+class RollingMemoryRecoveryTests(unittest.TestCase):
+    @given(st.sampled_from(STATEFUL_VARIANTS), st.integers(1, 3),
+           st.sampled_from(("fail", "keep", "fallback")), st.sampled_from((1, 3)))
+    @example("michel2_full", 1, "fail", 1)
+    @example("incremental", 2, "keep", 1)
+    @example("continuity", 3, "fallback", 1)
+    @example("michel", 2, "fail", 3)
+    def test_failed_split_retry_reads_only_the_previous_window(self, variant, depth, policy, votes):
+        import contextlib
+        import io
+
+        batch = [{"type": "SPOKEN", "text": f"Open gate {i}."} for i in range(2 ** depth)]
+        prior = [{"type": "SPOKEN", "text": "Close the door."}]
+        surround = {"before": "", "after": ""}
+        provider = make_provider(variant)
+        provider.commit_memory(prior, [{"speaker": "TOVIN"}])
+        before = provider.build_request(batch, _params(), ROSTER, surround=surround)
+        replies = []
+        for level in reversed(range(depth)):
+            replies.append(([], "length"))
+            replies.append(([{"n": i, "speaker": "VELLORAN"} for i in range(2 ** level)], "stop"))
+        replies.append(([{"n": 0, "speaker": "NARRATOR"}], "stop"))
+        client = _ScriptedVoteClient(replies * votes, switched=True)
+        exhausted = []
+        with contextlib.redirect_stdout(io.StringIO()), patch("time.sleep"), (
+                self.assertRaises(tp.PassExhausted) if policy == "fail" else contextlib.nullcontext()):
+            tp.attribute_batch_voted(client, "m", batch, _params(), ROSTER, votes=votes,
+                                     max_retries=0, on_exhaustion=policy, entries_provider=provider,
+                                     surround=surround, exhaustion_sink=exhausted)
+        self.assertEqual(len(replies) * (1 if policy == "fail" else votes), len(client.prompts))
+        if policy != "fail":
+            self.assertEqual([(len(batch) - 1, None)], exhausted)
+        self.assertIn("0: VELLORAN" if variant in ("incremental", "michel")
+                      else 'VELLORAN: "Open gate 0."', client.prompts[2])
+        self.assertEqual(before, provider.build_request(batch, _params(), ROSTER, surround=surround))
+        retry = _ScriptedVoteClient([([{"n": 0, "speaker": "TOVIN"}], "stop")])
+        tp.attribute_batch_voted(retry, "m", batch[:1], _params(), ROSTER,
+                                 entries_provider=provider, surround=surround)
+        self.assertNotIn("Open gate 1.", retry.prompts[0])
+        self.assertIn("0: TOVIN" if variant in ("incremental", "michel")
+                      else 'TOVIN: "Close the door."', retry.prompts[0])
+
+    def test_direct_and_voted_split_rollback_on_observer_error(self):
+        for votes in (0, 1, 3):
+            with self.subTest(votes=votes):
+                provider = make_provider("continuity")
+                batch = FROZEN[1:]
+                client = _ScriptedVoteClient([([], "length"),
+                                              ([{"n": 0, "speaker": "TOVIN"}], "stop"),
+                                              ([{"n": 0, "speaker": "VELLORAN"}], "stop")], switched=True)
+                before = provider.build_request(batch, _params(), ROSTER)
+
+                def observe(_attempt, client=client):
+                    if len(client.prompts) == 3:
+                        raise RuntimeError("observer interrupted the split")
+
+                call = tp.attribute_batch_voted if votes else tp.attribute_batch
+                with self.assertRaisesRegex(RuntimeError, "observer interrupted"):
+                    call(client, "m", batch, _params(), ROSTER, entries_provider=provider,
+                         attempt_observer=observe, max_retries=0, **({"votes": votes} if votes else {}))
+                self.assertEqual(before, provider.build_request(batch, _params(), ROSTER))
+
+    def test_successful_split_commits_the_full_accepted_window(self):
+        for variant in ("incremental", "michel2", "continuity"):
+            with self.subTest(variant=variant):
+                provider = make_provider(variant)
+                client = _ScriptedVoteClient([([], "length"),
+                                              ([{"n": 0, "speaker": "TOVIN"}], "stop"),
+                                              ([{"n": 0, "speaker": "VELLORAN"}], "stop")], switched=True)
+                rows, _ = tp.attribute_batch_voted(client, "m", FROZEN[1:], _params(), ROSTER,
+                                                   max_retries=0, entries_provider=provider)
+                ref = make_provider(variant)
+                ref.commit_memory(FROZEN[1:], rows, client=_ScriptedVoteClient([]),
+                                  model_name="m", params=_params())
+                self.assertEqual(ref.build_request(FROZEN, _params(), ROSTER),
+                                 provider.build_request(FROZEN, _params(), ROSTER))
+                self.assertEqual(int(variant == "continuity"), len(client.summary_prompts))
+
+    def test_resume_replays_the_same_prompt_at_every_window_boundary(self):
+        for variant in (*STATEFUL_VARIANTS, "default", "passage", "aliases"):
+            for votes in (1, 3):
+                with self.subTest(variant=variant, votes=votes):
+                    self.check_resume(variant, votes)
+
+    def test_legacy_rows_restore_the_prior_passage(self):
+        self.check_resume("incremental", 1, legacy=True)
+        self.check_resume("michel2_full", 3, legacy=True)
+
+    def test_resume_uses_last_subdivision_and_never_reads_past_a_retry(self):
+        for variant in ("incremental", "michel2_spoken", "continuity"):
+            self.check_resume(variant, 1, split=True)
+
+    def check_resume(self, variant, votes, legacy=False, split=False):
+        import contextlib
+        import io
+        from pathlib import Path
+        import tempfile
+        from tests.test_three_pass_generate import _load_orchestration_fixture_cast
+
+        rows = [
+            {"type": "NARRATOR", "text": "Dusk fell."},
+            {"type": "SPOKEN", "text": "Go now."},
+            {"type": "SPOKEN", "text": "Wait.", "source_label": "Tovin:"},
+            {"type": "NARRATOR", "text": "[Night]", "bracket_role": "system"},
+            {"type": "NARRATOR", "text": "Rain fell."},
+            {"type": "NARRATOR", "text": "It stopped."},
+            {"type": "SPOKEN", "text": "Come in."},
+            {"type": "NARRATOR", "text": "[Dawn]", "bracket_role": "system"},
+            {"type": "SPOKEN", "text": "Come in."},
+            {"type": "SPOKEN", "text": "Thank you."},
+        ]
+        windows = ((0, 1), (6, 7), (8,), (9,))
+        if split:
+            rows = [{"type": "SPOKEN", "text": f"Open door {i}."} for i in range(6)]
+            windows = ((0, 1), (2, 3), (4, 5))
+        source = "\n".join(row["text"] for row in rows)
+        cast = _load_orchestration_fixture_cast(ROSTER)
+        replies = []
+        for indices in windows:
+            answer = [{"n": i, "speaker": "NARRATOR" if rows[index]["type"] == "NARRATOR" else "VELLORAN"}
+                      for i, index in enumerate(indices)
+                      if variant != "michel2_spoken" or rows[index]["type"] == "SPOKEN"]
+            replies.extend([(answer, "stop")] * votes)
+
+        class StopAfterAttribution(Exception):
+            pass
+
+        vote = tp.attribute_batch_voted
+
+        def subdivide(client, model, batch, *args, **kwargs):
+            if split and len(batch) > 2:
+                raise tp.PassExhausted("subdivide this window")
+            return vote(client, model, batch, *args, **kwargs)
+
+        def run(out, remaining):
+            client = _ScriptedVoteClient(remaining)
+            with patch.object(tp, "instruct_batch", side_effect=StopAfterAttribution), \
+                    self.assertRaises(StopAfterAttribution):
+                tp.run_three_pass(client, "m", source, LLMGenParams(
+                    max_tokens=800, context_length=8192, structured_output="off"),
+                    chunk_size=6000, output_path=str(out), attribute_batch_size=4 if split else 3,
+                    attribute_prompt_variant=variant, attribution_votes=votes, cast=cast)
+            self.assertEqual(len(remaining), len(client.prompts))
+            self.assertEqual(len(remaining) // votes if variant == "continuity" else 0,
+                             len(client.summary_prompts))
+            return client.prompts
+
+        saved = []
+        save = tp._save_three_pass_checkpoint
+
+        def capture(out, *args, **kwargs):
+            save(out, *args, **kwargs)
+            saved.append(tp.load_generation_delta_checkpoint(tp.three_pass_checkpoint_path(out)))
+
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()), \
+                patch.object(tp, "attribute_batch_voted", subdivide), patch("time.sleep"), \
+                patch.object(tp, "segment_chunk_adaptively", return_value=rows):
+            with patch.object(tp, "_save_three_pass_checkpoint", capture):
+                expected = run(Path(tmp) / "full.json", replies)
+            self.assertEqual(len(windows) + 1, len(saved))
+            for i, checkpoint in enumerate(saved[:-1]):
+                out = Path(tmp) / f"resume{i}.json"
+                if legacy:
+                    checkpoint.pop("pass2_memory", None)
+                if variant not in STATEFUL_VARIANTS:
+                    self.assertNotIn("pass2_memory", checkpoint)
+                Path(tp.three_pass_checkpoint_path(str(out))).write_text(json.dumps(checkpoint), encoding="utf-8")
+                actual = run(out, replies[i * votes:])
+                self.assertEqual(expected[i * votes:(i + 1) * votes], actual[:votes], (variant, votes, i))
+            if split:
+                # Retry the middle pair. The final pair is already named, but
+                # must never become the previous passage for an earlier retry.
+                checkpoint = saved[-1]
+                for index in (2, 3):
+                    checkpoint["named"][index]["attribution_unchecked"] = ["rejected"]
+                out = Path(tmp) / "retry.json"
+                Path(tp.three_pass_checkpoint_path(str(out))).write_text(json.dumps(checkpoint), encoding="utf-8")
+                actual = run(out, replies[1:2])
+                self.assertNotIn("Open door 4.", actual[0])
+                if variant == "continuity":
+                    self.assertNotIn("Summary 3.", actual[0])
+                    self.assertIn('VELLORAN: "Open door 1."', actual[0])
+                else:
+                    self.assertEqual(expected[1], actual[0])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -660,7 +660,7 @@ def _save_three_pass_checkpoint(output_path, fingerprint, stage, segmented,
                                 diagnostic_segment_resume=None, checkpoint_writer=None,
                                 pass2_keep_scope=None, checkpoint_spec_digest=None,
                                 segment_chunk_counts=None, reasoning_allowance=None, turn_slip=None,
-                                step1_reading=None):
+                                step1_reading=None, pass2_memory=None):
     """`failed` (only on a pass-1 fail-fast) carries what the recovery panel
     needs to show and to validate a hand-supplied segmentation: the failed
     chunk's number, its exact source text, how many chunks there are, and the
@@ -679,6 +679,8 @@ def _save_three_pass_checkpoint(output_path, fingerprint, stage, segmented,
                         "model_binding": model_binding,
                         "diagnostic_segment_resume": diagnostic_segment_resume,
                         "pass2_keep_scope": pass2_keep_scope}
+    if pass2_memory is not None:
+        data["pass2_memory"] = pass2_memory
     if segment_chunk_counts is not None:
         data["segment_chunk_counts"] = segment_chunk_counts
     if step1_reading is not None:

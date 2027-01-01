@@ -154,6 +154,8 @@ class PassExhausted(Exception):
     result, but an evaluator may score it row by row rather than lose the
     whole window."""
 
+    votes_observed: int
+
     def __init__(self, *args, last_entries=None):
         super().__init__(*args)
         self.last_entries = last_entries
@@ -578,6 +580,15 @@ def attribute_batch(client, model_name, frozen_batch, params, roster,
     # alternative attribution strategy cannot quietly skip them. Default None
     # uses the canonical attribution prompt and the same role-bound schema.
     transform_kwargs = {"transform_entries": transform} if repair_exact_shift else {}
+    request = getattr(entries_provider, "request_without_memory", None)
+
+    def accept(rows):
+        if entries_provider is not None and request is not None:
+            entries_provider.commit_memory(
+                frozen_batch, rows, client=client, model_name=model_name,
+                params=call_params, neighbor_contexts=neighbor_contexts)
+        return rows
+
     if entries_provider is None:
         call_params = replace(call_params, response_schema=get_exact_index_schema(
             call_params.response_schema, range(len(frozen_batch)), frozen_entries=frozen_batch))
@@ -590,7 +601,7 @@ def attribute_batch(client, model_name, frozen_batch, params, roster,
         # A provider also receives frozen_batch, because a strategy that
         # serialises WITHOUT a second model has to build {n, head, speaker}
         # itself. It still returns through the same validator below.
-        named = entries_provider(
+        named = (request or entries_provider)(
             client, model_name, sys_prompt, user_prompt, call_params,
             log_name="llm_responses.log", label="ATTRIBUTE",
             max_retries=max_retries, validate_entries=validate,
@@ -621,24 +632,29 @@ def attribute_batch(client, model_name, frozen_batch, params, roster,
             ordered = validated.get("ordered")
         if ordered is None:
             raise RuntimeError("validated attribution response lost its index binding")
-        return get_named_from_answer(frozen_batch, ordered, cast, speaker_traits)
+        return accept(get_named_from_answer(frozen_batch, ordered, cast, speaker_traits))
     ranges = get_exhausted_runtime_batch_ranges(client, frozen_batch, attempts)
     if ranges:
         combined = []
-        for start, end in ranges:
-            combined.extend(attribute_batch(
-                client, model_name, frozen_batch[start:end], params, roster,
-                max_retries=max_retries, on_exhaustion=on_exhaustion,
-                neighbor_contexts=(neighbor_contexts[start:end] if neighbor_contexts else None),
-                attempt_observer=attempt_observer, source_text=source_text,
-                exhaustion_sink=exhaustion_sink, entries_provider=entries_provider,
-                surround=surround, cast=cast, keep_scope=keep_scope,
-                speaker_traits=speaker_traits, roster_traits=roster_traits,
-                repair_exact_shift=repair_exact_shift,
-                targeted_shift_feedback=targeted_shift_feedback,
-                preceding_entries=preceding_entries[start:end],
-                _batch_offset=_batch_offset + start))
-        return combined
+        # Children can read each other, but only the complete parent is durable.
+        exhausted = exhaustion_sink if exhaustion_sink is not None else []
+        start_count = len(exhausted)
+        hold_memory = getattr(entries_provider, "hold_memory", None)
+        with (hold_memory() if hold_memory is not None else nullcontext()):
+            for start, end in ranges:
+                combined.extend(attribute_batch(
+                    client, model_name, frozen_batch[start:end], params, roster,
+                    max_retries=max_retries, on_exhaustion=on_exhaustion,
+                    neighbor_contexts=(neighbor_contexts[start:end] if neighbor_contexts else None),
+                    attempt_observer=attempt_observer, source_text=source_text,
+                    exhaustion_sink=exhausted, entries_provider=entries_provider,
+                    surround=surround, cast=cast, keep_scope=keep_scope,
+                    speaker_traits=speaker_traits, roster_traits=roster_traits,
+                    repair_exact_shift=repair_exact_shift,
+                    targeted_shift_feedback=targeted_shift_feedback,
+                    preceding_entries=preceding_entries[start:end],
+                    _batch_offset=_batch_offset + start))
+        return accept(combined) if len(exhausted) == start_count else combined
     if exhaustion_sink is not None:
         # Positions refer to the caller's batch, even through nested splits.
         # A later sibling can succeed and replace the global latest attempt.
@@ -689,9 +705,9 @@ def instruct_batch(client, model_name, prior_batch, params, max_retries=3,
     pass 3 never fails the book."""
     params = ensure_run_request_params(client, params)
     validate_instruct_context_chars(instruct_context_chars, params)
-    if instruct_context_chars and (source_entries is None or source_indices is None):
-        raise ValueError("Instruction surround requires source entries and indices")
     if instruct_context_chars:
+        if source_entries is None or source_indices is None:
+            raise ValueError("Instruction surround requires source entries and indices")
         if (len(source_indices) != len(prior_batch)
                 or any(isinstance(index, bool) or not isinstance(index, int)
                        or not 0 <= index < len(source_entries) for index in source_indices)
@@ -754,16 +770,17 @@ def instruct_batch(client, model_name, prior_batch, params, max_retries=3,
     if ranges:
         combined = []
         for start, end in ranges:
+            indices = source_indices[start:end] if source_indices is not None else None
             combined.extend(instruct_batch(
                 client, model_name, prior_batch[start:end], params,
                 max_retries=max_retries,
                 neighbor_contexts=(get_missing_entry_contexts(
-                    source_entries, source_indices[start:end]) if instruct_context_chars else
+                    source_entries, indices) if instruct_context_chars and indices is not None else
                     get_missing_entry_contexts(
                         prior_batch, list(range(start, end)), neighbor_contexts=neighbor_contexts)),
                 exhaustion_sink=exhaustion_sink, attempt_observer=attempt_observer,
                 source_entries=source_entries,
-                source_indices=(source_indices[start:end] if source_indices is not None else None),
+                source_indices=indices,
                 instruct_context_chars=instruct_context_chars))
         return combined
     if exhaustion_sink is not None:
@@ -1081,10 +1098,17 @@ def _attribute_model_votes(client, model_name, frozen_batch, params, roster,
     hold_memory = getattr(provider, "hold_memory", None)
     commit_memory = getattr(provider, "commit_memory", None)
     if votes == 1:
-        context = hold_memory() if (not _commit_memory and hold_memory is not None) else nullcontext()
-        with context:
+        rolling = getattr(provider, "request_without_memory", None) is not None
+        exhausted = kwargs.get("exhaustion_sink")
+        if exhausted is None:
+            exhausted = kwargs["exhaustion_sink"] = []
+        start_count = len(exhausted)
+        with (hold_memory() if hold_memory is not None and (rolling or not _commit_memory) else nullcontext()):
             result = attribute_batch(client, model_name, frozen_batch, params,
                                      roster, **kwargs)
+        if rolling and _commit_memory and commit_memory is not None and len(exhausted) == start_count:
+            commit_memory(frozen_batch, result, client=client, model_name=model_name,
+                          params=params, neighbor_contexts=kwargs.get("neighbor_contexts"))
         return result, [1.0] * len(result or [])
 
     ballots = []
