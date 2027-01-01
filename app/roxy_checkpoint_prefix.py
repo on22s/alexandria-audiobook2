@@ -3106,8 +3106,9 @@ def _get_accepted_chunk_checks(segmented, admitted_chunks, chunks_done, expected
 
     def get_historical_stream(reading_key):
         if reading_key not in historical_streams:
+            stream_older = () if reading_key == BEFORE_SETTLED_MARKS else older_chunks
             historical_streams[reading_key] = list(itertools.islice(iter_saved_quote_analyses(
-                admitted_chunks, older_chunks, auto_quote_roles=auto_quote_roles,
+                admitted_chunks, stream_older, auto_quote_roles=auto_quote_roles,
                 earlier_reading=reading_key, **reader), chunks_done))
         return historical_streams[reading_key]
 
@@ -3165,7 +3166,8 @@ def _get_accepted_chunk_checks(segmented, admitted_chunks, chunks_done, expected
         now_initial_depth = now.get("initial_depth")
         for reading_key in historical_keys:
             base = get_historical_stream(reading_key)[index]
-            if base.get("initial_depth") != now_initial_depth:
+            keep_depth = reading_key != BEFORE_SETTLED_MARKS
+            if keep_depth and base.get("initial_depth") != now_initial_depth:
                 continue
             candidates = [base]
             if reading_key == BEFORE_SETTLED_MARKS and segmentation == "lexical":
@@ -3178,7 +3180,7 @@ def _get_accepted_chunk_checks(segmented, admitted_chunks, chunks_done, expected
             for reading in candidates:
                 if reading is None or id(reading) in tried:
                     continue
-                if reading.get("initial_depth") != now_initial_depth:
+                if keep_depth and reading.get("initial_depth") != now_initial_depth:
                     continue
                 tried.add(id(reading))
                 _, label = get_prior_decision(chunk, reading)

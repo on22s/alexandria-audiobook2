@@ -443,6 +443,48 @@ class Step1CheckpointResumeParityTests(unittest.TestCase):
                 self.assertEqual(200, harness.api("post", "/api/generate_script/skip", {"chunk": 2}).status_code)
                 self.assertEqual(200, harness.api("post", "/api/generate_script/retry", {}).status_code)
 
+        # 4. Pre-#3073 carried-depth Lexical save resumes via BEFORE_SETTLED_MARKS when unmarked
+        # even though chunk 2 now starts at initial_depth=0, while marked v1 still refuses it.
+        p_lex_sys = LLMGenParams(segmentation="lexical", model_system=True)
+        carry_chunks = [
+            "「Go home,」 Ma said.\n\n“I am ‘the boss,” Ma said. ‘No.’\n\n[Level up]\n\n— Go on, “now",
+            "or never.”\n\n“We read «Home again,” Jem called.",
+            '6" of snow fell. ‘Go home,’ Ann said.',
+        ]
+        carry_batches = [
+            [
+                {"type": "SPOKEN", "text": "Go home,"},
+                {"type": "NARRATOR", "text": "Ma said."},
+                {"type": "SPOKEN", "text": "I am ‘the boss,"},
+                {"type": "NARRATOR", "text": "Ma said. ‘No.’\n\n[Level up]\n\n— Go on,"},
+                {"type": "NARRATOR", "text": "now"},
+            ],
+            [
+                {"type": "SPOKEN", "text": "or never."},
+                {"type": "SPOKEN", "text": "We read Home again, Jem called."},
+            ],
+            [
+                {"type": "SPOKEN", "text": "6"},
+                {"type": "NARRATOR", "text": "of snow fell."},
+                {"type": "SPOKEN", "text": "Go home,"},
+                {"type": "NARRATOR", "text": "Ann said."},
+            ],
+        ]
+        carry_qres = tp.get_step1_quote_resolutions(carry_chunks, p_lex_sys, 3)
+        carry_rows = sum(carry_batches, [])
+        carry_counts = list(map(len, carry_batches))
+        self.assertTrue(prefix.is_completed_prefix_matching(
+            carry_rows, carry_chunks, 3, auto_quote_roles=False, model_system=True,
+            segment_controls=p_lex_sys, quote_resolutions=carry_qres,
+            resolutions=["clean"] * 3, segment_chunk_counts=carry_counts,
+        ))
+        self.assertFalse(prefix.is_completed_prefix_matching(
+            carry_rows, carry_chunks, 3, auto_quote_roles=False, model_system=True,
+            segment_controls=p_lex_sys, quote_resolutions=carry_qres,
+            resolutions=["clean"] * 3, segment_chunk_counts=carry_counts,
+            step1_reading=vocab.STEP1_READING_CURRENT,
+        ))
+
     def test_marked_cut_crossing_resume_refuses_merged_narration_and_speech(self):
         # Regression check for #4781: cut-delimiter retention only excuses pure SPOKEN cut-edge rows
         # on the exact Auto path (PR #4863 keeps open-cut Lexical chunks with asked_prior on the
