@@ -684,6 +684,148 @@ class Issue2622SharedAttributionStateTests(unittest.TestCase):
                 [("vera", "lark")],
             )
         )
+        # Indirect-chain splits clean up cross-cut edges, keep right-side tails intact, preserve shared multi-owner
+        # aliases, honor denials over retired aliases, and enforce direct-component multi-hop and appositive bounds.
+        for clean_sever_ctx, live_name in (
+            (
+                "The porter is the warden. The warden is the clerk. The porter is not the clerk. "
+                "The porter was named Finch. The clerk was named Wren. The porter is Wren. "
+                "The porter is not Wren. The clerk was renamed Sable. The next question comes from the porter.",
+                "Finch",
+            ),
+            (
+                "The porter was named Finch. The warden was named Lark. The clerk was named Wren. "
+                "The porter is the warden. The warden is the clerk. The porter is not the clerk. "
+                "The porter is the clerk. The warden is not the porter. The clerk was renamed Sable. "
+                "The next question comes from the warden.",
+                "Lark",
+            ),
+            (
+                "The porter was named Finch. The warden was named Lark. Vera was named Wren. "
+                "The porter is Lark. The warden is Wren. The porter is not Wren. "
+                "The porter is Wren. The warden is not Finch. Vera was renamed Sable. "
+                "The next question comes from the warden.",
+                "Lark",
+            ),
+            (
+                "The porter was named Finch. Vera is the porter. The guard is Vera. "
+                "The guard was also called Lark. Finch is not Lark. The porter is Lark. "
+                "The porter is not Lark. The guard was renamed Sable. The next question comes from the porter.",
+                "Finch",
+            ),
+            (
+                "The clerk is the porter. The porter is Vera. The clerk is Vera. That is not true. "
+                "The porter was named Finch. Vera was named Lark. The porter is Lark. "
+                "The porter is not Lark. Vera was renamed Sable. The next question comes from the porter.",
+                "Finch",
+            ),
+            (
+                "The porter was named Finch. Vera was named Lark. The porter is Lark. "
+                "The porter was renamed Wren. The porter is not Lark. Vera was renamed Sable. "
+                "The next question comes from the porter.",
+                "Wren",
+            ),
+            (
+                "The porter was named Finch. Vera was named Lark. The porter is Lark. "
+                "The porter was renamed Wren. The porter is Lark's sister. Vera was renamed Sable. "
+                "The next question comes from the porter.",
+                "Wren",
+            ),
+            (
+                "The porter was named Finch. Vera was named Lark. The porter is Lark. "
+                "The porter was renamed Wren. Finch is not Lark. Vera was renamed Sable. "
+                "The next question comes from the porter.",
+                "Wren",
+            ),
+            (
+                "The clerk is the porter. The porter is the steward. The steward was named Finch. "
+                "The guard is Vera. Vera is the captain. The captain was named Lark. "
+                "The clerk is Lark. The steward is not Lark. The guard was renamed Sable. "
+                "The next question comes from the clerk.",
+                "Finch",
+            ),
+            (
+                "The porter was named Finch. The guard is Vera. Vera was named Lark. "
+                "The guard is Finch. The porter is not Lark. The guard was renamed Sable. "
+                "The next question comes from the porter.",
+                "Finch",
+            ),
+        ):
+            self._assert_sibling_reading(clean_sever_ctx, "Sable asked.", "conflict")
+            self._assert_sibling_reading(clean_sever_ctx, f"{live_name} asked.", "live")
+        four_chain_direct = (
+            "The porter is the warden. The warden is the clerk. The clerk is Vera. "
+            "The porter is not the clerk. Vera was named Sable. The next question comes from the porter."
+        )
+        four_chain_direct_clerk = (
+            "The porter is the warden. The warden is the clerk. The clerk is Vera. "
+            "The porter is not the clerk. Vera was named Sable. The next question comes from the clerk."
+        )
+        four_chain_mixed = (
+            "The porter is the warden. The warden is the clerk. The clerk was named Lark. "
+            "Vera was named Wren. The clerk is Wren. The porter is not the clerk. "
+            "Vera was renamed Sable. The next question comes from the porter."
+        )
+        retired_target_rename_deny = (
+            "The porter was named Finch. Vera was named Lark. The porter is Lark. "
+            "Vera was renamed Sable. The porter is not Lark. The next question comes from the porter."
+        )
+        retired_stays_retired = (
+            "The porter was named Finch. The porter was renamed Wren. Vera was named Lark. "
+            "The porter is Lark. The porter is not Lark. The next question comes from the porter."
+        )
+        shared_alias_split = (
+            "The clerk is the porter. The clerk was named Finch. The porter was also called Finch. "
+            "The clerk is not the porter. The clerk was renamed Sable. The next question comes from the porter."
+        )
+        multi_owner_reattach_keep = (
+            "The clerk is the porter. The clerk was also called Finch. The porter was also called Finch. "
+            "The guard is the clerk. The guard is not the clerk. The clerk is not the porter. "
+            "The clerk was renamed Sable. The next question comes from the porter."
+        )
+        assigned_pair_comp_keep = (
+            "The clerk is the steward. The steward is the porter. The porter was named Finch. "
+            "The guard is Vera. Vera was named Lark. The clerk is Lark. Finch is not Lark. "
+            "The clerk was renamed Sable. The next question comes from the porter."
+        )
+        appositive_seed_direct = (
+            "The porter Vera was named Finch. Vera is Clara. Clara was also called Lark. "
+            "The porter Vera is not Lark. The porter Vera was renamed Sable. The next question comes from Clara."
+        )
+        appositive_name_direct = (
+            "The porter Vera waited. The clerk was named Finch. The clerk is Vera. "
+            "The porter Vera was also called Lark. The clerk is not Lark. "
+            "The porter Vera was renamed Sable. The next question comes from the clerk."
+        )
+        mixed_core_assigned_target = (
+            "Vera was named Lark. The porter was named Vera. The clerk is Vera. "
+            "The clerk is not the porter. Lark was renamed Sable. The next question comes from the clerk."
+        )
+        self_denial_noop = (
+            "Vera is the porter. The porter was named Finch. Vera is not Vera. Finch is not Finch. "
+            "The next question comes from Vera."
+        )
+        appositive_split_no_dup = (
+            "The porter Vera is Clara. Clara is not Vera. The porter is Vera. "
+            "The porter Vera was renamed Sable. The next question comes from Clara."
+        )
+        self._assert_sibling_reading(four_chain_direct, "Sable asked.", "conflict")
+        self._assert_sibling_reading(four_chain_direct_clerk, "Sable asked.", "live")
+        self._assert_sibling_reading(four_chain_mixed, "Sable asked.", "conflict")
+        self._assert_sibling_reading(retired_target_rename_deny, "Sable asked.", "conflict")
+        self._assert_sibling_reading(retired_stays_retired, "Finch asked.", "conflict")
+        self._assert_sibling_reading(retired_stays_retired, "Wren asked.", "live")
+        self._assert_sibling_reading(shared_alias_split, "Sable asked.", "conflict")
+        self._assert_sibling_reading(shared_alias_split, "Finch asked.", "live")
+        self._assert_sibling_reading(multi_owner_reattach_keep, "Finch asked.", "live")
+        self._assert_sibling_reading(assigned_pair_comp_keep, "Sable asked.", "live")
+        self._assert_sibling_reading(appositive_seed_direct, "Sable asked.", "live")
+        self._assert_sibling_reading(appositive_seed_direct, "Lark asked.", "conflict")
+        self._assert_sibling_reading(appositive_name_direct, "Sable asked.", "live")
+        self._assert_sibling_reading(appositive_name_direct, "Lark asked.", "conflict")
+        self._assert_sibling_reading(mixed_core_assigned_target, "Sable asked.", "live")
+        self._assert_sibling_reading(self_denial_noop, "Finch asked.", "live")
+        self._assert_sibling_reading(appositive_split_no_dup, "Sable asked.", "live")
         retract_appositive_rename = (
             "The porter Vera was named Finch. The clerk is Vera. That is not true. "
             "Vera was renamed Wren. The next question comes from the porter Vera."
