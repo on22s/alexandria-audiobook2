@@ -500,6 +500,128 @@ class Issue4777PauseBodyAndSystemShapesTests(unittest.TestCase):
               {"type": "NARRATOR", "text": "◇◇◇"}, {"type": "SYSTEM", "text": '"…"'},
               {"type": "SYSTEM", "text": '"…"'}, {"type": "SPOKEN", "text": "Go."}],
              ["Wait.", "?", "◇◇◇", "「…」", "「…」", "Go."]),
+            ("right opener trim keeps closing dash pause before dash continuation", "“He said ‘!’ “—”—go.”",
+             [{"type": "SPOKEN", "text": "He said"}, {"type": "SPOKEN", "text": "!"},
+              {"type": "SYSTEM", "text": '"—"'}, {"type": "SPOKEN", "text": "—go."}],
+             ["He said", "!", "“—”", "—go."]),
+            ("right opener trim keeps closing ascii dash pause before dash continuation", '“He said ‘!’ "--"—go.”',
+             [{"type": "SPOKEN", "text": "He said"}, {"type": "SPOKEN", "text": "!"},
+              {"type": "SYSTEM", "text": '"--"'}, {"type": "SPOKEN", "text": "—go."}],
+             ["He said", "!", '"--"', "—go."]),
+            ("right opener trim keeps spaced curly pause before dash continuation", "“He said ‘!’ “ … ”—go.”",
+             [{"type": "SPOKEN", "text": "He said"}, {"type": "SPOKEN", "text": "!"},
+              {"type": "SYSTEM", "text": '"…"'}, {"type": "SPOKEN", "text": "—go."}],
+             ["He said", "!", "“…”", "—go."]),
+            ("right opener trim keeps Danish dash pause before spoken continuation", "“He said ‘!’ »—« go.”",
+             [{"type": "SPOKEN", "text": "He said"}, {"type": "SPOKEN", "text": "!"},
+              {"type": "SYSTEM", "text": '"—"'}, {"type": "SPOKEN", "text": "go."}],
+             ["He said", "!", "»—«", "go."]),
+            ("right opener trim keeps closing-only CJK closer before dash continuation", "Wait. 「。。」 “…” 」—go.",
+             [{"type": "NARRATOR", "text": "Wait."}, {"type": "SYSTEM", "text": '"…"'},
+              {"type": "SYSTEM", "text": '"'}, {"type": "SPOKEN", "text": "—go."}],
+             ["Wait.", "“…”", "」", "—go."]),
+            ("right opener trim still strips symmetric ascii opener after unclosed ascii quote", 'Wait. "?! ◇◇◇ 「。。」 “…” "Go.',
+             [{"type": "NARRATOR", "text": "Wait."}, {"type": "SPOKEN", "text": "?"},
+              {"type": "NARRATOR", "text": "◇◇◇"}, {"type": "SYSTEM", "text": '"…"'},
+              {"type": "SYSTEM", "text": '"'}, {"type": "SPOKEN", "text": "Go."}],
+             ["Wait.", "?", "◇◇◇", "「…」", "“", "Go."]),
+            ("forward wrapped search never straddles dash-ended quote into next quote", "Wait. “?—”! “…” 「Go.」",
+             [{"type": "NARRATOR", "text": "Wait."}, {"type": "SPOKEN", "text": "?"},
+              {"type": "SPOKEN", "text": "!"}, {"type": "SYSTEM", "text": '"…"'},
+              {"type": "NARRATOR", "text": "Go."}],
+             ["Wait.", "?", "!", "“…”", "Go."]),
+            ("trailing wrapped search never straddles dash-ended quote into next quote", "Wait. 「?」 “—”! “??” Go.",
+             [{"type": "NARRATOR", "text": "Wait."}, {"type": "SPOKEN", "text": "?"},
+              {"type": "SYSTEM", "text": '"—"'}, {"type": "SPOKEN", "text": "!"},
+              {"type": "SPOKEN", "text": "?!"}, {"type": "NARRATOR", "text": "Go."}],
+             ["Wait.", "?", "“—”", "!", "?!", "Go."]),
+            ("middle opener allows ellipsis prefix before inner quote", "“Wait…‘!’” “!” “Go.”",
+             [{"type": "SPOKEN", "text": "Wait…"}, {"type": "SPOKEN", "text": "!"},
+              {"type": "SYSTEM", "text": '"!"'}, {"type": "SPOKEN", "text": "Go."}],
+             ["Wait…", "!", "“!”", "Go."]),
+            ("middle opener allows horizontal bar and colon prefixes before quote", "He said:“!” ‘!’ “Wait―‘?’” “?” “Go.”",
+             [{"type": "NARRATOR", "text": "He said:"}, {"type": "SPOKEN", "text": "!"},
+              {"type": "SYSTEM", "text": '"!"'}, {"type": "SPOKEN", "text": "Wait―"},
+              {"type": "SPOKEN", "text": "?"}, {"type": "SYSTEM", "text": '"?"'},
+              {"type": "SPOKEN", "text": "Go."}],
+             ["He said:", "!", "‘!’", "Wait―", "?", "“?”", "Go."]),
+            ("middle opener allows CJK character directly before opener", "彼は「!」 “!” “Go.”",
+             [{"type": "NARRATOR", "text": "彼は"}, {"type": "SPOKEN", "text": "!"},
+              {"type": "SYSTEM", "text": '"!"'}, {"type": "SPOKEN", "text": "Go."}],
+             ["彼は", "!", "“!”", "Go."]),
+            ("middle opener allows spaced single guillemet opener", "Wait. ‹ ! › 「。。」 ‹Go.›",
+             [{"type": "NARRATOR", "text": "Wait."}, {"type": "SPOKEN", "text": "!"},
+              {"type": "SYSTEM", "text": '"…"'}, {"type": "SPOKEN", "text": "Go."}],
+             ["Wait.", "!", "「…」", "Go."]),
+            ("middle opener allows spaced Danish guillemet opener", "Wait. » ? « 「。。」 »Go.«",
+             [{"type": "NARRATOR", "text": "Wait."}, {"type": "SPOKEN", "text": "?"},
+              {"type": "SYSTEM", "text": '"…"'}, {"type": "SPOKEN", "text": "Go."}],
+             ["Wait.", "?", "「…」", "Go."]),
+            ("middle opener rejects closing mark in also-closers after another mark", "Wait. ‘!’” —go. “…” “Go.”",
+             [{"type": "NARRATOR", "text": "Wait."}, {"type": "SPOKEN", "text": "!"},
+              {"type": "SPOKEN", "text": "—go."}, {"type": "SYSTEM", "text": '"…"'},
+              {"type": "SPOKEN", "text": "Go."}],
+             ["Wait.", "!", "—go.", "“…”", "Go."]),
+            ("right opener trim rejects closer in also-closers after another mark", "Wait. 「。。」 “…”’—go.",
+             [{"type": "NARRATOR", "text": "Wait."}, {"type": "SYSTEM", "text": '"…"'},
+              {"type": "SYSTEM", "text": '"'}, {"type": "SPOKEN", "text": "—go."}],
+             ["Wait.", "“…”", "’", "—go."]),
+            ("wrapped search rejects unpaired non-opener closing mark before next quote", "Wait. ?” ! “…” 「Go.」",
+             [{"type": "NARRATOR", "text": "Wait."}, {"type": "SPOKEN", "text": "!"},
+              {"type": "SYSTEM", "text": '"…"'}, {"type": "NARRATOR", "text": "Go."}],
+             ["Wait.", "!", "“…”", "Go."]),
+            ("row_open uses outermost opener on nested quotes and leading elisions", "“’Twas good!” “?!” “Go.”",
+             [{"type": "SPOKEN", "text": "’Twas good!"}, {"type": "SYSTEM", "text": '"?"'},
+              {"type": "SPOKEN", "text": "Go."}],
+             ["’Twas good!", "“?”", "Go."]),
+            ("row_open uses outermost opener across space for French nested opener", "« “Hey,” wait! » « ?! » « Go. »",
+             [{"type": "SPOKEN", "text": "“Hey,” wait!"}, {"type": "SYSTEM", "text": '"?"'},
+              {"type": "SPOKEN", "text": "Go."}],
+             ["“Hey,” wait!", "«?»", "Go."]),
+            ("row_open keeps nested ascii spaced inner quote after em-dash", '‘"Hey" wait—" ... "’ ‘Go.’',
+             [{"type": "SPOKEN", "text": '"Hey" wait—'}, {"type": "SYSTEM", "text": '"..."'},
+              {"type": "SPOKEN", "text": "Go."}],
+             ['"Hey" wait—', '"..."', "Go."]),
+            ("row_open does not walk past French closing guillemet into previous speech", "« Halt! » « “Hey” wait! » « ?! » « Go. »",
+             [{"type": "SPOKEN", "text": "Halt!"}, {"type": "SPOKEN", "text": "“Hey” wait!"},
+              {"type": "SYSTEM", "text": '"?"'}, {"type": "SPOKEN", "text": "Go."}],
+             ["Halt!", "“Hey” wait!", "«?»", "Go."]),
+            ("left closer trim strips adjacent Western closer matching gap_cursor", "“Halt!” 「。。」 「…」 “Go.”",
+             [{"type": "SPOKEN", "text": "Halt!"}, {"type": "SYSTEM", "text": '"…"'},
+              {"type": "SYSTEM", "text": '"…"'}, {"type": "SPOKEN", "text": "Go."}],
+             ["Halt!", "「…」", "「…」", "Go."]),
+            ("left closer trim strips spaced closing-only CJK closer", "「Halt! 」 「。。」 「…」 「Go.」",
+             [{"type": "SPOKEN", "text": "Halt!"}, {"type": "SYSTEM", "text": '"…"'},
+              {"type": "SYSTEM", "text": '"…"'}, {"type": "SPOKEN", "text": "Go."}],
+             ["Halt!", "「…」", "「…」", "Go."]),
+            ("left closer trim strips closer when prev row has no same-line opener", "“\nHalt!” 「。。」 「…」 “Go.”",
+             [{"type": "SPOKEN", "text": "Halt!"}, {"type": "SYSTEM", "text": '"…"'},
+              {"type": "SYSTEM", "text": '"…"'}, {"type": "SPOKEN", "text": "Go."}],
+             ["Halt!", "「…」", "「…」", "Go."]),
+            ("left closer trim stops probe across bare carriage return", "Wait\r\r! “!” 「!」 “Go.”",
+             [{"type": "NARRATOR", "text": "Wait!"}, {"type": "SPOKEN", "text": "!"},
+              {"type": "SYSTEM", "text": '"!"'}, {"type": "SPOKEN", "text": "Go."}],
+             ["Wait!", "!", "“!”", "Go."]),
+            ("row_open ignores non-opener closing mark on same line before next speech", "“Hello!” Wait!’ 「。。」 「…」 “Go.”",
+             [{"type": "SPOKEN", "text": "Hello!"}, {"type": "SPOKEN", "text": "Wait!"},
+              {"type": "SYSTEM", "text": '"…"'}, {"type": "SYSTEM", "text": '"…"'},
+              {"type": "SPOKEN", "text": "Go."}],
+             ["Hello!", "Wait!", "「…」", "「…」", "Go."]),
+            ("row_open newline floor blocks unclosed prior-line opener from leaking", "Hello! “!\nWait!’ 「。。」 「…」 “Go.”",
+             [{"type": "NARRATOR", "text": "Hello!"}, {"type": "SPOKEN", "text": "Wait!"},
+              {"type": "SYSTEM", "text": '"…"'}, {"type": "SYSTEM", "text": '"…"'},
+              {"type": "SPOKEN", "text": "Go."}],
+             ["Hello!", "Wait!", "「…」", "「…」", "Go."]),
+            ("leading row quote aligns monotonically with dropped opener before words", "‘Halt!’\n\n‘…’\n\n‘Go.’",
+             [{"type": "SPOKEN", "text": "Halt!"}, {"type": "SYSTEM", "text": "‘…’ Go."}],
+             ["Halt!", "‘…’ Go."]),
+            ("leading row quote falls back monotonically when punctuation differs", "‘Halt!’\n\n‘?!’\n\n‘Go.’",
+             [{"type": "SPOKEN", "text": "Halt!"}, {"type": "SYSTEM", "text": '"?" "Go."'}],
+             ["Halt!", "‘?’ ‘Go.’"]),
+            ("leading row quote never straddles dash-ended quote before words", "Wait. “!” “?—”! “Go.”",
+             [{"type": "NARRATOR", "text": "Wait."}, {"type": "SPOKEN", "text": "?—"},
+              {"type": "SYSTEM", "text": '"!" Go.'}],
+             ["Wait.", "?—", "“!” Go."]),
         ):
             with self.subTest(resp_label=resp_label):
                 self.assertEqual(expected_resp, [row["text"] for row in qs.respell_marks(resp_rows, resp_src)])
@@ -769,19 +891,79 @@ class Issue4777PauseBodyAndSystemShapesTests(unittest.TestCase):
                 style_params.quotation_style = style
                 entries = segment_step.segment_chunk(_make_llm_client(reply), "test-model", chunk, style_params, max_retries=1)
                 self.assertEqual(expected_texts, [row["text"] for row in entries])
-        # A pause in one row with the next words must not save with its marks reversed.
-        for chunk, joined in (
-            ("‘Halt!’\n\n‘…’\n\n‘Go.’", "‘…’ ‘Go.’"),
-            ("‘Halt!’\n\n‘…!’\n\nThen rain.", "‘…!’ Then rain."),
+        # A pause in one row with the next words keeps exact non-reversed book marks (matching the American twin),
+        # even after a scene divider or earlier pause.
+        for chunk, reply, expected_texts in (
+            (
+                "‘Halt!’\n\n‘…’\n\n‘Go.’",
+                [{"type": "SPOKEN", "text": "Halt!"}, {"type": "SYSTEM", "text": "‘…’ ‘Go.’"}],
+                ["Halt!", "‘…’ ‘Go.’"],
+            ),
+            (
+                "‘Halt!’\n\n‘…!’\n\nThen rain.",
+                [{"type": "SPOKEN", "text": "Halt!"}, {"type": "SYSTEM", "text": "‘…!’ Then rain."}],
+                ["Halt!", "‘…!’ Then rain."],
+            ),
+            (
+                "‘Halt!’\n\n* * *\n\n‘…’\n\n‘Go.’",
+                [{"type": "SPOKEN", "text": "Halt!"}, {"type": "NARRATOR", "text": "* * *"}, {"type": "SYSTEM", "text": "‘…’ ‘Go.’"}],
+                ["Halt!", "* * *", "‘…’ ‘Go.’"],
+            ),
+            (
+                "‘Halt!’\n\n* * *\n\n‘…!’\n\nThen rain.",
+                [{"type": "SPOKEN", "text": "Halt!"}, {"type": "NARRATOR", "text": "* * *"}, {"type": "SYSTEM", "text": "‘…!’ Then rain."}],
+                ["Halt!", "* * *", "‘…!’ Then rain."],
+            ),
+            (
+                "‘Halt!’\n\n‘…’\n\n‘!’\n\n‘Go.’",
+                [{"type": "SPOKEN", "text": "Halt!"}, {"type": "SYSTEM", "text": '"…"'}, {"type": "SYSTEM", "text": "‘!’ ‘Go.’"}],
+                ["Halt!", "‘…’", "‘!’ ‘Go.’"],
+            ),
         ):
-            with self.subTest(joined=joined):
-                reply = [{"type": "SPOKEN", "text": "Halt!"}, {"type": "SYSTEM", "text": joined}]
+            with self.subTest(joined_chunk=chunk):
                 style_params = LLMGenParams(
                     segmentation="auto", model_system=True, quoted_must_be_spoken=True, unquoted_must_be_narrator=True,
                 )
                 style_params.quotation_style = "‘’"
                 saved = segment_step.segment_chunk(_make_llm_client(reply), "test-model", chunk, style_params, max_retries=1)
-                self.assertFalse(saved)
+                self.assertEqual(expected_texts, [row["text"] for row in saved])
+        # A valid SPOKEN row starting with an inner quoted pause after an earlier pause keeps exact inner marks in every style.
+        for style, o, c, io_, ic in (
+            ("‘’", "‘", "’", "“", "”"),
+            ("„“", "„", "“", "‚", "‘"),
+            ("‚‘", "‚", "‘", "“", "”"),
+            ("«»", "«", "»", "“", "”"),
+            ("「」", "「", "」", "『", "』"),
+            ("『』", "『", "』", "「", "」"),
+        ):
+            with self.subTest(inner_start_style=style):
+                chunk = f"{o}Halt!{c}\n\n{o}…{c}\n\n{o}{io_}!{ic} Go.{c}"
+                reply = [
+                    {"type": "SPOKEN", "text": "Halt!"},
+                    {"type": "SYSTEM", "text": '"…"'},
+                    {"type": "SPOKEN", "text": '"!" Go.'},
+                ]
+                style_params = LLMGenParams(
+                    segmentation="auto", model_system=True, quoted_must_be_spoken=True, unquoted_must_be_narrator=True,
+                )
+                style_params.quotation_style = style
+                saved = segment_step.segment_chunk(_make_llm_client(reply), "test-model", chunk, style_params, max_retries=1)
+                self.assertEqual(["Halt!", f"{o}…{c}", f"{io_}!{ic} Go."], [row["text"] for row in saved])
+        # Spaced Danish guillemets keep exact marks in segment_chunk.
+        danish_params = LLMGenParams(
+            segmentation="auto", model_system=True, quoted_must_be_spoken=True, unquoted_must_be_narrator=True,
+        )
+        danish_params.quotation_style = "»«"
+        danish_reply = [
+            {"type": "NARRATOR", "text": "Wait."},
+            {"type": "SPOKEN", "text": "!"},
+            {"type": "SYSTEM", "text": '"!"'},
+            {"type": "SPOKEN", "text": "Go."},
+        ]
+        danish_saved = segment_step.segment_chunk(
+            _make_llm_client(danish_reply), "test-model", "Wait. » ! « ›!‹ »Go.«", danish_params, max_retries=1
+        )
+        self.assertEqual(["Wait.", "!", "›!‹", "Go."], [row["text"] for row in danish_saved])
 
     def test_swapped_pauses_across_words_are_refused_while_valid_order_passes(self):
         for src, good_rows, swapped_rows in (
