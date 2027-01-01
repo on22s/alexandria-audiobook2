@@ -27,6 +27,7 @@ from chunk_quality import (
     is_trigram_only_near_miss,
     validate_chunk_quality,
 )
+from config_settings import get_llm_retry_delay_settings
 from core import AUTO_PAUSE_MARKER
 from dataclasses import dataclass, field, replace
 from default_prompts import DEFAULT_SYSTEM_PROMPT, DEFAULT_USER_PROMPT
@@ -619,9 +620,8 @@ def get_failover_request_policy(config):
         "structured_output", "api_retry_limit", "on_api_exhaustion")}
     # The config loader can return a float for an explicitly saved integer
     # default. Keep equivalent values (including signed zero) identical on disk.
-    for name in ("retry_initial_delay_seconds", "retry_multiplier",
-                 "retry_max_delay_seconds", "retry_jitter"):
-        policy[name] = float(config.get(name, getattr(defaults, name))) or 0.0
+    for name, value in get_llm_retry_delay_settings(config).items():
+        policy[name] = float(value) or 0.0
     return policy
 
 

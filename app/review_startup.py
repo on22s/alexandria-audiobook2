@@ -810,7 +810,8 @@ def get_path_free_traceback(error, *, scrub_text=None):
 def install_path_free_excepthook():
     """Keep uncaught worker failures safe for the task log, including import failures."""
     def report_failure(kind, error, tb):
-        sys.stderr.write(get_path_free_traceback(error))
+        from diagnostics import get_safe_traceback
+        sys.stderr.write(get_safe_traceback(error))
 
     sys.excepthook = report_failure
 

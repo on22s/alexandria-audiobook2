@@ -25,7 +25,8 @@ from fastapi.exception_handlers import http_exception_handler
 from starlette.datastructures import UploadFile as StarletteUploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import PlainTextResponse
-from review_startup import get_safe_error, record_failure
+from diagnostics import get_safe_error
+from review_startup import record_failure
 from book_placeholder import BookSwitchPlaceholderError
 from chunk_status_journal import ChunkStatusJournal
 from adapter_static import AdapterStaticFiles, LoraStaticFiles
