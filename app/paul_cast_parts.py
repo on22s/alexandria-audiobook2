@@ -22,6 +22,7 @@ from paul_cast_parsing import (
     MAX_LOGGED_REPLY_CHARS,
     MAX_NAME_QUESTIONS,
     PROMPT,
+    _ABSENT_NAME_REASON,
     _AMBIGUOUS_ROW_OWNER_REASON,
     _DESCRIPTION_JOIN_REASON,
     _FAILURE_WORDS,
@@ -38,12 +39,14 @@ from paul_cast_parsing import (
 )
 
 from paul_cast_names import (
+    _are_two_of_a_family,
     _get_alias_claimants,
     _get_effective_alias_claims,
     _get_label_kind,
     _get_mapping_rows_refusal_reason,
     _get_marked_rows,
     _get_provenance_label_kind,
+    _get_refusal_reason,
     _is_build_alias_allowed,
     _is_cast_group_alias,
     _is_isolated_description_alias,
@@ -894,6 +897,14 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
     rows, labels, answers, repeated_leads, restated_leads = [], {}, [], {}, {}      # what _get_people reads
     group_refusals, group_claims, reply_lead_keys = [], set(), set()        # ``group_claims`` has _get_group_claims of the reply to each part so far
     contested = frozenset()
+    source_spellings = {}       # {"THE CROWD": "THECROWD"} if the book has only THECROWD
+
+    def get_rows_as_in_book(items):
+        return [{**row, "name": source_spellings.get(row["name"], row["name"])} for row in items]
+
+    def is_in_book(label):      # "everyone" is in the book too. get_cast_label_attestation wants a capital, as for a name.
+        return get_cast_label_attestation(label, text) or _get_refusal_reason(label, text) != _ABSENT_NAME_REASON
+
     asked = 0                   # questions sent so far
     # Plan all ranges before sending. Store offsets, not a second copy of the whole book.
     source_windows = list(iter_source_window_ranges(text, source_chars))
@@ -909,7 +920,7 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
                             "request_sha256": None, "finish_reason": None,
                             "usage": {"prompt_tokens": 0, "completion_tokens": 0}})
             continue
-        prompt = build_incremental_prompt(part, people, instruction=instruction)
+        prompt = build_incremental_prompt(part, get_rows_as_in_book(people), instruction=instruction)
         messages = [{"role": "user", "content": prompt}]
         report(f"Cast window {len(windows) + 1}/{count}: source {start}:{end}; "
                f"{len(people)} established people; ~{get_prompt_token_estimate(messages)} input tokens, "
@@ -1007,6 +1018,11 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
             )
             prior_owner = prior_persons[lead_key][0] if lead_key in prior_persons else None
             is_prior_alias = prior_owner is not None and prior_owner != lead_key
+            # The names that a row about somebody else claims in this reply, such as MILES in BOB [MILES] (#4871).
+            claimed = {get_speaker_identity_key(a) for other in replies[-1]
+                       if (k := get_speaker_identity_key(other["name"])) != lead_key
+                       and (prior_persons[k][0] if k in prior_persons else k) != prior_owner
+                       for a in other["aliases"]} if closed_alias and is_prior_alias else set()
             if closed_alias and any(
                 (ak := get_speaker_identity_key(a)) and ak != lead_key
                 and (
@@ -1015,10 +1031,15 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
                     or ak in contested
                     or (ak in window_lead_keys and ak != prior_owner)
                     or (ak in prior_persons and prior_persons[ak][0] != prior_owner)
+                    or ak in claimed
+                    or any(_are_two_of_a_family(a, label) for label in prior_persons[lead_key][2])
                 )
                 for a in r["aliases"]
             ):
-                closed_desc_groups[lead_key] = remove_silent_word_characters(closed_alias.strip().upper())
+                closed = closed_desc_groups[lead_key] = remove_silent_word_characters(closed_alias.strip().upper())
+                # The row still shows a group, but the cast never gets a label that the book doesn't have (#4871).
+                if not is_in_book(closed) and is_in_book(r["name"]):
+                    source_spellings[closed] = remove_silent_word_characters(r["name"].strip().upper())
         if closed_desc_groups:
             def strip_closed(items, closed_groups):
                 cleaned, item_drops = [], []
@@ -1162,10 +1183,16 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
     dropped = [(alias, name, _SHARED_DESCRIPTION_REASON if reason == _SEPARATE_SPEAKER_REASON and (alias, name) in in_crowd else reason)
                for alias, name, reason in dropped]
     isolated = _get_isolated_partial_rows(group_refusals, replies, repeated_leads, text) if group_refusals and repeated_leads else []
-    replies = [[{**row, "aliases": [alias for alias in row["aliases"] if (alias, row["name"]) not in in_crowd]} for row in reply] for reply in replies]
+    # A MAN IN THE CROWD [THE CROWD] stays in the replies: it shows that THECROWD is not the name of a person (#4871).
+    groups = _get_group_owners(group_claims)
+    replies = [[{**row, "aliases": [alias for alias in row["aliases"]
+                                    if (alias, row["name"]) not in in_crowd or get_speaker_identity_key(alias) in groups]}
+                for row in reply] for reply in replies]
     cast, dropped = _get_finished_cast(people, dropped, replies, accepted, text, answers, isolated=isolated)
     if isolated:
         report(f"Kept {len(isolated)} unrelated row(s) from refused windows in the partial cast.")
+    cast = get_rows_as_in_book(cast)
+    dropped = [(alias, source_spellings.get(name, name), reason) for alias, name, reason in dropped]
     if contested_out is not None:
         contested_out.update(_get_unassigned_cast_disputes(cast, dropped))
     return cast, windows, dropped
