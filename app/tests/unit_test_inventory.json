@@ -14861,6 +14861,7 @@
     , "tests.test_issue_3723_extra_output_run.ExtraOutputTests.test_non_ascii_initials_are_words_and_a_digit_does_not_split_chinese"
     , "tests.test_issue_3723_extra_output_run.ExtraOutputTests.test_normalization_and_unspaced_sentence_splits"
     , "tests.test_issue_3723_extra_output_run.ExtraOutputTests.test_ratio_just_above_maximum_still_directs_removal"
+    , "tests.test_issue_3723_extra_output_run.ExtraOutputTests.test_real_sized_chinese_and_english_chunks_pin_max_equal_token_pairs"
     , "tests.test_issue_3723_extra_output_run.ExtraOutputTests.test_replacement_counts_net_growth_and_preserves_both_directions"
     , "tests.test_issue_3723_extra_output_run.ExtraOutputTests.test_separated_edits_in_repetitive_text_use_the_large_alignment"
     , "tests.test_issue_3723_extra_output_run.ExtraOutputTests.test_short_insert_between_repetitions_does_not_duplicate_the_prefix"
@@ -16324,6 +16325,18 @@
     , "tests.test_label_graphify_opencode.LabelGraphifyOpenCodeTests.test_refresh_fails_loudly_when_graphify_replaces_labels"
     , "tests.test_label_graphify_opencode.LabelGraphifyOpenCodeTests.test_refresh_removes_stale_sig_before_cluster_only_and_preserves_file_mode"
     , "tests.test_label_graphify_opencode.LabelGraphifyOpenCodeTests.test_summaries_rank_by_file_frequency_and_degree_and_skip_docstrings"
+  ]
+  , "test_lane_dr_q_cuts_preflight": [
+    "tests.test_lane_dr_q_cuts_preflight.CarriedDepthAutoCertificationTests.test_carried_depth_certification_keeps_checkpoint_resume_parity_and_refuses_tampering"
+    , "tests.test_lane_dr_q_cuts_preflight.CarriedDepthAutoCertificationTests.test_carried_depth_with_title_hint_or_unmarked_start_still_defers"
+    , "tests.test_lane_dr_q_cuts_preflight.CarriedDepthAutoCertificationTests.test_clean_carried_depth_with_other_quotes_certifies_across_styles"
+    , "tests.test_lane_dr_q_cuts_preflight.CutPlannerNoteAndEndingBudgetTests.test_fresh_moved_and_native_plans_reserve_auto_quoted_words_note"
+    , "tests.test_lane_dr_q_cuts_preflight.CutPlannerNoteAndEndingBudgetTests.test_native_and_large_cut_plans_count_repeated_quotation_endings"
+    , "tests.test_lane_dr_q_cuts_preflight.CutPlannerNoteAndEndingBudgetTests.test_saved_pre_4588_plans_keep_their_exact_cuts_and_replay_cleanly"
+    , "tests.test_lane_dr_q_cuts_preflight.PreflightSplitAndReplyRoomTests.test_chunk_only_asked_by_current_quote_reading_splits_before_starved_reply"
+    , "tests.test_lane_dr_q_cuts_preflight.PreflightSplitAndReplyRoomTests.test_preflight_admits_splittable_chunk_exceeding_max_input_tokens"
+    , "tests.test_lane_dr_q_cuts_preflight.PreflightSplitAndReplyRoomTests.test_preflight_still_refuses_unsplittable_chunk_exceeding_max_input_tokens"
+    , "tests.test_lane_dr_q_cuts_preflight.PreflightSplitAndReplyRoomTests.test_presplit_does_not_short_circuit_carried_or_open_end_chunks_and_keeps_recursive_lexical_parity"
   ]
   , "test_language_prompt_packs": [
     "tests.test_language_prompt_packs.AutoDetectorTests.test_asturian_aragonese_and_occitan_do_not_select_spanish_pack"
