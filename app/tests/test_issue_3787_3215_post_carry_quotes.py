@@ -720,7 +720,17 @@ class PostCarryQuoteTests(unittest.TestCase):
                 with contextlib.redirect_stdout(io.StringIO()):
                     saved = worker.segment_chunk_adaptively(
                         client, "stub", chunks[1], params, quote_analysis=analysis, resolution_sink=labels)
-                self.assertEqual(["quote_continuation_fallback"], labels)
+                # #2772: a cleanly-paired carried chunk whose only other quote agrees
+                # with the marks' split (`The sign read ‘Closed’.`) now certifies directly
+                # without calling the model; every other case still falls back on model failure.
+                expected_label = (
+                    "quote_presegmented_continuation"
+                    if tail == SIGN + " He left."
+                    else "quote_continuation_fallback"
+                )
+                self.assertEqual([expected_label], labels)
+                if expected_label == "quote_presegmented_continuation":
+                    self.assertEqual(0, client.chat.completions.create.call_count)
                 self.assertEqual(read_rows("+And wait.", "+And go there,", *rows), saved)
                 marks = worker.get_step1_quote_resolutions(chunks, params)
                 self.assertTrue(pq.is_completed_prefix_matching(
@@ -767,8 +777,13 @@ class PostCarryQuoteTests(unittest.TestCase):
             self.assertIn("segment_text_mismatch", {f["code"] for f in report["findings"]})
 
     def test_plain_carried_speech_without_post_carry_spans_keeps_base_reading(self):
-        for tail in ("“Wait.\n\n“And go.” “Go home,” he said.", "there.” “Go home,” he said."):
-            with self.subTest(tail=tail):
-                _, analysis = get_run(["“Stay out", tail])
-                self.assertNotIn("reads_post_carry", analysis)
-                self.assertNotIn("post_carry_start", analysis)
+        # An unmarked carried start stays unverified and keeps the base reading.
+        _, analysis = get_run(["“Stay out", "there.” “Go home,” he said."])
+        self.assertNotIn("reads_post_carry", analysis)
+        self.assertNotIn("post_carry_start", analysis)
+        # #2772: a reopened carried speech whose other quotes pair cleanly now
+        # certifies without post_carry_start and records reads_post_carry for resume parity.
+        _, certified = get_run(["“Stay out", "“Wait.\n\n“And go.” “Go home,” he said."])
+        self.assertTrue(certified.get("reads_post_carry"))
+        self.assertFalse(certified.get("auto_quote_unverified"))
+        self.assertNotIn("post_carry_start", certified)

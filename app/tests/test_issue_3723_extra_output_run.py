@@ -246,6 +246,88 @@ class ExtraOutputTests(unittest.TestCase):
         for report in _reports(joined.join(text), one_change_near_each_end(whole)):
             self.assertEqual({"extra_output_run"}, _codes(report))
 
+    def test_real_sized_chinese_and_english_chunks_pin_max_equal_token_pairs(self):
+        # #4268: Realistic 3,000-char Chinese and 30,000-char Chinese/English chunks
+        # exceed 20,000 equal token pairs but stay well below MAX_EQUAL_TOKEN_PAIRS,
+        # so SequenceMatcher still catches dropped/added sentences that share a token
+        # with the following sentence. Lowering the cap to 20,000 degrades 3,000-char
+        # Chinese chunks onto Levenshtein.opcodes.
+        zh_pool = (
+            "的一是不了人我在有他这为之大来以个中上们到说国和地也子时道出而要于就下得可你年生自会那后能对着事其里所去行过家十用发天如然作方成者多日都三小军二无同么经法当起与好看学进种将还分此心前面又定见只主没公从"
+            "明风山谷树叶茶杯院子天色桌上书籍门窗灯光走廊石阶河水桥梁村庄田野早晨夜晚钟声脚步声音雨水雾气天空云朵"
+        )
+        zh_sentences = [
+            "".join(zh_pool[(i * 7 + j * 3) % len(zh_pool)] for j in range(18)) + "。"
+            for i in range(160)
+        ]
+        zh_3k = "".join(zh_sentences)
+        self.assertGreaterEqual(len(zh_3k), 3000)
+        zh_tokens = tokens(zh_3k)
+        zh_at = len(zh_tokens) // 2
+        # Build a 23-character sentence using source characters whose middle token equals zh_tokens[zh_at].
+        zh_unique = [zh_pool[i] for i in range(23)]
+        zh_unique[11] = zh_tokens[zh_at]
+        zh_with_sent = zh_tokens[:zh_at] + zh_unique + zh_tokens[zh_at:]
+
+        def edge_edits(seq, sep):
+            return sep.join([*seq[:3], seq[30], *seq[4:-4], seq[-30], *seq[-3:]])
+
+        # Verify equal token pairs exceed 20,000 (pinning against lowering to 20_000)
+        # while staying under MAX_EQUAL_TOKEN_PAIRS.
+        zh_pairs = sum(cq.Counter(zh_tokens)[t] for t in zh_tokens)
+        self.assertGreater(zh_pairs, 20_000)
+        self.assertLess(zh_pairs, cq.MAX_EQUAL_TOKEN_PAIRS)
+        self.assertFalse(cq._is_costly_alignment(zh_tokens, zh_tokens))
+        with patch.object(cq, "MAX_EQUAL_TOKEN_PAIRS", 20_000):
+            self.assertTrue(cq._is_costly_alignment(zh_tokens, zh_tokens))
+
+        with patch.object(cq.Levenshtein, "opcodes", side_effect=AssertionError("3k Chinese fell back")):
+            step, _ = _reports("".join(zh_with_sent), edge_edits(zh_tokens, ""))
+            self.assertEqual({"missing_source_run"}, _codes(step))
+            for report in _reports("".join(zh_tokens), edge_edits(zh_with_sent, "")):
+                self.assertEqual({"extra_output_run"}, _codes(report))
+
+        # 30,000-character realistic Chinese chunk stays below MAX_EQUAL_TOKEN_PAIRS.
+        zh_30k_pool = [chr(0x4E00 + i) for i in range(600)]
+        zh_30k_tokens = [zh_30k_pool[(i * 17 + (i // 13) * 5) % len(zh_30k_pool)] for i in range(30_000)]
+        zh_30k_pairs = sum(cq.Counter(zh_30k_tokens)[t] for t in zh_30k_tokens)
+        self.assertGreater(zh_30k_pairs, 1_000_000)
+        self.assertLess(zh_30k_pairs, cq.MAX_EQUAL_TOKEN_PAIRS)
+        self.assertFalse(cq._is_costly_alignment(zh_30k_tokens, zh_30k_tokens))
+
+        # 30,000-character realistic English chunk stays below MAX_EQUAL_TOKEN_PAIRS
+        # and catches a dropped and added sentence through SequenceMatcher.
+        en_common = ("the", "and", "to", "of", "in", "that", "was", "she", "he", "with")
+        en_tokens = [
+            en_common[(i // 4) % len(en_common)] if i % 4 == 0 else f"word{i}"
+            for i in range(4800)
+        ]
+        en_30k = " ".join(en_tokens)
+        self.assertGreaterEqual(len(en_30k), 30_000)
+        en_pairs = sum(cq.Counter(en_tokens)[t] for t in en_tokens)
+        self.assertGreater(en_pairs, 100_000)
+        self.assertLess(en_pairs, cq.MAX_EQUAL_TOKEN_PAIRS)
+        en_at = len(en_tokens) // 2
+        en_sent = ["copper", "lanterns", "glowed", en_tokens[en_at], "beside", "stone", "arches"]
+        en_with_sent = en_tokens[:en_at] + en_sent + en_tokens[en_at:]
+        with patch.object(cq.Levenshtein, "opcodes", side_effect=AssertionError("30k English fell back")):
+            step, _ = _reports(" ".join(en_with_sent), edge_edits(en_tokens, " "))
+            self.assertEqual({"missing_source_run"}, _codes(step))
+            for report in _reports(" ".join(en_tokens), edge_edits(en_with_sent, " ")):
+                self.assertEqual({"extra_output_run"}, _codes(report))
+
+        # 30,000-character unspaced small-alphabet script (Thai) exceeds 20,000,000
+        # equal token pairs and falls back to Levenshtein.opcodes cleanly.
+        thai_alphabet = [chr(0x0E01 + i) for i in range(44)]
+        thai_30k = [thai_alphabet[i % len(thai_alphabet)] for i in range(30_000)]
+        thai_pairs = sum(cq.Counter(thai_30k)[t] for t in thai_30k)
+        self.assertGreater(thai_pairs, cq.MAX_EQUAL_TOKEN_PAIRS)
+        self.assertTrue(cq._is_costly_alignment(thai_30k, thai_30k))
+        thai_mutated = [*thai_30k[:10], thai_alphabet[20], *thai_30k[11:-10], thai_alphabet[30], *thai_30k[-9:]]
+        with patch.object(cq, "SequenceMatcher", side_effect=AssertionError("30k Thai must use fallback")):
+            missing, extra = cq.get_token_diff_spans(thai_30k, thai_mutated)
+        self.assertEqual(([], []), (missing, extra))
+
     def test_all_runs_are_checked_before_limiting_the_evidence(self):
         # Large low-diversity runs cannot hide a smaller, qualifying run.
         words = [f"x{i}" for i in range(500)]

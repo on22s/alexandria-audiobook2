@@ -89,6 +89,9 @@ from sylphiette_segment_step import (
     MATRIX_REPORT_QUOTE_CUT_PLAN,
     MIXED_QUOTE_CUT_PLAN,
     NATIVE_AUTO_QUOTE_PLAN,
+    NOTE_BUDGET_CUT_PLANS,
+    OPEN_SPEECH_AUTO_CUT_PLAN,
+    OPEN_SPEECH_CONTEXT_AUTO_PLAN,
     OPEN_SPEECH_CUT_PLANS,
     ORDERED_ASIDE_NATIVE_QUOTE_PLAN,
     ORDERED_ASIDE_QUOTE_CUT_PLAN,
@@ -111,6 +114,7 @@ from sylphiette_segment_step import (
     SPEECH_AUTO_CUT_PLAN,
     SPEECH_CONTEXT_AUTO_PLAN,
     SPEECH_CUT_PLANS,
+    SPEECH_NATIVE_AUTO_PLAN,
     TAIL_AUTO_CUT_PLAN,
     TIMED_QUALIFIER_NATIVE_QUOTE_PLAN,
     TIMED_QUALIFIER_QUOTE_CUT_PLAN,
@@ -118,6 +122,7 @@ from sylphiette_segment_step import (
     TIME_QUOTE_CUT_PLAN,
     UTTERANCE_NATIVE_QUOTE_PLAN,
     UTTERANCE_QUOTE_CUT_PLAN,
+    _PREVIOUS_OPEN_SPEECH_CUT_PLANS,
     _get_rescue_request_budget,
     _get_unasked_marks_split,
     _is_grounded_quote_policy,
@@ -186,10 +191,10 @@ NATIVE_CONTEXT_CUT_PLAN = 'context_original_cuts'
 NATIVE_QUOTE_PLANS = (PREVIOUS_NATIVE_AUTO_PLAN, GROUNDED_NATIVE_QUOTE_PLAN, ATTACHED_NATIVE_QUOTE_PLAN,
                       GOVERNING_NATIVE_QUOTE_PLAN, CLAUSE_NATIVE_QUOTE_PLAN,
                       READING_NATIVE_QUOTE_PLAN, BOUND_NATIVE_QUOTE_PLAN,
-                      READER_EVENT_NATIVE_QUOTE_PLAN, ADJACENT_NATIVE_QUOTE_PLAN, REFERENCE_NATIVE_QUOTE_PLAN, SCOPED_NATIVE_QUOTE_PLAN, CONTEXT_NATIVE_QUOTE_PLAN, UTTERANCE_NATIVE_QUOTE_PLAN, DEVICE_NATIVE_QUOTE_PLAN, EVENT_NATIVE_QUOTE_PLAN, TIME_NATIVE_QUOTE_PLAN, ASSERTION_NATIVE_QUOTE_PLAN, MAIN_CLAUSE_NATIVE_QUOTE_PLAN, ASIDE_SPAN_NATIVE_QUOTE_PLAN, ORDERED_ASIDE_NATIVE_QUOTE_PLAN, HOST_PREDICATE_NATIVE_QUOTE_PLAN, QUALIFIED_PREDICATE_NATIVE_QUOTE_PLAN, ATTACHED_QUALIFIER_NATIVE_QUOTE_PLAN, TIMED_QUALIFIER_NATIVE_QUOTE_PLAN, MATRIX_REPORT_NATIVE_QUOTE_PLAN, REPORT_SUBJECT_NATIVE_QUOTE_PLAN, PARSE_AGREEMENT_NATIVE_QUOTE_PLAN, NATIVE_AUTO_QUOTE_PLAN)
-NATIVE_CONTEXT_PLANS = (NATIVE_CONTEXT_CUT_PLAN, NATIVE_AUTO_QUOTE_PLAN, PREVIOUS_NATIVE_AUTO_PLAN)
-_CONTEXT_BINARY_PLANS = (CONTEXT_BINARY_AUTO_CUT_PLAN, SPEECH_CONTEXT_AUTO_PLAN, CONTEXT_BINARY_RANK_CUT_PLAN,
-                         PREVIOUS_CONTEXT_AUTO_PLAN, _PREVIOUS_CONTEXT_RANK_PLAN)
+                      READER_EVENT_NATIVE_QUOTE_PLAN, ADJACENT_NATIVE_QUOTE_PLAN, REFERENCE_NATIVE_QUOTE_PLAN, SCOPED_NATIVE_QUOTE_PLAN, CONTEXT_NATIVE_QUOTE_PLAN, UTTERANCE_NATIVE_QUOTE_PLAN, DEVICE_NATIVE_QUOTE_PLAN, EVENT_NATIVE_QUOTE_PLAN, TIME_NATIVE_QUOTE_PLAN, ASSERTION_NATIVE_QUOTE_PLAN, MAIN_CLAUSE_NATIVE_QUOTE_PLAN, ASIDE_SPAN_NATIVE_QUOTE_PLAN, ORDERED_ASIDE_NATIVE_QUOTE_PLAN, HOST_PREDICATE_NATIVE_QUOTE_PLAN, QUALIFIED_PREDICATE_NATIVE_QUOTE_PLAN, ATTACHED_QUALIFIER_NATIVE_QUOTE_PLAN, TIMED_QUALIFIER_NATIVE_QUOTE_PLAN, MATRIX_REPORT_NATIVE_QUOTE_PLAN, REPORT_SUBJECT_NATIVE_QUOTE_PLAN, PARSE_AGREEMENT_NATIVE_QUOTE_PLAN, SPEECH_NATIVE_AUTO_PLAN, NATIVE_AUTO_QUOTE_PLAN)
+NATIVE_CONTEXT_PLANS = (NATIVE_CONTEXT_CUT_PLAN, NATIVE_AUTO_QUOTE_PLAN, SPEECH_NATIVE_AUTO_PLAN, PREVIOUS_NATIVE_AUTO_PLAN)
+_CONTEXT_BINARY_PLANS = (CONTEXT_BINARY_AUTO_CUT_PLAN, OPEN_SPEECH_CONTEXT_AUTO_PLAN, SPEECH_CONTEXT_AUTO_PLAN,
+                         CONTEXT_BINARY_RANK_CUT_PLAN, PREVIOUS_CONTEXT_AUTO_PLAN, _PREVIOUS_CONTEXT_RANK_PLAN)
 _BINARY_CUT_PLANS = (BINARY_TAIL_AUTO_CUT_PLAN, BINARY_TAIL_RANK_CUT_PLAN, *_CONTEXT_BINARY_PLANS)
 _CONTEXT_SIZED_PLANS = (*_CONTEXT_BINARY_PLANS, *NATIVE_CONTEXT_PLANS)
 _RANK_BOUNDARY_POLICIES = {
@@ -197,6 +202,8 @@ _RANK_BOUNDARY_POLICIES = {
     PREVIOUS_CONTEXT_AUTO_PLAN: 'event_phrase',
     SPEECH_AUTO_CUT_PLAN: 'event_phrase',
     SPEECH_CONTEXT_AUTO_PLAN: 'event_phrase',
+    OPEN_SPEECH_AUTO_CUT_PLAN: 'event_phrase',
+    OPEN_SPEECH_CONTEXT_AUTO_PLAN: 'event_phrase',
     _PREVIOUS_CONTEXT_RANK_PLAN: 'event_phrase',
     _INPUT_RANK_PLAN: 'event_phrase',
     DEVICE_QUOTE_CUT_PLAN: 'event_phrase',
@@ -629,13 +636,25 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
             source_text, chunk_size, params, relocate_source_cuts=plan,
             count_unspaced_scripts=count_unspaced_scripts, context_windows=context_windows)
     except TokenBudgetError:
-        if (chunk_size > 30000 or get_saved_cut_plan(plan, params=params) not in OPEN_SPEECH_CUT_PLANS
-                or not _get_own_style(source_text, params)):
+        saved_plan = get_saved_cut_plan(plan, params=params)
+        has_own_style = bool(_get_own_style(source_text, params))
+        can_drop_open = has_own_style and (
+            saved_plan in NOTE_BUDGET_CUT_PLANS
+            or (chunk_size <= 30000 and saved_plan in (*OPEN_SPEECH_CUT_PLANS, *_PREVIOUS_OPEN_SPEECH_CUT_PLANS))
+        )
+        can_drop_note = (
+            saved_plan in NOTE_BUDGET_CUT_PLANS
+            and get_segment_auto_quote_policy(params, plan) is True
+            and params.segmentation == "auto"
+            and len(list(islice(_LOOSE_MARK.finditer(source_text), 2))) == 2
+        )
+        if not (can_drop_open or can_drop_note):
             raise
-        # The run splits a chunk that is too long to ask about. So a speech that stays open is no reason to refuse a book.
+        # The run splits a chunk that is too long to ask about, so the extra note or open-speech ending is no reason to refuse a book.
         records, forecast = _get_segment_layout(
             source_text, chunk_size, params, relocate_source_cuts=plan,
-            count_unspaced_scripts=count_unspaced_scripts, context_windows=context_windows, count_open_speech=False)
+            count_unspaced_scripts=count_unspaced_scripts, context_windows=context_windows,
+            count_open_speech=False, count_auto_note=False)
     if (get_saved_cut_plan(plan, params=params) not in SPEECH_CUT_PLANS
             or get_segment_auto_quote_policy(params, plan) is not True or is_model_system_allowed(params)):
         return records, forecast
@@ -649,24 +668,21 @@ def _get_own_style(source_text, params):
 
 
 def _get_segment_layout(source_text, chunk_size, params, *, relocate_source_cuts, count_unspaced_scripts, context_windows,
-                        count_open_speech=True):
+                        count_open_speech=True, count_auto_note=True):
     """Choose the cuts for a book in its own language.
 
-    Auto quotes are read here as they were before #2928, #3784 and #3803. A saved book is cut again when it resumes, and
-    those cuts must be the ones it was saved with.
-
-    So the cuts leave out what only the current reading adds to a request (#4588): a note of about 120 tokens on quoted
-    words, and the repeated ending of a speech in a book with its own marks, on native cuts or above 30,000 characters.
-    A reply can then have that much less room than its plan. Prose does not need it, but a chunk of short speeches can
-    be cut off. The run asks about the halves of such a chunk, and stops if split_failed_chunk finds none. The app
-    refuses a book before the run if one request is over the input limit. A command-line run asks about the halves there
-    too. Counting both needs a new plan name, and some books then need more requests."""
+    Auto quotes are read here as they were before #2928, #3784 and #3803 so a saved book keeps the cuts it was saved with.
+    Plans in NOTE_BUDGET_CUT_PLANS (#4588) also reserve the Auto quoted-words system prompt note (~119 tokens) on quoted
+    Auto chunks and extend own-marks repeated-ending accounting to large (>30,000) and native plans, falling back to the
+    unpadded layout if reserving them would refuse a book that main accepts. Older plan names keep their exact historical cuts."""
     binary_search = relocate_source_cuts in _BINARY_CUT_PLANS
     context_sized_plan = relocate_source_cuts in _CONTEXT_SIZED_PLANS
     small_target = chunk_size <= 30000
     saved_plan = get_saved_cut_plan(relocate_source_cuts, params=params)
+    in_note_budget_plan = saved_plan in NOTE_BUDGET_CUT_PLANS
     check_short = small_target and saved_plan in (*SPEECH_CUT_PLANS, _INPUT_RANK_PLAN, CONTEXT_BINARY_RANK_CUT_PLAN)
-    count_tail = check_short or binary_search or relocate_source_cuts in (TAIL_AUTO_CUT_PLAN, TAIL_RANK_CUT_PLAN)
+    count_tail = (check_short or binary_search
+                  or relocate_source_cuts in (TAIL_AUTO_CUT_PLAN, TAIL_RANK_CUT_PLAN))
     if relocate_source_cuts:
         params = replace(params, auto_quote_roles=get_auto_quote_policy(relocate_source_cuts))
     if context_sized_plan:
@@ -687,22 +703,39 @@ def _get_segment_layout(source_text, chunk_size, params, *, relocate_source_cuts
     size = chunk_size
     fresh = bool(relocate and not legacy and relocate_source_cuts != BOUNDED_CUT_PLAN)
     allow_split = bool(fresh and relocate_source_cuts != EXECUTION_CUT_PLAN)
+    reserve_auto_note = (
+        count_auto_note
+        and in_note_budget_plan
+        and get_segment_auto_quote_policy(params) is True
+        and params.segmentation == "auto"
+    )
+
+    def get_budget_analysis(text, analysis):
+        if analysis is None or not (grounded or check_short or in_note_budget_plan):
+            return None
+        # Only a chunk with at least two loose quote marks can hold a paired
+        # quotation that triggers auto_quote_spans and the ~119-token note (#4588).
+        if (reserve_auto_note and not analysis.get("auto_quote_spans")
+                and len(list(islice(_LOOSE_MARK.finditer(text), 2))) == 2):
+            return {**analysis, "auto_quote_spans": True}
+        return analysis
 
     def fits_context(text, analysis=None, *, context_only=False):
-        if not count_tail and (not relocate or legacy):
+        if not count_tail and not in_note_budget_plan and (not relocate or legacy):
             # Preserve the historical large-target plan used by older receipts.
             system_prompt, user_template = load_segment_prompts()
             system_prompt = apply_segment_gate_controls(params.segment_system_prompt or system_prompt, params)
             user_template = params.segment_user_prompt_template or user_template
         else:
             system_prompt, user_template = get_segment_request_prompts(
-                params, chunk=text, quote_analysis=analysis if grounded or check_short else None)
+                params, chunk=text, quote_analysis=get_budget_analysis(text, analysis))
         output_tokens = resolve_completion_ceiling(len(text.split()), params, source_text=text,
                                                    count_unspaced_scripts=count_unspaced_scripts)
         if (fresh and params.request_output_ceiling is not None
                 and params.request_output_ceiling < output_tokens + max(0, params.reasoning_allowance or 0)):
             return False
-        user_prompt = get_segment_user_prompt(user_template.format(chunk=text), analysis if count_tail else None)
+        user_prompt = get_segment_user_prompt(
+            user_template.format(chunk=text), analysis if (count_tail or in_note_budget_plan) else None)
         if context_only:
             # Profile output overflow has its own refusal and suggested-size
             # path. Keep the chosen target when only that ceiling is exceeded.
@@ -717,10 +750,17 @@ def _get_segment_layout(source_text, chunk_size, params, *, relocate_source_cuts
 
     grounded = _is_grounded_quote_policy(get_segment_auto_quote_policy(params))
     # The fixed reading can miss an open speech in a book with its own marks.
-    own_style = fresh and check_short and get_segment_auto_quote_policy(params) is True and _get_own_style(source_text, params)
+    own_style = (
+        get_segment_auto_quote_policy(params) is True
+        and ((fresh and check_short) or in_note_budget_plan)
+        and _get_own_style(source_text, params)
+    )
     # A layout from before #4580 has an earlier plan name, and it keeps its cuts.
-    speech_marks = (get_open_speech_marks(own_style)
-                    if own_style and saved_plan in OPEN_SPEECH_CUT_PLANS and count_open_speech else None)
+    speech_marks = (
+        get_open_speech_marks(own_style)
+        if own_style and (in_note_budget_plan or saved_plan in (*OPEN_SPEECH_CUT_PLANS, *_PREVIOUS_OPEN_SPEECH_CUT_PLANS)) and count_open_speech
+        else None
+    )
 
     def read_quotes(group, *, proposal=False, **context):
         # Earlier planners omitted bracket roles on proposed cuts. Keep that for replay.
@@ -798,7 +838,15 @@ def _get_segment_layout(source_text, chunk_size, params, *, relocate_source_cuts
 
     def eval_layout(records):
         if not count_tail and (not fresh or params.segmentation == 'llm'):
-            return len(records) if all(fits_context(record['text']) for record in records) else None
+            if in_note_budget_plan and own_style:
+                chunks = [record["text"] for record in records]
+                analyses = read_layout(records, chunks)
+                return len(records) if all(
+                    fits_context(text, analysis) for text, analysis in zip(chunks, analyses, strict=True)
+                ) else None
+            return len(records) if all(
+                fits_context(record['text'], {} if in_note_budget_plan else None) for record in records
+            ) else None
         if params.segmentation == 'quotes':
             return 0
         chunks = [record["text"] for record in records]
@@ -873,7 +921,7 @@ def _get_segment_layout(source_text, chunk_size, params, *, relocate_source_cuts
                     return False
                 step1_tot += len(chunk)
                 segment_system, _ = get_segment_request_prompts(
-                    params, chunk=chunk, quote_analysis=analysis if grounded or check_short else None)
+                    params, chunk=chunk, quote_analysis=get_budget_analysis(chunk, analysis))
                 has_rescue = False
                 for user in _iter_layout_rescue_windows(chunks, index, segment_system, params, context_windows):
                     has_rescue = True

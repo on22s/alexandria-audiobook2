@@ -584,16 +584,25 @@ class OpenSpeechBudgetTests(unittest.TestCase):
 
     def test_only_a_layout_that_counts_open_speeches_is_planned_again(self):
         # `passed` is the style that the caller gives. With None the planner looks for it in the book.
+        # Fresh #4588 plans also count open speeches above 30,000 and the Auto quoted-words note on quoted books,
+        # while pre-#4588 OPEN_SPEECH_* plans keep their single-pass refusal outside <=30,000 own-marks layouts.
         for style, passed, plan, size, plans in (
-                ("‘’", "‘’", True, 1500, 2), ("‘’", "‘’", True, 30000, 2), ("‘’", "‘’", True, 30001, 1),
+                ("‘’", "‘’", True, 1500, 2), ("‘’", "‘’", True, 30000, 2), ("‘’", "‘’", True, 30001, 2),
+                ("‘’", "‘’", step.OPEN_SPEECH_CONTEXT_AUTO_PLAN, 30001, 1),
                 ("‘’", None, True, 1500, 2),
                 ("‘’", "‘’", tp.CONTEXT_BINARY_AUTO_CUT_PLAN, 1500, 2), ("‘’", "‘’", tp.AUTO_QUOTE_CUT_PLAN, 1500, 2),
                 ("‘’", "‘’", step.SPEECH_CONTEXT_AUTO_PLAN, 1500, 1), ("‘’", "‘’", step.SPEECH_AUTO_CUT_PLAN, 1500, 1),
-                ("“”", "", True, 1500, 1), ("“”", None, True, 1500, 1)):
+                ("“”", "", True, 1500, 2), ("“”", None, True, 1500, 2),
+                ("“”", "", step.OPEN_SPEECH_CONTEXT_AUTO_PLAN, 1500, 1),
+                ("“”", None, step.OPEN_SPEECH_CONTEXT_AUTO_PLAN, 1500, 1)):
             with self.subTest(style=style, passed=passed, plan=plan, size=size), \
                     patch.object(planner, "_get_segment_layout", side_effect=TokenBudgetError("no room")) as layout:
                 self.assertIsNone(self.get_layout(get_open_speech_book(style), passed, 100, plan, size))
                 self.assertEqual(plans, layout.call_count)
+        # A plain unquoted book never drops a note or open speech and is planned only once.
+        with patch.object(planner, "_get_segment_layout", side_effect=TokenBudgetError("no room")) as layout:
+            self.assertIsNone(self.get_layout("We walked along the stone road until dusk.", "", 100, True, 1500))
+            self.assertEqual(1, layout.call_count)
 
     def test_a_saved_run_keeps_the_cuts_and_the_fields_that_it_has(self):
         # A run saved by the build before #4580 has these cuts at this limit. Both `・` and Chinese text save an output estimate.
