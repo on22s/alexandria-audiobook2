@@ -561,13 +561,16 @@ def _build_matching_book(script_entries, **inputs):
     except ValueError:
         has_redundant_copyright = any(_REDUNDANT_COPYRIGHT_RE.search(text) for text in texts)
         if has_redundant_copyright:
-            _matched_book.set((True, _VerbalizedCopyrightTexts(True)))
+            verbalized = _VerbalizedCopyrightTexts(True)
+            _matched_book.set((True, verbalized))
             try:
                 return _build_from_either_html(script_entries=script_entries, **inputs), script_entries
             except _ExportCancelledError:
                 raise
             except ValueError:
-                pass
+                for text in verbalized:
+                    if text not in texts:
+                        texts[text] = get_speech_normalization(text, True)["text"]
         for reading in SAVED_SPEECH_READINGS:
             if reading == SPEECH_BEFORE_4343 and not any("~~" in text for text in texts):
                 continue

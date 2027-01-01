@@ -1271,6 +1271,10 @@ _DECODE_DAMAGE_MARK_REFERENCE_RE = re.compile(
 
 _XML_ILLEGAL_C0_RE = re.compile(r'[\x01-\x08\x0b\x0c\x0e-\x1f]')
 _XML_ILLEGAL_C0_BYTES_RE = re.compile(rb'[\x01-\x08\x0b\x0c\x0e-\x1f]')
+_C0_MARKER_PREFIX = '__AA2C0_'
+_C0_MARKER_PREFIX_BYTES = b'__AA2C0_'
+_C0_MARKER_ID_BYTES_RE = re.compile(rb'__AA2C0_(\d+)(?=_)')
+_C0_MARKER_ID_TEXT_RE = re.compile(r'__AA2C0_(\d+)(?=_)')
 
 
 def _preserve_c0_controls_for_xml(roots, raw):
@@ -1294,24 +1298,35 @@ def _preserve_c0_controls_for_xml(roots, raw):
             break
     if not has_control:
         return None
-    def _has_marker(candidate):
-        if candidate.encode('ascii') in raw:
-            return True
-        for root in roots:
-            for node in root.iter():
-                if isinstance(node.tag, str) and candidate in node.tag:
-                    return True
-                if node.text and candidate in node.text:
-                    return True
-                if node.tail and candidate in node.tail:
-                    return True
-                if any(candidate in val for val in node.attrib.values()):
-                    return True
-        return False
-
-    marker = '__AA2C0_'
-    while _has_marker(marker):
-        marker += '_'
+    has_base = _C0_MARKER_PREFIX_BYTES in raw
+    used = {m.group(1).decode('ascii') for m in _C0_MARKER_ID_BYTES_RE.finditer(raw)} if has_base else set()
+    for root in roots:
+        for node in root.iter():
+            tag = node.tag if isinstance(node.tag, str) else getattr(node, 'target', None)
+            if isinstance(tag, str) and _C0_MARKER_PREFIX in tag:
+                has_base = True
+                used.update(m.group(1) for m in _C0_MARKER_ID_TEXT_RE.finditer(tag))
+            if node.text and _C0_MARKER_PREFIX in node.text:
+                has_base = True
+                used.update(m.group(1) for m in _C0_MARKER_ID_TEXT_RE.finditer(node.text))
+            if node.tail and _C0_MARKER_PREFIX in node.tail:
+                has_base = True
+                used.update(m.group(1) for m in _C0_MARKER_ID_TEXT_RE.finditer(node.tail))
+            if node.attrib:
+                for key, val in node.attrib.items():
+                    if _C0_MARKER_PREFIX in key:
+                        has_base = True
+                        used.update(m.group(1) for m in _C0_MARKER_ID_TEXT_RE.finditer(key))
+                    if _C0_MARKER_PREFIX in val:
+                        has_base = True
+                        used.update(m.group(1) for m in _C0_MARKER_ID_TEXT_RE.finditer(val))
+    if not has_base:
+        marker = _C0_MARKER_PREFIX
+    else:
+        suffix = 0
+        while str(suffix) in used:
+            suffix += 1
+        marker = f'{_C0_MARKER_PREFIX}{suffix}_'
     replace = lambda match: f'{marker}{ord(match.group(0)):02X}__'
     for root in roots:
         for node in root.iter():

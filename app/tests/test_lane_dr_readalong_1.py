@@ -177,12 +177,43 @@ class Issue4643EpubWarningAndCdataTests(unittest.TestCase):
         self.assertEqual(_words(extract_epub_text('', archive_bytes=real_fffd)),
                          _words(alignment.load_epub(io.BytesIO(real_fffd))))
         self.assertIn('\ufffd', alignment.load_epub(io.BytesIO(real_fffd)))
-        # Entity-encoded sentinel text in the DOM must never collide with C0 masking.
-        marker_doc = make_epub('', toc_links=[], raw_document=(
-            '<html><body><p>&#95;_AA2C0_0C__ Before &copy; <![CDATA[x > <b>y</b> &#12]]> after.</p></body></html>'))
-        self.assertEqual(_words(extract_epub_text('', archive_bytes=marker_doc)),
-                         _words(alignment.load_epub(io.BytesIO(marker_doc))))
-        self.assertIn('__AA2C0_0C__', alignment.load_epub(io.BytesIO(marker_doc)))
+        # Entity-encoded sentinel text in text, tails, and attributes must stay intact
+        # with O(1) bounded marker length even under long underscore runs or stacked IDs.
+        import nanahoshi_epub_text_decode as epub_decode
+        from ebooklib import epub as ebooklib_epub
+        from ebooklib.utils import parse_html_string
+
+        for label, html_body, expected in (
+            ('decimal entity', '<p>&#95;_AA2C0_0C__ Before &copy; <![CDATA[x > <b>y</b> &#12]]> after.</p>',
+             '__AA2C0_0C__'),
+            ('hex entities and overlapping ids',
+             '<p>&#x5f;_AA2C0_0C__ &#x5F;_AA2C0_0_0C__ __AA2C0_1__AA2C0_2_0C__ Before &#x0c; &#x0C; after.</p>',
+             '__AA2C0_1__AA2C0_2_0C__'),
+            ('tail entity', '<p><span>Before</span>&#95;_AA2C0_0C__ &#12; after.</p>', '__AA2C0_0C__'),
+        ):
+            marker_doc = make_epub('', toc_links=[], raw_document=f'<html><body>{html_body}</body></html>')
+            with self.subTest(marker=label):
+                self.assertEqual(_words(extract_epub_text('', archive_bytes=marker_doc)),
+                                 _words(alignment.load_epub(io.BytesIO(marker_doc))))
+                self.assertIn(expected, alignment.load_epub(io.BytesIO(marker_doc)))
+        # Attribute values carrying entity-encoded marker text must survive XML serialization.
+        attr_item = ebooklib_epub.EpubHtml(uid='c1', file_name='c1.xhtml')
+        attr_item.content = b'<html><body><p title="&#95;_AA2C0_0C__">Hi &#12; there</p></body></html>'
+        self.assertIn(b'title="__AA2C0_0C__"', epub_decode._get_epub_item_content(attr_item))
+        # Long underscore runs and dense DOM nodes must keep a short bounded sentinel in O(N).
+        bomb_raw = (
+            '<html><body>' + ('<p>a</p>' * 2000)
+            + '<p>&#95;_AA2C0_' + ('_' * 2000) + '0C__ ' + ('&#12;' * 500) + ' end.</p></body></html>'
+        ).encode('utf-8')
+        bomb_body = parse_html_string(bomb_raw).find('body')
+        pattern = epub_decode._preserve_c0_controls_for_xml((bomb_body,), bomb_raw)
+        self.assertIsNotNone(pattern)
+        self.assertLessEqual(len(pattern.pattern), 32)
+        bomb_item = ebooklib_epub.EpubHtml(uid='c2', file_name='c2.xhtml')
+        bomb_item.content = bomb_raw
+        bomb_out = epub_decode._get_epub_item_content(bomb_item)
+        self.assertIn(('__AA2C0_' + ('_' * 2000) + '0C__').encode('ascii'), bomb_out)
+        self.assertEqual(500, bomb_out.count(b'&#12;'))
 
     @example(has_ns=True, body='<p>Hello<br>world.</p>')
     @example(has_ns=True, body='<p>Tom & Ann.</p>')
@@ -615,11 +646,73 @@ class Issue4717Windows1250ScopePreviewTests(unittest.TestCase):
                 pol = get_literal_policy(scoped_script)
                 proofs = scope_plan._get_explicit_scope_proofs(root, {}, scoped_script, raw_sha)
                 self.assertIn((raw_sha, pol['scope_source']['prepared_source_sha256']), proofs)
+                self.assertEqual([], scope_plan._get_explicit_scope_proofs(root, {}, scoped_script, '0' * 64))
                 undo_rev = get_source_scope_undo_preview(root)['revision']
                 discard_source_scope_undo(root, undo_rev)
                 plan2 = scope_plan.get_scope_preview(root, 1)
                 self.assertEqual('cp1252', plan2['source_file']['encoding'])
                 apply_source_scope(root, 1, plan2['revision'])
+        # Older literal-bound projects without script_generation_options (strip_front_matter=None)
+        # must also recut cleanly even when the raw text starts with front/publisher lines.
+        front_text = '\n\n'.join([
+            'Title: Old Harbour Tales',
+            'Copyright 2019 North Star Press. All rights reserved.',
+            'ISBN 978-0-00-000000-0',
+            'Chapter 1',
+            _CENTRAL_EUROPEAN['Polish'],
+            _CENTRAL_EUROPEAN['Polish'],
+            'Second retained chapter line.',
+            'Third retained chapter line.',
+        ])
+        front_raw = front_text.encode('cp1250')
+        front_legacy, front_enc = get_legacy_source_text(front_raw)
+        self.assertEqual('cp1252', front_enc)
+        front_sha = hashlib.sha256(front_raw).hexdigest()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            source = root / 'book.txt'
+            source.write_bytes(front_raw)
+            front_lines = [line.strip() for line in front_legacy.splitlines() if line.strip()]
+            front_script, pos = [], 0
+            for idx, line in enumerate(front_lines):
+                start = front_legacy.index(line, pos)
+                end = start + len(line)
+                pos = end
+                front_script.append({
+                    'speaker': ('ALICE', 'BOB')[idx % 2],
+                    'text': line,
+                    'instruct': '',
+                    'source_span': [start, end],
+                })
+            bound_front = bind_literal_policy(
+                front_legacy, front_script, input_sha256=front_sha, strip_front_matter=None)
+            front_chunks = [dict(row, id=index, uid=f'uid-{index}', status='pending', audio_path=None)
+                            for index, row in enumerate(group_into_chunks(bound_front))]
+            front_state = {
+                'active_book_id': 'win1250-lit-none',
+                'book_generation': 'gen-1',
+                'input_file_path': str(source),
+            }
+            for name, data in (
+                ('state.json', front_state),
+                ('annotated_script.json', bound_front),
+                ('chunks.json', front_chunks),
+                ('voice_config.json', {}),
+            ):
+                (root / name).write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
+            token = get_snapshot_digest([str(root), 'win1250-lit-none', 'gen-1'])
+            binding = make_script_selection_binding(
+                token, front_sha, (root / 'annotated_script.json').read_bytes(), source_path=str(source))
+            (root / BINDING_NAME).write_bytes(_serialize_binding(binding))
+            with patch('project_scope_apply.is_scope_admitted', return_value=True), \
+                    ensure_book_state(root, recover=False):
+                fp1 = scope_plan.get_scope_preview(root, 1)
+                self.assertEqual('cp1252', fp1['source_file']['encoding'])
+                apply_source_scope(root, 1, fp1['revision'])
+                discard_source_scope_undo(root, get_source_scope_undo_preview(root)['revision'])
+                fp2 = scope_plan.get_scope_preview(root, 1)
+                self.assertEqual('cp1252', fp2['source_file']['encoding'])
+                apply_source_scope(root, 1, fp2['revision'])
 
 
 class Issue4725ReadaloudFollowupsTests(unittest.TestCase):
@@ -665,6 +758,37 @@ class Issue4725ReadaloudFollowupsTests(unittest.TestCase):
         built_saved, report_saved = _ra_build(raw_saved, saved_narrated, qwen=False)
         self.assertEqual(2, report_saved['spine_documents'])
         self.assertTrue(any('Copyright © 2019' in item for item in _get_highlights(built_saved)['ch2.xhtml']))
+        # Reverse order: Copyright © in chapter 1 with pre-#4441 (3~5) or pre-#4343
+        # (~~struck~~ + silent ornament) in chapter 2 must also export.
+        from speech_text import SPEECH_BEFORE_4343, SPEECH_BEFORE_TCI3, get_speech_normalization
+        front_copy = (
+            '<h1>The Lantern</h1>'
+            + ''.join(f'<p>Paragraph {i} tells a quiet story about boats and rain in the harbor.</p>' for i in range(1, 15))
+            + '<p>The sign read Copyright © 2019 North Star Shipping Company.</p>'
+            + ''.join(f'<p>Closing paragraph {i} ends the long journey home by the quay.</p>' for i in range(1, 15))
+        )
+        for label, ch2_mid, reading in (
+            ('before_tci3', '<p>Price is 3~5 dollars at the quay.</p>', SPEECH_BEFORE_TCI3),
+            ('before_4343', '<p>He said ~~never~~ always come back before dark.</p><p>――☆――</p>', SPEECH_BEFORE_4343),
+        ):
+            rev_book = _ra_book(chapters={
+                'ch1.xhtml': front_copy,
+                'ch2.xhtml': (
+                    '<h1>The Harbour</h1>'
+                    + ''.join(f'<p>Harbor line {i} describes the calm evening tide along the stone wall.</p>' for i in range(1, 15))
+                    + ch2_mid
+                    + ''.join(f'<p>Final line {i} closes the chapter as lanterns flicker across the water.</p>' for i in range(1, 15))
+                ),
+            })
+            rev_narrated = [
+                spoken for line in _ra_lines(rev_book, prepare=False)
+                for spoken in (get_speech_normalization(line.replace('©', 'copyright'), reading)['text'],)
+                if spoken.strip()
+            ]
+            with self.subTest(reverse_saved=label):
+                built_rev, report_rev = _ra_build(rev_book, rev_narrated, qwen=False)
+                self.assertEqual(2, report_rev['spine_documents'])
+                self.assertTrue(any('Copyright © 2019' in item for item in _get_highlights(built_rev)['ch1.xhtml']))
 
     def test_image_only_page_label_imprint_exports_in_both_modes(self):
         raw = _ra_book(
