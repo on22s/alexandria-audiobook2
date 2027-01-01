@@ -967,6 +967,10 @@ def _is_isolated_description_alias(label, text):
         words[0] == "l" or label[1:2] not in ("'", "\u2019")) and _get_label_style(label, text) != "name"
 
 
+_NAME_SURNAME_ARTICLES = frozenset("le la les l el lo los las il o os as".split())
+_INITIAL_A_NAME_RE = re.compile(r"^a(?:\.| [^\W\d_](?:\.|['\u2019]|\s|$))")
+
+
 def _get_provenance_label_kind(label, text):
     """Classify ``label`` against ``text`` for saved cast provenance (#4787).
 
@@ -978,6 +982,8 @@ def _get_provenance_label_kind(label, text):
     ``LE JARDINIER``, ``庭の男``, ``老人``).
     """
     from pass_quality import _has_cased_letter
+    from roxy_quote_vocabulary import _UNRESOLVED_SOURCE_HEADS
+    from utils import is_generic_speaker
     if _is_closed_cast_label(label):
         return "closed"
     if is_group_mention(label):
@@ -1000,9 +1006,25 @@ def _get_provenance_label_kind(label, text):
     if (len(words) >= 2 and words[0] in _DESCRIPTION_START_WORDS
             and (words[0] == "l" or label[1:2] not in ("'", "\u2019"))
             and _get_label_style(label, text) == "name"):
-        if words[0] == "the" and words[-1] in HUMAN_ROLE_NOUNS | _EXTRA_PERSON_NOUNS:
+        head = words[-1]
+        is_role_head = (
+            head in HUMAN_ROLE_NOUNS | _EXTRA_PERSON_NOUNS | _UNRESOLVED_SOURCE_HEADS | _EU_PERSONAL_TITLES
+            or is_generic_speaker(head.upper())
+        )
+        folded = unicodedata.normalize("NFC", label.strip()).casefold()
+        if words[0] == "a":
+            if folded.startswith("a.") or (not is_role_head and _INITIAL_A_NAME_RE.match(folded)):
+                return "name"
             return "description"
-        return "name"
+        if words[0] == "an":
+            if not is_role_head and len(words) <= 3:
+                return "name"
+            return "description"
+        if words[0] in _NAME_SURNAME_ARTICLES and not _is_noun_capital_book(text):
+            if not is_role_head and len(words) <= 3:
+                return "name"
+            return "description"
+        return "description"
     return "unclear"
 
 

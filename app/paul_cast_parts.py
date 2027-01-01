@@ -75,12 +75,12 @@ from paul_cast_identity import (
 
 _DISPUTED_DESCRIPTION_OWN_ROW_REASON = "this label has its own character row"
 
-_SEPARATED_DROP_REASONS = frozenset({
+_SEPARATED_DROP_REASONS = (
     _DESCRIPTION_JOIN_REASON,
     _SHARED_DESCRIPTION_REASON,
     _GROUP_MERGE_DROPPED_REASON,
     _DISPUTED_DESCRIPTION_OWN_ROW_REASON,
-})
+)
 
 
 def get_dropped_alias_records(dropped, text):
@@ -789,7 +789,7 @@ def _finalize_whole_book_cast(cast, text, *, contested_out=None):
         if item in ownership
         and reason in ("it is another character's name", "more than one character claims it")
         and get_speaker_identity_key(alias) in final_leads
-        and _get_label_kind(alias, text) in ("words", None)
+        and _get_provenance_label_kind(alias, text) in ("description", "unclear")
         else item
         for item in dropped
         for alias, owner, reason in (item,)

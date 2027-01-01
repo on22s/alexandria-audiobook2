@@ -508,6 +508,177 @@ class Issue4788PerformanceAndParityTests(unittest.TestCase):
         # Hard invariant: CAST_BUILDER_VERSION stays 6.
         self.assertEqual(6, cast_list.CAST_BUILDER_VERSION)
 
+    def test_restated_labels_tie_breaking_follows_reply_row_order(self):
+        text = "Now Clara spoke. Now Hart spoke. Now the guard waved. Now the tall man nodded."
+        fk, hk, gk, tk = map(get_key, ("CLARA", "HART", "THE GUARD", "THE TALL MAN"))
+        person = (fk, frozenset({hk, gk, tk}), frozenset({"CLARA", "HART", "THE GUARD", "THE TALL MAN"}))
+        prior = {key: person for key in (fk, hk, gk, tk)}
+        rows_hart_first = [
+            {"name": "THE GUARD", "aliases": ["CLARA", "HART"]},
+            {"name": "HART", "aliases": ["THE GUARD"]},
+            {"name": "CLARA", "aliases": ["THE GUARD"]},
+        ]
+        rows_clara_first = [
+            {"name": "THE GUARD", "aliases": ["CLARA", "HART"]},
+            {"name": "CLARA", "aliases": ["THE GUARD"]},
+            {"name": "HART", "aliases": ["THE GUARD"]},
+        ]
+        self.assertEqual(
+            "HART",
+            paul_cast_identity._get_restated_labels(rows_hart_first, prior, text, frozenset(), frozenset())[gk][0],
+        )
+        self.assertEqual(
+            "CLARA",
+            paul_cast_identity._get_restated_labels(rows_clara_first, prior, text, frozenset(), frozenset())[gk][0],
+        )
+
+    def test_titled_unowned_leads_stay_linear_and_pass_order_matches_base(self):
+        # 200 titled leads sharing "MR." must not collapse into an O(N^2) bucket in get_unowned_lead_index.
+        with self.subTest(check="titled_unowned_leads_linear_ops"):
+            n = 200
+            mr_text = " ".join(
+                f"Now Mr. John Smith{i} spoke. Now Mr. Smith{i} smiled. Now John Smith{i} waved."
+                for i in range(n)
+            )
+            mr_prior = {
+                get_key(f"MR. JOHN SMITH{i}"): (
+                    get_key(f"MR. JOHN SMITH{i}"),
+                    frozenset(),
+                    frozenset({f"MR. JOHN SMITH{i}"}),
+                )
+                for i in range(n)
+            }
+            mr_rows = [{"name": f"MR. SMITH{i}", "aliases": [f"MR. JOHN SMITH{i}"]} for i in range(n)]
+            paul_cast_names._get_label_kind("MR. JOHN SMITH0", mr_text)
+            part_of_calls = 0
+            real_is_part_of = paul_cast_identity._is_part_of
+
+            def counting_is_part_of(label, other):
+                nonlocal part_of_calls
+                part_of_calls += 1
+                return real_is_part_of(label, other)
+
+            with patch.object(paul_cast_identity, "_is_part_of", side_effect=counting_is_part_of):
+                mr_out = paul_cast_identity._get_rows_with_known_names(mr_rows, mr_prior, mr_text, is_refused=False)
+            self.assertEqual(n, len(mr_out))
+            # Quadratic bucket collapse makes ~40,000 _is_part_of calls at N=200; rarest-piece indexing stays O(N).
+            self.assertLess(part_of_calls, 2000, f"titled leads _is_part_of calls={part_of_calls}")
+
+        # Pass-by-pass heap ordering: earlier-ranked MISS CLARA must retry in next_heap after Pass 1 finishes.
+        with self.subTest(check="pass_by_pass_heap_order"):
+            text = (
+                "Now Clara Hart spoke. Now Miss Clara spoke. Now Clara spoke. Now Hart spoke. "
+                "Now Miss Hart spoke. Now the guard waved. Now the cook smiled. "
+                "Now Toby Reed spoke. Now Mr. Reed smiled."
+            )
+            fk1, gk1 = get_key("CLARA HART"), get_key("THE GUARD")
+            p1 = (fk1, frozenset({gk1}), frozenset({"CLARA HART", "THE GUARD"}))
+            fk2, ck2 = get_key("TOBY REED"), get_key("THE COOK")
+            p2 = (fk2, frozenset({ck2}), frozenset({"TOBY REED", "THE COOK"}))
+            prior = {fk1: p1, gk1: p1, fk2: p2, ck2: p2}
+            pass_rows = [
+                {"name": "MISS CLARA", "aliases": ["MISS HART", "CLARA"]},
+                {"name": "CLARA HART", "aliases": ["MISS HART", "HART"]},
+                {"name": "CLARA", "aliases": ["THE COOK"]},
+                {"name": "TOBY REED", "aliases": ["MR. REED"]},
+                {"name": "CLARA", "aliases": ["THE COOK", "THE GUARD"]},
+                {"name": "MISS HART", "aliases": ["CLARA HART"]},
+            ]
+            pass_out = paul_cast_identity._get_rows_with_known_names(pass_rows, prior, text, is_refused=False)
+            self.assertEqual("CLARA HART", pass_out[0]["name"])
+            self.assertEqual(["CLARA", "MISS CLARA", "MISS HART", "HART"], pass_out[0]["aliases"])
+
+        # _get_people_drops must evaluate _get_label_kind lazily once per unique label.
+        with self.subTest(check="people_drops_lazy_kind_cache"):
+            drops_text = "Now Tom spoke. Now Harry spoke. Now the guard waved."
+            people = [{"name": "TOM", "aliases": []}, {"name": "HARRY", "aliases": []}, {"name": "THE GUARD", "aliases": []}]
+            led_rows = [(0, [get_key("THE GUARD"), get_key("TOM"), get_key("HARRY")])] * 6
+            labels = {get_key(x): x for x in ("TOM", "HARRY", "THE GUARD")}
+            calls = 0
+            real_kind = paul_cast_identity._get_label_kind
+
+            def counting_kind(label, txt):
+                nonlocal calls
+                calls += 1
+                return real_kind(label, txt)
+
+            with patch.object(paul_cast_identity, "_get_label_kind", side_effect=counting_kind):
+                paul_cast_identity._get_people_drops(people, [], led_rows, labels, drops_text)
+            self.assertEqual(3, calls)
+
+    def test_provenance_kind_rejects_capitalized_honorifics_and_german_nouns_and_whole_book_keeps_article_names(self):
+        # Capitalized English epithets/honorifics and German nouns must classify as descriptions, not names.
+        noun_cap_text = (
+            " ".join(f"der Baum{chr(97 + i // 26)}{chr(97 + i % 26)} und das Haus{chr(97 + i // 26)}{chr(97 + i % 26)}" for i in range(160))
+            + " ich traf Le Blanc heute. Le Blanc winkte."
+        )
+        for label, text in (
+            ("YOUR MAJESTY", "Tom spoke. I bowed to Your Majesty. Your Majesty nodded."),
+            ("MY LORD", "Tom spoke. I told My Lord yesterday. My Lord nodded."),
+            ("THE VOICE", "Tom spoke. I heard The Voice today. The Voice echoed."),
+            ("THE FIGURE", "Tom spoke. I saw The Figure today. The Figure moved."),
+            ("A STRANGER", "Tom spoke. A Stranger entered. A Stranger smiled."),
+            ("A B GUARD", "Tom spoke. I met A B Guard today. A B Guard smiled."),
+            ("A MAN IN THE YARD", "Tom spoke. A Man In The Yard waved. A Man In The Yard smiled."),
+            ("AN OFFICER", "Tom spoke. I met An Officer today. An Officer waved."),
+            ("AN UNSEEN TALL ROVER", "Tom spoke. I met An Unseen Tall Rover today. An Unseen Tall Rover waved."),
+            ("LE CAPTAIN", "Tom spoke. I met Le Captain today. Le Captain waved."),
+            ("LE GRAND VERT ROUGE", "Tom spoke. I met Le Grand Vert Rouge today. Le Grand Vert Rouge waved."),
+            ("LE BLANC", noun_cap_text),
+            ("DER GÄRTNER", "Der Gärtner sprach. Der Gärtner nickte."),
+            ("EIN MANN", "Ein Mann sprach. Ein Mann nickte."),
+        ):
+            with self.subTest(desc=label):
+                self.assertEqual("description", paul_cast_names._get_provenance_label_kind(label, text))
+        self.assertEqual(
+            "name",
+            paul_cast_names._get_provenance_label_kind("A. J. BAKER", "Tom spoke. I met A. J. Baker. A. J. Baker waved."),
+        )
+
+        # Whole-book builds must not turn article-prefix personal names into own-row description offers.
+        for name, pretty in (
+            ("AN NGUYEN", "An Nguyen"),
+            ("A O'BRIEN", "A O'Brien"),
+            ("A. J. RAFFLES", "A. J. Raffles"),
+            ("LE BLANC", "Le Blanc"),
+        ):
+            with self.subTest(whole_book_name=name):
+                text = f"Now Tom spoke. Now Harry spoke. I met {pretty} today. {pretty} waved."
+                final_cast, dropped_list, _, _ = paul_cast_parts._finalize_whole_book_cast(
+                    [{"name": "TOM", "aliases": [name]}, {"name": "HARRY", "aliases": [name]}, {"name": name, "aliases": []}],
+                    text,
+                )
+                records = paul_cast_parts.get_dropped_alias_records(dropped_list, text)
+                self.assertEqual({"it is another character's name"}, {r["reason"] for r in records})
+                doc = {"cast": final_cast, "provenance": {"built_cast": final_cast, "dropped_aliases": records}}
+                self.assertEqual([], voice_library.get_earlier_voices(doc, {name: OLD}, ["TOM", "HARRY"]))
+
+        # Whole-book builds still offer earlier voices for unclear (mixed-case) own-row labels.
+        unclear_text = "Now Tom spoke. Now Harry spoke. Now old man spoke. I met Old Man today."
+        self.assertEqual("unclear", paul_cast_names._get_provenance_label_kind("OLD MAN", unclear_text))
+        unclear_cast, unclear_dropped, _, _ = paul_cast_parts._finalize_whole_book_cast(
+            [{"name": "TOM", "aliases": ["OLD MAN"]}, {"name": "HARRY", "aliases": ["OLD MAN"]}, {"name": "OLD MAN", "aliases": []}],
+            unclear_text,
+        )
+        unclear_records = paul_cast_parts.get_dropped_alias_records(unclear_dropped, unclear_text)
+        self.assertEqual({paul_cast_parts._DISPUTED_DESCRIPTION_OWN_ROW_REASON}, {r["reason"] for r in unclear_records})
+        unclear_doc = {"cast": unclear_cast, "provenance": {"built_cast": unclear_cast, "dropped_aliases": unclear_records}}
+        self.assertEqual(
+            [{"name": "OLD MAN", "speakers": ["TOM", "HARRY"]}],
+            voice_library.get_earlier_voices(unclear_doc, {"OLD MAN": OLD}, ["TOM", "HARRY"]),
+        )
+
+        # Shared _SEPARATED_REASONS stays a tuple so unhashable corrupt JSON reasons do not raise TypeError.
+        self.assertIs(voice_library._SEPARATED_REASONS, paul_cast_parts._SEPARATED_DROP_REASONS)
+        corrupt_doc = {
+            "cast": [{"name": "TOM", "aliases": []}],
+            "provenance": {
+                "built_cast": [{"name": "TOM", "aliases": []}],
+                "dropped_aliases": [{"alias": YARD, "name": "TOM", "reason": ["corrupt"]}],
+            },
+        }
+        self.assertEqual([], voice_library.get_earlier_voices(corrupt_doc, {YARD: OLD}, ["TOM"]))
+
 
 if __name__ == "__main__":
     unittest.main()

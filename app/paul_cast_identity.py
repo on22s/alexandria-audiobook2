@@ -735,7 +735,8 @@ def _get_restated_labels(rows, prior, text, contested, retry_disputes):
         touched_claims = {idx for other in ties for idx in claims_with.get(other, ())}
         if any(claims[idx][0] not in ours or not prior.keys().isdisjoint({*claims[idx]} - ours) for idx in touched_claims):
             continue
-        leads = [keys[idx][0] for other in ties - {key} for idx in by_head.get(other, ()) if len(keys[idx]) > 1]
+        lead_idxs = sorted(idx for other in ties - {key} for idx in by_head.get(other, ()) if len(keys[idx]) > 1)
+        leads = [keys[idx][0] for idx in lead_idxs]
         if leads and (ties - {key}).isdisjoint(blocked):
             # A name says more than a description: HART, not THE TALL MAN.
             lead = min(leads, key=lambda other: (kind[other] != "name", other not in said))
@@ -860,15 +861,20 @@ def _get_rows_with_known_names(rows, prior, text, *, is_refused=False, contested
         if unowned_lead_index_cache is None:
             by_piece = collections.defaultdict(set)
             fallback = set()
+            piece_counts = collections.Counter()
+            lead_piece_lists = []
             for lead in lead_rows:
                 if lead in prior or lead in contested or lead not in labels:
                     continue
                 for text_form in _get_name_of_query_strings(labels[lead]):
                     pieces = _get_query_pieces(text_form)
                     if pieces:
-                        by_piece[pieces[0]].add(lead)
+                        lead_piece_lists.append((lead, pieces))
+                        piece_counts.update(set(pieces))
                     else:
                         fallback.add(lead)
+            for lead, pieces in lead_piece_lists:
+                by_piece[min(pieces, key=piece_counts.__getitem__)].add(lead)
             unowned_lead_index_cache = (by_piece, fallback)
         return unowned_lead_index_cache
 
@@ -1678,11 +1684,17 @@ def _get_people_drops(people, dropped, rows, labels, text):
     named = _get_claims([{"name": name, "aliases": [alias]} for alias, name, _ in dropped])
     lost = {alias for alias, _ in named if alias not in home}
     kind_cache = {}
+
+    def get_kind(key):
+        if key not in kind_cache:
+            kind_cache[key] = _get_label_kind(labels[key], text)
+        return kind_cache[key]
+
     drops = {}
     for _, (first, *others) in _get_led_rows(rows):
-        first_kind = kind_cache.setdefault(first, _get_label_kind(labels[first], text))
+        first_kind = get_kind(first)
         for key in others:
-            key_kind = kind_cache.setdefault(key, _get_label_kind(labels[key], text))
+            key_kind = get_kind(key)
             if ({None, "words"}.isdisjoint((first_kind, key_kind)) or home.get(key, -1) == home.get(first)
                     or key in lost or (key, first) in named):
                 continue

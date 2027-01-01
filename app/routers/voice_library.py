@@ -57,8 +57,8 @@ from casting_catalog import (CastingMarksCorrupt, get_casting_marks, get_casting
 from cast_list import get_cast_list_path
 from cliff_speaker_dedupe import _has_own_voice
 from paul_cast_names import _is_legacy_unclear_description
-from paul_cast_parsing import _DESCRIPTION_JOIN_REASON, _GROUP_MERGE_DROPPED_REASON, _SHARED_DESCRIPTION_REASON
-from paul_cast_parts import _DISPUTED_DESCRIPTION_OWN_ROW_REASON
+from paul_cast_parsing import _DESCRIPTION_JOIN_REASON, _SHARED_DESCRIPTION_REASON
+from paul_cast_parts import _DISPUTED_DESCRIPTION_OWN_ROW_REASON, _SEPARATED_DROP_REASONS
 from speaker_identity import (get_case_folded, get_normalized_speaker_label, get_speaker_identity_key,
                               remove_silent_word_characters)
 from sylphiette_cast_context import get_cast_from_data
@@ -1337,12 +1337,7 @@ async def voice_library_apply_bulk(request: LibraryApplyBulkRequest):
 # ---- The old voice after a rebuilt cast renames or separates a character (#3777) ----
 
 # Why the builder separated a row: its reasons in `dropped_aliases` that connect two real labels of the book.
-_SEPARATED_REASONS = (
-    _DESCRIPTION_JOIN_REASON,
-    _SHARED_DESCRIPTION_REASON,
-    _GROUP_MERGE_DROPPED_REASON,
-    _DISPUTED_DESCRIPTION_OWN_ROW_REASON,
-)
+_SEPARATED_REASONS = _SEPARATED_DROP_REASONS
 _DISPUTED_REASON = "more than one character claims it"
 _VALID_PROVENANCE_LABEL_KINDS = frozenset({"name", "description", "closed", "unclear"})
 

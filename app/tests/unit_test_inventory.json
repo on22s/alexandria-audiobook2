@@ -16343,7 +16343,10 @@
     , "tests.test_lane_ul_cast_prov.Issue4788PerformanceAndParityTests.test_get_rows_without_group_names_accepts_reply_lead_keys_and_matches_full_scan"
     , "tests.test_lane_ul_cast_prov.Issue4788PerformanceAndParityTests.test_large_reply_worklist_stays_fast_and_low_memory"
     , "tests.test_lane_ul_cast_prov.Issue4788PerformanceAndParityTests.test_multi_hop_chain_and_cast_builder_version_and_tci_invariants"
+    , "tests.test_lane_ul_cast_prov.Issue4788PerformanceAndParityTests.test_provenance_kind_rejects_capitalized_honorifics_and_german_nouns_and_whole_book_keeps_article_names"
+    , "tests.test_lane_ul_cast_prov.Issue4788PerformanceAndParityTests.test_restated_labels_tie_breaking_follows_reply_row_order"
     , "tests.test_lane_ul_cast_prov.Issue4788PerformanceAndParityTests.test_skip_redundant_preview_when_joined_equals_rows_and_when_prior_empty"
+    , "tests.test_lane_ul_cast_prov.Issue4788PerformanceAndParityTests.test_titled_unowned_leads_stay_linear_and_pass_order_matches_base"
   ]
   , "test_language_prompt_packs": [
     "tests.test_language_prompt_packs.AutoDetectorTests.test_asturian_aragonese_and_occitan_do_not_select_spanish_pack"
