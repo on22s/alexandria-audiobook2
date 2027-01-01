@@ -18,6 +18,7 @@ Covers:
 import asyncio
 import contextlib
 import copy
+import hashlib
 import html
 import json
 from pathlib import Path
@@ -33,8 +34,10 @@ from fastapi.testclient import TestClient
 
 import book_state_transaction as books
 import core
+import merge_integrity
 import ruijerd_script_requests
 from routers import ruijerd_script_batch, script, scripts_library
+from script_selection_binding import BINDING_NAME, make_script_selection_binding
 from tests.frontend_source import build_frontend_js_dir
 from tests.refactor_patch_helpers import patch_family
 from tests.script_router_family import SCRIPT_ROUTER_FAMILY
@@ -711,6 +714,17 @@ class EslintBlockFunctionDeclarationTests(unittest.TestCase):
                 outer_let_blocks_hoist: prog(block(letDecl('sharedHelper'), block(fn('sharedHelper')))),
                 outer_const_blocks_hoist: prog(block(block(fn('sharedHelper')), constDecl('sharedHelper'))),
                 outer_class_blocks_hoist: prog(block(classDecl('sharedHelper'), block(fn('sharedHelper')))),
+                outer_async_blocks_hoist: prog(block(fn('sharedHelper', { async: true }), block(fn('sharedHelper')))),
+                outer_gen_blocks_hoist: prog(block(fn('sharedHelper', { generator: true }), block(fn('sharedHelper')))),
+                switch_async_blocks_hoist: prog({
+                    type: 'SwitchStatement', discriminant: id('a'),
+                    cases: [
+                        { type: 'SwitchCase', test: id('b'), consequent: [fn('sharedHelper', { async: true })] },
+                        { type: 'SwitchCase', test: null, consequent: [block(fn('sharedHelper'))] },
+                    ],
+                }),
+                top_let_blocks_nested_fn: prog(letDecl('sharedHelper'), block(fn('sharedHelper'))),
+                top_async_does_not_block_nested_fn: prog(fn('sharedHelper', { async: true }), block(fn('sharedHelper'))),
                 for_let_blocks_hoist: prog({ type: 'ForStatement', init: letDecl('sharedHelper'), test: null, update: null, body: block(block(fn('sharedHelper'))) }),
                 for_in_let_blocks_hoist: prog({ type: 'ForInStatement', left: letDecl('sharedHelper'), right: id('a'), body: block(block(fn('sharedHelper'))) }),
                 for_of_let_blocks_hoist: prog({ type: 'ForOfStatement', left: letDecl('sharedHelper'), right: id('a'), body: block(block(fn('sharedHelper'))) }),
@@ -747,10 +761,13 @@ class EslintBlockFunctionDeclarationTests(unittest.TestCase):
         self.assertEqual(["function:inTry", "function:inCatch", "function:inFinally"], got["try_catch_finally"])
         self.assertEqual(["function:inSwitch"], got["switch_case"])
         self.assertEqual(["function:topAsync", "function:topGen"], got["top_level_async_and_gen"])
+        self.assertEqual(["let:sharedHelper"], got["top_let_blocks_nested_fn"])
+        self.assertEqual(["function:sharedHelper", "function:sharedHelper"], got["top_async_does_not_block_nested_fn"])
         self.assertEqual(["function:own"], got["inside_function"])
         for label in (
             "destructured_catch_nested", "strict_mode_block", "async_block", "generator_block",
             "outer_let_blocks_hoist", "outer_const_blocks_hoist", "outer_class_blocks_hoist",
+            "outer_async_blocks_hoist", "outer_gen_blocks_hoist", "switch_async_blocks_hoist",
             "for_let_blocks_hoist", "for_in_let_blocks_hoist", "for_of_let_blocks_hoist",
             "switch_let_blocks_hoist", "named_fn_expr_in_for",
         ):
@@ -965,6 +982,76 @@ class AnnotatedScriptComparisonLockScopeTests(unittest.TestCase):
         for kind in ("script_edited", "state_edited", "book_token_changed"):
             with self.subTest(mutation=kind):
                 self._check_persistent_mutation(kind)
+
+    def test_concurrent_save_updating_active_binding_retries_instead_of_returning_torn_404(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scripts_dir = root / "scripts"
+            uploads_dir = root / "uploads"
+            scripts_dir.mkdir()
+            uploads_dir.mkdir()
+            orig_txt = uploads_dir / "novel.txt"
+            orig_txt.write_text("Chapter 1\n\nAlice said hello.\n", encoding="utf-8")
+            v1_bytes = json.dumps([{"speaker": "NARRATOR", "text": "Chapter 1\n\nAlice said hello.\n"}]).encode("utf-8")
+            v2_bytes = json.dumps([{"speaker": "NARRATOR", "text": "Chapter 1\n\nAlice said hello!\n"}]).encode("utf-8")
+            saved_script = scripts_dir / "book1.json"
+            saved_script.write_bytes(v1_bytes)
+            active_script = root / "annotated_script.json"
+            active_script.write_bytes(v2_bytes)
+            state = {
+                "active_book_id": "book1",
+                "book_generation": "gen-1",
+                "input_file_path": str(saved_script),
+                "script_binding_required": True,
+            }
+            (root / "state.json").write_text(json.dumps(state), encoding="utf-8")
+            token = books.get_book_operation_token(root, state=state)
+            orig_sha = hashlib.sha256(orig_txt.read_bytes()).hexdigest()
+            saved_binding = make_script_selection_binding(
+                token, orig_sha, v1_bytes, source_path=str(orig_txt))
+            (scripts_dir / "book1.selection_binding.json").write_bytes(
+                json.dumps(saved_binding, sort_keys=True, separators=(",", ":")).encode())
+            (scripts_dir / "book1.meta.json").write_text(
+                json.dumps({"book_id": "book1", "strip_front_matter": False}), encoding="utf-8")
+            v1_sha = hashlib.sha256(v1_bytes).hexdigest()
+            active_binding = make_script_selection_binding(
+                token, v1_sha, v2_bytes, source_path=str(saved_script))
+            (root / BINDING_NAME).write_bytes(
+                json.dumps(active_binding, sort_keys=True, separators=(",", ":")).encode())
+
+            real_expected = merge_integrity._active_saved_script_expected_sha256
+            calls = []
+            save_results = []
+
+            def interleave_save(*args, **kwargs):
+                expected = real_expected(*args, **kwargs)
+                calls.append(expected)
+                if len(calls) == 1:
+                    def do_save():
+                        res = scripts_library._save_script_sync(scripts_library.ScriptSaveRequest(name="book1"))
+                        save_results.append(res)
+                    worker = threading.Thread(target=do_save)
+                    worker.start()
+                    worker.join(timeout=5)
+                    self.assertFalse(worker.is_alive())
+                return expected
+
+            app = _make_script_app()
+            with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", str(root)), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", str(active_script)), \
+                 patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPTS_DIR", str(scripts_dir)), \
+                 patch.object(scripts_library, "DATA_DIR", str(root)), \
+                 patch.object(scripts_library, "SCRIPTS_DIR", str(scripts_dir)), \
+                 patch.object(scripts_library, "SCRIPT_PATH", str(active_script)), \
+                 patch.object(scripts_library, "VOICE_CONFIG_PATH", str(root / "voice_config.json")), \
+                 patch.object(merge_integrity, "_active_saved_script_expected_sha256",
+                              side_effect=interleave_save), \
+                 TestClient(app, raise_server_exceptions=False) as client:
+                resp = client.get("/api/annotated_script/diff")
+            self.assertEqual([{"status": "saved", "name": "book1"}], save_results)
+            self.assertEqual(2, len(calls))
+            self.assertEqual(200, resp.status_code, resp.text)
+            self.assertEqual("verified", resp.json()["status"])
 
 
 if __name__ == "__main__":

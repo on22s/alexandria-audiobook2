@@ -214,19 +214,25 @@ def _read_annotated_script_document():
     return script_bytes, decode_annotated_script_document(script_bytes)
 
 
-def _read_state_snapshot_bytes(path):
-    """Read raw state.json bytes for lock-free TOCTOU detection, or None if missing/unreadable."""
+def _read_optional_snapshot_bytes(path, *, limit=MAX_SCRIPT_BYTES):
+    """Capture optional companion bytes for lock-free TOCTOU detection (#4805).
+
+    Distinguishes missing files from unreadable or mid-write files so a
+    concurrent failure or torn read never matches a prior snapshot.
+    """
     try:
         with open(path, "rb") as stream:
             size = os.fstat(stream.fileno()).st_size
-            if size > MAX_SCRIPT_BYTES:
-                return None
+            if size > limit:
+                return ("oversize", size)
             data = stream.read(size + 1)
         if len(data) != size:
-            return None
-        return data
-    except OSError:
-        return None
+            return ("changing", object())
+        return ("bytes", data)
+    except FileNotFoundError:
+        return ("missing",)
+    except OSError as exc:
+        return ("error", exc.errno)
 
 
 def _get_book_comparison_token(state):
@@ -258,14 +264,17 @@ _COMPARISON_MAX_ATTEMPTS = 2
 
 
 def _read_annotated_script_comparison(*, expected_source_sha256=None):
+    from script_selection_binding import BINDING_NAME, MAX_BINDING_BYTES
     state_path = os.path.join(DATA_DIR, "state.json")
+    binding_path = os.path.join(DATA_DIR, BINDING_NAME)
     for _ in range(_COMPARISON_MAX_ATTEMPTS):
         with ensure_book_state(DATA_DIR):
             _require_published_selection()
             script_bytes = _read_annotated_script_bytes()
             if script_bytes is None:
                 return {'status': 'not_built'}
-            state_bytes = _read_state_snapshot_bytes(state_path)
+            state_snapshot = _read_optional_snapshot_bytes(state_path)
+            binding_snapshot = _read_optional_snapshot_bytes(binding_path, limit=MAX_BINDING_BYTES)
             try:
                 state = safe_load_json(state_path, {})
             except RecursionError:
@@ -285,7 +294,8 @@ def _read_annotated_script_comparison(*, expected_source_sha256=None):
             _raise_unreadable_annotated_script(exc)
         with ensure_book_state(DATA_DIR):
             if (_read_annotated_script_bytes() == script_bytes
-                    and _read_state_snapshot_bytes(state_path) == state_bytes
+                    and _read_optional_snapshot_bytes(state_path) == state_snapshot
+                    and _read_optional_snapshot_bytes(binding_path, limit=MAX_BINDING_BYTES) == binding_snapshot
                     and (book_token is None or _get_book_comparison_token(state) == book_token)):
                 return result
     raise TimeoutError("Active book or script changed during comparison")

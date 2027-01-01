@@ -352,7 +352,7 @@ function collectPatternIds(pattern, out = []) {
   return out;
 }
 
-function collectDirectLexicalNames(statements, blocked) {
+function collectDirectLexicalNames(statements, blocked, includeBlockFunctions = true) {
   let next = null;
   for (const stmt of statements) {
     if (!stmt) {
@@ -366,6 +366,10 @@ function collectDirectLexicalNames(statements, blocked) {
         }
       }
     } else if (stmt.type === "ClassDeclaration" && stmt.id) {
+      next ??= new Set(blocked);
+      next.add(stmt.id.name);
+    } else if (includeBlockFunctions && stmt.type === "FunctionDeclaration"
+        && (stmt.async || stmt.generator) && stmt.id) {
       next ??= new Set(blocked);
       next.add(stmt.id.name);
     }
@@ -433,9 +437,9 @@ function collectTopLevelDeclarations(program) {
       }
     }
   };
-  const emptyBlocked = new Set();
+  const topBlocked = collectDirectLexicalNames(program.body, new Set(), false);
   for (const node of program.body) {
-    visit(node, false, emptyBlocked);
+    visit(node, false, topBlocked);
   }
   return declarations;
 }

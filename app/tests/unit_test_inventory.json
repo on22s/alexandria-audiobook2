@@ -16347,6 +16347,7 @@
   , "test_lane_dr_ui_batch": [
     "tests.test_lane_dr_ui_batch.AnnotatedScriptComparisonLockScopeTests.test_benign_concurrent_voice_write_during_integrity_succeeds_for_both_callers"
     , "tests.test_lane_dr_ui_batch.AnnotatedScriptComparisonLockScopeTests.test_book_lock_is_released_during_decode_and_source_integrity"
+    , "tests.test_lane_dr_ui_batch.AnnotatedScriptComparisonLockScopeTests.test_concurrent_save_updating_active_binding_retries_instead_of_returning_torn_404"
     , "tests.test_lane_dr_ui_batch.AnnotatedScriptComparisonLockScopeTests.test_persistent_concurrent_mutation_bounds_retries_and_returns_409"
     , "tests.test_lane_dr_ui_batch.AnnotatedScriptComparisonLockScopeTests.test_transient_concurrent_mutation_retries_and_never_returns_stale_comparison"
     , "tests.test_lane_dr_ui_batch.BatchReviewSetupFailureAndCancelTests.test_early_and_mid_batch_review_cancel_marks_unreached_rows_cancelled"
