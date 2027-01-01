@@ -131,7 +131,8 @@ def get_deterministic_named_entry(entry, cast=None):
     if is_nonverbal_text(entry.get("text")):
         return {"speaker": "NARRATOR", "text": entry["text"]}
     if entry.get("source_label"):
-        label = str(entry["source_label"]).strip().rstrip(":")
+        # `Tomas—` and `Tomas:` are one speaker (#4695).
+        label = str(entry["source_label"]).strip().rstrip(":：—–―-")
         return {"speaker": get_cast_speaker(label.upper() if label.strip("?") else "UNKNOWN", cast),
                 "text": entry["text"]}
     return None

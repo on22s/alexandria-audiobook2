@@ -117,6 +117,7 @@ from roxy_single_quote_spans import (
 )
 from roxy_quote_regions import (
     BEFORE_DAMAGED_MARKS,
+    BEFORE_LABEL_DOUBTS,
     BEFORE_LATER_MARKS,
     _analyze_quote_remainder,
     _crosses_joined_speech,
@@ -356,6 +357,7 @@ class AdmittedSpeechStart(str):
     """
 
     following: tuple[str, ...] = ()
+    before_label_doubts: bool = False
 
 
 # The `marks` of a live reading. Each check of saved rows passes the `marks` of the run, which can be None.
@@ -365,7 +367,7 @@ _NEW_ROWS = object()
 def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=True, bracket_roles=None,
                               initial_depth=0, initial_outer_opener=None, allow_open_end=False,
                               unverified_parent=False, previous_tail="", after_pause=False, earlier_reading=False,
-                              style=None, marks=_NEW_ROWS, before_paragraph_join=False):
+                              style=None, marks=_NEW_ROWS, before_paragraph_join=False, before_label_doubts=False):
     """Carry quote evidence across admitted cuts and adaptive splits.
 
     `style` is the quotation style of the book (`get_book_style`), or "" for a book without one and for a run that was saved
@@ -379,8 +381,12 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
     `earlier_reading` can also name one of the two older readings of `analyze_outer_quote_regions`, or `BEFORE_SETTLED_MARKS`.
     `before_paragraph_join` gives the reading from before #3191, #3245 and #4525. Only a check of saved rows asks for it.
     No build had the rules since `BEFORE_SETTLED_MARKS` without those three, so this reading is without them too.
+    `BEFORE_LABEL_DOUBTS` behind any of these names gives that reading with `before_label_doubts`. The cut planner asks for it
+    separately, to keep the same request sizes and source cuts as older runs.
     """
     is_saved, marks = marks is not _NEW_ROWS, None if marks is _NEW_ROWS else marks
+    if isinstance(earlier_reading, str) and earlier_reading.endswith(BEFORE_LABEL_DOUBTS):
+        earlier_reading, before_label_doubts = earlier_reading.removesuffix(BEFORE_LABEL_DOUBTS) or False, True
     is_unsettled = earlier_reading == BEFORE_SETTLED_MARKS
     asked_reading, earlier_reading = not is_unsettled and earlier_reading, earlier_reading is True
     if auto_quote_roles is True and marks is None and not (earlier_reading or initial_depth or previous_tail):
@@ -422,6 +428,7 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
     for index, chunk in enumerate(chunks):
         before = chunks[index - 1] if index else previous_tail
         if (auto_quote_roles is True and isinstance(chunk, AdmittedSpeechStart)
+                and (before_label_doubts or not chunk.before_label_doubts)
                 and not depth and not unverified_parent
                 and tuple(chunks[index + 1:index + 1 + len(chunk.following)]) == chunk.following):
             speech_end = index + len(chunk.following)
@@ -456,6 +463,7 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
                        enclosing_speech=enclosing,
                        carried_cut_word_roles=carry_cut_roles, single_turns=chunk_turns,
                        closes_later=closes_later, earlier_reading=asked_reading, is_copy=bool(marks and marks[index]),
+                       before_label_doubts=before_label_doubts,
                        straight_close_ahead=(outer_opener in _SELF_PAIRED and outer_opener in chunk
                                              and _has_straight_closer_ahead(chunks, index + 1, outer_opener)))
         if is_unsettled:
@@ -563,16 +571,28 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
         offset += len(chunk) + 1
 
 
-def iter_saved_quote_analyses(chunks, older_chunks, **options):
-    """-> as `iter_chunk_quote_analyses`, with the reading from before #3191, #3245 and #4525 for the indexes in `older_chunks`.
+def iter_saved_quote_analyses(chunks, older_chunks, *, older_names=frozenset(), read_analyses=None, earlier_reading=False,
+                              **options):
+    """-> as `iter_chunk_quote_analyses`, with the reading from before #3191, #3245 and #4525 for the indexes in `older_chunks`,
+    and with the speaker names from before #4693 and #4696 for those in `older_names`.
 
     The build that saved those chunks read the whole book that way, and a later build reads all of it anew. So each
-    reading carries its own state from chunk to chunk.
+    reading carries its own state from chunk to chunk. `read_analyses` can stand in for `iter_chunk_quote_analyses`.
     """
-    readings = [iter_chunk_quote_analyses(chunks, before_paragraph_join=older, **options) for older in (False, True)]
-    if len(older_chunks) in (0, len(chunks)):
-        return readings[bool(older_chunks)]
-    return (pair[index in older_chunks] for index, pair in enumerate(zip(*readings, strict=True)))
+    read_analyses = read_analyses or iter_chunk_quote_analyses
+
+    def read(is_older, has_older_names):
+        reading = dict(earlier_reading=earlier_reading)
+        if has_older_names:
+            reading = (dict(earlier_reading=True, before_label_doubts=True) if earlier_reading is True
+                       else dict(earlier_reading=(earlier_reading or "") + BEFORE_LABEL_DOUBTS))
+        return read_analyses(chunks, before_paragraph_join=is_older, **reading, **options)
+
+    builds = [(index in older_chunks, index in older_names) for index in range(len(chunks))]
+    plans = {build: read(*build) for build in dict.fromkeys(builds)}
+    if len(plans) <= 1:
+        return next(iter(plans.values()), iter(()))
+    return (dict(zip(plans, found, strict=True))[build] for build, found in zip(builds, zip(*plans.values(), strict=True), strict=True))
 
 
 # The single-quoted roles of a reading that the check of saved LLM-only rows has to compare with `UNSETTLED_READING_KEY` too.
@@ -1328,21 +1348,22 @@ def _get_analysis_before(change, chunk, analysis, auto_quote_roles):
     return before
 
 
-def _get_earlier_analyses(chunks, analyses, *, bracket_roles=None):
+def _get_earlier_analyses(chunks, analyses, *, bracket_roles=None, older_names=frozenset(), read_analyses=None):
     """-> per chunk of `analyses`, its Auto reading from before #2928, #3784 and #3803, or None where the two agree.
 
     A book that stopped half way keeps the rows that were accepted with the earlier reading. Each of its chunks is
     then checked with the reading that accepted it. Where they agree with a reading `BEFORE_SETTLED_MARKS`, the one that
     `_get_pre_carry_analysis` has from before that takes the place.
     """
-    earlier = iter_chunk_quote_analyses(chunks, auto_quote_roles=True, bracket_roles=bracket_roles, earlier_reading=True)
+    earlier = iter_saved_quote_analyses(chunks, (), older_names=older_names, read_analyses=read_analyses, auto_quote_roles=True,
+                                        bracket_roles=bracket_roles, style="", marks=None, earlier_reading=True)
     return [_get_pre_carry_analysis(chunk, now, True) if is_same_quote_reading(
                 chunk, before, {key: value for key, value in now.items() if key != "older_quote_analysis"}) else before
             for chunk, now, before in zip(chunks, analyses, earlier, strict=False)]
 
 
 def _iter_resume_readings(chunks, chunks_done, *, auto_quote_roles, bracket_roles, segmentation, marks=None,
-                          older_chunks=frozenset()):
+                          older_chunks=frozenset(), older_names=frozenset(), read_analyses=None):
     """Yield the options of each reading that can have accepted the completed chunks, and only one that differs.
 
     Rows saved before #3787 and #3215 have to match the reading that accepted them. So do rows from before #2928, #3784
@@ -1350,7 +1371,8 @@ def _iter_resume_readings(chunks, chunks_done, *, auto_quote_roles, bracket_role
     """
     yield {}
     analyses = list(itertools.islice(iter_saved_quote_analyses(
-        chunks, older_chunks, auto_quote_roles=auto_quote_roles, bracket_roles=bracket_roles, style="", marks=marks), chunks_done))
+        chunks, older_chunks, older_names=older_names, read_analyses=read_analyses, auto_quote_roles=auto_quote_roles,
+        bracket_roles=bracket_roles, style="", marks=marks), chunks_done))
     before_settled_marks = {}
     if any(UNSETTLED_READING_KEY in analysis for analysis in analyses):
         yield (before_settled_marks := {"earlier_reading": BEFORE_SETTLED_MARKS})
@@ -1369,7 +1391,7 @@ def _iter_resume_readings(chunks, chunks_done, *, auto_quote_roles, bracket_role
     if auto_quote_roles is True and segmentation == "auto" and marks is None and any(
             before is not None for before in _get_earlier_analyses(
                 chunks, [before or now for now, before in zip(analyses, pre_carry, strict=True)],
-                bracket_roles=bracket_roles)):
+                bracket_roles=bracket_roles, older_names=older_names, read_analyses=read_analyses)):
         yield {"earlier_reading": True}
 
 
