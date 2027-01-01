@@ -215,20 +215,30 @@ def _read_annotated_script_document():
 
 
 def _read_optional_snapshot_bytes(path, *, limit=MAX_SCRIPT_BYTES):
-    """Capture optional companion bytes for lock-free TOCTOU detection (#4805).
+    """Capture optional companion bytes and stat identity for TOCTOU detection (#4805).
 
-    Distinguishes missing files from unreadable or mid-write files so a
-    concurrent failure or torn read never matches a prior snapshot.
+    Distinguishes missing files from unreadable or mid-write files and records
+    stat identity so an identical-byte atomic replacement (for example, a
+    voice-only save replacing the active binding and saved companions) never
+    slips past Lock 2 after tripping capture_scope_file.
     """
     try:
         with open(path, "rb") as stream:
-            size = os.fstat(stream.fileno()).st_size
+            info = os.fstat(stream.fileno())
+            size = info.st_size
+            identity = (
+                info.st_dev,
+                info.st_ino,
+                info.st_mtime_ns,
+                info.st_ctime_ns,
+                info.st_nlink,
+            )
             if size > limit:
-                return ("oversize", size)
+                return ("oversize", identity, size)
             data = stream.read(size + 1)
         if len(data) != size:
             return ("changing", object())
-        return ("bytes", data)
+        return ("bytes", identity, data)
     except FileNotFoundError:
         return ("missing",)
     except OSError as exc:

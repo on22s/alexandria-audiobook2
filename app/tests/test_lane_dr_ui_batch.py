@@ -35,6 +35,7 @@ from fastapi.testclient import TestClient
 import book_state_transaction as books
 import core
 import merge_integrity
+import project_scope_files
 import ruijerd_script_requests
 from routers import ruijerd_script_batch, script, scripts_library
 from script_selection_binding import BINDING_NAME, make_script_selection_binding
@@ -1052,6 +1053,108 @@ class AnnotatedScriptComparisonLockScopeTests(unittest.TestCase):
             self.assertEqual(2, len(calls))
             self.assertEqual(200, resp.status_code, resp.text)
             self.assertEqual("verified", resp.json()["status"])
+
+    def _check_concurrent_voice_only_save(self, target_rel):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scripts_dir = root / "scripts"
+            uploads_dir = root / "uploads"
+            scripts_dir.mkdir()
+            uploads_dir.mkdir()
+            orig_txt = uploads_dir / "novel.txt"
+            orig_txt.write_text("Chapter 1\n\nAlice said hello.\n", encoding="utf-8")
+            v1_bytes = json.dumps(
+                [{"speaker": "NARRATOR", "text": "Chapter 1\n\nAlice said hello.\n"}]
+            ).encode("utf-8")
+            saved_script = scripts_dir / "book1.json"
+            saved_script.write_bytes(v1_bytes)
+            active_script = root / "annotated_script.json"
+            active_script.write_bytes(v1_bytes)
+            (root / "voice_config.json").write_text(
+                json.dumps({"NARRATOR": "voice-updated"}), encoding="utf-8"
+            )
+            state = {
+                "active_book_id": "book1",
+                "book_generation": "gen-1",
+                "input_file_path": str(saved_script),
+                "script_binding_required": True,
+            }
+            (root / "state.json").write_text(json.dumps(state), encoding="utf-8")
+            token = books.get_book_operation_token(root, state=state)
+            orig_sha = hashlib.sha256(orig_txt.read_bytes()).hexdigest()
+            saved_binding = make_script_selection_binding(
+                token, orig_sha, v1_bytes, source_path=str(orig_txt)
+            )
+            (scripts_dir / "book1.selection_binding.json").write_bytes(
+                json.dumps(saved_binding, sort_keys=True, separators=(",", ":")).encode()
+            )
+            (scripts_dir / "book1.meta.json").write_text(
+                json.dumps({"book_id": "book1", "strip_front_matter": False}), encoding="utf-8"
+            )
+            v1_sha = hashlib.sha256(v1_bytes).hexdigest()
+            active_binding = make_script_selection_binding(
+                token, v1_sha, v1_bytes, source_path=str(saved_script)
+            )
+            binding_before = json.dumps(
+                active_binding, sort_keys=True, separators=(",", ":")
+            ).encode()
+            (root / BINDING_NAME).write_bytes(binding_before)
+
+            real_open = project_scope_files._open_regular
+            real_integrity = ruijerd_script_requests.get_source_integrity
+            integrity_calls = []
+            save_results = []
+            triggered = []
+            in_save = threading.local()
+
+            def count_integrity(*args, **kwargs):
+                integrity_calls.append(True)
+                return real_integrity(*args, **kwargs)
+
+            def interleave_voice_save(path, *args, **kwargs):
+                stream, before = real_open(path, *args, **kwargs)
+                rel = Path(path).resolve().relative_to(root.resolve()).as_posix()
+                if not getattr(in_save, "active", False) and rel == target_rel and not triggered:
+                    triggered.append(rel)
+
+                    def do_save():
+                        in_save.active = True
+                        save_results.append(
+                            scripts_library._save_script_sync(
+                                scripts_library.ScriptSaveRequest(name="book1")
+                            )
+                        )
+
+                    worker = threading.Thread(target=do_save)
+                    worker.start()
+                    worker.join(timeout=5)
+                    self.assertFalse(worker.is_alive())
+                return stream, before
+
+            app = _make_script_app()
+            with patch_family(SCRIPT_ROUTER_FAMILY, "DATA_DIR", str(root)),                  patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPT_PATH", str(active_script)),                  patch_family(SCRIPT_ROUTER_FAMILY, "SCRIPTS_DIR", str(scripts_dir)),                  patch_family(SCRIPT_ROUTER_FAMILY, "get_source_integrity",
+                              side_effect=count_integrity),                  patch.object(scripts_library, "DATA_DIR", str(root)),                  patch.object(scripts_library, "SCRIPTS_DIR", str(scripts_dir)),                  patch.object(scripts_library, "SCRIPT_PATH", str(active_script)),                  patch.object(scripts_library, "VOICE_CONFIG_PATH", str(root / "voice_config.json")),                  patch.object(project_scope_files, "_open_regular",
+                              side_effect=interleave_voice_save),                  TestClient(app, raise_server_exceptions=False) as client:
+                resp = client.get("/api/annotated_script/diff")
+            self.assertEqual([{"status": "saved", "name": "book1"}], save_results)
+            self.assertEqual(binding_before, (root / BINDING_NAME).read_bytes())
+            self.assertEqual(
+                {"NARRATOR": "voice-updated"},
+                json.loads((scripts_dir / "book1.voice_config.json").read_text(encoding="utf-8")),
+            )
+            self.assertEqual(2, len(integrity_calls))
+            self.assertEqual(200, resp.status_code, resp.text)
+            self.assertEqual("verified", resp.json()["status"])
+
+    def test_concurrent_voice_only_save_replacing_binding_inode_retries_instead_of_returning_torn_404(self):
+        for target_rel in (
+            BINDING_NAME,
+            "scripts/book1.json",
+            "scripts/book1.selection_binding.json",
+            "scripts/book1.meta.json",
+        ):
+            with self.subTest(target=target_rel):
+                self._check_concurrent_voice_only_save(target_rel)
 
 
 if __name__ == "__main__":
