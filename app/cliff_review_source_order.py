@@ -37,7 +37,7 @@ from speaker_identity import get_case_folded, get_normalized_speaker_label
 from speaker_traits import GENDERS, AGE_GROUP_NAMES
 from review_startup import record_failure
 from bracket_roles import BRACKET_ROLE_FIELD, SYSTEM_SPEAKER, is_bracket_system_row
-from dialogue_spans import get_source_span_fragments, SourceSpanError
+from dialogue_spans import get_non_breaking_spans, get_source_span_fragments, SourceSpanError
 
 MAX_REVIEW_JSON_DEPTH = SCRIPT_MAX_JSON_DEPTH
 # A checkpoint holds the script rows one level deeper than the script itself.
@@ -1124,7 +1124,8 @@ def get_review_source_entries(entries, source_text):
         if len(group) > 1:
             texts = [row['text'] for row in group]
             try:
-                spans = get_source_span_fragments(source_text, ' '.join(texts), entry['source_span'], texts)
+                spans = get_source_span_fragments(
+                    source_text, ' '.join(texts), entry['source_span'], texts, non_breaking_spans=())
             except SourceSpanError as error:
                 raise SourceSpanError(error.reason_code, entry_number=position + 1,
                                       fragment_number=error.fragment_number) from error
@@ -1188,7 +1189,8 @@ def get_review_scope_coverage(text, entries):
         if len(group) > 1:
             texts = [row['text'] for row in group]
             try:
-                spans.extend(get_source_span_fragments(text, ' '.join(texts), list(span), texts))
+                spans.extend(get_source_span_fragments(
+                    text, ' '.join(texts), list(span), texts, non_breaking_spans=()))
             except SourceSpanError as error:
                 raise ValueError('Scoped row intervals do not partition') from error
         else:
@@ -1687,13 +1689,15 @@ def get_review_source_binding(batch_entries, entries, literal_source_preserving=
         position = end + 1
     if any(fragment['changed'] for fragment in span_fragments.values()):
         fragment_errors = []
+        non_breaking_spans = get_non_breaking_spans(source_text) if isinstance(source_text, str) else None
         for fragment in span_fragments.values():
             if not fragment['changed']:
                 continue
             original, rows = fragment['original'], fragment['rows']
             try:
                 spans = get_source_span_fragments(source_text, original['text'], original['source_span'],
-                                                  [row['text'] for row in rows])
+                                                  [row['text'] for row in rows],
+                                                  non_breaking_spans=non_breaking_spans)
             except SourceSpanError as error:
                 fragment_errors.append(get_review_source_span_finding(
                     error, entry_number=fragment['entry_number']))

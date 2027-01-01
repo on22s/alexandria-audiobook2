@@ -16416,6 +16416,24 @@
     , "tests.test_lane_dr_q_cuts_preflight.PreflightSplitAndReplyRoomTests.test_preflight_still_refuses_unsplittable_chunk_exceeding_max_input_tokens"
     , "tests.test_lane_dr_q_cuts_preflight.PreflightSplitAndReplyRoomTests.test_presplit_does_not_short_circuit_carried_or_open_end_chunks_and_keeps_recursive_lexical_parity"
   ]
+  , "test_lane_dr_q_prompt_attr": [
+    "tests.test_lane_dr_q_prompt_attr.Issue2622SharedAttributionStateTests.test_bystander_blocks_proximity_pronoun_while_direct_evidence_still_binds"
+    , "tests.test_lane_dr_q_prompt_attr.Issue2622SharedAttributionStateTests.test_pronoun_grounded_renames_survive_intervening_sentences_and_direct_gestures"
+    , "tests.test_lane_dr_q_prompt_attr.Issue2622SharedAttributionStateTests.test_restarted_bound_device_vs_second_playback_device"
+    , "tests.test_lane_dr_q_prompt_attr.Issue2622SharedAttributionStateTests.test_retracted_dream_rename_never_authorizes_reply"
+    , "tests.test_lane_dr_q_prompt_attr.Issue2622SharedAttributionStateTests.test_shared_record_exists_and_is_exposed_through_facades"
+    , "tests.test_lane_dr_q_prompt_attr.Issue2622SharedAttributionStateTests.test_shared_state_asgi_recovery_preserves_tokens_on_refusal_and_rotates_on_save"
+    , "tests.test_lane_dr_q_prompt_attr.Issue2622SharedAttributionStateTests.test_superseded_names_retire_across_role_alias_chains"
+    , "tests.test_lane_dr_q_prompt_attr.Issue2622SharedAttributionStateTests.test_withdrawn_speaker_uses_shared_pronoun_and_alias_state"
+    , "tests.test_lane_dr_q_prompt_attr.Issue3463CompactPromptTests.test_compact_prompt_reaches_requests_and_defaults_endpoint"
+    , "tests.test_lane_dr_q_prompt_attr.Issue3463CompactPromptTests.test_compact_system_prompt_instructs_quoted_thought_and_mimicry_as_spoken"
+    , "tests.test_lane_dr_q_prompt_attr.Issue4260NonBreakingDialogueSpansTests.test_detects_all_four_non_breaking_channels_and_avoids_ordinary_false_positives"
+    , "tests.test_lane_dr_q_prompt_attr.Issue4260NonBreakingDialogueSpansTests.test_get_source_span_fragments_and_review_refuse_splitting_inside_non_breaking_span"
+    , "tests.test_lane_dr_q_prompt_attr.Issue4260NonBreakingDialogueSpansTests.test_mark_entries_and_apply_dialogue_map_preserve_contracts_and_channel_hints"
+    , "tests.test_lane_dr_q_prompt_attr.LanePropertyTests.test_non_breaking_spans_preserve_metadata_and_forbid_interior_splits"
+    , "tests.test_lane_dr_q_prompt_attr.LanePropertyTests.test_property_tests_use_the_shared_profile"
+    , "tests.test_lane_dr_q_prompt_attr.LanePropertyTests.test_superseded_alias_always_refuses_and_second_device_never_resurrects_muted_bound"
+  ]
   , "test_lane_dr_readalong_1": [
     "tests.test_lane_dr_readalong_1.Issue4643EpubWarningAndCdataTests.test_non_well_formed_and_missing_namespace_chapters_emit_readaloud_warning"
     , "tests.test_lane_dr_readalong_1.Issue4643EpubWarningAndCdataTests.test_property_chapter_warning_agrees_with_export_refusal"

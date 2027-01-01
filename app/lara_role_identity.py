@@ -462,28 +462,603 @@ def _get_asserted_role_equation(assertion):
     return ()
 
 
-def _has_role_identity_pairs(statements, positive_pairs, denial_pairs=None, *, resolved_namings=None,
-                             possible_owner=False):
-    pos_pairs = [(a.casefold(), b.casefold()) for a, b in positive_pairs]
-    neg_pairs = [(a.casefold(), b.casefold()) for a, b in (denial_pairs or positive_pairs)]
-    equated = False
-    just_equated = False
-    named_owner = None
-    name_candidates = {}
-    namings = {} if resolved_namings is None else resolved_namings
-    current_team = next((m["team"].casefold() for sent in reversed(statements)
-                         if (m := _ROLE_CURRENT_TEAM_RE.fullmatch(sent))), None)
-    active_pair = set()
-    focus = set()
+_ROLE_NAMING_RE = lazy_compile(
+    r"(?P<owner>.+?) (?:was|is|got|became) (?:(?:now|then|later|afterwards|subsequently|eventually|"
+    r"thereafter|by then|by now) )*(?:(?P<additional>also named)|(?P<replace>renamed)|named) (?P<name>.+?)"
+    r"(?P<instead> instead)?(?: thereafter| afterwards| from then on| from now on)?$",
+)
+_ROLE_EQUATION_ALIAS_RE = lazy_compile(
+    r"(?:was|is) (?:(?:also|otherwise|now|again) )?(?:known as|called) ",
+)
+_ROLE_EXPLICIT_DENIAL_PATTERNS = (
+    lazy_compile(rf"(?P<a>.+?) (?:was|is)(?: by (?:then|now))?{_ROLE_NEGATION}(?:(?:also )?(?:known as|called|named) )?(?P<b>.+)$"),
+    lazy_compile(r"(?P<a>.+?) (?:is|was) (?:a (?:different|distinct|separate) person (?:from|to)|distinct from) (?P<b>.+)$"),
+    lazy_compile(r"(?P<a>.+?) (?:no longer (?:goes|went) by|(?:was|is) formerly known as) (?P<b>.+)$"),
+    lazy_compile(r"(?P<a>.+?) (?:never used|did(?:n['’]t| not) use) the name (?P<b>.+)$"),
+    lazy_compile(rf"(?P<a>[^:,]+?) and (?P<b>(?![^:,]*\bthey\b)[^:,]+?) {_ROLE_PAIR_CORRECTION_RE.pattern}$"),
+)
 
-    def _qb(text):
-        esc = re.escape(text)
-        return rf"(?:{esc}|“{esc}”)"
 
-    for index, statement in enumerate(statements):
+class _PassageIdentityState:
+    """Ordered passage-level identity, alias, rename, and pronoun-owner record (#2622)."""
+
+    _RELATION_DENIAL_RE = lazy_compile(
+        rf"(?P<a>.+?) (?:was|is) (?P<b>.+?)['’]s (?P<role>{_EVIDENCE_WORD_PAT}(?: {_EVIDENCE_WORD_PAT}){{0,2}})$",
+    )
+    __slots__ = (
+        "statements",
+        "current_team",
+        "parsed",
+        "namings",
+        "naming_groups",
+        "appositive_roles_by_name",
+        "_direct_pronouns",
+        "_groups",
+        "_label_to_groups",
+        "_assigned_to_groups",
+        "_core_edges",
+        "_direct_core_edges",
+        "_alias_edge_support",
+        "_just_group_op",
+        "_plural_focus",
+    )
+
+    def __init__(self, statements=(), *, current_team=None, direct_pronoun_history=None):
+        self.statements = []
+        self.current_team = current_team
+        self.parsed = []
+        self.namings = {}
+        self.naming_groups = {}
+        self.appositive_roles_by_name = {}
+        self._direct_pronouns = {"he": set(), "she": set(), "they": set()}
+        self._groups = []
+        self._label_to_groups = {}
+        self._assigned_to_groups = {}
+        self._core_edges = set()
+        self._direct_core_edges = set()
+        self._alias_edge_support = {}
+        self._just_group_op = None
+        self._plural_focus = set()
+        if statements:
+            self._prescan_statements(statements)
+            for idx, stmt in enumerate(statements):
+                extra = direct_pronoun_history[idx] if direct_pronoun_history and idx < len(direct_pronoun_history) else None
+                self.advance(stmt, prior_direct_pronouns=extra)
+
+    def _prescan_statements(self, statements):
+        if self.current_team is None:
+            self.current_team = next(
+                (m["team"].casefold() for sent in reversed(statements)
+                 if (m := _ROLE_CURRENT_TEAM_RE.fullmatch(sent))),
+                None,
+            )
+        for sent in statements:
+            self._record_appositives(sent)
+
+    def _record_appositives(self, statement):
+        tokens = re.findall(r"[^\W_][\w'’-]*", statement)
+        for idx, tok in enumerate(tokens):
+            if tok.casefold() != "the":
+                continue
+            for role_len in range(1, 4):
+                role_end = idx + 1 + role_len
+                if role_end >= len(tokens):
+                    break
+                role_words = tokens[idx + 1:role_end]
+                if not (all(w.islower() for w in role_words)
+                        and _matches_noun_set(role_words[-1], _HUMAN_ROLE_NOUNS)):
+                    continue
+                name_words = []
+                cursor = role_end
+                while cursor < len(tokens) and len(name_words) < 2 and _is_evidence_upper_initial(tokens[cursor]):
+                    name_words.append(tokens[cursor])
+                    cursor += 1
+                if name_words and _is_valid_proper_name_words(name_words):
+                    name_key = " ".join(w.casefold() for w in name_words)
+                    full_key = f"the {' '.join(w.casefold() for w in role_words)} {name_key}"
+                    self.appositive_roles_by_name.setdefault(name_key, set()).add(full_key)
+                    break
+
+    def _unique_appositive_alias(self, label):
+        if label.startswith("the "):
+            words = label.split()[1:]
+            for cut in range(1, len(words)):
+                name_key = " ".join(words[cut:])
+                holders = self.appositive_roles_by_name.get(name_key, ())
+                if len(holders) == 1 and label in holders:
+                    return name_key
+            return None
+        holders = self.appositive_roles_by_name.get(label, ())
+        return next(iter(holders)) if len(holders) == 1 else None
+
+    def _new_group(self, labels):
+        gid = len(self._groups)
+        group = {"core": set(), "assigned": set(), "assigned_by": {}, "retired": set(), "retired_by": {}}
+        self._groups.append(group)
+        for label in labels:
+            self._add_core_label(gid, label)
+        return gid
+
+    def _resolve_group_label(self, gid, label, *, include_retired=False):
+        group = self._groups[gid]
+        if (
+            label in group["core"]
+            or label in group["assigned"]
+            or (include_retired and label in group["retired_by"])
+        ):
+            return label
+        alias = self._unique_appositive_alias(label)
+        if alias and (
+            alias in group["core"]
+            or alias in group["assigned"]
+            or (include_retired and alias in group["retired_by"])
+        ):
+            return alias
+        return label
+
+    def _add_core_label(self, gid, label):
+        if not label:
+            return
+        group = self._groups[gid]
+        group["core"].add(label)
+        self._label_to_groups.setdefault(label, set()).add(gid)
+        if label in group["assigned"]:
+            group["assigned"].discard(label)
+            group["assigned_by"].pop(label, None)
+            holders = self._assigned_to_groups.get(label)
+            if holders is not None:
+                holders.discard(gid)
+        group["retired"].discard(label)
+        group["retired_by"].pop(label, None)
+
+    def _add_assigned_name(self, gid, name, owner_label=None):
+        if not name:
+            return
+        group = self._groups[gid]
+        if name in group["core"]:
+            return
+        group["retired"].discard(name)
+        group["retired_by"].pop(name, None)
+        group["assigned"].add(name)
+        self._assigned_to_groups.setdefault(name, set()).add(gid)
+        owners = group["assigned_by"].setdefault(name, set())
+        if owner_label:
+            owner_key = self._resolve_group_label(gid, owner_label)
+            if owner_key in group["core"]:
+                owners.add(owner_key)
+            elif owner_key in group["assigned_by"]:
+                owners.update(group["assigned_by"][owner_key] & group["core"])
+
+    def _retire_assigned_names(self, gid):
+        group = self._groups[gid]
+        for old_name in list(group["assigned"]):
+            group["assigned"].discard(old_name)
+            old_owners = group["assigned_by"].pop(old_name, set())
+            group["retired"].add(old_name)
+            if old_owners:
+                group["retired_by"].setdefault(old_name, set()).update(old_owners)
+            holders = self._assigned_to_groups.get(old_name)
+            if holders is not None:
+                holders.discard(gid)
+
+    def _add_core_edge(self, left, right, *, direct=True, via_aliases=()):
+        if not left or not right or left == right:
+            return None
+        edge = frozenset((left, right))
+        self._core_edges.add(edge)
+        if direct:
+            self._direct_core_edges.add(edge)
+        elif via_aliases:
+            self._alias_edge_support.setdefault(edge, set()).add(frozenset(via_aliases))
+        return edge
+
+    def _discard_core_edge(self, edge):
+        self._core_edges.discard(edge)
+        self._direct_core_edges.discard(edge)
+        self._alias_edge_support.pop(edge, None)
+
+    def _direct_core_component(self, core_nodes, seeds):
+        adj = {node: set() for node in core_nodes}
+        for edge in self._direct_core_edges:
+            if len(edge) == 2:
+                u, v = tuple(edge)
+                if u in core_nodes and v in core_nodes:
+                    adj[u].add(v)
+                    adj[v].add(u)
+        comp = set()
+        stack = [node for node in seeds if node in core_nodes]
+        while stack:
+            cur = stack.pop()
+            if cur in comp:
+                continue
+            comp.add(cur)
+            stack.extend(adj[cur] - comp)
+        return comp
+
+    def _find_groups_for_retired(self, label):
+        if not label:
+            return set()
+        found = {gid for gid, group in enumerate(self._groups) if label in group["retired_by"]}
+        if not found:
+            alias = self._unique_appositive_alias(label)
+            if alias:
+                found = {gid for gid, group in enumerate(self._groups) if alias in group["retired_by"]}
+        return found
+
+    def _core_components(self, core_nodes):
+        adj = {node: set() for node in core_nodes}
+        for edge in self._core_edges:
+            if len(edge) == 2:
+                u, v = tuple(edge)
+                if u in core_nodes and v in core_nodes:
+                    adj[u].add(v)
+                    adj[v].add(u)
+        components = []
+        seen_nodes = set()
+        for node in sorted(core_nodes):
+            if node in seen_nodes:
+                continue
+            comp = set()
+            stack = [node]
+            while stack:
+                cur = stack.pop()
+                if cur in comp:
+                    continue
+                comp.add(cur)
+                seen_nodes.add(cur)
+                stack.extend(adj[cur] - comp)
+            components.append(comp)
+        return components, adj
+
+    @staticmethod
+    def _bfs_distances(adj, seeds, *, direct_edges=None):
+        dist = {node: 0 for node in seeds}
+        cur_layer = sorted(seeds)
+        next_layer = []
+        while cur_layer or next_layer:
+            if not cur_layer:
+                cur_layer, next_layer = next_layer, []
+            cur = cur_layer.pop()
+            cur_dist = dist[cur]
+            for nxt in sorted(adj[cur]):
+                weight = 0 if (direct_edges is not None and frozenset((cur, nxt)) in direct_edges) else 1
+                next_dist = cur_dist + weight
+                if next_dist < dist.get(nxt, next_dist + 1):
+                    dist[nxt] = next_dist
+                    if weight == 0:
+                        cur_layer.append(nxt)
+                    else:
+                        next_layer.append(nxt)
+        return dist
+
+    def _rebuild_group_components(self, gid, components):
+        group = self._groups[gid]
+        severed_labels = set(self._group_active_labels(gid))
+        old_assigned = list(group["assigned"])
+        old_assigned_by = {k: set(v) for k, v in group["assigned_by"].items()}
+        old_retired = set(group["retired"])
+        old_retired_by = {k: set(v) for k, v in group["retired_by"].items()}
+        for label in list(group["core"]):
+            self._label_to_groups.get(label, set()).discard(gid)
+        for name in old_assigned:
+            self._assigned_to_groups.get(name, set()).discard(gid)
+        group["core"].clear()
+        group["assigned"].clear()
+        group["assigned_by"].clear()
+        group["retired"].clear()
+        group["retired_by"].clear()
+        comp_gids = [(comp, self._new_group(comp)) for comp in components if comp]
+        for name in old_assigned:
+            direct_owners = old_assigned_by.get(name, set())
+            for comp, cgid in comp_gids:
+                owners_in_comp = direct_owners & comp
+                if owners_in_comp:
+                    for owner in owners_in_comp:
+                        self._add_assigned_name(cgid, name, owner_label=owner)
+        for name in old_retired:
+            retired_owners = old_retired_by.get(name, set())
+            for comp, cgid in comp_gids:
+                owners_in_comp = retired_owners & comp
+                if owners_in_comp:
+                    self._groups[cgid]["retired"].add(name)
+                    self._groups[cgid]["retired_by"].setdefault(name, set()).update(owners_in_comp)
+        return severed_labels
+
+    def _prune_alias_supported_edges(self, gid, alias_labels, owner_nodes):
+        group = self._groups[gid]
+        core_nodes = set(group["core"])
+        dropped = False
+        for edge in list(self._core_edges):
+            if edge in self._direct_core_edges or len(edge) != 2:
+                continue
+            u, v = tuple(edge)
+            if u not in core_nodes or v not in core_nodes or not (owner_nodes & edge):
+                continue
+            supports = self._alias_edge_support.get(edge)
+            if not supports:
+                continue
+            remaining = {s for s in supports if not (s & alias_labels)}
+            if remaining:
+                self._alias_edge_support[edge] = remaining
+            else:
+                self._discard_core_edge(edge)
+                dropped = True
+        return dropped
+
+    def _drop_alias_supported_edges(self, gid, alias_labels, owner_nodes):
+        if not self._prune_alias_supported_edges(gid, alias_labels, owner_nodes):
+            return set()
+        components, _ = self._core_components(set(self._groups[gid]["core"]))
+        if len(components) <= 1:
+            return set()
+        return self._rebuild_group_components(gid, components)
+
+    def _split_core_sets(self, gid, left_set, right_set):
+        left_set = set(left_set)
+        right_set = set(right_set) - left_set
+        if not left_set or not right_set:
+            return set()
+        group = self._groups[gid]
+        for u in left_set:
+            for v in right_set:
+                self._discard_core_edge(frozenset((u, v)))
+        core_nodes = set(group["core"])
+        components, adj = self._core_components(core_nodes)
+        if any((comp & left_set) and (comp & right_set) for comp in components):
+            for comp in components:
+                comp_left = comp & left_set
+                comp_right = comp & right_set
+                if not (comp_left and comp_right):
+                    continue
+                limit = len(comp) + 1
+                dist_left = self._bfs_distances(adj, comp_left, direct_edges=self._direct_core_edges)
+                if any(dist_left.get(node, limit) == 0 for node in comp_right):
+                    dist_left = self._bfs_distances(adj, comp_left)
+                    dist_right = self._bfs_distances(adj, comp_right)
+                else:
+                    dist_right = self._bfs_distances(adj, comp_right, direct_edges=self._direct_core_edges)
+                left_side = {
+                    node for node in comp
+                    if dist_left.get(node, limit) <= dist_right.get(node, limit)
+                }
+                right_side = comp - left_side
+                for u in left_side:
+                    for v in right_side:
+                        self._discard_core_edge(frozenset((u, v)))
+            components, _ = self._core_components(core_nodes)
+        return self._rebuild_group_components(gid, components)
+
+    def _sever_pair(self, left, right):
+        """Remove an explicitly denied alias/role equivalence from shared person groups."""
+        left = left.removeprefix("“").removesuffix("”")
+        right = right.removeprefix("“").removesuffix("”")
+        if not left or not right or left == right:
+            return frozenset()
+        left_active = self._find_groups_for_label(left)
+        right_active = self._find_groups_for_label(right)
+        shared = left_active & right_active
+        retired_shared = (
+            (left_active | self._find_groups_for_retired(left))
+            & (right_active | self._find_groups_for_retired(right))
+        ) - shared
+        severed_labels = set()
+        for gid in shared:
+            group = self._groups[gid]
+            g_left = self._resolve_group_label(gid, left)
+            g_right = self._resolve_group_label(gid, right)
+            if g_left == g_right:
+                continue
+            if g_left in group["core"] and g_right in group["core"]:
+                severed_labels.update(self._split_core_sets(gid, {g_left}, {g_right}))
+            elif (g_right in group["assigned"] and g_left in group["core"]) or (
+                g_left in group["assigned"] and g_right in group["core"]
+            ):
+                core_label, alias_label = (g_left, g_right) if g_left in group["core"] else (g_right, g_left)
+                alias_owners = group["assigned_by"].get(alias_label, set()) & group["core"]
+                core_comp = self._direct_core_component(group["core"], {core_label})
+                other_owners = alias_owners - core_comp
+                if other_owners:
+                    if core_comp & alias_owners:
+                        group["assigned_by"][alias_label] = set(other_owners)
+                        self._prune_alias_supported_edges(gid, {alias_label}, core_comp)
+                    severed_labels.update(self._split_core_sets(gid, {core_label}, other_owners))
+                    continue
+                severed_labels.update(self._group_active_labels(gid))
+                group["assigned"].discard(alias_label)
+                group["assigned_by"].pop(alias_label, None)
+                self._assigned_to_groups.get(alias_label, set()).discard(gid)
+                severed_labels.update(self._drop_alias_supported_edges(gid, {alias_label}, core_comp))
+            elif g_right in group["assigned"] and g_left in group["assigned"]:
+                left_owners = group["assigned_by"].get(g_left, set()) & group["core"]
+                right_owners = group["assigned_by"].get(g_right, set()) & group["core"]
+                shared_owners = left_owners & right_owners
+                if left_owners and right_owners and not shared_owners:
+                    severed_labels.update(self._split_core_sets(gid, left_owners, right_owners))
+                else:
+                    shared_comp = (
+                        self._direct_core_component(group["core"], shared_owners)
+                        if shared_owners
+                        else set(group["core"])
+                    )
+                    left_only = left_owners - shared_comp
+                    right_only = right_owners - shared_comp
+                    if right_only:
+                        group["assigned_by"][g_right] = set(right_only)
+                        self._prune_alias_supported_edges(gid, {g_right}, shared_comp)
+                        severed_labels.update(self._split_core_sets(gid, shared_owners | left_only, right_only))
+                    elif left_only:
+                        group["assigned_by"][g_left] = set(left_only)
+                        self._prune_alias_supported_edges(gid, {g_left}, shared_comp)
+                        severed_labels.update(self._split_core_sets(gid, left_only, shared_owners))
+                    else:
+                        severed_labels.update(self._group_active_labels(gid))
+                        group["assigned"].discard(g_right)
+                        group["assigned_by"].pop(g_right, None)
+                        self._assigned_to_groups.get(g_right, set()).discard(gid)
+                        severed_labels.update(self._drop_alias_supported_edges(gid, {g_left, g_right}, shared_comp))
+        for gid in retired_shared:
+            group = self._groups[gid]
+            g_left = self._resolve_group_label(gid, left, include_retired=True)
+            g_right = self._resolve_group_label(gid, right, include_retired=True)
+            if g_left == g_right:
+                continue
+            if (g_right in group["retired_by"] and g_left in group["core"]) or (
+                g_left in group["retired_by"] and g_right in group["core"]
+            ):
+                core_label, alias_label = (g_left, g_right) if g_left in group["core"] else (g_right, g_left)
+                alias_owners = group["retired_by"].get(alias_label, set()) & group["core"]
+                core_comp = self._direct_core_component(group["core"], {core_label})
+                other_owners = alias_owners - core_comp
+                if other_owners:
+                    if core_comp & alias_owners:
+                        group["retired_by"][alias_label] = set(other_owners)
+                        self._prune_alias_supported_edges(gid, {alias_label}, core_comp)
+                    severed_labels.update(self._split_core_sets(gid, {core_label}, other_owners))
+                else:
+                    severed_labels.update(self._drop_alias_supported_edges(gid, {alias_label}, core_comp))
+            else:
+                left_owners = (group["assigned_by"].get(g_left, set()) | group["retired_by"].get(g_left, set())) & group["core"]
+                right_owners = (group["assigned_by"].get(g_right, set()) | group["retired_by"].get(g_right, set())) & group["core"]
+                shared_owners = left_owners & right_owners
+                if left_owners and right_owners and not shared_owners:
+                    severed_labels.update(self._split_core_sets(gid, left_owners, right_owners))
+                elif shared_owners:
+                    shared_comp = self._direct_core_component(group["core"], shared_owners)
+                    left_only = left_owners - shared_comp
+                    right_only = right_owners - shared_comp
+                    if right_only:
+                        for key in ("assigned_by", "retired_by"):
+                            if g_right in group[key]:
+                                group[key][g_right] = group[key][g_right] - shared_comp
+                        self._prune_alias_supported_edges(gid, {g_right}, shared_comp)
+                        severed_labels.update(self._split_core_sets(gid, shared_owners | left_only, right_only))
+                    elif left_only:
+                        for key in ("assigned_by", "retired_by"):
+                            if g_left in group[key]:
+                                group[key][g_left] = group[key][g_left] - shared_comp
+                        self._prune_alias_supported_edges(gid, {g_left}, shared_comp)
+                        severed_labels.update(self._split_core_sets(gid, left_only, shared_owners))
+                    else:
+                        retired_aliases = {lbl for lbl in (g_left, g_right) if lbl in group["retired_by"]}
+                        if retired_aliases:
+                            severed_labels.update(self._drop_alias_supported_edges(gid, retired_aliases, shared_comp))
+        return frozenset(severed_labels)
+
+    def _merge_groups(self, gids):
+        ordered = sorted(set(gids))
+        keep = ordered[0]
+        for other in ordered[1:]:
+            if other == keep:
+                continue
+            src = self._groups[other]
+            for label in list(src["core"]):
+                self._add_core_label(keep, label)
+                self._label_to_groups.get(label, set()).discard(other)
+            for name in list(src["assigned"]):
+                if name not in self._groups[keep]["core"]:
+                    self._add_assigned_name(keep, name)
+                    if name in src["assigned_by"]:
+                        self._groups[keep]["assigned_by"].setdefault(name, set()).update(src["assigned_by"][name])
+                self._assigned_to_groups.get(name, set()).discard(other)
+            for name in src["retired"]:
+                if name not in self._groups[keep]["core"] and name not in self._groups[keep]["assigned"]:
+                    self._groups[keep]["retired"].add(name)
+            for name, owners in src["retired_by"].items():
+                if name not in self._groups[keep]["core"] and name not in self._groups[keep]["assigned"]:
+                    self._groups[keep]["retired_by"].setdefault(name, set()).update(owners)
+            src["core"].clear()
+            src["assigned"].clear()
+            src["assigned_by"].clear()
+            src["retired"].clear()
+            src["retired_by"].clear()
+        return keep
+
+    def _find_groups_for_label(self, label):
+        if not label:
+            return set()
+        found = set(self._label_to_groups.get(label, ())) | set(self._assigned_to_groups.get(label, ()))
+        if not found:
+            alias = self._unique_appositive_alias(label)
+            if alias:
+                found = set(self._label_to_groups.get(alias, ())) | set(self._assigned_to_groups.get(alias, ()))
+        return found
+
+    def _group_active_labels(self, gid):
+        group = self._groups[gid]
+        labels = set(group["core"]) | set(group["assigned"])
+        for label in list(group["core"]):
+            alias = self._unique_appositive_alias(label)
+            if alias:
+                labels.add(alias)
+        return labels
+
+    def _make_post_sever(self, severed_labels):
+        if not severed_labels:
+            return None
+        return (
+            severed_labels,
+            tuple(
+                frozenset(self._group_active_labels(g))
+                for g in range(len(self._groups))
+                if self._groups[g]["core"] or self._groups[g]["assigned"]
+            ),
+        )
+
+    def _match_plural_focus_pair(self, description):
+        for group in self._groups:
+            cores = sorted(group["core"])
+            if len(cores) < 2:
+                continue
+            for idx_a in range(len(cores)):
+                for idx_b in range(idx_a + 1, len(cores)):
+                    pair = {cores[idx_a], cores[idx_b]}
+                    if _is_role_pair_description(description, pair):
+                        return pair
+        return None
+
+    def record_direct_pronoun(self, subject_label, pronoun):
+        """Register directly supported pronoun ownership (gesture or gendered predicate)."""
+        if pronoun in self._direct_pronouns and subject_label:
+            self._direct_pronouns[pronoun].add(subject_label.casefold())
+
+    def get_direct_pronoun_owners(self, pronoun):
+        """Return directly supported person labels for ``pronoun``."""
+        return frozenset(self._direct_pronouns.get(pronoun, ()))
+
+    def _resolve_pronoun_owner(self, pronoun, previous, prior_pronouns):
+        direct_prev = _get_role_naming_subject(pronoun, previous)
+        if direct_prev is not None:
+            return direct_prev
+        owners = set(self._direct_pronouns.get(pronoun, ()))
+        if prior_pronouns:
+            owners.update(prior_pronouns.get(pronoun, ()))
+        if not owners:
+            return None
+        # Collapse aliases known to belong to the same canonical person.
+        buckets = {}
+        for label in owners:
+            gids = self._find_groups_for_label(label)
+            if len(gids) == 1:
+                key = ("g", next(iter(gids)))
+            else:
+                alias = self._unique_appositive_alias(label)
+                key = ("a", min(label, alias)) if alias else ("l", label)
+            buckets.setdefault(key, []).append(label)
+        if len(buckets) != 1:
+            return None
+        chosen = sorted(next(iter(buckets.values())), key=lambda item: (item.startswith("the "), len(item), item))
+        return chosen[0]
+
+    def advance(self, statement, *, prior_direct_pronouns=None):
+        """Process one asserted statement in source order and update shared identity state."""
+        index = len(self.statements)
+        previous = self.statements[-1] if index else ""
+        self.statements.append(statement)
+        self._record_appositives(statement)
+        if team_match := _ROLE_CURRENT_TEAM_RE.fullmatch(statement):
+            self.current_team = team_match["team"].casefold()
+
         original = _ROLE_CORRECTION_LEAD_RE.sub("", statement)
-        # A location or attributed account can qualify a denial. Only an
-        # asserted matrix clause can establish (or restore) an equation.
         asserted_body = _ROLE_ASSERTION_TIME_RE.sub("", original)
         scope = _ROLE_FRONTED_TEAM_RE.match(asserted_body)
         if scope:
@@ -493,10 +1068,8 @@ def _has_role_identity_pairs(statements, positive_pairs, denial_pairs=None, *, r
                      else _ROLE_ATTACHED_TEAM_RE.search(asserted_body))
             if scope:
                 asserted_body = asserted_body[:scope.start()]
-        foreign = scope and not _is_current_role_team(scope["team"].casefold(), current_team)
-        if foreign and not scope["only"]:
-            just_equated = False
-            continue
+        foreign = bool(scope and not _is_current_role_team(scope["team"].casefold(), self.current_team))
+        scope_only = bool(scope and scope["only"])
         assertion = asserted_body.casefold().removesuffix(" after all")
         denial_body = _ROLE_DENIAL_LOCAL_LEAD_RE.sub(
             "", _get_role_statement_body(asserted_body, identity_claim=True),
@@ -504,114 +1077,506 @@ def _has_role_identity_pairs(statements, positive_pairs, denial_pairs=None, *, r
         denial_stmt = denial_body.casefold().removesuffix(" after all")
         denial_stmt = re.sub(r",\s*however,\s*", " ", denial_stmt).removesuffix(" too")
 
-        naming = re.fullmatch(
-            r"(?P<owner>.+?) (?:was|is|got|became) (?:(?:now|then|later|afterwards|subsequently|eventually|"
-            r"thereafter|by then|by now) )*(?:(?P<additional>also named)|(?:re)?named) (?P<name>.+?)"
-            r"(?: instead| thereafter| afterwards| from then on| from now on)?", assertion)
-        equation = () if naming else _get_asserted_role_equation(assertion)
-        owners = set()
+        # Record unique-person gendered predicates for downstream pronoun renames.
+        unique_person = _UNIQUE_PERSON_RE.fullmatch(statement)
+        if unique_person:
+            u_words = unique_person["subject"].split()
+            u_pron = _GENDER_NOUN_PRONOUNS[unique_person["noun"].casefold()]
+            if u_words[0].casefold() not in _SUBJECT_PRONOUNS and (
+                _is_valid_proper_name_words(u_words)
+                or (u_words[0].casefold() == "the" and _matches_noun_set(u_words[-1], _HUMAN_ROLE_NOUNS)
+                    and not _NP_BOUNDARY_WORDS.intersection(w.casefold() for w in u_words[1:]))
+            ):
+                self.record_direct_pronoun(unique_person["subject"].casefold(), u_pron)
+
+        if prior_direct_pronouns:
+            for pron, labels in prior_direct_pronouns.items():
+                for label in labels:
+                    self.record_direct_pronoun(label, pron)
+
+        explicit_denial = None
+        relation_denial = None
+        if not foreign:
+            for denial_re in _ROLE_EXPLICIT_DENIAL_PATTERNS:
+                d_match = denial_re.fullmatch(denial_stmt)
+                if d_match:
+                    explicit_denial = (d_match.group("a"), d_match.group("b"))
+                    break
+            if explicit_denial is None:
+                rel_match = self._RELATION_DENIAL_RE.fullmatch(denial_stmt)
+                if rel_match and _matches_noun_set(rel_match["role"].split()[-1], _HUMAN_ROLE_NOUNS):
+                    rel_a = rel_match.group("a").removeprefix("“").removesuffix("”")
+                    rel_b = rel_match.group("b").removeprefix("“").removesuffix("”")
+                    if (
+                        (self._find_groups_for_label(rel_a) | self._find_groups_for_retired(rel_a))
+                        & (self._find_groups_for_label(rel_b) | self._find_groups_for_retired(rel_b))
+                    ):
+                        relation_denial = (rel_a, rel_b)
+        retracted_scope = (
+            not foreign
+            and self._just_group_op is not None
+            and _is_role_scope_retracted(denial_stmt, self.current_team)
+        )
+        naming = (
+            None if explicit_denial or retracted_scope or (foreign and not scope_only)
+            else _ROLE_NAMING_RE.fullmatch(assertion)
+        )
+        equation = (
+            () if explicit_denial or retracted_scope or naming or (foreign and not scope_only)
+            else _get_asserted_role_equation(assertion)
+        )
+        owners = None
+        group_ids = set()
+        subject = None
         name = None
+        is_replace_naming = False
+        is_additional = False
+        post_sever = None
+        if relation_denial is not None:
+            severed_labels = self._sever_pair(*relation_denial)
+            post_sever = self._make_post_sever(severed_labels)
         if naming or equation:
             if naming:
                 owner, name = naming["owner"], naming["name"]
+                is_additional = bool(naming["additional"])
+                is_replace_naming = bool(naming["replace"] or naming["instead"])
             else:
                 owner, name = equation
                 if name.startswith("the ") and not owner.startswith("the "):
                     owner, name = name, owner
-            subject = _get_role_naming_subject(owner, statements[index - 1] if index else "")
-            name = name.removeprefix("“").removesuffix("”")
-            if resolved_namings is None:
-                # Only a name needs alias resolution. The explicit role in
-                # "the juror was renamed" already identifies its owner.
-                candidates = name_candidates.get(subject, ()) if subject and not subject.startswith("the ") else ()
-                owners = {person for person in candidates if _has_role_identity_pairs(
-                    statements[:index], [(person, subject)], resolved_namings=namings, possible_owner=True)}
-                if not owners:
-                    owners = {subject} if subject else None
-                namings[index] = owners
-                if not foreign and owners:
-                    name_candidates.setdefault(name, set()).update(owners)
+            owner_clean = owner.removeprefix("“").removesuffix("”")
+            if owner_clean in {"he", "she", "they"}:
+                subject = self._resolve_pronoun_owner(owner_clean, previous, prior_direct_pronouns)
             else:
-                owners = namings.get(index)
-            if naming and not foreign and named_owner and not naming["additional"] and (
-                    owners is None or named_owner in owners and subject in active_pair):
-                equated = just_equated = False
-                named_owner = None
-        matched_positive = False
-        for first, second in pos_pairs:
-            for left, right in ((first, second), (second, first)):
-                if (equation == (left, right) or (
-                        owners and left in owners and (possible_owner or len(owners) == 1) and name == right)):
+                subject = _get_role_naming_subject(owner, previous)
+            name = name.removeprefix("“").removesuffix("”")
+            if subject:
+                gids = self._find_groups_for_label(subject)
+                if not gids and not foreign:
+                    alias = self._unique_appositive_alias(subject)
+                    seed = [subject, alias] if alias and alias != subject else [subject]
+                    gid = self._new_group(seed)
+                    if len(seed) == 2:
+                        self._add_core_edge(subject, alias, direct=True)
+                    gids = {gid}
+                if len(gids) == 1:
+                    gid = next(iter(gids))
+                    owners = {
+                        lbl for lbl in self._group_active_labels(gid)
+                        if lbl in self._groups[gid]["core"] or len(self._find_groups_for_label(lbl)) <= 1
+                    } | {subject}
+                    group_ids = {gid}
+                    if not foreign:
+                        if naming:
+                            subj_key = self._resolve_group_label(gid, subject)
+                            inherited_owners = set()
+                            if subj_key in self._groups[gid]["core"]:
+                                inherited_owners.add(subj_key)
+                            elif subj_key in self._groups[gid]["assigned_by"]:
+                                inherited_owners.update(
+                                    self._groups[gid]["assigned_by"][subj_key] & self._groups[gid]["core"]
+                                )
+                            if not is_additional:
+                                self._retire_assigned_names(gid)
+                            prev_owners = (
+                                frozenset(self._groups[gid]["assigned_by"].get(name, ()))
+                                if name in self._groups[gid]["assigned"]
+                                else frozenset()
+                            )
+                            self._add_assigned_name(gid, name, owner_label=subject)
+                            if inherited_owners and name in self._groups[gid]["assigned"]:
+                                self._groups[gid]["assigned_by"].setdefault(name, set()).update(inherited_owners)
+                            remaining_owners = prev_owners - inherited_owners
+                            self._just_group_op = ("naming", gid, name, (), (), remaining_owners)
+                            self._plural_focus = set()
+                        else:
+                            # Role/identity equations merge core labels; "known as / called <bare>" adds an alias.
+                            target_gids = self._find_groups_for_label(name)
+                            if _ROLE_EQUATION_ALIAS_RE.search(assertion) and not name.startswith("the "):
+                                subj_key = self._resolve_group_label(gid, subject)
+                                alias_added = (
+                                    {subj_key}
+                                    if subj_key in self._groups[gid]["core"]
+                                    else (self._groups[gid]["assigned_by"].get(subj_key, set()) & self._groups[gid]["core"])
+                                )
+                                prev_owners = (
+                                    frozenset(self._groups[gid]["assigned_by"].get(name, ()))
+                                    if name in self._groups[gid]["assigned"]
+                                    else frozenset()
+                                )
+                                self._add_assigned_name(gid, name, owner_label=subject)
+                                remaining_owners = prev_owners - alias_added
+                                self._just_group_op = ("alias", gid, name, (), (), remaining_owners)
+                                self._plural_focus = set()
+                            else:
+                                subj_key = self._resolve_group_label(gid, subject)
+                                anchors = set()
+                                subject_assigned_only = False
+                                if subj_key in self._groups[gid]["core"]:
+                                    anchors.add(subj_key)
+                                elif subj_key in self._groups[gid]["assigned_by"]:
+                                    anchors.update(
+                                        self._groups[gid]["assigned_by"][subj_key] & self._groups[gid]["core"]
+                                    )
+                                    subject_assigned_only = bool(anchors)
+                                alias_name = self._unique_appositive_alias(name)
+                                assigned_only_target = bool(
+                                    target_gids
+                                    and all(
+                                        name not in self._groups[tgid]["core"]
+                                        and (not alias_name or alias_name not in self._groups[tgid]["core"])
+                                        for tgid in target_gids
+                                    )
+                                )
+                                target_anchor_keys = []
+                                for tgid in target_gids:
+                                    tgrp = self._groups[tgid]
+                                    if name in tgrp["core"] or (alias_name and alias_name in tgrp["core"]):
+                                        continue
+                                    tkey = self._resolve_group_label(tgid, name)
+                                    if tkey in tgrp["assigned_by"]:
+                                        target_anchor_keys.extend(
+                                            (t_anchor, tkey)
+                                            for t_anchor in tgrp["assigned_by"][tkey] & tgrp["core"]
+                                        )
+                                target_anchors = {t_anchor for t_anchor, _ in target_anchor_keys}
+                                if assigned_only_target and len(target_gids) > 1:
+                                    # Competing owners share this assigned alias; keep unrelated groups separate.
+                                    self._just_group_op = None
+                                    self._plural_focus = set()
+                                else:
+                                    if assigned_only_target:
+                                        assigned_only_target = bool(target_anchors)
+                                    if target_gids - {gid}:
+                                        gid = self._merge_groups(target_gids | {gid})
+                                        group_ids = {gid}
+                                    added_edges = []
+                                    if assigned_only_target:
+                                        for anchor in anchors:
+                                            for t_anchor, tkey in target_anchor_keys:
+                                                via = ({subj_key} if subject_assigned_only else set()) | {tkey}
+                                                edge = self._add_core_edge(anchor, t_anchor, direct=False, via_aliases=via)
+                                                if edge is not None:
+                                                    added_edges.append(edge)
+                                        op_target = sorted((target_anchors - anchors) or target_anchors)[0]
+                                    else:
+                                        self._add_core_label(gid, name)
+                                        for anchor in anchors:
+                                            via = {subj_key} if subject_assigned_only else ()
+                                            edge = self._add_core_edge(
+                                                anchor, name, direct=not subject_assigned_only, via_aliases=via,
+                                            )
+                                            if edge is not None:
+                                                added_edges.append(edge)
+                                        for t_anchor, tkey in target_anchor_keys:
+                                            edge = self._add_core_edge(t_anchor, name, direct=False, via_aliases={tkey})
+                                            if edge is not None:
+                                                added_edges.append(edge)
+                                        if (
+                                            alias_name
+                                            and alias_name != name
+                                            and not (self._label_to_groups.get(alias_name, set()) - {gid})
+                                        ):
+                                            self._add_core_label(gid, alias_name)
+                                            self._add_core_edge(name, alias_name, direct=True)
+                                        op_target = (
+                                            sorted(target_anchors - anchors)[0]
+                                            if name in anchors and (target_anchors - anchors)
+                                            else name
+                                        )
+                                    op_anchors = tuple(sorted((anchors - {op_target}) or anchors))
+                                    self._just_group_op = ("core", gid, op_target, tuple(added_edges), op_anchors, frozenset())
+                                    self._plural_focus = {subject, name} if subject != name else set()
+                elif len(gids) > 1:
+                    # Competing owners share this alias; keep each candidate separate so len(owners) > 1.
+                    owners = {
+                        next(iter(sorted(self._groups[g]["core"]))) if self._groups[g]["core"] else subject
+                        for g in gids
+                    }
+                    group_ids = set(gids)
+                    self._just_group_op = None
+                else:
+                    owners = {subject}
+                    self._just_group_op = None
+            else:
+                self._just_group_op = None
+            self.namings[index] = owners
+            self.naming_groups[index] = frozenset(group_ids)
+        else:
+            if self._just_group_op is not None and _is_role_scope_retracted(denial_stmt, self.current_team):
+                op_kind, op_gid, op_name, op_edges, op_anchors, op_keep_owners = self._just_group_op
+                if op_kind in {"naming", "alias"}:
+                    severed_labels = frozenset(self._group_active_labels(op_gid))
+                    if op_keep_owners and op_name in self._groups[op_gid]["assigned"]:
+                        self._groups[op_gid]["assigned_by"][op_name] = set(op_keep_owners)
+                    else:
+                        self._groups[op_gid]["assigned"].discard(op_name)
+                        self._groups[op_gid]["assigned_by"].pop(op_name, None)
+                        holders = self._assigned_to_groups.get(op_name)
+                        if holders is not None:
+                            holders.discard(op_gid)
+                    post_sever = self._make_post_sever(severed_labels)
+                elif op_kind == "core":
+                    for edge in op_edges:
+                        self._discard_core_edge(edge)
+                    if op_anchors:
+                        severed_labels = self._sever_pair(op_anchors[0], op_name)
+                    else:
+                        severed_labels = frozenset(self._group_active_labels(op_gid))
+                        self._groups[op_gid]["core"].discard(op_name)
+                        for edge in list(self._core_edges):
+                            if op_name in edge:
+                                self._discard_core_edge(edge)
+                        holders = self._label_to_groups.get(op_name)
+                        if holders is not None:
+                            holders.discard(op_gid)
+                    post_sever = self._make_post_sever(severed_labels)
+            elif explicit_denial is not None:
+                severed_labels = self._sever_pair(*explicit_denial)
+                post_sever = self._make_post_sever(severed_labels)
+            elif not foreign:
+                clause, _, continuation = original.partition(":")
+                antecedent = _get_plural_role_subject(clause, self._plural_focus)
+                predicate = ""
+                if antecedent:
+                    members, predicate = antecedent
+                    if len(members) == 2:
+                        self._plural_focus = set(members)
+                    else:
+                        matched_pair = self._match_plural_focus_pair(members[0])
+                        if matched_pair is not None:
+                            self._plural_focus = matched_pair
+                        elif len(self._plural_focus) != 2 or not _is_role_pair_description(members[0], self._plural_focus):
+                            self._plural_focus = set(members)
+                elif not continuation and _has_new_plural_object(clause, self._plural_focus):
+                    self._plural_focus = set()
+                if len(self._plural_focus) == 2:
+                    pronoun_clause = next(
+                        (part for part in (
+                            _ROLE_DENIAL_LOCAL_LEAD_RE.sub("", _get_role_statement_body(clause)),
+                            continuation,
+                        ) if part.strip().casefold().startswith("they ")),
+                        "",
+                    )
+                    if (_ROLE_PAIR_CORRECTION_RE.match(pronoun_clause.strip().casefold()[5:])
+                            or _ROLE_PAIR_CORRECTION_RE.match(predicate)):
+                        left_f, right_f = sorted(self._plural_focus)
+                        severed_labels = self._sever_pair(left_f, right_f)
+                        post_sever = self._make_post_sever(severed_labels)
+            self._just_group_op = None
+
+        self.parsed.append({
+            "index": index,
+            "original": original,
+            "foreign": foreign,
+            "scope_only": scope_only,
+            "denial_stmt": denial_stmt,
+            "naming": naming,
+            "is_additional": is_additional,
+            "is_replace_naming": is_replace_naming,
+            "equation": equation,
+            "subject": subject,
+            "name": name,
+            "post_sever": post_sever,
+        })
+
+    def has_identity_pairs(self, positive_pairs, denial_pairs=None, *, possible_owner=False):
+        """Evaluate whether ``positive_pairs`` remain equated after denials and renames."""
+        pos_pairs = [(a.casefold(), b.casefold()) for a, b in positive_pairs]
+        neg_pairs = [(a.casefold(), b.casefold()) for a, b in (denial_pairs or positive_pairs)]
+        equated = False
+        equated_by_naming = False
+        just_equated = False
+        named_owner = None
+        named_owner_groups = frozenset()
+        active_pair = set()
+        focus = set()
+        equated_source = frozenset()
+
+        def _qb(text):
+            esc = re.escape(text)
+            return rf"(?:{esc}|“{esc}”)"
+
+        def _canon_source(label):
+            alias = self._unique_appositive_alias(label)
+            return alias if alias and alias.startswith("the ") else label
+
+        for entry in self.parsed:
+            index = entry["index"]
+            original = entry["original"]
+            foreign = entry["foreign"]
+            scope_only = entry["scope_only"]
+            if foreign and not scope_only:
+                just_equated = False
+                continue
+            denial_stmt = entry["denial_stmt"]
+            naming = entry["naming"]
+            equation = entry["equation"]
+            subject = entry["subject"]
+            name = entry["name"]
+            owners = self.namings.get(index) if (naming or equation) else None
+            group_ids = self.naming_groups.get(index, frozenset()) if (naming or equation) else frozenset()
+
+            if naming and not foreign and named_owner and not entry["is_additional"]:
+                same_entity = (
+                    owners is None
+                    or bool(named_owner_groups & group_ids)
+                    or (named_owner in owners and (subject in active_pair or equated_by_naming))
+                )
+                retires_pair = equated_by_naming or (
+                    same_entity and (subject in active_pair or entry["is_replace_naming"])
+                    and any(not item.startswith("the ") for item in active_pair)
+                )
+                if same_entity and retires_pair:
+                    equated = just_equated = equated_by_naming = False
+                    named_owner = None
+                    named_owner_groups = frozenset()
+                    equated_source = frozenset()
+
+            stmt_pair = (
+                frozenset((_canon_source(subject), _canon_source(name)))
+                if (naming or equation) and subject and name
+                else frozenset()
+            )
+            direct_match = None
+            indirect_match = None
+            for first, second in pos_pairs:
+                for left, right in ((first, second), (second, first)):
+                    if equation == (left, right) or ((naming or equation) and subject == left and name == right):
+                        direct_match = (first, second, left)
+                        break
+                    if indirect_match is None and (
+                        owners and left in owners
+                        and (possible_owner or len(group_ids) <= 1)
+                        and name == right
+                    ):
+                        indirect_match = (first, second, left)
+                if direct_match is not None:
+                    break
+
+            matched_positive = False
+            if direct_match is not None:
+                first, second, left = direct_match
+                equated = not foreign
+                equated_by_naming = bool(naming) and equated
+                named_owner = left
+                named_owner_groups = group_ids
+                just_equated = equated
+                active_pair = {first, second}
+                focus = active_pair
+                equated_source = stmt_pair if equated else frozenset()
+                matched_positive = True
+            elif indirect_match is not None:
+                first, second, left = indirect_match
+                if equated and not (stmt_pair and stmt_pair == equated_source):
+                    if not foreign:
+                        named_owner_groups = group_ids
+                        if naming:
+                            equated_by_naming = True
+                    just_equated = False
+                    matched_positive = True
+                else:
+                    prev_by_naming = equated_by_naming if equated else False
                     equated = not foreign
+                    equated_by_naming = (prev_by_naming or bool(naming)) and equated
                     named_owner = left
+                    named_owner_groups = group_ids
                     just_equated = equated
                     active_pair = {first, second}
                     focus = active_pair
+                    equated_source = stmt_pair if equated else frozenset()
                     matched_positive = True
-                    break
-            if matched_positive:
-                break
-        if matched_positive or foreign:
-            continue
+            if matched_positive or foreign:
+                continue
 
-        matched_denial = False
-        for first, second in neg_pairs:
-            for left, right in ((first, second), (second, first)):
-                qa, qb = _qb(left), _qb(right)
-                relation = re.fullmatch(
-                    rf"{qa} (?:was|is) {qb}['’]s (?P<role>{_EVIDENCE_WORD_PAT}(?: {_EVIDENCE_WORD_PAT}){{0,2}})",
-                    denial_stmt,
-                )
-                if ((relation and _matches_noun_set(relation["role"].split()[-1], _HUMAN_ROLE_NOUNS))
-                        or re.fullmatch(
-                            rf"{qa} (?:was|is)(?: by (?:then|now))?{_ROLE_NEGATION}(?:(?:also )?(?:known as|called|named) )?{qb}",
-                            denial_stmt)
-                        or re.fullmatch(
-                            rf"{qa} (?:is|was) (?:a (?:different|distinct|separate) person (?:from|to)|distinct from) {qb}",
-                            denial_stmt)
-                        or re.fullmatch(rf"{qa} (?:no longer (?:goes|went) by|(?:was|is) formerly known as) {qb}", denial_stmt)
-                        or re.fullmatch(rf"{qa} (?:never used|did(?:n['’]t| not) use) the name {qb}", denial_stmt)
-                        or re.fullmatch(rf"{qa} and {qb} {_ROLE_PAIR_CORRECTION_RE.pattern}", denial_stmt)):
-                    equated = False
-                    just_equated = False
-                    matched_denial = True
+            matched_denial = False
+            for first, second in neg_pairs:
+                for left, right in ((first, second), (second, first)):
+                    qa, qb = _qb(left), _qb(right)
+                    relation = re.fullmatch(
+                        rf"{qa} (?:was|is) {qb}['’]s (?P<role>{_EVIDENCE_WORD_PAT}(?: {_EVIDENCE_WORD_PAT}){{0,2}})",
+                        denial_stmt,
+                    )
+                    if ((relation and _matches_noun_set(relation["role"].split()[-1], _HUMAN_ROLE_NOUNS))
+                            or re.fullmatch(
+                                rf"{qa} (?:was|is)(?: by (?:then|now))?{_ROLE_NEGATION}(?:(?:also )?(?:known as|called|named) )?{qb}",
+                                denial_stmt)
+                            or re.fullmatch(
+                                rf"{qa} (?:is|was) (?:a (?:different|distinct|separate) person (?:from|to)|distinct from) {qb}",
+                                denial_stmt)
+                            or re.fullmatch(rf"{qa} (?:no longer (?:goes|went) by|(?:was|is) formerly known as) {qb}", denial_stmt)
+                            or re.fullmatch(rf"{qa} (?:never used|did(?:n['’]t| not) use) the name {qb}", denial_stmt)
+                            or re.fullmatch(rf"{qa} and {qb} {_ROLE_PAIR_CORRECTION_RE.pattern}", denial_stmt)):
+                        equated = False
+                        equated_by_naming = False
+                        just_equated = False
+                        equated_source = frozenset()
+                        matched_denial = True
+                        break
+                if matched_denial:
                     break
             if matched_denial:
-                break
-        if matched_denial:
-            continue
-
-        if equated:
-            if just_equated and _is_role_scope_retracted(denial_stmt, current_team):
-                equated = False
-                just_equated = False
                 continue
-            just_equated = False
-            clause, _, continuation = original.partition(":")
-            antecedent = _get_plural_role_subject(clause, active_pair)
-            predicate = ""
-            if antecedent:
-                members, predicate = antecedent
-                if len(members) == 2:
-                    focus = set(members)
-                elif len(focus) != 2 or not _is_role_pair_description(members[0], focus):
-                    focus = active_pair if _is_role_pair_description(members[0], active_pair) else set(members)
-            elif not continuation and _has_new_plural_object(clause, active_pair):
-                focus = set()
-            if focus == active_pair:
-                # A pronoun can open either side of a colon. Preserve the
-                # correction even when an explanation follows its predicate.
-                pronoun_clause = next(
-                    (part for part in (
-                        _ROLE_DENIAL_LOCAL_LEAD_RE.sub("", _get_role_statement_body(clause)),
-                        continuation,
-                    ) if part.strip().casefold().startswith("they ")),
-                    "",
-                )
-                if (_ROLE_PAIR_CORRECTION_RE.match(pronoun_clause.strip().casefold()[5:])
-                        or _ROLE_PAIR_CORRECTION_RE.match(predicate)):
+
+            post_sever = entry.get("post_sever")
+            if equated and post_sever is not None:
+                severed_labels, live_groups = post_sever
+                if (active_pair & severed_labels) and not any(active_pair <= grp for grp in live_groups):
                     equated = False
-    return equated
+                    equated_by_naming = False
+                    just_equated = False
+                    named_owner = None
+                    named_owner_groups = frozenset()
+                    equated_source = frozenset()
+                    continue
+
+            if equated:
+                if just_equated and _is_role_scope_retracted(denial_stmt, self.current_team):
+                    equated = False
+                    equated_by_naming = False
+                    just_equated = False
+                    equated_source = frozenset()
+                    continue
+                just_equated = False
+                clause, _, continuation = original.partition(":")
+                antecedent = _get_plural_role_subject(clause, active_pair)
+                predicate = ""
+                if antecedent:
+                    members, predicate = antecedent
+                    if len(members) == 2:
+                        focus = set(members)
+                    elif len(focus) != 2 or not _is_role_pair_description(members[0], focus):
+                        focus = active_pair if _is_role_pair_description(members[0], active_pair) else set(members)
+                elif not continuation and _has_new_plural_object(clause, active_pair):
+                    focus = set()
+                if focus == active_pair:
+                    pronoun_clause = next(
+                        (part for part in (
+                            _ROLE_DENIAL_LOCAL_LEAD_RE.sub("", _get_role_statement_body(clause)),
+                            continuation,
+                        ) if part.strip().casefold().startswith("they ")),
+                        "",
+                    )
+                    if (_ROLE_PAIR_CORRECTION_RE.match(pronoun_clause.strip().casefold()[5:])
+                            or _ROLE_PAIR_CORRECTION_RE.match(predicate)):
+                        equated = False
+                        equated_by_naming = False
+                        equated_source = frozenset()
+        return equated
+
+
+def _build_passage_identity_state(statements, *, direct_pronoun_history=None):
+    """Build a single-pass identity/naming record for ``statements`` (#2622)."""
+    return _PassageIdentityState(statements, direct_pronoun_history=direct_pronoun_history)
+
+
+def _has_role_identity_pairs(statements, positive_pairs, denial_pairs=None, *, resolved_namings=None,
+                             possible_owner=False, passage_state=None):
+    if passage_state is None:
+        passage_state = _build_passage_identity_state(statements)
+    return passage_state.has_identity_pairs(
+        positive_pairs, denial_pairs, possible_owner=possible_owner,
+    )
 
 
 def _has_role_identity(statements, subject, tag):
