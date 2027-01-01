@@ -39,10 +39,13 @@ def run_owned_media_check(command, check_active, timeout, *, output_limit=0,
                 raise errors[0]
             raise ValueError(errors[0])
 
-    def read_output():
+    def read_output(active_process):
         size = 0
         try:
-            while block := process.stdout.read(65536):
+            stdout = active_process.stdout
+            if stdout is None:
+                raise RuntimeError('Media process stdout pipe is unavailable.')
+            while block := stdout.read(65536):
                 size += len(block)
                 if size > output_limit:
                     if not errors:
@@ -56,9 +59,12 @@ def run_owned_media_check(command, check_active, timeout, *, output_limit=0,
             if not errors:
                 errors.append(error if isinstance(error, cancellation_errors) else str(error)[:240])
 
-    def read_errors():
+    def read_errors(active_process):
         try:
-            while raw := process.stderr.readline(4097):
+            stderr = active_process.stderr
+            if stderr is None:
+                raise RuntimeError('Media process stderr pipe is unavailable.')
+            while raw := stderr.readline(4097):
                 line = raw.decode('utf-8', errors='replace').rstrip()
                 diagnostics.append(line[-512:])
                 if consume_line is not None:
@@ -76,7 +82,7 @@ def run_owned_media_check(command, check_active, timeout, *, output_limit=0,
                                          stderr=subprocess.PIPE, stdin=input_source, start_new_session=True,
                                          env=child_environment)
         for function in ([read_output, read_errors] if output_limit else [read_errors]):
-            thread = threading.Thread(target=function, daemon=True)
+            thread = threading.Thread(target=function, args=(process,), daemon=True)
             readers.append(thread)
             thread.start()
         next_progress = started + 2

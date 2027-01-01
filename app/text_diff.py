@@ -61,7 +61,8 @@ def word_diff(source_text, entries, context=CONTEXT_WORDS):
     hunks = []
     totals = {"source_words": len(source_words), "script_words": len(script_words),
               "deleted": 0, "inserted": 0, "replaced": 0}
-    for tag, i1, i2, j1, j2 in Levenshtein.opcodes(source_words, script_words):
+    for opcode in Levenshtein.opcodes(source_words, script_words):
+        tag, i1, i2, j1, j2 = opcode.tag, opcode.src_start, opcode.src_end, opcode.dest_start, opcode.dest_end
         if tag == "equal":
             continue
         kind = {"delete": "deleted", "insert": "inserted", "replace": "replaced"}[tag]

@@ -749,25 +749,28 @@ def get_review_checkpoint_accounting(data, entries, keep_count, *, migrated=Fals
              and isinstance(rows, list) and len(rows) == count)
     inherited = old.get('inherited') if isinstance(old, dict) else None
     if valid:
-        try:
-            valid = (isinstance(inherited, dict) and set(inherited) == set(REVIEW_EDIT_COUNTERS)
-                     and get_review_edit_counts(inherited) is not None)
-            for index, row in enumerate(rows):
-                valid = (valid and isinstance(row, dict)
-                         and set(row) == set(REVIEW_EDIT_COUNTERS) | {'source_end', 'output_length'}
-                         and type(row['source_end']) is int and type(row['output_length']) is int
-                         and row['source_end'] == offsets[index]
-                         and row['output_length'] == lengths[index]
-                         and get_review_edit_counts(row) is not None
-                         and (index + 1 not in data['failed_batches']
-                              or not any(row[key] for key in REVIEW_EDIT_COUNTERS)))
-            valid = valid and all(inherited[key] + sum(row[key] for row in rows) == counts[key]
-                                  for key in REVIEW_EDIT_COUNTERS)
-        except (KeyError, TypeError, ValueError):
+        if not isinstance(inherited, dict):
             valid = False
+        else:
+            try:
+                valid = (set(inherited) == set(REVIEW_EDIT_COUNTERS)
+                         and get_review_edit_counts(inherited) is not None)
+                for index, row in enumerate(rows):
+                    valid = (valid and isinstance(row, dict)
+                             and set(row) == set(REVIEW_EDIT_COUNTERS) | {'source_end', 'output_length'}
+                             and type(row['source_end']) is int and type(row['output_length']) is int
+                             and row['source_end'] == offsets[index]
+                             and row['output_length'] == lengths[index]
+                             and get_review_edit_counts(row) is not None
+                             and (index + 1 not in data['failed_batches']
+                                  or not any(row[key] for key in REVIEW_EDIT_COUNTERS)))
+                valid = valid and all(inherited[key] + sum(row[key] for row in rows) == counts[key]
+                                      for key in REVIEW_EDIT_COUNTERS)
+            except (KeyError, TypeError, ValueError):
+                valid = False
     if same_source and valid and old['source_entry_count'] != len(entries):
         valid = False
-    if valid and same_source:
+    if valid and same_source and isinstance(inherited, dict):
         contributions = copy.deepcopy(rows[:keep_count])
         inherited = dict(inherited)
         counts = {key: inherited[key] + sum(row[key] for row in contributions)

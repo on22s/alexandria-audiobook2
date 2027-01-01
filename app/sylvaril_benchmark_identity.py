@@ -242,7 +242,8 @@ def get_document_with_retained_cache(document, existing):
     # itself changing. A pre-digest receipt gets a fresh nonsecret one.
     for section in ("llm_local", "llm_remote", "llm"):
         before = before_map.get(section)
-        if not is_qualified_concurrency_cache(before) or not has_valid_benchmark_environment(before):
+        if (not isinstance(before, dict) or not is_qualified_concurrency_cache(before)
+                or not has_valid_benchmark_environment(before)):
             continue
         stored = before.get(BENCHMARK_IDENTITY_KEY)
         if is_benchmark_digest(stored):

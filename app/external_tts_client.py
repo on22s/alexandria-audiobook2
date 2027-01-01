@@ -15,6 +15,7 @@ import sys
 import tempfile
 import threading
 import time
+from typing import Any
 from urllib.parse import urlsplit
 import uuid
 import weakref
@@ -26,7 +27,8 @@ from utils import atomic_json_write
 import external_tts_capabilities
 
 
-_REQUEST_CONTROL = ContextVar("external_tts_request_control", default=None)
+_REQUEST_CONTROL: ContextVar[tuple[Any, Any] | None] = ContextVar(
+    "external_tts_request_control", default=None)
 PROTOCOL_VERSION = external_tts_capabilities.PROTOCOL_VERSION
 MAX_REQUEST_BYTES = 2 * 1024**2
 MAX_RESPONSE_BYTES = external_tts_capabilities.MAX_PROTOCOL_RESPONSE_BYTES
@@ -305,9 +307,10 @@ def get_clone_delivery_state(urls):
     no check since the app started)."""
     with _clone_delivery_lock:
         observed = [_clone_delivery_observations.get(url) for url in urls]
-    if not observed or any(fields is None for fields in observed):
+    checked = [fields for fields in observed if fields is not None]
+    if not checked or len(checked) != len(observed):
         return "unchecked"
-    accepting = ["instruct" in fields for fields in observed]
+    accepting = ["instruct" in fields for fields in checked]
     if all(accepting):
         return "supported"
     return "partial" if any(accepting) else "unsupported"
@@ -652,6 +655,8 @@ class ExternalTTSClient:
             try:
                 with resources.lock:
                     self._check_active(deadline, cancelled)
+                    if resources.directory is None or resources.process is None:
+                        raise RuntimeError("External TTS worker failed to start")
                     root = Path(resources.directory.name)
                     process = resources.process
                     directory = root / ("request-" + request_id)

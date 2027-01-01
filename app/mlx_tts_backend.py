@@ -120,10 +120,13 @@ class MLXWorkerClient:
         """Send one request; on cancellation the worker is stopped, not left running."""
         with self._lock:
             self._ensure_started()
+            process, replies = self._process, self._replies
+            if process is None or process.stdin is None or replies is None:
+                raise RuntimeError('MLX worker failed to start.')
             self._next_id += 1
             payload = dict(payload, id=self._next_id)
-            self._process.stdin.write(json.dumps(payload) + '\n')
-            self._process.stdin.flush()
+            process.stdin.write(json.dumps(payload) + '\n')
+            process.stdin.flush()
             deadline = time.monotonic() + timeout
             while True:
                 if cancel_check():
@@ -133,7 +136,7 @@ class MLXWorkerClient:
                     self._stop_process()
                     raise TimeoutError(f'MLX generation exceeded {timeout}s.')
                 try:
-                    line = self._replies.get(timeout=0.1)
+                    line = replies.get(timeout=0.1)
                 except queue.Empty:
                     continue
                 if line is None:

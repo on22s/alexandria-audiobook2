@@ -2,12 +2,14 @@ if __name__ == '__main__':
     import os as _startup_os
     import sys as _startup_sys
     from pathlib import Path as _StartupPath
+    from typing import Any as _StartupAny
     from utils import get_runtime_data_dir as _startup_data_dir
     from review_startup import ReviewStartupTrace, CURRENT as _STARTUP_CURRENT, ENV_ID, ENV_PATH
     from diagnostics import get_safe_traceback as _startup_traceback
     _startup_path = _startup_os.environ.get(ENV_PATH) or str(_StartupPath(_startup_data_dir(str(_StartupPath(__file__).resolve().parent.parent))) / 'logs' / 'api' / 'review-startup.log')
     _startup_trace = ReviewStartupTrace(_startup_path, _startup_os.environ.get(ENV_ID))
-    _STARTUP_CURRENT.set(_startup_trace)
+    _startup_current: _StartupAny = _STARTUP_CURRENT
+    _startup_current.set(_startup_trace)
     _startup_trace.event('cli_imports_started')
     def _startup_exception(kind, error, traceback):
         _startup_trace.event('cli_failed', error=error)
@@ -493,7 +495,8 @@ def resolve_review_system_prompt(prompts_config, *, source_text=None, cli_langua
     custom = prompts_config.get("review_system_prompt")
     mode = validate_prompt_language_mode(
         cli_language if cli_language is not None else prompts_config.get(PROMPT_LANGUAGE_KEY) or "off")
-    if labels_only or mode == "off" or not is_default(custom, (REVIEW_SYSTEM_PROMPT,)):
+    defaults = (REVIEW_SYSTEM_PROMPT,) if REVIEW_SYSTEM_PROMPT is not None else ()
+    if labels_only or mode == "off" or not is_default(custom, defaults):
         return custom or REVIEW_SYSTEM_PROMPT, None
     sys_prompt = REVIEW_SYSTEM_PROMPT
     if not sys_prompt:
@@ -601,10 +604,14 @@ def get_review_partial_label_retention(batch_entries, entries, literal):
                          and original['text'] == reply['text'])
         exact = (same_position and source_counts[source_ids[i]] == 1
                  and reply_counts[source_ids[i]] == 1)
-        changed = exact and (any(original[key] != reply[key] for key in ('speaker', 'instruct'))
-                             or get_typed_metadata(apply_review_annotations(copy.deepcopy(original), reply))
-                             != get_typed_metadata(original))
-        chosen = reply if exact else original
+        if exact and reply is not None:
+            changed = (any(original[key] != reply[key] for key in ('speaker', 'instruct'))
+                       or get_typed_metadata(apply_review_annotations(copy.deepcopy(original), reply))
+                       != get_typed_metadata(original))
+            chosen = reply
+        else:
+            changed = False
+            chosen = original
         labels.append({'n': i, 'speaker': chosen['speaker'], 'instruct': chosen['instruct'],
                        **(get_review_annotations(chosen) if exact else {})})
         if exact and changed:
@@ -650,13 +657,16 @@ def review_batch(client, model_name, batch_entries, batch_num, total_batches, pa
     if literal:
         from literal_prompts import REVIEW_SYSTEM, REVIEW_USER
         sys_prompt, usr_template = REVIEW_SYSTEM, REVIEW_USER
-    if not params.review_labels_only:
+    labels_only = bool(params.review_labels_only)
+    if not labels_only:
+        if sys_prompt is None:
+            raise RuntimeError("Review system prompt is unavailable")
         sys_prompt += '\n\n' + get_review_response_contract(params)
 
     # Build context
     context_parts = []
     context_parts.append(f"Batch {batch_num} of {total_batches}.")
-    if not params.review_labels_only:
+    if not labels_only:
         context_parts.append("\n" + REVIEW_ATTRIBUTION_RULE)
 
     if previous_tail:
@@ -669,7 +679,7 @@ def review_batch(client, model_name, batch_entries, batch_num, total_batches, pa
 
     context = "\n".join(context_parts)
     batch_json = json.dumps([get_review_prompt_entry(e) for e in batch_entries], indent=2, ensure_ascii=False)
-    if params.review_labels_only:
+    if labels_only:
         sys_prompt = get_review_response_contract(params)
         indexed = [{**get_review_prompt_entry(entry), "n": i}
                    for i, entry in enumerate(batch_entries)]
@@ -678,8 +688,12 @@ def review_batch(client, model_name, batch_entries, batch_num, total_batches, pa
         request_params = replace(request_params, response_schema=get_exact_index_schema(
             REVIEW_LABEL_SCHEMA, range(len(batch_entries))))
     else:
+        if usr_template is None:
+            raise RuntimeError("Review user prompt template is unavailable")
         user_prompt = usr_template.format(context=context, batch=batch_json)
     if _has_bracket_role_entries(batch_entries):
+        if sys_prompt is None:
+            raise RuntimeError("Review system prompt is unavailable")
         sys_prompt += '\n\n' + REVIEW_BRACKET_ROLE_RULE
 
     candidate = None

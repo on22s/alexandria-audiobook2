@@ -1,11 +1,13 @@
 """Single-export and export-set journals, guarded moves, and crash recovery."""
 import base64
+from collections.abc import Callable
 import contextvars
 import hashlib
 import json
 import os
 import re
 import stat
+from typing import Any
 from json_depth import loads_bounded
 from contextlib import contextmanager
 from pathlib import Path
@@ -204,20 +206,25 @@ def _write_owned_ledger(root, raw, name, record):
     write_publication_ledger(root, raw, before_replace=before_replace)
 
 
+def _skip_json_whitespace(text, offset=0):
+    match = _JSON_WHITESPACE.match(text, offset)
+    return offset if match is None else match.end()
+
+
 def _json_member_spans(text, start):
     """Yield value offsets within an already parsed JSON object."""
     decoder = json.JSONDecoder()
-    offset = _JSON_WHITESPACE.match(text, start + 1).end()
+    offset = _skip_json_whitespace(text, start + 1)
     while text[offset] != '}':
         key, key_end = decoder.raw_decode(text, offset)
-        colon = _JSON_WHITESPACE.match(text, key_end).end()
-        value_start = _JSON_WHITESPACE.match(text, colon + 1).end()
+        colon = _skip_json_whitespace(text, key_end)
+        value_start = _skip_json_whitespace(text, colon + 1)
         _, value_end = decoder.raw_decode(text, value_start)
         yield key, value_start, value_end
-        separator = _JSON_WHITESPACE.match(text, value_end).end()
+        separator = _skip_json_whitespace(text, value_end)
         if text[separator] == '}':
             return
-        offset = _JSON_WHITESPACE.match(text, separator + 1).end()
+        offset = _skip_json_whitespace(text, separator + 1)
 
 
 def _rewrite_ledger_versions(raw, versions):
@@ -230,7 +237,7 @@ def _rewrite_ledger_versions(raw, versions):
         encoding += '-le' if bom.startswith(b'\xff') else '-be'
     text = raw.decode(encoding)
     spans = {}
-    for key, start, _end in _json_member_spans(text, _JSON_WHITESPACE.match(text).end()):
+    for key, start, _end in _json_member_spans(text, _skip_json_whitespace(text)):
         if key in versions:
             spans[key] = {field: (begin, end)
                           for field, begin, end in _json_member_spans(text, start)}['file_version']
@@ -504,7 +511,7 @@ def _require_set_parents(root, member, names=None):
         raise ExportSetChanged('Export set parent changed during publication.')
 
 
-_FORWARD_MOVE_VALIDATOR = contextvars.ContextVar(
+_FORWARD_MOVE_VALIDATOR: contextvars.ContextVar[Callable[[], Any] | None] = contextvars.ContextVar(
     'export_forward_move_validator', default=None)
 
 

@@ -5,6 +5,7 @@ import json
 from json_depth import JSONDepthError, loads_bounded
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
+from typing import Any
 
 from adapter_publication import save_adapter_publication_bytes, sync_adapter_directory
 from project_scope_files import capture_scope_file
@@ -171,7 +172,7 @@ def get_upload_publication_update(input_path, candidate, remaining_bytes, *, sou
         raise ValueError('Canonical source changed before publication provenance capture')
     name = source.name + '.publication.json'
     before, raw = capture_scope_file(root, name, limit=MAX_PUBLICATION_SOURCE_BYTES, include_bytes=True)
-    document = get_publication_source_document(raw) if raw is not None else {
+    document: dict[str, Any] = get_publication_source_document(raw) if raw is not None else {
         'version': 1, 'binding': {'kind': 'text', 'sha256': expected}, 'candidates': []}
     if (not isinstance(document, dict) or document.get('version') != 1
             or document.get('binding') != {'kind': 'text', 'sha256': expected}

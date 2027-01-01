@@ -1,12 +1,15 @@
 """Deterministic identity of code actually loaded, independent of marshal refs."""
 import hashlib
+import importlib
 import io
 import struct
 import sys
 from types import CodeType
+from typing import Any
 
 if __package__:
-    from .windows_file_identity import ensure_windows_file_identity
+    _windows_file_identity: Any = importlib.import_module('.windows_file_identity', __package__)
+    ensure_windows_file_identity = _windows_file_identity.ensure_windows_file_identity
 else:
     from windows_file_identity import ensure_windows_file_identity
 
@@ -161,5 +164,5 @@ def get_loaded_module_source(name):
 
 
 if __package__:
-    from ._local_flat_module import ensure_flat_module_alias
-    ensure_flat_module_alias(__name__, __file__)
+    _local_flat_module: Any = importlib.import_module('._local_flat_module', __package__)
+    _local_flat_module.ensure_flat_module_alias(__name__, __file__)

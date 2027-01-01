@@ -9,7 +9,7 @@ import shutil
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Annotated, Dict, List, Literal, Optional, Union, get_args, get_origin
+from typing import Annotated, Any, Dict, List, Literal, Optional, Union, get_args, get_origin
 from types import UnionType
 
 from pydantic import (AfterValidator, BaseModel, BeforeValidator, Field, JsonValue, TypeAdapter,
@@ -100,9 +100,12 @@ def get_llm_retry_delay_settings(llm):
             for name in _LLM_RETRY_DELAY_FIELDS}
 
 
+_TTS_MODEL_DEFAULTS: dict[str, Any] = TTS_MODEL_DEFAULTS
+
+
 class TTSConfig(BaseModel):
     # Model-setting defaults come from the engine's own table (#1671).
-    mode: Literal["local", "external", "mlx"] = TTS_MODEL_DEFAULTS["mode"]
+    mode: Literal["local", "external", "mlx"] = _TTS_MODEL_DEFAULTS["mode"]
     url: str = "http://127.0.0.1:7860"
     # MLX mode only (Apple Silicon): its separate interpreter, empty for
     # <project>/mlx_env, and optional per-family model ids or folders.
@@ -112,8 +115,8 @@ class TTSConfig(BaseModel):
     # Batch rendering runs parallel_workers lines per endpoint concurrently.
     external_urls: List[str] = Field(default_factory=list)
     external_timeout_seconds: int = Field(default=300, ge=10, le=3600)
-    device: str = TTS_MODEL_DEFAULTS["device"]
-    language: str = TTS_MODEL_DEFAULTS["language"]
+    device: str = _TTS_MODEL_DEFAULTS["device"]
+    language: str = _TTS_MODEL_DEFAULTS["language"]
     parallel_workers: int = Field(default=2, ge=1)
     batch_seed: Optional[int] = None
     # Opt-in: single-chunk renders derive their seed from text + take.
@@ -124,8 +127,8 @@ class TTSConfig(BaseModel):
     synthesis_recovery: Annotated[Dict[str, JsonValue], AfterValidator(get_synthesis_recovery_settings)] = Field(default_factory=get_synthesis_recovery_settings)
     speech_verification: Annotated[Dict[str, JsonValue], AfterValidator(get_speech_verification_settings)] = Field(default_factory=get_speech_verification_settings)
     speech_retry: Annotated[Dict[str, JsonValue], AfterValidator(get_speech_retry_settings)] = Field(default_factory=get_speech_retry_settings)
-    compile_codec: bool = TTS_MODEL_DEFAULTS["compile_codec"]
-    max_new_tokens: int = Field(default=TTS_MODEL_DEFAULTS["max_new_tokens"], ge=256, le=8192)
+    compile_codec: bool = _TTS_MODEL_DEFAULTS["compile_codec"]
+    max_new_tokens: int = Field(default=_TTS_MODEL_DEFAULTS["max_new_tokens"], ge=256, le=8192)
     sub_batch_enabled: bool = True
     sub_batch_min_size: int = Field(default=4, ge=1)
     sub_batch_ratio: float = Field(default=5.0, ge=1)
@@ -502,9 +505,10 @@ def get_config_section_model(field):
 
 def _get_field_adapter(model: type[BaseModel], field_name: str) -> TypeAdapter:
     field = model.model_fields[field_name]
-    annotation = field.annotation
+    annotation: Any = field.annotation
     if field.metadata:
-        annotation = Annotated[(annotation, *field.metadata)]
+        annotated_form: Any = Annotated
+        annotation = annotated_form[(annotation, *field.metadata)]
     return TypeAdapter(annotation)
 
 
