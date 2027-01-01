@@ -10,9 +10,9 @@ import re
 from json_depth import SCRIPT_MAX_JSON_DEPTH, is_json_depth_exceeded, loads_bounded
 from book_state_transaction import ensure_book_state, get_book_operation_token
 from diagnostics import get_task_failure_text
-from typing import List, Literal, Optional
+from typing import List, Literal, Optional, get_args
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, create_model
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from bracket_roles import BRACKET_ROLES, BRACKET_SHAPES
 from merge_integrity import get_source_integrity
 from json_metadata import safe_load_json
@@ -90,9 +90,20 @@ def get_batch_review_task_snapshot(task, bidirectional):
 # A book's choice for whole-bracket paragraphs (#2808): one field per
 # bracket_roles.BRACKET_SHAPES shape, each one of BRACKET_ROLES, so the model
 # cannot drift from the module that applies it (Rule 15).
-BracketRolesChoice = create_model(
-    "BracketRolesChoice", __config__=ConfigDict(extra="forbid"),
-    **{shape: (Literal[BRACKET_ROLES], "narration") for shape in BRACKET_SHAPES})
+_BracketRole = Literal["narration", "speech", "system"]
+
+
+class BracketRolesChoice(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    square: _BracketRole = "narration"
+    angle: _BracketRole = "narration"
+    double_angle: _BracketRole = "narration"
+    lenticular: _BracketRole = "narration"
+
+
+if (tuple(BracketRolesChoice.model_fields) != tuple(BRACKET_SHAPES)
+        or get_args(_BracketRole) != BRACKET_ROLES):
+    raise RuntimeError("BracketRolesChoice drifted from bracket_roles.BRACKET_SHAPES / BRACKET_ROLES")
 
 
 def _get_review_startup_path(task_name):

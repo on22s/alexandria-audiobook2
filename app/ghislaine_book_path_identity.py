@@ -35,7 +35,7 @@ MAX_LEGACY_CLEANUP_ENTRIES = 65536
 class BookJournalPublicationUncertain(ValueError):
     """Journal replacement may have occurred; preserve transaction evidence."""
 
-class _BookExchangeOutcome:
+class _BookExchangeOutcome(Exception):
     """What an exchange observed, so a caller never re-guesses by stat-ing
     again: 'before' and 'after' the swap, and 'undone' after the undo, each
     ((dev, ino) at source, (dev, ino) at destination) or None."""
@@ -616,7 +616,7 @@ def inspect_book_cleanup_workspace(workspace, *, byte_limit, entry_limit, cancel
             raise ValueError('Cleanup observation exceeds its metadata limit')
         rows.append(row)
     def scan(root_version):
-        pending = [((), root_version)]
+        pending: list[tuple[tuple[str, ...], object]] = [((), root_version)]
         while pending:
             _check_stream_cancellation(cancel_check)
             parts, expected = pending.pop()

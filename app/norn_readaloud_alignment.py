@@ -6,6 +6,7 @@ import re
 import xml.etree.ElementTree as ET
 from bisect import bisect_right
 from itertools import zip_longest
+from typing import Any
 from scene_breaks import is_scene_break_ornament
 from source_normalization import map_recorded_source_normalizations
 
@@ -471,6 +472,7 @@ class _LazyWords:
 
 class _SynchronizationRefusal(ValueError):
     """The script or its timing failed to match a successfully read chapter."""
+    fitted: tuple[int, int] | None = None
 
 
 def _get_mismatch(message, chunk, words=0):
@@ -560,7 +562,7 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
     inserted_titles = None
     skipped_labels = {}
     optional_titles = _get_labels_before_words(optional_titles, segment_words)
-    mapping = []
+    mapping: list[dict[str, Any]] = []
     cursor = start
     segment_index = -1
     consumed = set(initial_consumed_normalizations or ())

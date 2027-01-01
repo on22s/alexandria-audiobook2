@@ -125,6 +125,13 @@ DEP002 = [
     # SudachiPy's dictionary lookup.
     "en_core_web_sm",
     "sudachidict_core",
+    # Optional accelerators and text decoders loaded via importlib.import_module
+    # behind ImportError guards (casting_tags.py, chunk_json.py, source_encoding.py),
+    # which deptry 0.25.1 does not extract statically.
+    "charset-normalizer",
+    "ftfy",
+    "msgspec",
+    "pyahocorasick",
     # Used by tools/voice_lab and the root preparer, outside app/.
     "seaborn",
     "umap-learn",

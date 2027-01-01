@@ -207,7 +207,7 @@ class GenerationCheckpointDeltas:
                     self.current, self.directory, self.versions, self.digest = None, None, None, None
                 else:
                     self.current, self.directory, self.versions, self.digest = _load_checkpoint(self.path)
-            if self.directory is not None and self.current.get(CHECKPOINT_DIGEST) != data.get(CHECKPOINT_DIGEST):
+            if self.directory is not None and self.current is not None and self.current.get(CHECKPOINT_DIGEST) != data.get(CHECKPOINT_DIGEST):
                 # Never write a new binding into the delta chain of an older
                 # or upgraded seed. The new base must authenticate every delta.
                 self.directory, self.versions, self.digest = None, None, None
@@ -227,8 +227,9 @@ class GenerationCheckpointDeltas:
                     if changes["fields"] or changes["removed"]:
                         record = {"changes": changes, "previous": self.digest}
                         digest = _get_digest(record)
+                        versions = self.versions if self.versions is not None else _get_shard_versions(self.directory)
                         atomic_json_write(dict(record, sha256=digest), str(
-                            self.directory / f"{len(self.versions):08d}.json"), allow_nonatomic_fallback=False)
+                            self.directory / f"{len(versions):08d}.json"), allow_nonatomic_fallback=False)
                         self.digest = digest
                 self.current = copy.deepcopy(data)
                 self.reset = False

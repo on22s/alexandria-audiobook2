@@ -1268,7 +1268,12 @@ def _read_number(side, index, stop):
     digits, said, clock = '', [], False
     # Each part must be smaller than the scale before it: "five million, two thousand and six".
     while limit != 1:
-        match = _NUMBER_PART.match(text, _NUMBER_SEPARATOR.match(text, end).end() if limit else start, last)
+        if limit:
+            separator = _NUMBER_SEPARATOR.match(text, end)
+            part_start = separator.end() if separator is not None else end
+        else:
+            part_start = start
+        match = _NUMBER_PART.match(text, part_start, last)
         if not match:
             break
         if match['decimals'] and match.start('decimals') not in side.decimal_points:

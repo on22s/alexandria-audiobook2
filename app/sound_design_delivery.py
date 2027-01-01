@@ -4,6 +4,7 @@ import hashlib
 from json_depth import loads_bounded
 import os
 from pathlib import Path
+from typing import Any
 
 from audio_generation_owner import (AudioGenerationCancelled, ensure_audio_book_admission,
                                     ensure_audio_generation_commit_active)
@@ -228,7 +229,7 @@ def save_sound_delivery(manager, stage_name, candidate_revision, approval_revisi
         destination = Path(manager.root_dir) / ('mixed_audiobook.' + fmt)
         # Construct the response before committing. Any later metadata problem
         # must say publication happened rather than inviting a blind retry.
-        result = dict(status='published', file=destination.name,
+        result: dict[str, Any] = dict(status='published', file=destination.name,
             candidate_revision=candidate_revision, approval_revision=approval_revision,
             quality=None, mastering=mastering, encoding=encoding, warnings=[])
         with snapshot.ensure_publication(str(output), report):

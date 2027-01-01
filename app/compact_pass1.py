@@ -93,7 +93,7 @@ COMPACT_USER_TEMPLATE = "Label every line.\n\n{units}"
 def build_compact_prompt(units, system_prompt=None, user_prompt_template=None, *, chunk=None, quote_analysis=None, params=None):
     body = "\n".join(f"N{i}: {u}" for i, u in enumerate(units, 1))
     system = system_prompt if system_prompt is not None else COMPACT_SYSTEM
-    if hints := (quote_analysis or {}).get("html_hints"):
+    if chunk is not None and (hints := (quote_analysis or {}).get("html_hints")):
         from bracket_roles import get_html_hint_prompt
         # Compact labels number the units, not the physical source lines.
         cursor, numbers = 0, []

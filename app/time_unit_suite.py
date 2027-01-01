@@ -21,6 +21,7 @@ this is refreshed occasionally from a real CI run, not gated.
 """
 import argparse
 import collections
+import importlib
 import json
 import math
 import os
@@ -38,6 +39,9 @@ def time_suite():
     times, started = {}, {}
 
     class TimedResult(unittest.TextTestResult):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+
         def startTest(self, test):
             started[test.id()] = time.perf_counter()
             super().startTest(test)
@@ -104,7 +108,7 @@ def _get_runner_factors(shards):
     """Fit log(seconds) = module cost + runner delay, one column per shard job."""
     # Keep this import local: CI runs check_shard_reports.py, which imports this
     # module, on an interpreter with no packages installed.
-    import numpy as np
+    np = importlib.import_module("numpy")
 
     # Short timings are noisy. Only repeated measurements can identify a
     # runner, but all observations contribute to the final module medians.

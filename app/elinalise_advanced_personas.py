@@ -14,6 +14,7 @@ from json_depth import loads_bounded
 from contextlib import suppress
 from decimal import Decimal
 from math import isfinite
+from typing import Any
 from generate_script import call_llm_for_object, split_failed_chunk
 from tts import VERSION_OVERLAY_EXCLUDED, sanitize_filename
 from voice_candidates import describe_candidate_transition, get_entry_with_current_candidate
@@ -650,7 +651,7 @@ def compile_persona_text(client, model_name, ref_dir, speaker,
                     shared_context = candidate
 
         def build_prompt(parts, repeat_context=True):
-            payload = {"name": selected["name"]}
+            payload: dict[str, Any] = {"name": selected["name"]}
             if parts != evidence:
                 payload["partial_evidence"] = True
                 if repeat_context:
@@ -1012,7 +1013,10 @@ def get_state_advanced_prompt(advanced_prompt, speaker, target):
     # braces in every script-derived value, not only the name (C21).
     def literal(value):
         return str(value).replace("{", "{{").replace("}", "}}")
-    return (advanced_prompt or PERSONA_ADVANCED_PROMPT) + (
+    base_prompt = advanced_prompt or PERSONA_ADVANCED_PROMPT
+    if base_prompt is None:
+        raise RuntimeError("Persona advanced prompt is unavailable")
+    return base_prompt + (
         f"\nThis evidence is exclusively {literal(speaker)}'s settled {literal(target['gender'])}, "
         f"{literal(target['age_group'])} state. Use only its supplied lines; do not mix other ages or states.\n")
 

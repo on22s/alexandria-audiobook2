@@ -31,8 +31,8 @@ def format_inventory(inventory):
 class InventoryEncoder(json.JSONEncoder):
     """Use the inventory format through the shared atomic JSON writer."""
 
-    def iterencode(self, value, _one_shot=False):
-        yield format_inventory(value)
+    def iterencode(self, o, _one_shot=False):
+        yield format_inventory(o)
 
 
 def get_inventory_differences(expected, actual):

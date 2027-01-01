@@ -323,17 +323,29 @@ def _run_batch_script_from_snapshot(job, state, log_path, env, source, digest, c
         if cast is None:
             raise ValueError("Cast discovery completed without a saved cast list.")
         require_unchanged_source(job["input_path"], digest)
-    command = build_generate_script_command(
-        job["input_path"], output_path=job["output_path"],
-        strip_front_matter=job.get("strip_front_matter", True),
-        first_person_narrator=job.get("first_person_narrator"),
-        cast_file=cast,
-        cast_aliases=(None if job.get("cast_aliases_use_default")
-                      else (job.get("cast_list_settings") or {}).get("incremental")),
-        **({"literal_source_preserving": True} if job.get("literal_source_preserving") else {}),
-        bracket_roles=job.get("bracket_roles"),
-        model_system=is_model_system_allowed(job),
-    )
+    cast_aliases = (None if job.get("cast_aliases_use_default")
+                    else (job.get("cast_list_settings") or {}).get("incremental"))
+    if job.get("literal_source_preserving"):
+        command = build_generate_script_command(
+            job["input_path"], output_path=job["output_path"],
+            strip_front_matter=job.get("strip_front_matter", True),
+            first_person_narrator=job.get("first_person_narrator"),
+            cast_file=cast,
+            cast_aliases=cast_aliases,
+            literal_source_preserving=True,
+            bracket_roles=job.get("bracket_roles"),
+            model_system=is_model_system_allowed(job),
+        )
+    else:
+        command = build_generate_script_command(
+            job["input_path"], output_path=job["output_path"],
+            strip_front_matter=job.get("strip_front_matter", True),
+            first_person_narrator=job.get("first_person_narrator"),
+            cast_file=cast,
+            cast_aliases=cast_aliases,
+            bracket_roles=job.get("bracket_roles"),
+            model_system=is_model_system_allowed(job),
+        )
     command.extend(["--batch-source-snapshot", source, digest,
                     "--batch-config-sha256", config_digest])
     if needs_saved_progress:

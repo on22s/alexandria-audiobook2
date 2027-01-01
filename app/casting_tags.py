@@ -8,6 +8,7 @@ keyword rules over the persona description, not a model: a tag means the word is
 there, nothing more.
 """
 from functools import cache
+import importlib
 import re
 
 from lazy_regex import lazy_compile
@@ -79,7 +80,7 @@ _TEXTURES = frozenset(TEXTURE_VOCAB)
 @cache
 def _get_automaton():
     try:
-        import ahocorasick
+        ahocorasick = importlib.import_module("ahocorasick")
     except ImportError:  # Minimal installs can still read the casting library.
         return None
 

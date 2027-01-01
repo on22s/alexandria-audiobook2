@@ -339,7 +339,8 @@ def _merge_casting_mark(existing, clean):
     if existing is not None and not isinstance(existing, dict):
         raise CastingMarksCorrupt('the stored mark is not an object')
     mark = {**(existing or {}), **clean}
-    tags = mark.get('tags') if isinstance(mark.get('tags'), list) else []
+    raw_tags = mark.get('tags')
+    tags = raw_tags if isinstance(raw_tags, list) else []
     colors = mark.get('tag_colors')
     if 'tag_colors' in clean:
         unknown = sorted(tag for tag in clean['tag_colors'] if tag not in tags)

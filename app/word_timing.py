@@ -77,8 +77,9 @@ def get_validated_word_spans(text, segments, duration):
     spans = []
     offset = 0
     for words, start, end in parsed:
-        positions = [matches.get(offset + i) for i in range(len(words))]
-        if (all(p is not None for p in positions)
+        raw_positions = [matches.get(offset + i) for i in range(len(words))]
+        positions = [p for p in raw_positions if p is not None]
+        if (len(positions) == len(words)
                 and positions == list(range(positions[0], positions[0] + len(words)))
                 and all(wc[w] == rc[w] == 1 for w in words)):
             spans.append({'from': expected[positions[0]][1], 'to': expected[positions[-1]][2],

@@ -40,7 +40,7 @@ def _redact_provider_headers(headers: dict) -> dict:
     return {name: _REDACTED_SECRET for name in headers}
 
 
-def _get_provider_header_lookup(headers: dict) -> dict:
+def _get_provider_header_lookup(headers: dict | None) -> dict:
     """One stored header set, keyed by lowercased name.
 
     HTTP header names are case-insensitive, so `authorization` echoed by the
@@ -55,7 +55,7 @@ def _get_provider_header_lookup(headers: dict) -> dict:
     return lookup
 
 
-def _restore_provider_headers(incoming: dict, saved: dict) -> dict:
+def _restore_provider_headers(incoming: dict, saved: dict | None) -> dict:
     """Map the GET sentinel back to the stored value, header by header.
 
     A header whose incoming value is the sentinel keeps the stored value of

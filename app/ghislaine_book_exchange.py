@@ -813,13 +813,17 @@ def _delete_book_placeholder(evidence, *, path=None, dir_fd=None, name=None):
     if evidence['kind'] == 'directory':
         if path is not None:
             os.rmdir(path)
-        else:
+        elif name is not None:
             os.rmdir(name, dir_fd=dir_fd)
+        else:
+            raise TypeError('_delete_book_placeholder requires path or name')
     else:
         if path is not None:
             os.unlink(path)
-        else:
+        elif name is not None:
             os.unlink(name, dir_fd=dir_fd)
+        else:
+            raise TypeError('_delete_book_placeholder requires path or name')
     if dir_fd is not None:
         os.fsync(dir_fd)
     elif path is not None:

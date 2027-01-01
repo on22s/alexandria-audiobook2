@@ -128,7 +128,7 @@ def _delete_rollback_backup(adapter_id: str, models_dir: str,
         if not isinstance(promotion, dict):
             promotion = {}
         backup_id = promotion.get("backup_id")
-        if not _is_stored_path_name(backup_id):
+        if not isinstance(backup_id, str) or not _is_stored_path_name(backup_id):
             raise HTTPException(status_code=404, detail="Rollback backup not found")
         backup_dir = _safe_subpath(os.path.join(adapter_dir, "promotion_backups"), backup_id)
         if not os.path.isdir(backup_dir):
@@ -544,7 +544,7 @@ def _rollback_lora_promotion(adapter_id: str, models_dir: str,
         promotion = entry.get("promotion") if isinstance(entry, dict) else None
         backup_id = promotion.get("backup_id") if isinstance(promotion, dict) else None
         if (not isinstance(promotion, dict) or promotion.get("status") != "promoted"
-                or not _is_stored_path_name(backup_id)):
+                or not isinstance(backup_id, str) or not _is_stored_path_name(backup_id)):
             raise HTTPException(status_code=409, detail="No promotion is available to roll back")
         backup_dir = _safe_subpath(os.path.join(adapter_dir, "promotion_backups"), backup_id)
         if _get_checkpoint_swap_journal(adapter_dir):

@@ -1,5 +1,6 @@
 """Bounded short-utterance acoustic evidence, never a lexical or pronunciation verdict."""
 from functools import lru_cache
+import importlib
 import logging
 import math
 from pathlib import Path
@@ -22,10 +23,10 @@ def _load_vad_session():
     from importlib.metadata import distribution
 
     try:
-        model = Path(distribution('silero-vad').locate_file('silero_vad/data/silero_vad.onnx'))
+        model = Path(str(distribution('silero-vad').locate_file('silero_vad/data/silero_vad.onnx')))
         if not model.is_file():
             return None
-        import onnxruntime as ort
+        ort = importlib.import_module('onnxruntime')
 
         options = ort.SessionOptions()
         options.inter_op_num_threads = options.intra_op_num_threads = 1
@@ -118,13 +119,14 @@ def get_short_acoustic_evidence(path, cancel_check=lambda: False):
             islands[-1][1] = index + 1
         else:
             islands.append([index, index + 1])
+    repetition_candidates: list[dict[str, float | int]] = []
     result = dict(version=1, duration=frames / 16000, peak=peak,
         rms=float(np.sqrt(np.mean(values * values))),
         clipped_fraction=float(np.mean(np.abs(values) >= .999)),
         voiced_seconds=int(np.count_nonzero(voiced)) * .01,
         voiced_islands=[{'start': start * .01, 'end': min(end * .01, frames / 16000)}
                         for start, end in islands[:MAX_ISLANDS]],
-        repetition_candidates=[], island_limit_exceeded=len(islands) > MAX_ISLANDS,
+        repetition_candidates=repetition_candidates, island_limit_exceeded=len(islands) > MAX_ISLANDS,
         notice='Acoustic islands and similarity do not identify words; listen before judging short speech or authored repetition.')
     if len(islands) > MAX_ISLANDS:
         result['status'] = 'unavailable_island_limit'
@@ -165,7 +167,7 @@ def get_short_acoustic_evidence(path, cancel_check=lambda: False):
             denominator = float(np.linalg.norm(a) * np.linalg.norm(b))
             envelope = float(np.dot(a, b) / denominator) if denominator > 1e-12 else 0.
             if spectral >= .98 and envelope >= .95 and min(first[2], second[2]) >= .04:
-                result['repetition_candidates'].append(dict(left_island=left, right_island=right,
+                repetition_candidates.append(dict(left_island=left, right_island=right,
                     spectral_similarity=spectral, envelope_correlation=envelope,
                     minimum_spectral_variation=min(first[2], second[2])))
     result.update(_get_activity_evidence(values, voiced, cancel_check))
