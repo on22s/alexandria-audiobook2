@@ -1023,6 +1023,12 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
                        if (k := get_speaker_identity_key(other["name"])) != lead_key
                        and (prior_persons[k][0] if k in prior_persons else k) != prior_owner
                        for a in other["aliases"]} if closed_alias and is_prior_alias else set()
+            same_person_labels = (prior_persons[lead_key][2] | {
+                label for other in replies[-1]
+                if (k := get_speaker_identity_key(other["name"]))
+                and (k == lead_key or (prior_persons[k][0] if k in prior_persons else k) == prior_owner)
+                for label in (other["name"], *other["aliases"])
+            }) if closed_alias and is_prior_alias else frozenset()
             if closed_alias and any(
                 (ak := get_speaker_identity_key(a)) and ak != lead_key
                 and (
@@ -1032,7 +1038,7 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
                     or (ak in window_lead_keys and ak != prior_owner)
                     or (ak in prior_persons and prior_persons[ak][0] != prior_owner)
                     or ak in claimed
-                    or any(_are_two_of_a_family(a, label) for label in prior_persons[lead_key][2])
+                    or any(label != a and _are_two_of_a_family(a, label) for label in same_person_labels)
                 )
                 for a in r["aliases"]
             ):
@@ -1186,7 +1192,7 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
     # A MAN IN THE CROWD [THE CROWD] stays in the replies: it shows that THECROWD is not the name of a person (#4871).
     groups = _get_group_owners(group_claims)
     replies = [[{**row, "aliases": [alias for alias in row["aliases"]
-                                    if (alias, row["name"]) not in in_crowd or get_speaker_identity_key(alias) in groups]}
+                                    if (alias, row["name"]) not in in_crowd or groups.get(get_speaker_identity_key(alias))]}
                 for row in reply] for reply in replies]
     cast, dropped = _get_finished_cast(people, dropped, replies, accepted, text, answers, isolated=isolated)
     if isolated:

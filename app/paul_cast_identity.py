@@ -256,7 +256,12 @@ def _join_held_aliases(cast, dropped, replies, text, apart, answers=(), *, group
     # A row is the list of its labels, with the name first.
     rows = {get_speaker_identity_key(row["name"]): [row["name"], *row["aliases"]] for row in cast}
     owner_of = {get_speaker_identity_key(label): key for key, labels in rows.items() for label in labels}
-    closed = {key for key, labels in rows.items() if any(map(_is_closed_cast_label, labels))}
+    closed = {
+        key for key, labels in rows.items()
+        if any(map(_is_closed_cast_label, labels))
+        or any(_is_group_of_others(member, own, groups)
+               for own in ({*map(get_speaker_identity_key, labels)},) for member in own)
+    }
     claims = {get_speaker_identity_key(alias): {key} for key, (_, *aliases) in rows.items() for alias in aliases}
     for alias, name, reason in dropped:
         if not _is_private_dropped_alias_reason(reason):

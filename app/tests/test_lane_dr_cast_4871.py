@@ -58,6 +58,17 @@ class HeldGroupAliasTests(unittest.TestCase):
         cast = build_parts([[("TOBY", [MENTION])], [(GUARD, [CROWD])]], WITH_CROWD)[0]
         self.assertTrue(is_one_row(cast, "TOBY", MENTION), cast)
 
+    def test_an_unclosed_group_row_does_not_absorb_a_person_via_group_mention(self):
+        text = WITH_CROWD + " A man in the crowd met Miss Hart."
+        for person in ("TOBY", "MISS HART", TALL):
+            with self.subTest(person=person):
+                cast, _, _, report = build_parts(
+                    [[(UNSPACED, [MENTION])], [(MENTION, [CROWD, person])]], text)
+                self.assertEqual(["completed", "completed"], [part["status"] for part in report])
+                self.assertFalse(is_one_row(cast, UNSPACED, person), cast)
+                self.assertFalse(is_one_row(cast, UNSPACED, MENTION), cast)
+                self.assertEqual([(MENTION, person), (UNSPACED,)], get_rows(cast))
+
     @given(rows=st.lists(st.tuples(st.sampled_from([TALL, GUARD, "TOBY", MENTION]),
                                    st.lists(st.sampled_from([UNSPACED, CROWD, GUARD, "MILES"]), max_size=3, unique=True)),
                          min_size=2, max_size=4),
@@ -74,6 +85,23 @@ class HeldGroupAliasTests(unittest.TestCase):
             own = {*map(get_key, (row["name"], *row["aliases"]))}
             if get_key(CROWD) in own and get_key(row["name"]) != get_key(CROWD):
                 self.assertLessEqual(owners, own, (rows, cast))
+
+    @given(before=st.lists(st.sampled_from([MENTION, TALL, GUARD, "MILES"]), max_size=2, unique=True),
+           other=st.sampled_from([MENTION, GUARD, "TOBY"]),
+           people=st.lists(st.sampled_from(["TOBY", "MILES", "CLARA HART", TALL]), max_size=2, unique=True),
+           crowd_first=st.booleans(), split=st.booleans())
+    @example(before=[MENTION], other=MENTION, people=["TOBY"], crowd_first=True, split=True)
+    @example(before=[MENTION], other=MENTION, people=[TALL], crowd_first=True, split=True)
+    def test_property_the_crowd_takes_nobody_from_another_row(self, before, other, people, crowd_first, split):
+        """THECROWD [A MAN IN THE CROWD] and A MAN IN THE CROWD [THE CROWD, TOBY]: no reply calls Toby the crowd."""
+        rows = [(UNSPACED, before), (other, [CROWD, *(label for label in people if label != other)])]
+        rows = rows if crowd_first else rows[::-1]
+        cast, _, _, report = build_parts([[row] for row in rows] if split else [rows], WITH_CROWD)
+        if {part["status"] for part in report} != {"completed"}:
+            return
+        for row in cast:
+            if get_key(row["name"]) == get_key(CROWD):
+                self.assertLessEqual({*row["aliases"]}, {*before}, (rows, cast))
 
 
 class UnattestedGroupLabelTests(unittest.TestCase):
@@ -100,6 +128,16 @@ class UnattestedGroupLabelTests(unittest.TestCase):
         text = "Toby met the tall man. Every One and everyone cheered."
         cast = build_parts([[("EVERY ONE", ["EVERYONE", TALL])], [("TOBY", [])]], text)[0]
         self.assertEqual([("EVERYONE",), ("TOBY",)], get_rows(cast))
+
+    def test_a_group_that_a_particle_follows_is_in_the_book(self):
+        """A text in Chinese has no spaces. Only get_cast_label_attestation finds 士兵们 in 士兵们喊道."""
+        cast = build_parts([[("士兵 们", ["士兵们", "张三"])]], "张三来了。张三说道。士兵 们 来了。士兵们喊道。")[0]
+        self.assertEqual([("士兵们",), ("张三",)], get_rows(cast))
+
+    def test_a_row_name_that_the_book_does_not_have_is_no_better_spelling(self):
+        text = "Toby met the tall man. T. Hecrowd waited."
+        cast = build_parts([[("TOBY", ["T. HECROWD"])], [(UNSPACED, [CROWD, TALL])]], text)[0]
+        self.assertEqual([(CROWD,), ("TOBY",)], get_rows(cast))
 
     def test_a_label_anywhere_in_the_book_is_attested(self):
         first = "Toby met the tall man. Thecrowd waited. Nobody else came at all."
@@ -145,6 +183,18 @@ class PriorAliasGroupTests(unittest.TestCase):
         self.assertEqual(["completed"] * 3, [part["status"] for part in report])
         self.assertFalse(is_one_row(cast, "MR. HART", TALL), cast)
         self.assertFalse(is_one_row(cast, "MR. HART", UNSPACED), cast)
+
+    def test_same_window_relatives_close_the_group(self):
+        for windows in (
+            [[("TOBY", [UNSPACED])], [(UNSPACED, [CROWD, "MR. HART", "MISS HART"])], [(UNSPACED, [TALL])]],
+            [[("TOBY", [UNSPACED])], [(UNSPACED, [CROWD, "MISS HART"]), ("TOBY", ["MR. HART"])], [(UNSPACED, [TALL])]],
+        ):
+            with self.subTest(windows=windows):
+                cast, _, _, report = build_parts(windows, self.TEXT)
+                self.assertEqual(["completed"] * 3, [part["status"] for part in report])
+                self.assertFalse(is_one_row(cast, "TOBY", TALL), cast)
+                self.assertFalse(is_one_row(cast, "TOBY", UNSPACED), cast)
+                self.assertFalse(is_one_row(cast, UNSPACED, TALL), cast)
 
     def test_a_name_that_only_his_own_rows_claim_stays_his(self):
         text = ("Alice, called Thecrowd, waited at the market. Then Alice, Thecrowd and Carol met. Later THE CROWD spoke. "
