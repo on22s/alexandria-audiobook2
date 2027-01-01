@@ -23,6 +23,7 @@ from paul_cast_parsing import (
     MAX_NAME_QUESTIONS,
     PROMPT,
     _AMBIGUOUS_ROW_OWNER_REASON,
+    _DESCRIPTION_JOIN_REASON,
     _FAILURE_WORDS,
     _FROM_MAPPING_KEY,
     _GROUP_MERGE_DROPPED_REASON,
@@ -42,6 +43,7 @@ from paul_cast_names import (
     _get_label_kind,
     _get_mapping_rows_refusal_reason,
     _get_marked_rows,
+    _get_provenance_label_kind,
     _is_build_alias_allowed,
     _is_cast_group_alias,
     _is_isolated_description_alias,
@@ -69,6 +71,28 @@ from paul_cast_identity import (
     _get_rows_without_group_names,
     build_name_question,
 )
+
+
+_DISPUTED_DESCRIPTION_OWN_ROW_REASON = "this label has its own character row"
+
+_SEPARATED_DROP_REASONS = (
+    _DESCRIPTION_JOIN_REASON,
+    _SHARED_DESCRIPTION_REASON,
+    _GROUP_MERGE_DROPPED_REASON,
+    _DISPUTED_DESCRIPTION_OWN_ROW_REASON,
+)
+
+
+def get_dropped_alias_records(dropped, text):
+    """Serialize ``dropped`` tuples for ``provenance.dropped_aliases``, recording label kinds for separated rows (#4787)."""
+    records = []
+    for alias, name, reason in dropped:
+        entry = {"alias": alias, "name": name, "reason": reason}
+        if reason in _SEPARATED_DROP_REASONS:
+            entry["alias_kind"] = _get_provenance_label_kind(alias, text)
+            entry["name_kind"] = _get_provenance_label_kind(name, text)
+        records.append(entry)
+    return records
 
 
 def _get_group_rows_refusal_reason(rows, source_text, prior_set, prior_persons=None, *, contested=()):
@@ -111,6 +135,8 @@ def _get_rows_and_preview(rows, source_text, prior_set, prior_persons, contested
                                     book_text=book_text, **options)
 
     given = get_preview(rows)
+    if not prior:
+        return rows, given
     is_refused = given[3] is not None
     if is_refused:
         joined = _get_rows_per_known_person(rows, prior, text, contested)
@@ -756,10 +782,21 @@ def _finalize_whole_book_cast(cast, text, *, contested_out=None):
         private_unattested.append((alias, owner, reason))
     dropped.extend(ownership_dropped)
     final_cast, dropped = _get_finished_cast(final_cast, dropped, [_get_marked_rows(cast, refused_names)], attested, text)
+    ownership = set(ownership_dropped)
+    final_leads = {get_speaker_identity_key(row["name"]) for row in final_cast}
+    dropped = [
+        (alias, owner, _DISPUTED_DESCRIPTION_OWN_ROW_REASON)
+        if item in ownership
+        and reason in ("it is another character's name", "more than one character claims it")
+        and get_speaker_identity_key(alias) in final_leads
+        and _get_provenance_label_kind(alias, text) in ("description", "unclear")
+        else item
+        for item in dropped
+        for alias, owner, reason in (item,)
+    ]
     if contested_out is not None:
         # Only the ownership pass sees aliases admitted by source attestation. A guess
         # made by multiple rows can have the same diagnostic, but it is not a dispute.
-        ownership = set(ownership_dropped)
         contested_out.update(_get_unassigned_cast_disputes(final_cast, [item for item in dropped if item in ownership]))
     return final_cast, dropped, private_unattested, refused_names
 
@@ -855,7 +892,7 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
     accepted = []               # the reply rows with labels that the book has
     people, near_names = [], {}     # ``cast`` plus the descriptions and titles, as _get_people gives it
     rows, labels, answers, repeated_leads, restated_leads = [], {}, [], {}, {}      # what _get_people reads
-    group_refusals, group_claims = [], set()        # ``group_claims`` has _get_group_claims of the reply to each part so far
+    group_refusals, group_claims, reply_lead_keys = [], set(), set()        # ``group_claims`` has _get_group_claims of the reply to each part so far
     contested = frozenset()
     asked = 0                   # questions sent so far
     # Plan all ranges before sending. Store offsets, not a second copy of the whole book.
@@ -928,6 +965,7 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
         contribution, unattested_aliases, unattested_names = get_cast_attested_in_source(
             reply, part, prior_keys=prior_keys, contested=contested)
         replies.append(_get_marked_rows(reply, unattested_names))
+        reply_lead_keys.update(get_speaker_identity_key(r["name"]) for r in replies[-1])
         for bad_alias, bad_owner, bad_reason in unattested_aliases:
             if _is_private_dropped_alias_reason(bad_reason):
                 log_malformed_cast_reply(
@@ -944,7 +982,8 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
             refused_names_out.extend(unattested_names)
         group_claims |= _get_group_claims(replies[-1])
         group_owners = _get_group_owners(group_claims)
-        contribution, group_names = _get_rows_without_group_names(contribution, replies, group_owners)
+        contribution, group_names = _get_rows_without_group_names(
+            contribution, replies, group_owners, reply_lead_keys=reply_lead_keys)
         dropped.extend(group_names)
         # If a reply row pairs an unspaced lead (THECROWD) with its closed group spelling (THE CROWD)
         # and a non-name description (THE TALL MAN), treat that key as a group so an individual
@@ -1042,6 +1081,7 @@ def request_incremental_cast(client, model, text, source_chars, max_tokens, *, l
                     is_theirs = not any((own - {shared}).intersection(row) for own in others for _, row in rows if shared in row)
                     cast = _get_cast_with_joined_rows(cast, keys if is_theirs else keys[:-1], [label] if is_theirs and shared in contested else [])
                     replies.append([{"name": labels[keys[0]], "aliases": [labels[key] for key in keys[1:]]}])
+                    reply_lead_keys.add(get_speaker_identity_key(labels[keys[0]]))
             people, doubts, near_names = _get_people(cast, rows, answers, labels, text, repeated_leads=repeated_leads, restated=restated_leads, group_keys=group_keys)
         usage = getattr(response, "usage", None)
         suspect = get_suspect_prompt_tokens(messages, usage)

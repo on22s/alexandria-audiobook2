@@ -967,6 +967,91 @@ def _is_isolated_description_alias(label, text):
         words[0] == "l" or label[1:2] not in ("'", "\u2019")) and _get_label_style(label, text) != "name"
 
 
+_NAME_SURNAME_ARTICLES = frozenset("le la les l el lo los las il o os as".split())
+_INITIAL_A_NAME_RE = re.compile(r"^a(?:\.| [^\W\d_](?:\.|['\u2019]|\s|$))")
+
+
+def _get_provenance_label_kind(label, text):
+    """Classify ``label`` against ``text`` for saved cast provenance (#4787).
+
+    Returns ``"name"``, ``"description"``, ``"closed"``, or ``"unclear"``.
+    Unlike ``_get_label_kind`` (which stays conservative when joining windows),
+    this distinguishes capitalized personal names that start with an article word
+    (``AN NGUYEN``, ``A O'BRIEN``, ``A. J. RAFFLES``, ``LE BLANC``) from lowercase,
+    article-free, or non-English descriptions (``OLD MAN``, ``EL JARDINERO``,
+    ``LE JARDINIER``, ``庭の男``, ``老人``).
+    """
+    from pass_quality import _has_cased_letter
+    from roxy_quote_vocabulary import _UNRESOLVED_SOURCE_HEADS
+    from utils import is_generic_speaker
+    if _is_closed_cast_label(label):
+        return "closed"
+    if is_group_mention(label):
+        return "description"
+    kind = _get_label_kind(label, text)
+    if kind == "name":
+        return "name"
+    if kind == "words":
+        return "description"
+    if not _has_cased_letter(label):
+        key = get_speaker_identity_key(label)
+        if (_UNCASED_DESCRIPTION_RE.search(label) or _UNCASED_POSSESSIVE_RE.search(label)
+                or _get_dot_speaker_kind(key) in ("role", "job")
+                or _ZH_PERSON_NOUN_RE.fullmatch(key)):
+            return "description"
+        return "unclear"
+    if _is_isolated_description_alias(label, text):
+        return "description"
+    words = _get_words(label)
+    if (len(words) >= 2 and words[0] in _DESCRIPTION_START_WORDS
+            and (words[0] == "l" or label[1:2] not in ("'", "\u2019"))
+            and _get_label_style(label, text) == "name"):
+        head = words[-1]
+        is_role_head = (
+            head in HUMAN_ROLE_NOUNS | _EXTRA_PERSON_NOUNS | _UNRESOLVED_SOURCE_HEADS | _EU_PERSONAL_TITLES
+            or is_generic_speaker(head.upper())
+        )
+        folded = unicodedata.normalize("NFC", label.strip()).casefold()
+        if words[0] == "a":
+            if folded.startswith("a.") or (not is_role_head and _INITIAL_A_NAME_RE.match(folded)):
+                return "name"
+            return "description"
+        if words[0] == "an":
+            if not is_role_head and len(words) <= 3:
+                return "name"
+            return "description"
+        if words[0] in _NAME_SURNAME_ARTICLES and not _is_noun_capital_book(text):
+            if not is_role_head and len(words) <= 3:
+                return "name"
+            return "description"
+        return "description"
+    return "unclear"
+
+
+def _is_legacy_unclear_description(label):
+    """True when a label without book text or an English article is detectably a description (#4780)."""
+    from pass_quality import _has_cased_letter
+    from roxy_alias_identity import _DIFFERENT_PERSON_EXTRA_WORDS
+    from roxy_quote_vocabulary import _UNRESOLVED_SOURCE_MODS
+    from utils import is_generic_speaker
+    if is_generic_speaker(label) or is_group_mention(label) or _is_closed_cast_label(label):
+        return True
+    if not _has_cased_letter(label):
+        key = get_speaker_identity_key(label)
+        return bool(
+            _UNCASED_DESCRIPTION_RE.search(label)
+            or _UNCASED_POSSESSIVE_RE.search(label)
+            or _get_dot_speaker_kind(key) in ("role", "job")
+            or _ZH_PERSON_NOUN_RE.fullmatch(key)
+        )
+    words = _get_name_words(label)
+    if len(words) >= 2 and words[-1] in HUMAN_ROLE_NOUNS | _EXTRA_PERSON_NOUNS:
+        mods = _UNRESOLVED_SOURCE_MODS | (_DIFFERENT_PERSON_EXTRA_WORDS - _WOMENS_ADDRESS - {"master", "junior", "senior", "jr", "sr", "ii", "iii"})
+        if words[0] in mods:
+            return True
+    return False
+
+
 def _get_name_without_title(label, single_names=()):
     """FREDERICK WENTWORTH for CAPTAIN FREDERICK WENTWORTH. A label stays as it is if no title comes off.
 

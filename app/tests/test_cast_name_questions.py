@@ -93,8 +93,11 @@ class NameQuestionTests(unittest.TestCase):
         self.assertEqual({GUARD: [], "TOBY": [], "MILES": []}, self.build([FIRST, SECOND], people=[["TOBY"], ["MILES"]]))
         self.assertEqual(0, self.code)
         self.assertEqual([[["TOBY"], ["MILES"]]], [get_question_names(request) for request in self.questions])
-        self.assertEqual([{"alias": "TOBY", "name": GUARD, "reason": JOINED}, {"alias": "MILES", "name": GUARD, "reason": JOINED}],
-                         self.saved["provenance"]["dropped_aliases"])
+        self.assertEqual(
+            [{"alias": "TOBY", "name": GUARD, "reason": JOINED, "alias_kind": "name", "name_kind": "description"},
+             {"alias": "MILES", "name": GUARD, "reason": JOINED, "alias_kind": "name", "name_kind": "description"}],
+            self.saved["provenance"]["dropped_aliases"],
+        )
 
     def test_one_person_with_two_names_stays_in_one_row(self):
         for windows in ([FIRST, SECOND], [[(GUARD, [])], FIRST, SECOND, SECOND, [(GUARD, ["MILES", "TOBY"])]]):
