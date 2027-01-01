@@ -4,6 +4,7 @@ Part of the roxy_quote_source_evidence split (#4403).
 """
 
 import re
+from typing import NamedTuple
 from english_noun_heads import (
     DEPICTION_OBJECT_NOUNS as _DEPICTION_OBJECT_NOUNS,
     HUMAN_ROLE_NOUNS as _HUMAN_ROLE_NOUNS,
@@ -49,6 +50,8 @@ from roxy_quote_vocabulary import (
 )
 from roxy_alias_identity import _SIBLING_TAG_INTERJECTION_TAIL
 from roxy_speaker_phrases import (
+    _PassageIdentityState,
+    _UNIQUE_PERSON_RE,
     _context_links_role_and_name,
     _extract_clause_subject_np,
     _extract_mixed_sibling_tag_subject,
@@ -78,6 +81,7 @@ from lara_quote_source_patterns import (
     _DEVICE_ACTIVITY,
     _DEVICE_LABEL_DESCRIPTION,
     _DEVICE_MOVE,
+    _DISTINCT_DEVICE_WORDS,
     _EVENT_RETRACTION_RE,
     _FRONTED_TIME_RE,
     _GENDER_PREDICATE_RE,
@@ -109,6 +113,7 @@ from lara_playback_devices import (
     _get_other_device_description,
     _is_bare_demonstrative,
     _is_same_playback_device,
+    _split_device_room,
 )
 from lara_quote_source_rules import (
     _classify_explicit_quote_source_arg,
@@ -130,7 +135,58 @@ from lara_quote_source_rules import (
 )
 
 
-def _is_speech_withdrawn(text, actor_np, context):
+class _PronounEvidence(NamedTuple):
+    """One third-person pronoun link recorded during the ordered passage scan (#2622)."""
+
+    words: tuple[str, ...]
+    pronoun: str
+    continuation: str | None
+    direct: bool
+    prior_bystanders: frozenset[str] = frozenset()
+
+
+class _PassageAttributionRecord:
+    """Unified passage-level attribution state across playback, pronouns, and names (#2622)."""
+
+    __slots__ = (
+        "nfc",
+        "statements",
+        "identity_state",
+        "pronoun_links",
+        "mentioned_people",
+        "direct_pronouns_by_person",
+        "source",
+        "adjacent",
+    )
+
+    def __init__(self, nfc, statements, identity_state, pronoun_links, mentioned_people,
+                 direct_pronouns_by_person, source, adjacent):
+        self.nfc = nfc
+        self.statements = statements
+        self.identity_state = identity_state
+        self.pronoun_links = pronoun_links
+        self.mentioned_people = mentioned_people
+        self.direct_pronouns_by_person = direct_pronouns_by_person
+        self.source = source
+        self.adjacent = adjacent
+
+
+def _extract_valid_person_words(subject_text, context):
+    words = subject_text.split()
+    if not words:
+        return None
+    core = words[1:] if words[0].casefold() in _DISPLAYED_DETERMINERS else words
+    if not core or core[0].casefold() in _SUBJECT_PRONOUNS:
+        return None
+    role, name = _split_appositive_role_name(core)
+    if (_is_valid_proper_name_words(core)
+            or (name and words[0].casefold() in _DISPLAYED_DETERMINERS
+                and _classify_role_tokens(role, context) == "live")):
+        return words
+    return None
+
+
+def _is_speech_withdrawn(text, actor_np, context, *, passage_record=None):
     """True when `text` asserts that this prospective speaker, or possibly them, stays silent."""
     for match in _SPEECH_WITHDRAWAL_RE.finditer(text):
         local = _WITHDRAWAL_SUBJECT_SPLIT_RE.split(text[:match.start()])[-1]
@@ -139,10 +195,36 @@ def _is_speech_withdrawn(text, actor_np, context):
         words = [w for w in local.split() if not re.fullmatch(
             rf"{_CONJUNCT_ADVERB}|[a-z]+ly|instead|finally|eventually|ultimately", w, re.I)]
         subject = _extract_clause_subject_np(" ".join(words), context) if words else None
-        # Only a different, explicitly named subject keeps the intention open.
-        if (not subject or not subject["tokens"]
-                or subject["tokens"][-1].casefold() in _SUBJECT_PRONOUNS
-                or _quote_source_matches_tag(actor_np, words, context)):
+        if not subject or not subject["tokens"]:
+            return True
+        if subject["tokens"][-1].casefold() in _SUBJECT_PRONOUNS:
+            withdraw_pronoun = subject["tokens"][-1].casefold()
+            if (passage_record is not None and withdraw_pronoun in {"he", "she", "they"}
+                    and actor_np and actor_np.get("tokens")):
+                actor_direct = set()
+                other_direct_for_pronoun = False
+                for link in passage_record.pronoun_links:
+                    if not link.direct:
+                        continue
+                    if _quote_source_matches_tag(actor_np, list(link.words), context,
+                                                 passage_record=passage_record):
+                        actor_direct.add(link.pronoun)
+                    elif link.pronoun == withdraw_pronoun:
+                        other_direct_for_pronoun = True
+                for pron in ("he", "she", "they"):
+                    for owner_label in passage_record.identity_state.get_direct_pronoun_owners(pron):
+                        owner_words = owner_label.split()
+                        if not owner_words:
+                            continue
+                        if _quote_source_matches_tag(actor_np, owner_words, context,
+                                                     passage_record=passage_record):
+                            actor_direct.add(pron)
+                        elif pron == withdraw_pronoun:
+                            other_direct_for_pronoun = True
+                if actor_direct and withdraw_pronoun not in actor_direct and other_direct_for_pronoun:
+                    continue
+            return True
+        if _quote_source_matches_tag(actor_np, words, context, passage_record=passage_record):
             return True
     return False
 
@@ -167,6 +249,80 @@ def _mentions_competing_device(sentence, source_np, context):
                 and not (source_np and _is_same_playback_device(source_np, subject, context)))
 
 
+def _mentions_bound_device(sentence, source_np, context):
+    """True when `sentence` also names or refers back to the bound playback device."""
+    if not source_np or not source_np.get("tokens"):
+        return False
+    if re.search(
+        r"\b(?:beside|near|by|behind|opposite|against|facing|above|below|under|beneath|"
+        r"next\s+to|across\s+from|in\s+front\s+of|close\s+to|alongside|"
+        r"on\s+top\s+of|(?:wired|connected|attached|linked)\s+to|plugged\s+into)\s+it\b",
+        sentence,
+        re.I,
+    ):
+        return True
+    src_words = tuple(w.casefold() for w in source_np["tokens"])
+    src_head = src_words[-1]
+    src_poss_owner = _strip_possessive(src_words[0]) if len(src_words) >= 2 else None
+    src_det = (source_np.get("det") or "").casefold()
+    src_is_possessive = bool(src_poss_owner) or src_det in _POSSESSIVE_PRONOUNS
+    _, src_room = _split_device_room(src_words[1:-1] if src_poss_owner else src_words[:-1])
+    words = re.findall(r"[\w'’-]+", sentence)
+    for index, word in enumerate(words):
+        if (word.casefold() in {"playback", "recording"}
+                or not (_matches_noun_set(word, _MEDIA_DEVICE_ANCHORS)
+                        or _matches_noun_set(word, _DEPICTION_OBJECT_NOUNS))):
+            continue
+        start = index
+        while (
+            start > 0
+            and index - start < 4
+            and words[start - 1].casefold() not in _DISPLAYED_DETERMINERS
+            and not _matches_noun_set(words[start - 1], _MEDIA_DEVICE_ANCHORS)
+            and not _matches_noun_set(words[start - 1], _DEPICTION_OBJECT_NOUNS)
+        ):
+            start -= 1
+            if _strip_possessive(words[start].casefold()):
+                break
+        det = (
+            words[start - 1].casefold()
+            if start > 0 and words[start - 1].casefold() in _DISPLAYED_DETERMINERS
+            else None
+        )
+        if det in {"a", "an", "another"} or (
+            start < index and words[start].casefold() in _DISTINCT_DEVICE_WORDS
+        ):
+            continue
+        for cut in range(start, index + 1):
+            mention_words = tuple(w.casefold() for w in words[cut:index + 1])
+            mention_owner = _strip_possessive(mention_words[0]) if len(mention_words) >= 2 else None
+            if src_poss_owner and mention_owner:
+                if mention_owner == src_poss_owner and mention_words[-1] == src_head:
+                    poss_mods = mention_words[1:-1]
+                    _, poss_room = _split_device_room(poss_mods)
+                    if not (poss_room and src_room and poss_room != src_room) and not (
+                        set(poss_mods) & _DISTINCT_DEVICE_WORDS
+                    ):
+                        return True
+                continue
+            mention = {"det": det, "tokens": words[cut:index + 1]}
+            if _is_same_playback_device(source_np, mention, context):
+                return True
+        if word.casefold() == src_head:
+            mods = tuple(w.casefold() for w in words[start:index])
+            if det in {"the", "that", "this", "its"}:
+                _, mention_room = _split_device_room(mods)
+                if not (mention_room and src_room and mention_room != src_room) and not (
+                    set(mods) & _DISTINCT_DEVICE_WORDS
+                ):
+                    return True
+            elif src_is_possessive and det in _POSSESSIVE_PRONOUNS and not (
+                set(mods) & _DISTINCT_DEVICE_WORDS
+            ):
+                return True
+    return False
+
+
 def _get_activity_device(clause, context):
     """Read the device subject of an activity immediately before a transition."""
     clause = re.sub(r"(?:,?\s+(?:and|then))+$", "", clause.strip(), flags=re.I).strip(" ,.")
@@ -187,6 +343,104 @@ def _get_device_adjacency(clause, previous, context, adjacent):
     return adjacent
 
 
+def _collect_pronoun_evidence_step(i, sentences, context, links, mentioned_people, known_pronouns,
+                                   identity_state=None):
+    """Advance pronoun and bystander tracking for sentence ``i`` in one ordered pass."""
+    start, sent, question = sentences[i]
+    if question:
+        return
+    gesture = _PERSONAL_GESTURE_RE.fullmatch(sent)
+    gender = _GENDER_PREDICATE_RE.fullmatch(sent)
+    continuation = None
+    direct = False
+    prior_bystanders = frozenset()
+    if gesture:
+        subject = gesture["subject"]
+        pronoun = {"her": "she", "his": "he", "their": "they"}[gesture["possessive"].casefold()]
+        direct = True
+    elif gender:
+        subject = gender["subject"]
+        pronoun = _GENDER_NOUN_PRONOUNS[gender["noun"].casefold()]
+        direct = True
+    else:
+        action = _PRONOUN_ANTECEDENT_RE.fullmatch(sent)
+        if not action:
+            unique = _UNIQUE_PERSON_RE.fullmatch(sent)
+            if unique:
+                u_words = _extract_valid_person_words(unique["subject"], context)
+                if u_words:
+                    key = " ".join(u_words).casefold()
+                    pron = _GENDER_NOUN_PRONOUNS[unique["noun"].casefold()]
+                    mentioned_people[key] = tuple(u_words)
+                    known_pronouns.setdefault(key, set()).add(pron)
+                    if identity_state is not None:
+                        identity_state.record_direct_pronoun(key, pron)
+            return
+        subject = action["subject"]
+        place = action["place"]
+        valid_place = not place or (_is_evidence_lower_word(place) and not _matches_noun_set(place, _HUMAN_ROLE_NOUNS))
+        subj_words = _extract_valid_person_words(subject, context) if valid_place else None
+        subj_key = " ".join(subj_words).casefold() if subj_words else None
+        if subj_key is not None:
+            # Record bystander presence even when no pronoun follows this sentence.
+            prior_snapshot = dict(mentioned_people)
+            mentioned_people[subj_key] = tuple(subj_words)
+        else:
+            return
+        if i + 1 == len(sentences):
+            return
+        next_start, following, next_question = sentences[i + 1]
+        if next_start < start + len(sent):
+            return
+        boundary = context[start + len(sent):next_start]
+        if (any(mark in boundary for mark in ("\n", "\r", "\u2028", "\u2029"))
+                or any(ch.isalnum() for ch in boundary)):
+            return
+        pronoun = following.split()[0].casefold()
+        if next_question or pronoun not in {"he", "she", "they"}:
+            return
+        continuation = following
+        directed = _PERSONAL_ACTION_OBJECT_RE.fullmatch(following)
+        recipient = directed["object"].casefold() if directed else ""
+        object_form = {"her": "she", "him": "he", "them": "they"}.get(recipient)
+        if object_form and object_form != pronoun:
+            # In a two-person introduction the unique subject leaves the
+            # other participant as the recipient. Extra participants break
+            # that inference. Direct object-referent evidence takes priority.
+            previous = {tuple(word.casefold() for word in link.words)
+                        for link in links if link.pronoun == object_form}
+            if tuple(subject.casefold().split()) in previous:
+                return
+            if not previous and _is_only_other_participant(sentences[:i], subject, pronoun):
+                pronoun, continuation, direct = object_form, None, True
+        if not direct:
+            compatible_bystanders = set()
+            for other_key in prior_snapshot:
+                if other_key == subj_key:
+                    continue
+                other_prons = known_pronouns.get(other_key)
+                if not other_prons or pronoun in other_prons:
+                    compatible_bystanders.add(other_key)
+            prior_bystanders = frozenset(compatible_bystanders)
+    words = _extract_valid_person_words(subject, context)
+    if not words:
+        return
+    subj_key = " ".join(words).casefold()
+    mentioned_people[subj_key] = tuple(words)
+    if direct:
+        known_pronouns.setdefault(subj_key, set()).add(pronoun)
+        if identity_state is not None:
+            identity_state.record_direct_pronoun(subj_key, pronoun)
+    elif not prior_bystanders:
+        known_pronouns.setdefault(subj_key, set()).add(pronoun)
+    else:
+        action = _PERSONAL_ACTION_OBJECT_RE.fullmatch(continuation) if continuation else None
+        recipient = action["object"].casefold() if action else ""
+        if recipient and prior_bystanders == {recipient}:
+            known_pronouns.setdefault(subj_key, set()).add(pronoun)
+    links.append(_PronounEvidence(tuple(words), pronoun, continuation, direct, prior_bystanders))
+
+
 def _get_pronoun_links(context):
     """Named people tied to a third-person pronoun, in source order.
 
@@ -194,87 +448,59 @@ def _get_pronoun_links(context):
     or gendered predicate is direct; an adjacent continuation is only salience.
     """
     links = []
+    mentioned_people = {}
+    known_pronouns = {}
     sentences = _split_evidence_sentences_with_spans(context)
-    for i, (start, sent, question) in enumerate(sentences):
-        if question:
-            continue
-        gesture = _PERSONAL_GESTURE_RE.fullmatch(sent)
-        gender = _GENDER_PREDICATE_RE.fullmatch(sent)
-        continuation = None
-        if gesture:
-            subject = gesture["subject"]
-            pronoun = {"her": "she", "his": "he", "their": "they"}[gesture["possessive"].casefold()]
-        elif gender:
-            subject = gender["subject"]
-            pronoun = _GENDER_NOUN_PRONOUNS[gender["noun"].casefold()]
-        else:
-            action = _PRONOUN_ANTECEDENT_RE.fullmatch(sent)
-            if not action or i + 1 == len(sentences):
-                continue
-            next_start, following, next_question = sentences[i + 1]
-            boundary = context[start + len(sent):next_start]
-            if any(mark in boundary for mark in ("\n", "\r", "\u2028", "\u2029")):
-                continue
-            pronoun = following.split()[0].casefold()
-            if next_question or pronoun not in {"he", "she", "they"}:
-                continue
-            place = action["place"]
-            if place and (not _is_evidence_lower_word(place) or _matches_noun_set(place, _HUMAN_ROLE_NOUNS)):
-                continue
-            subject = action["subject"]
-            continuation = following
-            directed = _PERSONAL_ACTION_OBJECT_RE.fullmatch(following)
-            recipient = directed["object"].casefold() if directed else ""
-            object_form = {"her": "she", "him": "he", "them": "they"}.get(recipient)
-            if object_form and object_form != pronoun:
-                # In a two-person introduction the unique subject leaves the
-                # other participant as the recipient. Extra participants break
-                # that inference. Direct object-referent evidence takes priority.
-                previous = {tuple(word.casefold() for word in words)
-                            for words, form, _ in links if form == object_form}
-                if tuple(subject.casefold().split()) in previous:
-                    continue
-                if not previous and _is_only_other_participant(sentences[:i], subject, pronoun):
-                    pronoun, continuation = object_form, None
-        words = subject.split()
-        core = words[1:] if words[0].casefold() in _DISPLAYED_DETERMINERS else words
-        role, name = _split_appositive_role_name(core)
-        if ((_is_valid_proper_name_words(core)
-             or (name and words[0].casefold() in _DISPLAYED_DETERMINERS
-                 and _classify_role_tokens(role, context) == "live"))
-                and core[0].casefold() not in _SUBJECT_PRONOUNS):
-            links.append((words, pronoun, continuation))
-    return links
+    for i in range(len(sentences)):
+        _collect_pronoun_evidence_step(i, sentences, context, links, mentioned_people, known_pronouns)
+    return [(list(item.words), item.pronoun, item.continuation) for item in links]
 
 
-def _is_pronoun_for_source(source_np, pronoun, context):
+def _is_pronoun_for_source(source_np, pronoun, context, *, passage_record=None):
     """Check the source's own pronoun evidence and competing antecedents."""
-    own, others = set(), set()
+    if passage_record is not None:
+        evidence = passage_record.pronoun_links
+    else:
+        evidence = []
+        mentioned_people = {}
+        known_pronouns = {}
+        sentences = _split_evidence_sentences_with_spans(context)
+        for i in range(len(sentences)):
+            _collect_pronoun_evidence_step(i, sentences, context, evidence, mentioned_people, known_pronouns)
+    own_direct, own_prox, others = set(), set(), set()
     previous_subjects = {}
     contested = False
-    for words, linked, continuation in _get_pronoun_links(context):
+    for link in evidence:
+        words = list(link.words)
+        linked = link.pronoun
+        continuation = link.continuation
         subject = " ".join(words).casefold()
-        rivals = previous_subjects.setdefault(linked, set()) - {subject}
-        if not _quote_source_matches_tag(source_np, words, context):
+        rivals = (previous_subjects.setdefault(linked, set()) | set(link.prior_bystanders)) - {subject}
+        if not _quote_source_matches_tag(source_np, words, context, passage_record=passage_record):
             others.add(linked)
+        elif link.direct:
+            own_direct.add(linked)
         elif continuation and rivals:
             # In "He nodded to Nils", Nils is the object and cannot also
-            # be this clause's subject. A bare "He nodded" cannot decide.
+            # be this clause's subject. A bare "He nodded" cannot decide
+            # while another compatible bystander is present.
             action = _PERSONAL_ACTION_OBJECT_RE.fullmatch(continuation)
             recipient = action["object"].casefold() if action else ""
-            if rivals == {recipient}:
-                own.add(linked)
+            if recipient and rivals == {recipient}:
+                own_prox.add(linked)
             else:
                 contested = True
         else:
-            own.add(linked)
+            own_prox.add(linked)
         previous_subjects[linked].add(subject)
-    if own:
-        return own == {pronoun}
+    if own_direct:
+        return own_direct == {pronoun}
+    if own_prox:
+        return own_prox == {pronoun}
     return not contested and pronoun not in others
 
 
-def _quote_source_matches_tag(source_np, tag_words, nfc):
+def _quote_source_matches_tag(source_np, tag_words, nfc, *, passage_record=None):
     """True when an explicit live human quote-source NP is compatible with `tag_words`."""
     if not source_np or not source_np["tokens"] or not tag_words:
         return True
@@ -297,7 +523,9 @@ def _quote_source_matches_tag(source_np, tag_words, nfc):
         return True
     if len(tag_core) == 1 and tag_core[0].casefold() in (_PERSONAL_PRONOUNS | {"they"}):
         pronoun = tag_core[0].casefold()
-        return pronoun not in {"he", "she", "they"} or _is_pronoun_for_source(source_np, pronoun, nfc)
+        return pronoun not in {"he", "she", "they"} or _is_pronoun_for_source(
+            source_np, pronoun, nfc, passage_record=passage_record,
+        )
     src_cf = tuple(w.casefold() for w in src_toks)
     tag_cf = tuple(w.casefold() for w in tag_core)
     if src_cf == tag_cf:
@@ -324,6 +552,14 @@ def _quote_source_matches_tag(source_np, tag_words, nfc):
     if tag_role and not src_name and all(_is_evidence_lower_word(w) for w in src_toks):
         if _role_phrases_compatible(src_cf, tag_role):
             return True
+
+    identity_state = passage_record.identity_state if passage_record is not None else None
+
+    def _statements():
+        if passage_record is not None:
+            return passage_record.statements
+        return [sent for sent, question in _split_evidence_sentences_with_flags(nfc) if not question]
+
     if src_name and tag_name:
         if src_name == tag_name and _role_phrases_compatible(src_role, tag_role):
             return True
@@ -335,8 +571,7 @@ def _quote_source_matches_tag(source_np, tag_words, nfc):
         right_name = " ".join(tag_name)
         left_full = f"{left_role} {left_name}"
         right_full = f"{right_role} {right_name}"
-        statements = [sent for sent, question in _split_evidence_sentences_with_flags(nfc)
-                      if not question]
+        statements = _statements()
         if src_name == tag_name:
             positive_pairs = [
                 (left_full, right_full),
@@ -354,7 +589,7 @@ def _quote_source_matches_tag(source_np, tag_words, nfc):
                 (left_name, right_full),
                 (left_name, right_name),
             ]
-        return _has_role_identity_pairs(statements, positive_pairs, denial_pairs)
+        return _has_role_identity_pairs(statements, positive_pairs, denial_pairs, passage_state=identity_state)
 
     # Context appositive linking a role NP and proper name (e.g. `The nurse Inès` -> `the nurse` / `Inès`).
     src_is_name = _is_valid_proper_name_words(src_toks) and not src_role
@@ -367,8 +602,7 @@ def _quote_source_matches_tag(source_np, tag_words, nfc):
         bare_name = " ".join(tag_cf if src_name else src_cf)
         rn_full = f"the {' '.join(rn_role)} {' '.join(rn_name)}"
         rn_name_str = " ".join(rn_name)
-        statements = [sent for sent, question in _split_evidence_sentences_with_flags(nfc)
-                      if not question]
+        statements = _statements()
         positive_pairs = [(rn_full, bare_name), (rn_name_str, bare_name)]
         role_bare_re = re.compile(
             rf"\bthe\s+(?P<role>{_EVIDENCE_WORD_PAT}(?:\s+{_EVIDENCE_WORD_PAT}){{0,2}})\s+"
@@ -385,44 +619,41 @@ def _quote_source_matches_tag(source_np, tag_words, nfc):
                     if cand not in seen_aliases:
                         seen_aliases.add(cand)
                         positive_pairs.append((rn_full, cand))
-        return _has_role_identity_pairs(statements, positive_pairs, positive_pairs)
+        return _has_role_identity_pairs(statements, positive_pairs, positive_pairs, passage_state=identity_state)
 
     if src_is_name and tag_is_name:
-        statements = [sent for sent, question in _split_evidence_sentences_with_flags(nfc)
-                      if not question]
+        statements = _statements()
         pair = [(" ".join(src_cf), " ".join(tag_cf))]
-        return _has_role_identity_pairs(statements, pair, pair)
+        return _has_role_identity_pairs(statements, pair, pair, passage_state=identity_state)
 
     if (src_name and tag_is_role and tag_det == "the") or (tag_name and src_is_role and source_np["det"] == "the"):
         rn_role, rn_name = (src_role, src_name) if src_name else (tag_role, tag_name)
         other_role = "the " + " ".join(tag_cf if src_name else src_cf)
         rn_role_str = "the " + " ".join(rn_role)
         rn_full = f"{rn_role_str} {' '.join(rn_name)}"
-        statements = [sent for sent, question in _split_evidence_sentences_with_flags(nfc)
-                      if not question]
+        statements = _statements()
         return _has_role_identity_pairs(
             statements,
             [(rn_full, other_role)],
             [(rn_full, other_role), (rn_role_str, other_role)],
+            passage_state=identity_state,
         )
 
     if src_is_role and tag_is_name:
         if _context_links_role_and_name(nfc, src_toks, tag_core):
             return True
         if source_np["det"] == "the":
-            statements = [sent for sent, question in _split_evidence_sentences_with_flags(nfc)
-                          if not question]
+            statements = _statements()
             pair = [(f"the {' '.join(src_cf)}", " ".join(tag_cf))]
-            return _has_role_identity_pairs(statements, pair, pair)
+            return _has_role_identity_pairs(statements, pair, pair, passage_state=identity_state)
         return False
     if tag_is_role and src_is_name:
         if _context_links_role_and_name(nfc, tag_core, src_toks):
             return True
         if tag_det == "the":
-            statements = [sent for sent, question in _split_evidence_sentences_with_flags(nfc)
-                          if not question]
+            statements = _statements()
             pair = [(f"the {' '.join(tag_cf)}", " ".join(src_cf))]
-            return _has_role_identity_pairs(statements, pair, pair)
+            return _has_role_identity_pairs(statements, pair, pair, passage_state=identity_state)
         return False
 
     # Role vs role: check head/modifier compatibility and context role-identity aliases.
@@ -529,8 +760,8 @@ def _split_coordinated_device_moves(sentences, context):
     return clauses
 
 
-def _get_sibling_source_kind(context, tail):
-    """Resolve the governing utterance and its compatibility with the following tag."""
+def _build_passage_attribution_record(context, *, tail=""):
+    """Build one ordered passage-level attribution record across playback, pronouns, and names (#2622)."""
     # Preserve terminal interrogative punctuation (`?`/`？`) before splitting sentences.
     nfc = _normalize_evidence_text(context).rstrip(".!:; \t\r\n")
     # This context is a single quoted span. An ornament separates its scenes
@@ -539,110 +770,159 @@ def _get_sibling_source_kind(context, tail):
     # Mask nested quotations so quoted claims inside a notice or sign cannot
     # override or cancel an asserted source outside those quotation marks.
     nfc = _mask_nested_quote_spans(nfc, keep_names=True)
+    raw_sentences = _split_evidence_sentences_with_spans(nfc)
     # Predicates and negations can only come from the outer clause. Preserve
     # a reference to each nominal operand so its words are available at the
     # NP boundary, even when a name or a printed title looks like a verb.
     clauses = _QUOTED_NAME_OPERAND.sub(lambda m: f"“#{m.start()}”", nfc)
-    sentences = _split_coordinated_device_moves(_split_evidence_sentences_with_flags(clauses), nfc)
-    if not sentences:
-        return None
-    # Within the adopted span, the governing upcoming-utterance source or
-    # unresolved interrogative persists across unrelated listener, guest, or
-    # ambient actions until explicit reassignment, playback cancellation, or
-    # a genuine live speech override.
+    clause_sentences = _split_evidence_sentences_with_flags(clauses)
+    if not clause_sentences:
+        return _PassageAttributionRecord(
+            nfc, [], _PassageIdentityState(), [], {}, {}, None, _DeviceReferent(None),
+        )
+
+    # Filter retracted sentences uniformly before updating identity, pronoun, or playback state.
+    filtered_raw = []
+    filtered_clause = []
+    aligned = len(raw_sentences) == len(clause_sentences)
+    for idx, (clause_sent, is_q) in enumerate(clause_sentences):
+        if idx + 1 < len(clause_sentences):
+            following, next_q = clause_sentences[idx + 1]
+            if not next_q and _EVENT_RETRACTION_RE.fullmatch(following):
+                continue
+        raw_start = raw_sentences[idx][0] if aligned else 0
+        raw_sent = raw_sentences[idx][1] if aligned else clause_sent
+        if _DREAM_SETTING_RE.search(clause_sent):
+            parts = _SOURCE_CONTRAST_RE.split(clause_sent)
+            clause_sent = " but ".join(part for part in parts if not _is_dream_framed_delivery(part))
+            if not clause_sent:
+                continue
+        if _DREAM_SETTING_RE.search(raw_sent):
+            raw_parts = _SOURCE_CONTRAST_RE.split(raw_sent)
+            raw_sent = " but ".join(part for part in raw_parts if not _is_dream_framed_delivery(part))
+            if not raw_sent:
+                continue
+        filtered_raw.append((raw_start, raw_sent, is_q))
+        filtered_clause.append((clause_sent, is_q))
+
+    identity_state = _PassageIdentityState()
+    asserted_raw_statements = [sent for _, sent, is_q in filtered_raw if not is_q]
+    identity_state._prescan_statements(asserted_raw_statements)
+    pronoun_links = []
+    mentioned_people = {}
+    known_pronouns = {}
+    record = _PassageAttributionRecord(
+        nfc, identity_state.statements, identity_state, pronoun_links, mentioned_people,
+        known_pronouns, None, _DeviceReferent(None),
+    )
+
     res = None
-    # The antecedent of the next pronoun can be the bound device, an
-    # explicitly separate device, or unresolved among several objects.
     adjacent = _DeviceReferent(None)
-    for idx, (sent, is_q) in enumerate(sentences):
-        # An explicit retraction of the preceding scene denies its events.
-        # Ignore the retracted sentence before it can replace the bound source.
-        if res and idx + 1 < len(sentences):
-            following, question = sentences[idx + 1]
-            if not question and _EVENT_RETRACTION_RE.fullmatch(following):
-                continue
-        if _DREAM_SETTING_RE.search(sent):
-            # Preserve an independently asserted contrast outside the dream.
-            parts = _SOURCE_CONTRAST_RE.split(sent)
-            sent = " but ".join(part for part in parts if not _is_dream_framed_delivery(part))
-            if not sent:
-                continue
-        prev_sent = sentences[idx - 1][0] if idx > 0 else ""
-        allow_elliptic = bool(prev_sent and _UPCOMING_QUOTE_HEAD_RE.search(prev_sent))
-        if res and res.get("prospective") and not is_q and _is_speech_withdrawn(sent, res["np"], nfc):
-            res = {"kind": "unresolved"}
-        event = _evaluate_sentence_quote_source(sent, nfc, is_question=is_q, prev_sentence=prev_sent)
-        if event and event.get("scheduled") and res and res["kind"] == "media":
-            continue
-        if event and event.get("prospective"):
-            step = re.search(r"\bforward\s+to\s+speak\b", sent, re.I)
-            if _is_speech_withdrawn(sent[step.end():] if step else sent, event["np"], nfc):
-                event = {"kind": "unresolved"}
-        if event and event["kind"] not in _PLAYBACK_TRANSITIONS:
-            res = event
-            adjacent = _DeviceReferent(None)
-            if (event["kind"] in {"media", "cancelled"} and event.get("np")
-                    and not _mentions_competing_device(sent, event["np"], nfc)):
-                adjacent = _DeviceReferent(True)
-            continue
-        # A transition acts on the existing source. An ambiguous or unrelated
-        # action cannot make a previously competing device disappear.
-        if event:
-            # A pronoun in the transition may follow a second device in the
-            # same sentence ("the television flickered and Vera muted it").
-            if event["np"] is None:
-                lead, found, _ = sent.rpartition(event["clause"])
-                adjacent = _get_device_adjacency(lead if found else sent, res, nfc, adjacent)
-            elif res and res.get("np") and not event.get("location") and _is_bare_demonstrative(event["np"]):
-                # "That radio" takes the same antecedent as "it" when the
-                # clause just before it names a device of that kind.
-                lead, found, _ = sent.rpartition(event["clause"])
-                has_lead = found and lead.strip() and not _FRONTED_TIME_RE.fullmatch(lead.lstrip())
-                activity = _get_activity_device(lead if has_lead else prev_sent, nfc)
-                if activity and activity["np"] and (
-                        activity["np"]["tokens"][-1].casefold() == event["np"]["tokens"][-1].casefold()):
-                    if has_lead:
-                        adjacent = _get_device_referent(res, activity, nfc, adjacent)
-                    event = dict(event, demonstrative=True)
-            before = res
-            referent = None
-            if res and res["kind"] in {"media", "cancelled"} and res.get("np"):
-                referent = _get_device_referent(res, event, nfc, adjacent)
-            res = _apply_playback_transition(res, event, nfc, referent=referent)
-            if res is not before:
-                adjacent = _DeviceReferent(None)
-                if referent and res["kind"] in {"media", "cancelled"}:
-                    adjacent = referent
-                    if len(res.get("other_devices", ())) > len(before.get("other_devices", ())):
-                        adjacent = _DeviceReferent(False, (len(res["other_devices"]) - 1,))
-            elif referent and _mentions_competing_device(sent, res["np"], nfc):
-                adjacent = referent
-            continue
-        if (res and res["kind"] in {"media", "cancelled"} and res.get("np")
-                and not _DEVICE_LABEL_DESCRIPTION.fullmatch(sent)):
-            rival = _get_other_device_description(sent, res) if not is_q else None
-            if rival:
-                res = dict(res, other_devices=res.get("other_devices", ()) + (rival,))
-            adjacent = _get_device_adjacency(sent, res, nfc, adjacent) if not is_q else _DeviceReferent(None)
-        if not is_q and (actor := _get_live_override_actor(sent, nfc)):
-            # A completed live takeover binds its named actor; the tag is checked
-            # against that actor below. A bare pronoun actor stays unbound.
-            res = None
-            if actor["tokens"][-1].casefold() not in _SUBJECT_PRONOUNS | _TAG_OBJECT_PRONOUNS:
-                res = {"kind": "live", "np": actor}
-            elif tail and (tag_words := _extract_mixed_sibling_tag_subject(tail)):
-                if not _quote_source_matches_tag(actor, tag_words, nfc):
-                    res = {"kind": "unresolved"}
-            adjacent = _DeviceReferent(None)
-        elif not is_q and _clause_cancels_playback(sent, allow_elliptic=allow_elliptic):
-            res = None
-            adjacent = _DeviceReferent(None)
-        elif res and res["kind"] == "cancelled" and _RESTART_WORDING_RE.search(sent):
-            activity = _RESUMED_PERSONAL_ACTIVITY_RE.fullmatch(_FRONTED_TIME_RE.sub("", sent))
-            if not (activity and _is_positive_mixed_sibling_speaker(
-                    activity["actor"].split(), nfc, is_physical_vocal_verb=False, has_human_voice_manner=False)):
+    prev_clause_sent = ""
+    for idx, ((_, raw_sent, is_q), (clause_sent, _)) in enumerate(
+        zip(filtered_raw, filtered_clause, strict=True)
+    ):
+        # 1. Update pronoun, bystander, and identity/rename state in source order.
+        if not is_q:
+            identity_state.advance(raw_sent)
+            _collect_pronoun_evidence_step(
+                idx, filtered_raw, nfc, pronoun_links, mentioned_people, known_pronouns,
+                identity_state=identity_state,
+            )
+
+        # 2. Update playback, prospective/confirmed live speaker, and withdrawal state.
+        sub_clauses = _split_coordinated_device_moves([(clause_sent, is_q)], nfc)
+        for sent, sub_q in sub_clauses:
+            allow_elliptic = bool(prev_clause_sent and _UPCOMING_QUOTE_HEAD_RE.search(prev_clause_sent))
+            if res and res.get("prospective") and not sub_q and _is_speech_withdrawn(
+                    sent, res["np"], nfc, passage_record=record):
                 res = {"kind": "unresolved"}
+            event = _evaluate_sentence_quote_source(sent, nfc, is_question=sub_q, prev_sentence=prev_clause_sent)
+            if event and event.get("scheduled") and res and res["kind"] == "media":
+                prev_clause_sent = sent
+                continue
+            if event and event.get("prospective"):
+                step = re.search(r"\bforward\s+to\s+speak\b", sent, re.I)
+                if _is_speech_withdrawn(
+                        sent[step.end():] if step else sent, event["np"], nfc, passage_record=record):
+                    event = {"kind": "unresolved"}
+            if event and event["kind"] not in _PLAYBACK_TRANSITIONS:
+                res = event
                 adjacent = _DeviceReferent(None)
+                if (event["kind"] in {"media", "cancelled"} and event.get("np")
+                        and not _mentions_competing_device(sent, event["np"], nfc)):
+                    adjacent = _DeviceReferent(True)
+                prev_clause_sent = sent
+                continue
+            if event:
+                if event["np"] is None:
+                    lead, found, _ = sent.rpartition(event["clause"])
+                    adjacent = _get_device_adjacency(lead if found else sent, res, nfc, adjacent)
+                elif res and res.get("np") and not event.get("location") and _is_bare_demonstrative(event["np"]):
+                    lead, found, _ = sent.rpartition(event["clause"])
+                    has_lead = found and lead.strip() and not _FRONTED_TIME_RE.fullmatch(lead.lstrip())
+                    activity = _get_activity_device(lead if has_lead else prev_clause_sent, nfc)
+                    if activity and activity["np"] and (
+                            activity["np"]["tokens"][-1].casefold() == event["np"]["tokens"][-1].casefold()):
+                        if has_lead:
+                            adjacent = _get_device_referent(res, activity, nfc, adjacent)
+                        event = dict(event, demonstrative=True)
+                before = res
+                referent = None
+                if res and res["kind"] in {"media", "cancelled"} and res.get("np"):
+                    referent = _get_device_referent(res, event, nfc, adjacent)
+                res = _apply_playback_transition(res, event, nfc, referent=referent)
+                if res is not before:
+                    adjacent = _DeviceReferent(None)
+                    if referent and res["kind"] in {"media", "cancelled"}:
+                        adjacent = referent
+                        if len(res.get("other_devices", ())) > len(before.get("other_devices", ())):
+                            adjacent = _DeviceReferent(False, (len(res["other_devices"]) - 1,))
+                elif referent and _mentions_competing_device(sent, res["np"], nfc):
+                    adjacent = referent
+                prev_clause_sent = sent
+                continue
+            if (res and res["kind"] in {"media", "cancelled"} and res.get("np")
+                    and not _DEVICE_LABEL_DESCRIPTION.fullmatch(sent)):
+                rival = _get_other_device_description(sent, res) if not sub_q else None
+                if rival:
+                    rival_index = len(res.get("other_devices", ()))
+                    res = dict(res, other_devices=res.get("other_devices", ()) + (rival,))
+                    adjacent = (
+                        _DeviceReferent(None)
+                        if _mentions_bound_device(sent, res["np"], nfc)
+                        else _DeviceReferent(False, (rival_index,))
+                    )
+                else:
+                    adjacent = _get_device_adjacency(sent, res, nfc, adjacent) if not sub_q else _DeviceReferent(None)
+            if not sub_q and (actor := _get_live_override_actor(sent, nfc)):
+                res = None
+                if actor["tokens"][-1].casefold() not in _SUBJECT_PRONOUNS | _TAG_OBJECT_PRONOUNS:
+                    res = {"kind": "live", "np": actor}
+                elif tail and (tag_words := _extract_mixed_sibling_tag_subject(tail)):
+                    if not _quote_source_matches_tag(actor, tag_words, nfc, passage_record=record):
+                        res = {"kind": "unresolved"}
+                adjacent = _DeviceReferent(None)
+            elif not sub_q and _clause_cancels_playback(sent, allow_elliptic=allow_elliptic):
+                res = None
+                adjacent = _DeviceReferent(None)
+            elif res and res["kind"] == "cancelled" and _RESTART_WORDING_RE.search(sent):
+                activity = _RESUMED_PERSONAL_ACTIVITY_RE.fullmatch(_FRONTED_TIME_RE.sub("", sent))
+                if not (activity and _is_positive_mixed_sibling_speaker(
+                        activity["actor"].split(), nfc, is_physical_vocal_verb=False, has_human_voice_manner=False)):
+                    res = {"kind": "unresolved"}
+                    adjacent = _DeviceReferent(None)
+            prev_clause_sent = sent
+
+    record.source = res
+    record.adjacent = adjacent
+    return record
+
+
+def _get_sibling_source_kind(context, tail):
+    """Resolve the governing utterance and its compatibility with the following tag."""
+    record = _build_passage_attribution_record(context, tail=tail)
+    res = record.source
     if res is None:
         return None
     if res["kind"] in {"media", "unresolved"}:
@@ -652,7 +932,7 @@ def _get_sibling_source_kind(context, tail):
         return "conflict" if res.get("possible_completion") else "cleared"
     if res["kind"] == "live" and tail:
         tag_words = _extract_mixed_sibling_tag_subject(tail)
-        if tag_words and not _quote_source_matches_tag(res["np"], tag_words, nfc):
+        if tag_words and not _quote_source_matches_tag(res["np"], tag_words, record.nfc, passage_record=record):
             return "conflict"
         return "live"
     return None

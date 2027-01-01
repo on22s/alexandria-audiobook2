@@ -53,7 +53,8 @@ def _resolved_row_spans(source, rows, *, allow_missing=False):
         try:
             if len(group) > 1:
                 texts = [row['text'] for row in group]
-                fragments = get_source_span_fragments(source, ' '.join(texts), span, texts)
+                fragments = get_source_span_fragments(
+                    source, ' '.join(texts), span, texts, non_breaking_spans=())
             else:
                 exact = get_source_span_fragments(
                     source, group[0]['text'], span, [group[0]['text']])[0]

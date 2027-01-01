@@ -28,8 +28,9 @@ COMPACT_MAX_TOKENS = 4096
 COMPACT_SYSTEM = (
     "You label sentences of a book for a TTS system. Output ONLY a valid JSON array, no markdown, no explanation.\n"
     "Each input line is `N<number>: <text>`. For EVERY line return {\"n\": <number>, \"type\": \"SPOKEN\" or \"NARRATOR\"}.\n"
-    "- SPOKEN: the line is words a character says aloud (inside quotation marks).\n"
-    "- NARRATOR: everything else (description, action, thought, attribution such as 'he said').\n"
+    "- SPOKEN: quoted dialogue, quoted thought, or mimicked speech inside quotation marks "
+    "(words a character says aloud, thinks in quotes, or repeats in imitation of someone else).\n"
+    "- NARRATOR: everything else (description, action, unquoted thought, attribution such as 'he said').\n"
     "A line that mixes both: label it by the larger share of its words. Return one element per line, in order, no text.")
 
 
