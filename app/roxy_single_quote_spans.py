@@ -479,7 +479,6 @@ from lara_quoted_labels import (
     is_displayed_object_narrator_row,
 )
 from lara_auto_quote_spans import (
-    EarlierText,
     LEGACY_AUTO_QUOTE_ROLES,
     _AUTO_BARE_READ,
     _AUTO_FRONTED_QUOTE,
@@ -544,7 +543,7 @@ from lara_facade import forward_facade_writes as _forward_facade_writes
 # __all__, so a star import still gives the same names.
 _FACADE_NAMES = (
     ASIDE_SPAN_AUTO_QUOTE_ROLES, ASSERTION_AUTO_QUOTE_ROLES, AutoQuoteRoleAbstention,
-    DOTTED_TITLE_PREFIXES, DashSpeech, EVENT_AUTO_QUOTE_ROLES, EarlierText, GROUNDED_AUTO_QUOTE_ROLES,
+    DOTTED_TITLE_PREFIXES, DashSpeech, EVENT_AUTO_QUOTE_ROLES, GROUNDED_AUTO_QUOTE_ROLES,
     LEGACY_AUTO_QUOTE_ROLES, MAIN_CLAUSE_AUTO_QUOTE_ROLES, NamedTuple, OpenSpeech, QUOTE_MARKS,
     ReplyRange, TIME_AUTO_QUOTE_ROLES, _ADVERBS_BEHIND_NEGATION, _APOSTROPHE_FOLD, _ATTRIBUTION_CLAUSE_BREAK,
     _ATTRIBUTION_WINDOW, _AUTO_ARTICLE, _AUTO_AUDIBLE_PREDICATE, _AUTO_AUXILIARY,

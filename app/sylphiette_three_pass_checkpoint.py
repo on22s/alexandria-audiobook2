@@ -96,12 +96,14 @@ def _verify_unmarked_checkpoint_layout(source_text, chunk_size, params, records,
     segmented = checkpoint["segmented"]
     resolutions = checkpoint.get("resolutions")
     chunk_counts = checkpoint.get("segment_chunk_counts")
+    step1_reading = checkpoint.get("step1_reading")
     if diagnostic_segments:
         resume = checkpoint.get("diagnostic_segment_resume") or {}
         count = resume.get("chunks_done", 0)
         segmented = segmented[:resume.get("segmented_entries", 0)]
         resolutions = resolutions[:count] if isinstance(resolutions, list) else resolutions
         chunk_counts = chunk_counts[:count] if isinstance(chunk_counts, list) else chunk_counts
+        step1_reading = step1_reading[:count] if isinstance(step1_reading, list) else step1_reading
     if count == 0 and not saved_failures:
         return
     chunks = [record["text"] for record in records]
@@ -135,7 +137,8 @@ def _verify_unmarked_checkpoint_layout(source_text, chunk_size, params, records,
             segment_controls=controls,
             quote_resolutions=quote_resolutions,
             resolutions=effective_resolutions,
-            segment_chunk_counts=chunk_counts):
+            segment_chunk_counts=chunk_counts,
+            step1_reading=step1_reading):
         raise ValueError("Saved segmentation does not match this cut plan; saved progress was preserved.")
 
 
@@ -145,12 +148,14 @@ def get_interrupted_checkpoint_cut(records, checkpoint, controls):
     segmented = checkpoint['segmented']
     resolutions = checkpoint.get('resolutions')
     chunk_counts = checkpoint.get('segment_chunk_counts')
+    step1_reading = checkpoint.get('step1_reading')
     if any(failure.get('pass') == 'segment' for failure in checkpoint.get('diagnostic_failures', [])):
         resume = checkpoint.get('diagnostic_segment_resume') or {}
         count = resume.get('chunks_done', 0)
         segmented = segmented[:resume.get('segmented_entries', 0)]
         resolutions = resolutions[:count] if isinstance(resolutions, list) else resolutions
         chunk_counts = chunk_counts[:count] if isinstance(chunk_counts, list) else chunk_counts
+        step1_reading = step1_reading[:count] if isinstance(step1_reading, list) else step1_reading
     cut = get_checkpoint_segment_cut(
         records, count, checkpoint['stage'],
         quoted_must_be_spoken=controls['quoted_must_be_spoken'],
@@ -158,7 +163,8 @@ def get_interrupted_checkpoint_cut(records, checkpoint, controls):
     chunks = [r['text'] for r in records]
     # The full check at a cut also refuses rows of an earlier build that this restart has always reused. At a clean cut
     # only rows that no compact reply could give are refused (#4424).
-    if has_impossible_compact_rows(segmented, chunks[:count], resolutions, chunk_counts, controls):
+    if has_impossible_compact_rows(segmented, chunks[:count], resolutions, chunk_counts, controls,
+                                   step1_reading=step1_reading):
         raise ValueError('Saved segmentation does not match the interrupted source prefix.')
     if cut or has_required_llm_single_quote_roles(chunks, count, controls):
         quote_resolutions = get_step1_quote_resolutions(chunks, controls, count)
@@ -170,7 +176,8 @@ def get_interrupted_checkpoint_cut(records, checkpoint, controls):
                 model_system=is_model_system_allowed(controls), segment_controls=controls,
                 quote_resolutions=quote_resolutions,
                 resolutions=resolutions, segment_chunk_counts=chunk_counts,
-                allow_saved_near_miss=cut is None):
+                allow_saved_near_miss=cut is None,
+                step1_reading=step1_reading):
             raise ValueError('Saved segmentation does not match the interrupted source prefix.')
     return cut
 
@@ -652,7 +659,8 @@ def _save_three_pass_checkpoint(output_path, fingerprint, stage, segmented,
                                 failed=None, model_binding=None,
                                 diagnostic_segment_resume=None, checkpoint_writer=None,
                                 pass2_keep_scope=None, checkpoint_spec_digest=None,
-                                segment_chunk_counts=None, reasoning_allowance=None, turn_slip=None):
+                                segment_chunk_counts=None, reasoning_allowance=None, turn_slip=None,
+                                step1_reading=None):
     """`failed` (only on a pass-1 fail-fast) carries what the recovery panel
     needs to show and to validate a hand-supplied segmentation: the failed
     chunk's number, its exact source text, how many chunks there are, and the
@@ -673,6 +681,8 @@ def _save_three_pass_checkpoint(output_path, fingerprint, stage, segmented,
                         "pass2_keep_scope": pass2_keep_scope}
     if segment_chunk_counts is not None:
         data["segment_chunk_counts"] = segment_chunk_counts
+    if step1_reading is not None:
+        data["step1_reading"] = step1_reading
     if reasoning_allowance is not None and reasoning_allowance > 0:
         data["reasoning_allowance"] = reasoning_allowance
     if turn_slip is not None:

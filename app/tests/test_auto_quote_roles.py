@@ -2,7 +2,7 @@
 import io
 import json
 import unittest
-from contextlib import redirect_stdout
+from contextlib import nullcontext, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -944,7 +944,10 @@ class AutoQuoteRoleTests(unittest.TestCase):
         self.assertEqual([source], worker.get_three_pass_planning_entries(
             source, dict(settings, relocate_source_cuts=True), params)[2])
         calls = []
-        with patch_family(PASS_QUALITY_FAMILY, "_iter_single_quote_regions", reading):
+        legacy_marker = (patch.object(worker, "get_step1_reading_version", return_value=None)
+                         if reading is not pass_quality._iter_single_quote_regions
+                         else nullcontext())
+        with patch_family(PASS_QUALITY_FAMILY, "_iter_single_quote_regions", reading), legacy_marker:
             self.assertEqual(1, harness.worker(command, _factory(_payloads(), fail=("attribute",), calls=calls),
                                                policy="fail"))
         self.assertNotIn("segment", calls)

@@ -32,6 +32,7 @@ from roxy_quote_vocabulary import (
     _PAIRED_QUOTE_CHARS,
     _SILENT_RANGE_SIGNS,
     _SINGLE_QUOTE_MARKS,
+    coerce_quote_reading_policy,
 )
 from roxy_auto_quote_roles import _AUTO_REPORTING_CLAUSES, _is_auto_reporting_subject, is_attached_auto_quote_policy
 from lara_auto_utterances import _AUTO_DUAL_USE_NOUNS, _AUTO_VOCAL_NOUNS
@@ -1375,13 +1376,13 @@ def get_auto_quote_gate_policy(segmentation, quoted_must_be_spoken, unquoted_mus
 def validate_segment_quality(source_text, entries, quote_analysis=None, *,
                              quoted_must_be_spoken=True,
                              unquoted_must_be_narrator=True, source_cut=None, auto_quote_roles=False,
-                             model_system=False, check_added_runs=True):
+                             model_system=False, check_added_runs=True, reading_policy=None):
     """Judge the rows as they are typed, and if they fail in the spelling of the book (#3784)."""
     source_text, entries, quote_analysis = get_marks_reading(source_text, entries, quote_analysis)
     options = dict(quoted_must_be_spoken=quoted_must_be_spoken,
                    unquoted_must_be_narrator=unquoted_must_be_narrator,
                    source_cut=source_cut, auto_quote_roles=auto_quote_roles, model_system=model_system,
-                   check_added_runs=check_added_runs)
+                   check_added_runs=check_added_runs, reading_policy=reading_policy)
     report = _validate_typed_segment_quality(source_text, entries, quote_analysis, **options)
     if not report["passed"] and (paired := (quote_analysis or {}).get("paired_text")):
         # A reply may keep a closer that nothing opened, as the source has it, or leave it out (#3244).
@@ -1392,7 +1393,10 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
             and isinstance(entries, list) and entries
             and report["findings"] and all(f["code"] in _ROW_QUOTE_CODES for f in report["findings"])
             and _is_local_dash_paste_candidate(source_text)):
-        local_auto = analyze_outer_quote_regions(source_text, allow_open_end=True, auto_quote_roles=True)
+        policy = coerce_quote_reading_policy(reading_policy)
+        local_auto = analyze_outer_quote_regions(
+            source_text, allow_open_end=True, auto_quote_roles=True,
+            **policy.as_standalone_kwargs(default_earlier=True))
         if _has_model_owned_marks(local_auto) or local_auto.get("released_dash_turns"):
             auto_report = _validate_typed_segment_quality(
                 source_text, entries, local_auto, **dict(options, auto_quote_roles=True))
@@ -1406,7 +1410,8 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
     if report["passed"] or not entries:
         return report
     if (all(finding["code"] in _ROW_QUOTE_CODES for finding in report["findings"])
-            and (reading := get_narrated_term_reading(source_text, entries, quote_analysis, auto_quote_roles))):
+            and (reading := get_narrated_term_reading(
+                source_text, entries, quote_analysis, auto_quote_roles, reading_policy=reading_policy))):
         # The marks of a narrated term say nothing about the dash turns beside it (#4471).
         without_terms = validate_segment_quality(*reading, **options)
         if without_terms["passed"]:
@@ -1435,14 +1440,17 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
             return divider_report
     if get_auto_quote_gate_policy("auto", quoted_must_be_spoken, unquoted_must_be_narrator, auto_quote_roles) is not True:
         return report
-    tag_analysis = quote_analysis or analyze_outer_quote_regions(source_text)
+    policy = coerce_quote_reading_policy(reading_policy)
+    tag_analysis = quote_analysis or analyze_outer_quote_regions(
+        source_text, **policy.as_standalone_kwargs(default_earlier=True))
     voiced = _get_voiced_retold_tags(source_text, reconciled, tag_analysis)
     if voiced is not reconciled:
         voiced_report = _validate_typed_segment_quality(source_text, voiced, quote_analysis, **options)
         if voiced_report["passed"]:
             return voiced_report
     spelled = get_book_spelled_rows(
-        source_text, reconciled, quote_analysis or analyze_outer_quote_regions(source_text, earlier_reading=False))
+        source_text, reconciled,
+        quote_analysis or analyze_outer_quote_regions(source_text, reading_policy=policy))
     if spelled is entries or spelled is cut_stripped or spelled is reconciled:
         return report
     spelled_report = _validate_typed_segment_quality(source_text, spelled, quote_analysis, **options)
@@ -1533,16 +1541,17 @@ def _get_hidden_pause_mismatch(source, entries, analysis):
 def _validate_typed_segment_quality(source_text, entries, quote_analysis=None, *,
                                     quoted_must_be_spoken=True,
                                     unquoted_must_be_narrator=True, source_cut=None, auto_quote_roles=False,
-                                    model_system=False, check_added_runs=True):
+                                    model_system=False, check_added_runs=True, reading_policy=None):
     """Keep the ordinary Step 1 verdict except for a proven pause (#3305)."""
     options = dict(quoted_must_be_spoken=quoted_must_be_spoken,
                    unquoted_must_be_narrator=unquoted_must_be_narrator,
                    source_cut=source_cut, auto_quote_roles=auto_quote_roles, model_system=model_system,
-                   check_added_runs=check_added_runs)
+                   check_added_runs=check_added_runs, reading_policy=reading_policy)
     analysis = quote_analysis
     if (get_auto_quote_gate_policy("auto", quoted_must_be_spoken, unquoted_must_be_narrator, auto_quote_roles) is True
             and isinstance(entries, list) and entries):
-        analysis = analysis or analyze_outer_quote_regions(source_text, earlier_reading=False)
+        policy = coerce_quote_reading_policy(reading_policy)
+        analysis = analysis or analyze_outer_quote_regions(source_text, reading_policy=policy)
         if model_system and any(is_model_system_row(row, True) for row in entries):
             unmasked, analysis = analysis, get_system_quote_analysis(
                 source_text, entries, analysis, auto_quote_roles=True)
@@ -1601,7 +1610,7 @@ def _get_pause_refusal(report, source_text, entries, analysis, mismatch):
 def _validate_segment_quality(source_text, entries, quote_analysis=None, *,
                               quoted_must_be_spoken=True,
                               unquoted_must_be_narrator=True, source_cut=None, auto_quote_roles=False,
-                              model_system=False, check_added_runs=True):
+                              model_system=False, check_added_runs=True, reading_policy=None):
     """Fidelity gate for pass 1 output [{type, text}]. Same recall/trigram math
     as the single-pass gate. The book can opt in to SYSTEM as a third type."""
     findings = []
@@ -1631,10 +1640,13 @@ def _validate_segment_quality(source_text, entries, quote_analysis=None, *,
                              "message": "Entry contains no speakable text."})
         output_parts.append(text)
 
+    policy = coerce_quote_reading_policy(reading_policy)
+    standalone_policy = policy.as_standalone_kwargs(default_earlier=True)
     system_rows = model_system and any(is_model_system_row(row, True) for row in entries)
     gate_source = source_text
     if system_rows:
-        analysis = quote_analysis or analyze_outer_quote_regions(source_text, auto_quote_roles=auto_quote_roles)
+        analysis = quote_analysis or analyze_outer_quote_regions(
+            source_text, auto_quote_roles=auto_quote_roles, **standalone_policy)
         quote_analysis = get_system_quote_analysis(source_text, entries, analysis, auto_quote_roles=auto_quote_roles)
         views = get_system_mask_views(quote_analysis)
         if len(views) > 1:
@@ -1642,7 +1654,7 @@ def _validate_segment_quality(source_text, entries, quote_analysis=None, *,
                 source_text, entries, view, quoted_must_be_spoken=quoted_must_be_spoken,
                 unquoted_must_be_narrator=unquoted_must_be_narrator, source_cut=source_cut,
                 auto_quote_roles=auto_quote_roles, model_system=model_system,
-                check_added_runs=check_added_runs) for view in views]
+                check_added_runs=check_added_runs, reading_policy=reading_policy) for view in views]
             return next((report for report in reports if not report["passed"]), reports[0])
         gate_source = quote_analysis.get("system_masked_source", source_text)
         # Fail closed: a row whose stray marks cannot be found is never read
@@ -1653,7 +1665,8 @@ def _validate_segment_quality(source_text, entries, quote_analysis=None, *,
     source_tokens = tokens(source_text)
     label_regions = None
     if any(isinstance(entry, dict) and entry.get("source_label") for entry in entries):
-        label_regions = (quote_analysis or analyze_outer_quote_regions(source_text)).get("regions", [])
+        label_regions = (quote_analysis or analyze_outer_quote_regions(
+            source_text, **standalone_policy)).get("regions", [])
         label_source = _get_label_rewritten_source(entries, label_regions)
         if label_source is not None:
             source_tokens = tokens(label_source)
@@ -1684,7 +1697,8 @@ def _validate_segment_quality(source_text, entries, quote_analysis=None, *,
     # segmentation passes one.
     analysis = quote_analysis
     if get_auto_quote_gate_policy("auto", quoted_must_be_spoken, unquoted_must_be_narrator, auto_quote_roles):
-        analysis = quote_analysis or analyze_outer_quote_regions(source_text, auto_quote_roles=auto_quote_roles)
+        analysis = quote_analysis or analyze_outer_quote_regions(
+            source_text, auto_quote_roles=auto_quote_roles, **standalone_policy)
         spans, freed = _get_auto_quote_gate_spans(gate_source, analysis, auto_quote_roles)
         if is_attached_auto_quote_policy(auto_quote_roles):
             quote_analysis = analysis
@@ -1728,7 +1742,8 @@ def _validate_segment_quality(source_text, entries, quote_analysis=None, *,
         quote_findings, quote_gate = _quote_region_findings(
             gate_source, entries, quote_analysis, model_system=model_system,
             quoted_must_be_spoken=quoted_must_be_spoken,
-            unquoted_must_be_narrator=unquoted_must_be_narrator)
+            unquoted_must_be_narrator=unquoted_must_be_narrator,
+            reading_policy=reading_policy)
     findings.extend(quote_findings)
     if label_regions is not None and not any(f["code"] == "quote_region_misclassified" for f in findings):
         label_mismatch, _ = _get_source_label_mismatch(entries, label_regions, model_system=model_system)

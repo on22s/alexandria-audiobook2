@@ -1,13 +1,21 @@
 from json_depth import SCRIPT_MAX_JSON_DEPTH, loads_bounded
 from script_recovery_guard import get_fenced_recovery_status
 from script_recovery_facts import get_saved_script_recovery_manifest, get_saved_source_proof
-from book_state_transaction import ensure_book_state, apply_book_state_locked
+from book_state_transaction import (
+    apply_book_state_locked,
+    ensure_book_state,
+    get_book_operation_token,
+)
+from collections import OrderedDict
+import copy
+from dataclasses import dataclass, field
 import hashlib
 import json
 import math
 import os
 import re
 import tempfile
+import threading
 from pathlib import Path
 from typing import Optional
 from fastapi import HTTPException
@@ -66,6 +74,7 @@ from three_pass_generate import (
     get_segment_chunk_digests,
     get_segment_chunk_records,
     get_prepared_source,
+    get_prepared_source_from_bytes,
     is_checkpoint_bound_to_spec,
     get_settled_marks_regions,
     has_voiced_label,
@@ -83,7 +92,9 @@ from three_pass_generate import (
     validate_three_pass_checkpoint,
 )
 from merge_integrity import get_source_preparation
-from script_selection_binding import capture_generation_selection
+from project_scope_files import MAX_SCOPE_METADATA_BYTES, MAX_SCRIPT_BYTES, capture_scope_file
+from roxy_quote_vocabulary import STEP1_READING_CURRENT, get_step1_reading_version, update_step1_reading
+from script_selection_binding import _read_source_snapshot, capture_generation_selection
 import run_spec_receipt
 import three_pass_run_spec
 from default_prompts import load_segment_prompts
@@ -152,9 +163,11 @@ def _refuse_cast_invalidated_recovery():
     )
 
 
-def get_current_generation_checkpoint(*, locked=False):
+def get_current_generation_checkpoint(*, locked=False, _preflight_error=None):
     """Read the committed checkpoint prefix, including durable indexed changes."""
     try:
+        if _preflight_error is not None:
+            raise _preflight_error
         return load_generation_delta_checkpoint(three_pass_checkpoint_path(SCRIPT_PATH),
                                                 locked=locked)
     except FileNotFoundError:
@@ -164,8 +177,425 @@ def get_current_generation_checkpoint(*, locked=False):
                             detail=f"Cannot read generation checkpoint: {redact_text(str(exc))}") from exc
 
 
+_RECOVERY_READ_CACHE_MAX = 16
+_RECOVERY_READ_CACHE_LOCK = threading.Lock()
+_RECOVERY_READ_CACHE = OrderedDict()
+
+
+def clear_recovery_read_cache():
+    """Clear cached read-only recovery verification responses."""
+    with _RECOVERY_READ_CACHE_LOCK:
+        _RECOVERY_READ_CACHE.clear()
+
+
+@dataclass
+class _RecoveryReadSnapshot:
+    manifest: Optional[dict]
+    state_default: object
+    has_receipt_binding: bool
+    needs_admission: bool
+    skip_admission: bool = False
+    manifest_exists: bool = False
+    manifest_sha256: Optional[str] = None
+    state_sha256: Optional[str] = None
+    checkpoint: object = None
+    checkpoint_exists: bool = False
+    checkpoint_extra_artifacts: list = field(default_factory=list)
+    checkpoint_digest: Optional[str] = None
+    recovery_state: Optional[dict] = None
+    receipt: Optional[dict] = None
+    receipt_sha256: Optional[str] = None
+    source_path: Optional[str] = None
+    source_raw_bytes: Optional[bytes] = None
+    source_raw_sha256: Optional[str] = None
+    source_error: Optional[BaseException] = None
+    has_live_selection: bool = False
+    live_selection: Optional[dict] = None
+    live_selection_error: Optional[BaseException] = None
+    regular_cast_sha256: Optional[str] = None
+    unbound_cast_sha256: Optional[str] = None
+    cast_parsed: Optional[dict] = None
+    config: Optional[dict] = None
+    config_sha256: Optional[str] = None
+    reasoning_effort: Optional[str] = None
+    prompts_sha256: Optional[str] = None
+    legacy_confirmation: Optional[dict] = None
+    strict_bytes: dict = field(default_factory=dict)
+    cacheable: bool = True
+
+
+def _json_sha256(value) -> Optional[str]:
+    try:
+        payload = json.dumps(value, sort_keys=True, ensure_ascii=False,
+                             allow_nan=False, separators=(",", ":")).encode("utf-8")
+    except (TypeError, ValueError, RecursionError):
+        return None
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _read_confined_bytes(root, path, *, limit, include_bytes=True):
+    """Read a regular file through plain-path, O_NOFOLLOW, and byte-limit guards."""
+    path_abs = Path(os.path.abspath(path))
+    root_abs = Path(os.path.abspath(root))
+    try:
+        relative = path_abs.relative_to(root_abs)
+        capture_root = root_abs
+    except ValueError:
+        capture_root = path_abs.parent
+        relative = Path(path_abs.name)
+    if not os.path.lexists(str(capture_root)):
+        return {'exists': False, 'sha256': None}, None
+    return capture_scope_file(capture_root, relative.as_posix(),
+                              limit=limit, include_bytes=include_bytes)
+
+
+def _snapshot_checkpoint_digest(checkpoint_path, header_sha256, extra_artifacts):
+    """Compute a content digest across the checkpoint header and any delta shards."""
+    if header_sha256 is None:
+        return None
+    if not extra_artifacts:
+        return header_sha256
+    hasher = hashlib.sha256()
+    hasher.update(header_sha256.encode("ascii"))
+    for artifact in extra_artifacts:
+        shard_dir = Path(artifact)
+        hasher.update(b"\0dir:")
+        hasher.update(shard_dir.name.encode("utf-8"))
+        for part in sorted(p for p in shard_dir.iterdir() if not p.name.startswith(".tmp_")):
+            proof, _ = _read_confined_bytes(DATA_DIR, str(part), limit=MAX_SCRIPT_BYTES,
+                                            include_bytes=False)
+            if not proof.get("exists") or not proof.get("sha256"):
+                raise ValueError("Generation checkpoint delta shard disappeared while snapshotting.")
+            hasher.update(b"\0part:")
+            hasher.update(part.name.encode("utf-8"))
+            hasher.update(b":")
+            hasher.update(proof["sha256"].encode("ascii"))
+    return hasher.hexdigest()
+
+
+def _is_recovery_read_unpatched():
+    return (
+        get_fenced_recovery_status is _DEFAULT_GET_FENCED_RECOVERY_STATUS
+        and get_script_recovery_manifest is _DEFAULT_GET_SCRIPT_RECOVERY_MANIFEST
+        and get_current_generation_checkpoint is _DEFAULT_GET_CURRENT_GENERATION_CHECKPOINT
+        and get_recovery_state is _DEFAULT_GET_RECOVERY_STATE
+        and _load_recovery_receipt is _DEFAULT_LOAD_RECOVERY_RECEIPT
+        and run_spec_receipt.load_receipt is _DEFAULT_RUN_SPEC_LOAD_RECEIPT
+        and _strict_artifact is _DEFAULT_STRICT_ARTIFACT
+        and capture_generation_selection is _DEFAULT_CAPTURE_GENERATION_SELECTION
+        and get_prepared_source is _DEFAULT_GET_PREPARED_SOURCE
+        and resolve_authoritative_run_spec is _DEFAULT_RESOLVE_AUTHORITATIVE_RUN_SPEC
+        and _completed_prefix_matches is _DEFAULT_COMPLETED_PREFIX_MATCHES
+        and _read_failure_admission is _DEFAULT_READ_FAILURE_ADMISSION
+        and ensure_recovery_identity_pair is _DEFAULT_ENSURE_RECOVERY_IDENTITY_PAIR
+        and load_app_config is _DEFAULT_LOAD_APP_CONFIG
+        and get_planned_request_context is _DEFAULT_GET_PLANNED_REQUEST_CONTEXT
+        and build_recovery_detail is _DEFAULT_BUILD_RECOVERY_DETAIL
+        and get_file_sha256 is _DEFAULT_GET_FILE_SHA256
+        and _get_regular_file_sha256 is _DEFAULT_GET_REGULAR_FILE_SHA256
+    )
+
+
+def _build_recovery_read_cache_key(snapshot: _RecoveryReadSnapshot, include_detail: bool, detail_only: bool):
+    if (not snapshot.cacheable
+            or snapshot.receipt is None
+            or (snapshot.receipt.get('spec') or {}).get('legacy_runtime', False)
+            or snapshot.source_error is not None
+            or snapshot.live_selection_error is not None
+            or snapshot.config_sha256 is None
+            or snapshot.state_sha256 is None):
+        return None
+    live_selection_digest = _json_sha256(snapshot.live_selection) if snapshot.has_live_selection else None
+    legacy_digest = _json_sha256(snapshot.legacy_confirmation) if snapshot.legacy_confirmation is not None else None
+    return (
+        os.path.abspath(DATA_DIR),
+        os.path.abspath(SCRIPT_PATH),
+        bool(include_detail),
+        bool(detail_only),
+        snapshot.manifest_exists,
+        snapshot.manifest_sha256,
+        snapshot.state_sha256,
+        snapshot.receipt_sha256,
+        snapshot.checkpoint_exists,
+        snapshot.checkpoint_digest,
+        snapshot.source_path,
+        snapshot.source_raw_sha256,
+        live_selection_digest,
+        snapshot.regular_cast_sha256,
+        snapshot.unbound_cast_sha256,
+        snapshot.config_sha256,
+        snapshot.reasoning_effort,
+        snapshot.prompts_sha256,
+        legacy_digest,
+    )
+
+
+def _cache_get_recovery_read(key):
+    with _RECOVERY_READ_CACHE_LOCK:
+        cached = _RECOVERY_READ_CACHE.get(key)
+        if cached is None:
+            return None
+        _RECOVERY_READ_CACHE.move_to_end(key)
+        return copy.deepcopy(cached)
+
+
+def _cache_put_recovery_read(key, response):
+    with _RECOVERY_READ_CACHE_LOCK:
+        _RECOVERY_READ_CACHE[key] = copy.deepcopy(response)
+        _RECOVERY_READ_CACHE.move_to_end(key)
+        while len(_RECOVERY_READ_CACHE) > _RECOVERY_READ_CACHE_MAX:
+            _RECOVERY_READ_CACHE.popitem(last=False)
+
+
+def _capture_recovery_read_snapshot(manifest, state, *, has_receipt_binding, needs_admission,
+                                    include_detail, detail_only) -> _RecoveryReadSnapshot:
+    """Capture a consistent, symlink-safe snapshot of recovery files under the book lock."""
+    snapshot = _RecoveryReadSnapshot(
+        manifest=manifest,
+        state_default=state,
+        has_receipt_binding=has_receipt_binding,
+        needs_admission=needs_admission,
+    )
+    checkpoint_path = three_pass_checkpoint_path(SCRIPT_PATH)
+    manifest_path = three_pass_manifest_path(SCRIPT_PATH)
+    snapshot.manifest_exists = os.path.lexists(manifest_path)
+
+    if not needs_admission:
+        if not detail_only and isinstance(state, dict) and state.get('script_generation_selection') is None:
+            try:
+                cp = get_current_generation_checkpoint(locked=True)
+            except HTTPException:
+                cp = None
+            if isinstance(cp, dict):
+                snapshot.legacy_confirmation = {
+                    'checkpoint_token': get_script_recovery_token(cp),
+                    'book_token': get_book_operation_token(DATA_DIR),
+                }
+        snapshot.cacheable = False
+        return snapshot
+
+    if manifest is None:
+        if (not isinstance(state, dict)
+                or not (_get_recovery_attempt_id(state) or _has_saved_receipt_identity(state))
+                or state.get('script_generation_input_file') != state.get('input_file_path')
+                or '_source_scope' in state):
+            snapshot.skip_admission = True
+            snapshot.cacheable = False
+            return snapshot
+        if run_spec_receipt.STATE_DIGEST not in state and snapshot.manifest_exists:
+            snapshot.skip_admission = True
+            snapshot.cacheable = False
+            return snapshot
+
+    # Manifest bytes + digest (bounded and symlink-safe).
+    if snapshot.manifest_exists:
+        try:
+            manifest_proof, manifest_raw = _read_confined_bytes(
+                DATA_DIR, manifest_path, limit=MAX_SCOPE_METADATA_BYTES, include_bytes=True)
+            snapshot.manifest_sha256 = manifest_proof.get('sha256')
+            if manifest_raw is not None:
+                snapshot.strict_bytes[manifest_path] = manifest_raw
+        except (OSError, ValueError) as exc:
+            snapshot.strict_bytes[manifest_path] = exc
+            snapshot.cacheable = False
+
+    # Checkpoint bytes + delta shard digests (bounded and symlink-safe).
+    snapshot.checkpoint_exists = os.path.lexists(checkpoint_path)
+    header_sha256 = None
+    checkpoint_preflight_error = None
+    if snapshot.checkpoint_exists:
+        try:
+            cp_proof, cp_raw = _read_confined_bytes(
+                DATA_DIR, checkpoint_path, limit=MAX_SCRIPT_BYTES, include_bytes=True)
+            header_sha256 = cp_proof.get('sha256')
+            if cp_raw is not None:
+                snapshot.strict_bytes[checkpoint_path] = cp_raw
+            snapshot.checkpoint_extra_artifacts = get_generation_checkpoint_artifacts(checkpoint_path)[1:]
+            snapshot.checkpoint_digest = _snapshot_checkpoint_digest(
+                checkpoint_path, header_sha256, snapshot.checkpoint_extra_artifacts)
+        except (OSError, ValueError) as exc:
+            snapshot.strict_bytes[checkpoint_path] = exc
+            snapshot.cacheable = False
+            checkpoint_preflight_error = exc
+    else:
+        try:
+            snapshot.checkpoint_extra_artifacts = get_generation_checkpoint_artifacts(checkpoint_path)[1:]
+        except (OSError, ValueError) as exc:
+            snapshot.cacheable = False
+            checkpoint_preflight_error = exc
+
+    snapshot.checkpoint = get_current_generation_checkpoint(
+        locked=True,
+        **({'_preflight_error': checkpoint_preflight_error}
+           if checkpoint_preflight_error is not None
+           and get_current_generation_checkpoint is _DEFAULT_GET_CURRENT_GENERATION_CHECKPOINT
+           else {}),
+    )
+
+    # State bytes + strict recovery state + receipt.
+    try:
+        state_proof, _ = _read_confined_bytes(
+            DATA_DIR, os.path.join(DATA_DIR, 'state.json'),
+            limit=MAX_SCOPE_METADATA_BYTES, include_bytes=False)
+        snapshot.state_sha256 = state_proof.get('sha256')
+    except (OSError, ValueError):
+        snapshot.cacheable = False
+    snapshot.recovery_state = get_recovery_state()
+    snapshot.receipt = _load_recovery_receipt(snapshot.recovery_state)
+    if snapshot.receipt is not None:
+        try:
+            receipt_proof, _ = _read_confined_bytes(
+                DATA_DIR, run_spec_receipt.receipt_path(DATA_DIR),
+                limit=MAX_SCOPE_METADATA_BYTES, include_bytes=False)
+            snapshot.receipt_sha256 = receipt_proof.get('sha256')
+        except (OSError, ValueError):
+            snapshot.receipt_sha256 = snapshot.receipt.get('sha256')
+            snapshot.cacheable = False
+
+    # Source raw bytes + live selection snapshot under the lock.
+    source_path = snapshot.recovery_state.get('input_file_path') if isinstance(snapshot.recovery_state, dict) else None
+    snapshot.source_path = source_path if isinstance(source_path, str) else None
+    if isinstance(source_path, str) and source_path:
+        try:
+            snapshot.source_raw_sha256, snapshot.source_raw_bytes = _read_source_snapshot(
+                source_path, include_bytes=True, owning_root=DATA_DIR)
+        except (OSError, ValueError) as exc:
+            snapshot.source_error = exc
+            snapshot.cacheable = False
+
+    if isinstance(snapshot.recovery_state, dict) and 'input_file_path' in snapshot.recovery_state:
+        snapshot.has_live_selection = True
+        if capture_generation_selection is _DEFAULT_CAPTURE_GENERATION_SELECTION:
+            if not isinstance(source_path, str) or not source_path:
+                snapshot.live_selection_error = ValueError('Missing source path')
+                snapshot.cacheable = False
+            elif snapshot.source_error is not None:
+                snapshot.live_selection_error = snapshot.source_error
+                snapshot.cacheable = False
+            else:
+                try:
+                    snapshot.live_selection = {
+                        'book_token': get_book_operation_token(DATA_DIR, state=snapshot.recovery_state),
+                        'source_path': source_path,
+                        'source_sha256': snapshot.source_raw_sha256,
+                    }
+                except (OSError, ValueError) as exc:
+                    snapshot.live_selection_error = exc
+                    snapshot.cacheable = False
+        else:
+            try:
+                snapshot.live_selection = capture_generation_selection(DATA_DIR, source_path)
+            except (OSError, ValueError) as exc:
+                snapshot.live_selection_error = exc
+                snapshot.cacheable = False
+
+    # Run cast snapshot (bounded and symlink-safe).
+    cast_path = get_run_cast_path()
+    try:
+        cast_proof, cast_raw = _read_confined_bytes(
+            DATA_DIR, cast_path, limit=MAX_SCOPE_METADATA_BYTES, include_bytes=False)
+        if cast_proof.get('exists'):
+            snapshot.regular_cast_sha256 = cast_proof.get('sha256')
+            snapshot.unbound_cast_sha256 = cast_proof.get('sha256')
+            if snapshot.receipt is None or (snapshot.receipt.get('spec') or {}).get('legacy_runtime'):
+                try:
+                    from three_pass_generate import load_cast
+                    snapshot.cast_parsed = load_cast(cast_path)
+                except (OSError, ValueError, UnicodeError):
+                    snapshot.cast_parsed = None
+    except (OSError, ValueError):
+        invalid = '<invalid-cast>' if os.path.lexists(cast_path) else None
+        snapshot.regular_cast_sha256 = invalid
+        snapshot.unbound_cast_sha256 = invalid
+        snapshot.cacheable = False
+
+    # Config and prompt snapshot.
+    snapshot.config = load_app_config(CONFIG_PATH)
+    snapshot.config_sha256 = _json_sha256(snapshot.config)
+    snapshot.reasoning_effort = (
+        get_active_llm_config(snapshot.config).get("reasoning_effort") or None
+        if get_active_reasoning_effort is _DEFAULT_GET_ACTIVE_REASONING_EFFORT
+        else get_active_reasoning_effort()
+    )
+    try:
+        segment_prompts = load_segment_prompts()
+        from three_pass_generate import resolve_attribute_prompt
+        attr_prompt = resolve_attribute_prompt(snapshot.config)
+        snapshot.prompts_sha256 = _json_sha256([segment_prompts, attr_prompt])
+    except (OSError, ValueError, TypeError):
+        snapshot.prompts_sha256 = None
+        snapshot.cacheable = False
+
+    if not detail_only and isinstance(state, dict) and state.get('script_generation_selection') is None:
+        if isinstance(snapshot.checkpoint, dict):
+            snapshot.legacy_confirmation = {
+                'checkpoint_token': get_script_recovery_token(snapshot.checkpoint),
+                'book_token': get_book_operation_token(DATA_DIR),
+            }
+
+    return snapshot
+
+
+def _format_script_recovery_response(manifest, state, evidence, *, include_detail, detail_only,
+                                     legacy_confirmation=None, snapshot=None):
+    failed = None
+    if evidence is not None:
+        checkpoint, retry_only, source_cut = evidence
+        if source_cut is not None:
+            diagnostic = (
+                build_recovery_detail(
+                    checkpoint,
+                    **({'_snapshot_config': snapshot.config}
+                       if snapshot is not None and build_recovery_detail is _DEFAULT_BUILD_RECOVERY_DETAIL
+                       else {}),
+                )
+                if detail_only and not retry_only else {}
+            )
+            return {**diagnostic, "recoverable": False, "start_over_required": True,
+                    "detail": source_cut["message"],
+                    "message_key": "safety.generation.recovery_source_cut"}
+        if detail_only and retry_only and checkpoint.get('failed'):
+            _refuse_recovery_identity(field='mode.detail_only')
+        # A missing manifest is a read-only Retry candidate. The
+        # worker still owns publication of the real failure evidence.
+        if manifest is None:
+            manifest = {'status': 'incomplete'}
+        if not retry_only:
+            failed = checkpoint
+    detail_kwargs = ({'_snapshot_config': snapshot.config}
+                     if snapshot is not None and build_recovery_detail is _DEFAULT_BUILD_RECOVERY_DETAIL
+                     else {})
+    if detail_only:
+        return ({"recoverable": True, **build_recovery_detail(failed, **detail_kwargs)}
+                if failed is not None else {"recoverable": False})
+    if manifest is None:
+        return {"recoverable": False}
+    failures = manifest.get("diagnostic_failures") or []
+    try:
+        unchecked_count = get_three_pass_unchecked_count(manifest)
+        unchecked_count_valid = True
+    except ValueError:
+        unchecked_count = None
+        unchecked_count_valid = False
+    response = {
+        "recoverable": True,
+        "status": manifest["status"],
+        "failed_pass": manifest.get("failed_pass"),
+        "failed_chunk": manifest.get("failed_chunk"),
+        "failure_count": len(failures),
+        "unchecked_count": unchecked_count,
+        "unchecked_count_valid": unchecked_count_valid,
+    }
+    if legacy_confirmation is not None:
+        response['legacy_confirmation'] = legacy_confirmation
+    if include_detail:
+        response["detail"] = ({"recoverable": True, **build_recovery_detail(failed, **detail_kwargs)}
+                              if failed is not None else None)
+    return response
+
+
 def ensure_script_recovery_response(include_detail=False, *, detail_only=False):
-    """Read metadata and optional failed-unit detail under one book guard."""
+    """Read metadata and optional failed-unit detail with verification outside the book lock."""
     with ensure_book_state(DATA_DIR), file_lock(three_pass_checkpoint_path(SCRIPT_PATH)):
         # The shared decision fences first, even when a manifest holds failed
         # work, so summary and detail never disagree on the Start Over action.
@@ -177,64 +607,49 @@ def ensure_script_recovery_response(include_detail=False, *, detail_only=False):
         has_receipt_binding = (run_spec_receipt.STATE_DIGEST in state
                                or os.path.lexists(run_spec_receipt.receipt_path(DATA_DIR))
                                or 'run_spec_sha256' in (manifest or {}))
-        failed = None
-        if (include_detail or detail_only or manifest is None or has_receipt_binding
-                or isinstance(manifest.get('fingerprint'), dict) or 'progress' in manifest):
+        needs_admission = bool(
+            include_detail or detail_only or manifest is None or has_receipt_binding
+            or isinstance(manifest.get('fingerprint'), dict) or 'progress' in manifest
+        )
+        if needs_admission and _read_failure_admission is not _DEFAULT_READ_FAILURE_ADMISSION:
             evidence = _read_failure_admission(manifest, locked=True, allow_retry_only=True)
-            if evidence is not None:
-                checkpoint, retry_only, source_cut = evidence
-                if source_cut is not None:
-                    diagnostic = (build_recovery_detail(checkpoint)
-                                  if detail_only and not retry_only else {})
-                    return {**diagnostic, "recoverable": False, "start_over_required": True,
-                            "detail": source_cut["message"],
-                            "message_key": "safety.generation.recovery_source_cut"}
-                if detail_only and retry_only and checkpoint.get('failed'):
-                    _refuse_recovery_identity(field='mode.detail_only')
-                # A missing manifest is a read-only Retry candidate. The
-                # worker still owns publication of the real failure evidence.
-                if manifest is None:
-                    manifest = {'status': 'incomplete'}
-                if not retry_only:
-                    failed = checkpoint
-        if detail_only:
-            return ({"recoverable": True, **build_recovery_detail(failed)}
-                    if failed is not None else {"recoverable": False})
-        if manifest is None:
-            return {"recoverable": False}
-        failures = manifest.get("diagnostic_failures") or []
-        try:
-            unchecked_count = get_three_pass_unchecked_count(manifest)
-            unchecked_count_valid = True
-        except ValueError:
-            unchecked_count = None
-            unchecked_count_valid = False
-        response = {
-            "recoverable": True,
-            "status": manifest["status"],
-            "failed_pass": manifest.get("failed_pass"),
-            "failed_chunk": manifest.get("failed_chunk"),
-            "failure_count": len(failures),
-            "unchecked_count": unchecked_count,
-            "unchecked_count_valid": unchecked_count_valid,
-        }
-        if isinstance(state, dict) and state.get('script_generation_selection') is None:
-            try:
-                checkpoint = get_current_generation_checkpoint(locked=True)
-            except HTTPException:
-                # Metadata remains useful when the checkpoint is corrupt;
-                # do not offer confirmation without a readable checkpoint.
-                checkpoint = None
-            if isinstance(checkpoint, dict):
-                from book_state_transaction import get_book_operation_token
-                response['legacy_confirmation'] = {
-                    'checkpoint_token': get_script_recovery_token(checkpoint),
-                    'book_token': get_book_operation_token(DATA_DIR),
-                }
-        if include_detail:
-            response["detail"] = ({"recoverable": True, **build_recovery_detail(failed)}
-                                  if failed is not None else None)
-        return response
+            legacy_confirmation = None
+            if not detail_only and isinstance(state, dict) and state.get('script_generation_selection') is None:
+                try:
+                    checkpoint = get_current_generation_checkpoint(locked=True)
+                except HTTPException:
+                    checkpoint = None
+                if isinstance(checkpoint, dict):
+                    legacy_confirmation = {
+                        'checkpoint_token': get_script_recovery_token(checkpoint),
+                        'book_token': get_book_operation_token(DATA_DIR),
+                    }
+            return _format_script_recovery_response(
+                manifest, state, evidence, include_detail=include_detail,
+                detail_only=detail_only, legacy_confirmation=legacy_confirmation)
+        snapshot = _capture_recovery_read_snapshot(
+            manifest, state, has_receipt_binding=has_receipt_binding,
+            needs_admission=needs_admission, include_detail=include_detail,
+            detail_only=detail_only)
+
+    cache_key = (_build_recovery_read_cache_key(snapshot, include_detail, detail_only)
+                 if _is_recovery_read_unpatched() else None)
+    if cache_key is not None:
+        cached = _cache_get_recovery_read(cache_key)
+        if cached is not None:
+            return cached
+
+    evidence = None
+    if snapshot.needs_admission and not snapshot.skip_admission:
+        evidence = _read_failure_admission(
+            snapshot.manifest, locked=False, allow_retry_only=True, snapshot=snapshot)
+    response = _format_script_recovery_response(
+        snapshot.manifest, snapshot.state_default, evidence,
+        include_detail=include_detail, detail_only=detail_only,
+        legacy_confirmation=snapshot.legacy_confirmation, snapshot=snapshot)
+    if cache_key is not None:
+        _cache_put_recovery_read(cache_key, response)
+    return response
 
 
 def _ensure_failed_unit_shape(checkpoint):
@@ -278,53 +693,57 @@ def _ensure_failed_unit_shape(checkpoint):
             _refuse_recovery_evidence(field='checkpoint.failed.indices.shape')
 
 
-def _read_failure_admission(manifest, *, locked=False, allow_retry_only=False):
+def _read_failure_admission(manifest, *, locked=False, allow_retry_only=False, snapshot=None):
     """Return a validated failure, its Retry-only flag and any source cut."""
     if manifest is None:
-        state = safe_load_json(os.path.join(DATA_DIR, 'state.json'), {})
+        state = (snapshot.state_default if snapshot is not None
+                 else safe_load_json(os.path.join(DATA_DIR, 'state.json'), {}))
         if (not isinstance(state, dict)
                 or not (_get_recovery_attempt_id(state) or _has_saved_receipt_identity(state))
                 or state.get('script_generation_input_file') != state.get('input_file_path')
                 or '_source_scope' in state):
             return None
-        if (run_spec_receipt.STATE_DIGEST not in state
-                and os.path.lexists(three_pass_manifest_path(SCRIPT_PATH))):
+        manifest_exists = (snapshot.manifest_exists if snapshot is not None
+                           else os.path.lexists(three_pass_manifest_path(SCRIPT_PATH)))
+        if (run_spec_receipt.STATE_DIGEST not in state and manifest_exists):
             return None
-    checkpoint = get_current_generation_checkpoint(locked=locked)
-    state = get_recovery_state()
-    receipt = _load_recovery_receipt(state)
+    checkpoint = (snapshot.checkpoint if snapshot is not None
+                  else get_current_generation_checkpoint(locked=locked))
+    state = snapshot.recovery_state if snapshot is not None else get_recovery_state()
+    receipt = snapshot.receipt if snapshot is not None else _load_recovery_receipt(state)
     if not isinstance(checkpoint, dict):
-        _get_recovery_provenance(checkpoint, manifest, state, receipt)
+        _get_recovery_provenance(checkpoint, manifest, state, receipt, snapshot=snapshot)
         return None
     stage = checkpoint.get('stage')
     if not isinstance(stage, str) and stage is not None:
         _refuse_recovery_identity(field='checkpoint.stage')
     if manifest is None and receipt is None:
-        _get_recovery_provenance(checkpoint, None, state, None)
-        source_cut = _get_interrupted_legacy_cut(checkpoint, state)
+        _get_recovery_provenance(checkpoint, None, state, None, snapshot=snapshot)
+        source_cut = _get_interrupted_legacy_cut(checkpoint, state, snapshot=snapshot)
         if source_cut:
             if not allow_retry_only:
                 _refuse_source_cut()
             return checkpoint, True, source_cut
         return None
     if stage not in _FAILED_STAGE_PASSES:
-        provenance = _get_recovery_provenance(checkpoint, manifest, state, receipt)
+        provenance = _get_recovery_provenance(checkpoint, manifest, state, receipt, snapshot=snapshot)
         if (allow_retry_only and receipt and checkpoint['chunks_done'] > 0
                 and (manifest is not None or (provenance == 'pending'
                      and _can_retry_pending_checkpoint(checkpoint, state, receipt)))):
-            prepared, verified = _get_verified_recovery_source(state, receipt)
-            _ensure_current_recovery_selection(state)
+            prepared, verified = _get_verified_recovery_source(state, receipt, snapshot=snapshot)
+            _ensure_current_recovery_selection(state, snapshot=snapshot)
             spec = verified['spec']
             records = _get_admitted_chunk_records(prepared, spec)
             return checkpoint, True, _get_verified_checkpoint_cut(checkpoint, records, spec)
         return None
     failed = checkpoint.get("failed")
     if not isinstance(failed, dict) or not (failed.get("source") or failed.get("entries")):
-        _get_recovery_provenance(checkpoint, manifest, state, receipt)
+        _get_recovery_provenance(checkpoint, manifest, state, receipt, snapshot=snapshot)
         return None
     _ensure_failed_unit_shape(checkpoint)
     _, _, retry_only, _, source_cut, _ = ensure_recovery_identity_pair(
-        checkpoint, manifest, state, allow_retry_only=allow_retry_only)
+        checkpoint, manifest, state, allow_retry_only=allow_retry_only,
+        **({'snapshot': snapshot} if snapshot is not None else {}))
     return checkpoint, retry_only, source_cut
 
 
@@ -398,7 +817,7 @@ def get_recovery_error_message(record):
     }
 
 
-def build_recovery_detail(checkpoint):
+def build_recovery_detail(checkpoint, *, _snapshot_config=None):
     """What the recovery panel shows for the failed chunk (issue #522 s23):
     where it failed, every attempt with its HTTP status and category, the
     chunk's source, and the exact pass-1 prompt so it can be copied."""
@@ -430,7 +849,10 @@ def build_recovery_detail(checkpoint):
                       "recombination_rejected", "api_error"):
             diagnostics["stop_reason"] = reason
     last = attempts[-1] if attempts else {}
-    llm = get_active_llm_config(load_app_config(CONFIG_PATH))
+    config = (_snapshot_config
+              if _snapshot_config is not None and load_app_config is _DEFAULT_LOAD_APP_CONFIG
+              else load_app_config(CONFIG_PATH))
+    llm = get_active_llm_config(config)
     if failed.get("pass") in ("attribute", "instruct"):
         entries = failed.get("entries") or []
         if failed["pass"] == "attribute":
@@ -679,8 +1101,13 @@ def _strict_json(raw):
                           ValueError('invalid numeric constant')))
 
 
-def _strict_artifact(path, field):
+def _strict_artifact(path, field, *, snapshot=None):
     try:
+        if snapshot is not None and path in snapshot.strict_bytes:
+            raw = snapshot.strict_bytes[path]
+            if isinstance(raw, BaseException):
+                raise raw
+            return _strict_json(raw)
         return _strict_json(Path(path).read_bytes())
     except (OSError, UnicodeDecodeError, ValueError, RecursionError):
         _refuse_recovery_identity(field=field)
@@ -782,7 +1209,8 @@ def _get_verified_checkpoint_cut(checkpoint, admitted_records, spec, *, legacy=F
             quote_resolutions=quote_resolutions,
             resolutions=(get_missing_resolutions(quote_resolutions) if is_missing_resolutions(checkpoint)
                          else checkpoint.get('resolutions')),
-            segment_chunk_counts=checkpoint.get('segment_chunk_counts')):
+            segment_chunk_counts=checkpoint.get('segment_chunk_counts'),
+            step1_reading=checkpoint.get('step1_reading')):
         _refuse_recovery_evidence(field='checkpoint.segmented')
     params = spec['params']
     # Older workers could save the failed unit's quote controls without a
@@ -873,13 +1301,20 @@ def _get_resumed_run_config(config, saved_receipt):
 
 def resolve_authoritative_run_spec(prepared_text, input_file, options, captured, run_id, *,
                                    legacy_runtime=False, saved_receipt=None, verify_runtime=False, legacy_layout=False,
-                                   native_plan=False, native_identity=None):
+                                   native_plan=False, native_identity=None, _snapshot=None):
     """Rebuild the run identity from source + saved settings, not artifacts."""
-    config = _get_resumed_run_config(load_app_config(CONFIG_PATH), saved_receipt)
+    raw_config = (_snapshot.config
+                  if _snapshot is not None and load_app_config is _DEFAULT_LOAD_APP_CONFIG
+                  else load_app_config(CONFIG_PATH))
+    config = _get_resumed_run_config(raw_config, saved_receipt)
     settings = resolve_three_pass_generation_settings(
         config, bracket_roles=options.get('bracket_roles'), model_system=is_model_system_allowed(options))
     llm = get_active_llm_config(config)
-    reasoning_effort = get_active_reasoning_effort()
+    reasoning_effort = (
+        _snapshot.reasoning_effort
+        if _snapshot is not None
+        else get_active_reasoning_effort()
+    )
     effective_context = llm.get('context_length')
     if legacy_runtime or saved_receipt is None or verify_runtime:
         observed = get_planned_request_context(config)
@@ -925,7 +1360,11 @@ def resolve_authoritative_run_spec(prepared_text, input_file, options, captured,
         saved_identity = saved_receipt['fingerprint'] if saved_receipt is not None else native_identity
 
         def get_legacy_fingerprint(run_params):
-            cast = load_cast(get_run_cast_path()) if run_params.cast_aliases and cast_sha256 else {}
+            if run_params.cast_aliases and cast_sha256:
+                cast = (_snapshot.cast_parsed if _snapshot is not None and _snapshot.cast_parsed is not None
+                        else load_cast(get_run_cast_path()))
+            else:
+                cast = {}
             identity_params = replace(
                 run_params, literal_source_preserving=options.get('literal_source_preserving', False),
                 cast_alias_groups=cast.get('alias_groups'))
@@ -1082,22 +1521,25 @@ def _can_retry_pending_checkpoint(checkpoint, state, receipt):
                  or receipt.get('pending_manifest_recovery') is True))
 
 
-def _get_interrupted_legacy_cut(checkpoint, state):
+def _get_interrupted_legacy_cut(checkpoint, state, *, snapshot=None):
     """Identify a proved cut before a pre-receipt worker wrote its first manifest."""
+    manifest_exists = (snapshot.manifest_exists if snapshot is not None
+                       else os.path.lexists(three_pass_manifest_path(SCRIPT_PATH)))
     if (not isinstance(checkpoint, dict) or checkpoint.get('stage') not in ('segment', 'attribute', 'instruct')
             or not isinstance(checkpoint.get('fingerprint'), dict)
-            or os.path.lexists(three_pass_manifest_path(SCRIPT_PATH))
+            or manifest_exists
             or not _get_recovery_attempt_id(state)
             or not isinstance(state.get('script_generation_selection'), dict)
             or not isinstance(state.get('script_generation_options'), dict)
             or state.get('script_generation_input_file') != state.get('input_file_path')
             or '_source_scope' in state):
         return None
-    _strict_artifact(three_pass_checkpoint_path(SCRIPT_PATH), 'checkpoint.read')
+    _strict_artifact(three_pass_checkpoint_path(SCRIPT_PATH), 'checkpoint.read',
+                     **({'snapshot': snapshot} if snapshot is not None else {}))
     _ensure_checkpoint_admission_shape(checkpoint)
-    _ensure_current_recovery_selection(state)
+    _ensure_current_recovery_selection(state, snapshot=snapshot)
     prepared, verified = _get_verified_recovery_source(
-        state, None, legacy_runtime=True, native_checkpoint=checkpoint)
+        state, None, legacy_runtime=True, native_checkpoint=checkpoint, snapshot=snapshot)
     if get_run_fingerprint_identity(checkpoint['fingerprint']) != get_run_fingerprint_identity(
             get_receipt_checkpoint_fingerprint(verified)):
         # The worker owns resume with older settings that cannot be reconstructed.
@@ -1124,7 +1566,7 @@ def _can_upgrade_failed_legacy(checkpoint, manifest, state):
             and manifest.get('run_id') == run_id)
 
 
-def _get_recovery_provenance(checkpoint, manifest, state, receipt):
+def _get_recovery_provenance(checkpoint, manifest, state, receipt, *, snapshot=None):
     """Verify the checkpoint and identify its manifest under the admitted attempt."""
     run_id = _get_recovery_attempt_id(state, receipt)
     manifest_id = manifest.get('run_id') if manifest is not None else None
@@ -1143,10 +1585,12 @@ def _get_recovery_provenance(checkpoint, manifest, state, receipt):
                                   found=receipt['sha256'])
 
     path = three_pass_manifest_path(SCRIPT_PATH)
-    if manifest is None and os.path.lexists(path):
+    manifest_exists = snapshot.manifest_exists if snapshot is not None else os.path.lexists(path)
+    if manifest is None and manifest_exists:
         _refuse_recovery_identity(field='manifest.read')
     if manifest is not None:
-        if _strict_artifact(path, 'manifest.read') != manifest:
+        if _strict_artifact(path, 'manifest.read',
+                            **({'snapshot': snapshot} if snapshot is not None else {})) != manifest:
             _refuse_recovery_identity(field='manifest.changed')
         if _has_nonfinite(manifest):
             _refuse_recovery_identity(field='manifest.nonfinite')
@@ -1160,12 +1604,15 @@ def _get_recovery_provenance(checkpoint, manifest, state, receipt):
         _refuse_recovery_identity(field='receipt.prior_manifest_sha256.shape')
     checkpoint_path = three_pass_checkpoint_path(SCRIPT_PATH)
     if checkpoint is None:
+        cp_exists = snapshot.checkpoint_exists if snapshot is not None else os.path.lexists(checkpoint_path)
+        extra_artifacts = (snapshot.checkpoint_extra_artifacts if snapshot is not None
+                           else get_generation_checkpoint_artifacts(checkpoint_path)[1:])
         if (manifest is not None or pin is not None or receipt.get('manifest_at_start') is not None
-                or os.path.lexists(checkpoint_path)
-                or get_generation_checkpoint_artifacts(checkpoint_path)[1:]):
+                or cp_exists or extra_artifacts):
             _refuse_recovery_identity(field='checkpoint.missing')
         return 'pending'
-    _strict_artifact(checkpoint_path, 'checkpoint.read')
+    _strict_artifact(checkpoint_path, 'checkpoint.read',
+                     **({'snapshot': snapshot} if snapshot is not None else {}))
     _ensure_checkpoint_admission_shape(checkpoint)
     try:
         expected_fingerprint = get_receipt_checkpoint_fingerprint(receipt)
@@ -1212,9 +1659,14 @@ _FAILED_STAGE_PASSES = {
 }
 
 
-def _ensure_current_recovery_selection(state):
+def _ensure_current_recovery_selection(state, *, snapshot=None):
     try:
-        selection = capture_generation_selection(DATA_DIR, state['input_file_path'])
+        if snapshot is not None and snapshot.has_live_selection:
+            if snapshot.live_selection_error is not None:
+                raise snapshot.live_selection_error
+            selection = snapshot.live_selection
+        else:
+            selection = capture_generation_selection(DATA_DIR, state['input_file_path'])
     except (OSError, ValueError) as error:
         _refuse_recovery_identity(error, field='selection.read')
     if selection != state.get('script_generation_selection'):
@@ -1222,7 +1674,8 @@ def _ensure_current_recovery_selection(state):
                                   found=selection)
 
 
-def _get_verified_recovery_source(state, receipt, *, legacy_runtime=False, native_checkpoint=None):
+def _get_verified_recovery_source(state, receipt, *, legacy_runtime=False, native_checkpoint=None,
+                                  snapshot=None):
     legacy = receipt is None
     source_path = state.get('input_file_path')
     selection = state.get('script_generation_selection')
@@ -1235,10 +1688,20 @@ def _get_verified_recovery_source(state, receipt, *, legacy_runtime=False, nativ
     if not isinstance(options, dict):
         _refuse_recovery_identity(field='options.shape')
     try:
-        prepared_text, _ = get_prepared_source(
-            source_path, options.get('strip_front_matter'), owning_root=DATA_DIR,
-            recovery_proof=get_saved_source_proof(selection, receipt, native_checkpoint),
-            expected_source_sha256=source_sha256 if receipt is not None else None)
+        if (snapshot is not None and get_prepared_source is _DEFAULT_GET_PREPARED_SOURCE
+                and snapshot.source_path == source_path):
+            if snapshot.source_error is not None:
+                raise snapshot.source_error
+            prepared_text, _, _ = get_prepared_source_from_bytes(
+                snapshot.source_raw_bytes, snapshot.source_raw_sha256,
+                source_path, options.get('strip_front_matter'),
+                recovery_proof=get_saved_source_proof(selection, receipt, native_checkpoint),
+                expected_source_sha256=source_sha256 if receipt is not None else None)
+        else:
+            prepared_text, _ = get_prepared_source(
+                source_path, options.get('strip_front_matter'), owning_root=DATA_DIR,
+                recovery_proof=get_saved_source_proof(selection, receipt, native_checkpoint),
+                expected_source_sha256=source_sha256 if receipt is not None else None)
         recomputed = resolve_authoritative_run_spec(
             prepared_text, source_path, options, captured={
                 'book_token': book_token, 'source_sha256': source_sha256},
@@ -1246,7 +1709,10 @@ def _get_verified_recovery_source(state, receipt, *, legacy_runtime=False, nativ
             legacy_layout=legacy, native_plan=get_native_checkpoint_plan(native_checkpoint),
             native_identity=(native_checkpoint or {}).get('fingerprint'),
             legacy_runtime=(legacy_runtime if legacy
-                            else receipt['spec'].get('legacy_runtime', False)))
+                            else receipt['spec'].get('legacy_runtime', False)),
+            **({'_snapshot': snapshot}
+               if snapshot is not None and resolve_authoritative_run_spec is _DEFAULT_RESOLVE_AUTHORITATIVE_RUN_SPEC
+               else {}))
     except (OSError, ValueError, TypeError):
         _refuse_recovery_identity(field='prepared_source.read')
     if not legacy:
@@ -1261,18 +1727,21 @@ def _get_verified_recovery_source(state, receipt, *, legacy_runtime=False, nativ
     return prepared_text, recomputed
 
 
-def ensure_recovery_identity_pair(checkpoint, manifest, state, *, allow_retry_only=False):
+def ensure_recovery_identity_pair(checkpoint, manifest, state, *, allow_retry_only=False,
+                                  snapshot=None):
     """Validate failure evidence and distinguish a pending manifest from manual recovery."""
     for name, value in (('checkpoint', checkpoint), ('manifest', manifest), ('state', state)):
         if _has_nonfinite(value):
             _refuse_recovery_identity(field=name + '.nonfinite')
-    _strict_artifact(three_pass_checkpoint_path(SCRIPT_PATH), 'checkpoint.read')
-    receipt = _load_recovery_receipt(state)
-    provenance = _get_recovery_provenance(checkpoint, manifest, state, receipt)
+    _strict_artifact(three_pass_checkpoint_path(SCRIPT_PATH), 'checkpoint.read',
+                     **({'snapshot': snapshot} if snapshot is not None else {}))
+    receipt = snapshot.receipt if snapshot is not None else _load_recovery_receipt(state)
+    provenance = _get_recovery_provenance(checkpoint, manifest, state, receipt, snapshot=snapshot)
     if receipt is None:
         if manifest is None:
             _refuse_recovery_identity(field='manifest.missing')
-        if _strict_artifact(three_pass_manifest_path(SCRIPT_PATH), 'manifest.read') != manifest:
+        if _strict_artifact(three_pass_manifest_path(SCRIPT_PATH), 'manifest.read',
+                            **({'snapshot': snapshot} if snapshot is not None else {})) != manifest:
             _refuse_recovery_identity(field='manifest.changed')
     manifest = manifest or {}
     failed = checkpoint.get("failed")
@@ -1294,7 +1763,7 @@ def ensure_recovery_identity_pair(checkpoint, manifest, state, *, allow_retry_on
         _refuse_recovery_identity(field='checkpoint.fingerprint.legacy_shape')
     prepared_text, recomputed = _get_verified_recovery_source(
         state, receipt, legacy_runtime=isinstance(checkpoint.get('fingerprint'), dict),
-        native_checkpoint=checkpoint if legacy else None)
+        native_checkpoint=checkpoint if legacy else None, snapshot=snapshot)
     fingerprint = recomputed['fingerprint'] if legacy else receipt['fingerprint']
     chunk_count = recomputed['chunk_count'] if legacy else receipt['chunk_count']
     checkpoint_fingerprint = checkpoint.get("fingerprint")
@@ -1311,7 +1780,7 @@ def ensure_recovery_identity_pair(checkpoint, manifest, state, *, allow_retry_on
             validate_three_pass_checkpoint(checkpoint, chunk_count)
         except (OSError, ValueError) as error:
             _refuse_recovery_identity(error, field='checkpoint.invalid')
-        _ensure_current_recovery_selection(state)
+        _ensure_current_recovery_selection(state, snapshot=snapshot)
     spec = recomputed['spec']
     if isinstance(checkpoint_fingerprint, str) and checkpoint_fingerprint:
         fingerprint = checkpoint_fingerprint
@@ -1376,7 +1845,11 @@ def ensure_recovery_identity_pair(checkpoint, manifest, state, *, allow_retry_on
                 _refuse_recovery_identity(field='checkpoint.failed.cast_sha256', expected=manifest_cast,
                                           found=failed_cast)
             if failed_cast is None:
-                unbound_cast = get_file_sha256(get_run_cast_path())
+                unbound_cast = (
+                    snapshot.unbound_cast_sha256
+                    if snapshot is not None and get_file_sha256 is _DEFAULT_GET_FILE_SHA256
+                    else get_file_sha256(get_run_cast_path())
+                )
                 if unbound_cast is not None:
                     _refuse_recovery_identity(field='cast.unbound', expected=None, found=unbound_cast)
     progress = manifest.get("progress")
@@ -1481,7 +1954,11 @@ def ensure_recovery_identity_pair(checkpoint, manifest, state, *, allow_retry_on
             _refuse_recovery_identity(field='spec.cast_sha256', expected=admitted_cast,
                                       found=failed.get('cast_sha256'))
         cast_path = get_run_cast_path()
-        live_cast = _get_regular_file_sha256(cast_path)
+        live_cast = (
+            snapshot.regular_cast_sha256
+            if snapshot is not None and _get_regular_file_sha256 is _DEFAULT_GET_REGULAR_FILE_SHA256
+            else _get_regular_file_sha256(cast_path)
+        )
         if live_cast != admitted_cast:
             _refuse_recovery_identity(field='cast', expected=admitted_cast, found=live_cast)
 
@@ -1939,6 +2416,14 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                 else:
                     chunk_counts.append(len(rows))
                 checkpoint["segment_chunk_counts"] = chunk_counts
+            chunk_version = (get_step1_reading_version(chunk_analysis)
+                             if chunk_analysis is not None else STEP1_READING_CURRENT)
+            updated_reading = update_step1_reading(
+                checkpoint.get("step1_reading"), failed["chunk"] - 1, chunk_version)
+            if updated_reading is not None:
+                checkpoint["step1_reading"] = updated_reading
+            else:
+                checkpoint.pop("step1_reading", None)
             resolutions = list(checkpoint.get("resolutions") or [])
             if len(resolutions) >= failed["chunk"]:
                 resolutions[failed["chunk"] - 1] = resolution
@@ -2006,3 +2491,24 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                                 before_replace=_recovery_boundary_guard(admission_snapshot))
     return {"accepted": True, **unit, "chunks_done": checkpoint["chunks_done"],
             "resolution": resolution}
+
+
+_DEFAULT_GET_FENCED_RECOVERY_STATUS = get_fenced_recovery_status
+_DEFAULT_GET_SCRIPT_RECOVERY_MANIFEST = get_script_recovery_manifest
+_DEFAULT_GET_CURRENT_GENERATION_CHECKPOINT = get_current_generation_checkpoint
+_DEFAULT_GET_RECOVERY_STATE = get_recovery_state
+_DEFAULT_LOAD_RECOVERY_RECEIPT = _load_recovery_receipt
+_DEFAULT_RUN_SPEC_LOAD_RECEIPT = run_spec_receipt.load_receipt
+_DEFAULT_STRICT_ARTIFACT = _strict_artifact
+_DEFAULT_CAPTURE_GENERATION_SELECTION = capture_generation_selection
+_DEFAULT_GET_PREPARED_SOURCE = get_prepared_source
+_DEFAULT_RESOLVE_AUTHORITATIVE_RUN_SPEC = resolve_authoritative_run_spec
+_DEFAULT_COMPLETED_PREFIX_MATCHES = _completed_prefix_matches
+_DEFAULT_READ_FAILURE_ADMISSION = _read_failure_admission
+_DEFAULT_ENSURE_RECOVERY_IDENTITY_PAIR = ensure_recovery_identity_pair
+_DEFAULT_LOAD_APP_CONFIG = load_app_config
+_DEFAULT_GET_ACTIVE_REASONING_EFFORT = get_active_reasoning_effort
+_DEFAULT_GET_PLANNED_REQUEST_CONTEXT = get_planned_request_context
+_DEFAULT_BUILD_RECOVERY_DETAIL = build_recovery_detail
+_DEFAULT_GET_FILE_SHA256 = get_file_sha256
+_DEFAULT_GET_REGULAR_FILE_SHA256 = _get_regular_file_sha256

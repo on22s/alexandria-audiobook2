@@ -16,6 +16,7 @@ from dataclasses import replace
 from itertools import islice
 from qwen_align import is_scene_quote_policy
 from generate_script import split_into_chunk_records
+from roxy_quote_vocabulary import STEP1_READING_POLICIES
 from roxy_system_quotes import _LOOSE_MARK, AdmittedSpeechStart
 from dialogue_spans import _PAIRED_MARK_RE
 from bracket_roles import (
@@ -1482,6 +1483,26 @@ def validate_three_pass_checkpoint(data, chunk_count=None):
             require(all((count == 0) == ((index + 1) in failed_chunk_set)
                         for index, count in enumerate(segment_chunk_counts)),
                     "segment_chunk_counts failed chunks")
+    if "step1_reading" in data:
+        step1_reading = data.get("step1_reading")
+        if isinstance(step1_reading, str):
+            require(step1_reading in STEP1_READING_POLICIES, "step1_reading")
+            require(not failed_chunks, "step1_reading failed chunks")
+        else:
+            require(
+                isinstance(step1_reading, list)
+                and len(step1_reading) == data["chunks_done"]
+                and all(
+                    value is None or (isinstance(value, str) and value in STEP1_READING_POLICIES)
+                    for value in step1_reading
+                ),
+                "step1_reading",
+            )
+            if failed_chunks:
+                require(
+                    all(step1_reading[chunk - 1] is None for chunk in failed_chunk_set),
+                    "step1_reading failed chunks",
+                )
     saved_allowance = data.get("reasoning_allowance")
     if saved_allowance is not None:
         require(is_cursor(saved_allowance), "reasoning_allowance")

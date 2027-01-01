@@ -176,7 +176,8 @@ def _get_copy_speeches(text, continuations):
 
 def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after, *, abstention_sink=None,
                             label_hints=(), straight_roles=True, content_marks=(), soft_marks=True, speeches=(),
-                            open_ranges=(), adopted=(), is_copy=False, before_asked_her=False):
+                            open_ranges=(), adopted=(), is_copy=False, before_asked_her=False,
+                            before_paragraph_join=False):
     """-> the analysis keys that carry Auto quote roles for `text` (#2735).
 
     The strict pairing is the one every build before #2735 used. The
@@ -209,8 +210,11 @@ def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after,
         # Behind narration, the only quotation, cut by the chunk edge, can be a passage that the narrator quotes, as a closed one can.
         cut = {start for start, end, reopened in speeches if len(single_spans) == 1 and end >= len(text) and not reopened
                and not _is_paragraph_continuation_opener(text, start)}
-        single_options = dict(open_ranges=_get_open_speech_roles(text, open_ranges, single_spans, after),
-                              spoken_openers=known.difference(cut).union(_get_settled_nested_openers(text, adopted)))
+        single_options = dict(
+            open_ranges=_get_open_speech_roles(
+                text, open_ranges, single_spans, after, before_paragraph_join=before_paragraph_join),
+            spoken_openers=known.difference(cut).union(_get_settled_nested_openers(text, adopted)),
+        )
     reopened_marks = [at for *_, reopened in speeches for at in reopened]
     continuations = []
     if is_copy:
@@ -248,6 +252,7 @@ def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after,
                                       label_hints=label_hints, continuations=continuations,
                                       soft_hint_sink=soft_hints, keeps_defaults=is_copy, is_copy=is_copy,
                                       earlier_reading=not soft_marks, before_asked_her=before_asked_her,
+                                      before_paragraph_join=before_paragraph_join,
                                       **single_options)
         if spans is None:
             return {"auto_quote_unverified": True}
@@ -270,7 +275,8 @@ def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after,
     spans = None if strict is None else _get_auto_quote_spans(
         text, strict, single_spans, auto_quote_roles, before, after, abstention_sink=abstention_sink,
         default_sink=defaults, label_hints=label_hints, continuations=reopened_marks,
-        earlier_reading=not soft_marks, before_asked_her=before_asked_her, **single_options)
+        earlier_reading=not soft_marks, before_asked_her=before_asked_her,
+        before_paragraph_join=before_paragraph_join, **single_options)
     return {"auto_quote_unverified": True, **({"auto_quote_spans": spans} if spans else {}),
             **({"auto_quote_continuations": tuple(reopened_marks)} if spans and reopened_marks else {}),
             **({"auto_quote_defaults": tuple(defaults)} if spans and defaults else {})}

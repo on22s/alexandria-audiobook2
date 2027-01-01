@@ -36,7 +36,9 @@ from lucy_quote_marks import _closer_marks
 from lucy_quote_shapes import _is_closer_shaped, is_speech_opener_shaped
 from roxy_quote_source_evidence import _is_mixed_sibling_reporting_tag
 from roxy_quote_vocabulary import (
+    DEFAULT_QUOTE_READING_POLICY,
     QUOTE_MARKS,
+    QuoteReadingPolicy,
     _DOUBLE_QUOTE_PAIRS,
     _LEADING_PAUSE_HALF,
     _PAIRED_QUOTE_CHARS,
@@ -46,6 +48,9 @@ from roxy_quote_vocabulary import (
     _SENTENCE_END,
     _SINGLE_QUOTE_OPEN_CLOSE,
     _TRAILING_PAUSE_HALF,
+    coerce_quote_reading_policy,
+    get_quote_reading_policy,
+    resolve_quote_reading_policy,
 )
 from roxy_single_quote_spans import (
     _get_auto_quote_gate_spans,
@@ -70,7 +75,6 @@ from roxy_system_quotes import (
     _get_carried_paragraph_reading,
     _get_western_line_names,
     get_settled_credit_lines,
-    is_before_settled_marks,
     is_certain_dash_turn,
     is_narrated_term,
     is_utterance_shaped,
@@ -79,11 +83,13 @@ from roxy_system_quotes import (
 
 
 
-def _split_quote_regions(source_text):
+def _split_quote_regions(source_text, *, reading_policy=None):
     """Return (analysis, outside, inside) for outer dialogue quotes."""
     # Without a supplied analysis the chunk may end mid-speech. Do not
     # infer a missing closer and exempt the speech as unpaired (#2815).
-    analysis = analyze_outer_quote_regions(source_text, allow_open_end=True)
+    policy = coerce_quote_reading_policy(reading_policy)
+    analysis = analyze_outer_quote_regions(
+        source_text, allow_open_end=True, **policy.as_standalone_kwargs(default_earlier=True))
     outside = [entry["text"] for entry in analysis["regions"]
                if entry["type"] == "NARRATOR"]
     inside = [entry["text"] for entry in analysis["regions"]
@@ -854,7 +860,7 @@ def _get_source_spelled_rows(source_text, entries):
     return _spell_rows(entries, lambda row: speller)
 
 
-def _get_role_spelled_rows(source_text, entries, quote_analysis):
+def _get_role_spelled_rows(source_text, entries, quote_analysis, *, reading_policy=None):
     """-> `entries` with each SPOKEN or NARRATOR row encoded as the regions of its own role encode it (#3246).
 
     Only a source that holds both encodings needs this. If a row before `“Olé!”` is missing or edited, the speech can take
@@ -862,7 +868,7 @@ def _get_role_spelled_rows(source_text, entries, quote_analysis):
     """
     if any(unicodedata.is_normalized(form, source_text) for form in ("NFC", "NFD")):
         return entries
-    regions = (quote_analysis or _split_quote_regions(source_text)[0]).get("regions") or ()
+    regions = (quote_analysis or _split_quote_regions(source_text, reading_policy=reading_policy)[0]).get("regions") or ()
     spellers = [(role, _make_row_speller(" ".join(region["text"] for region in regions if region["type"] == role)))
                 for role in ("SPOKEN", "NARRATOR")]
     return _spell_rows(entries, lambda row: next((spell for role, spell in spellers if row.get("type") == role), None))
@@ -1106,16 +1112,25 @@ def _get_closed_range(text, analysis):
                             if text[at] in _PAIRED_QUOTE_CHARS and not _is_inch_mark(text, at, text[at])), len(text))
 
 
-def _iter_term_stretches(source_text, analysis, is_older):
+def _iter_term_stretches(source_text, analysis, reading_policy=None):
     """-> (start, end, terms): each stretch between speeches that holds quoted words that the narrator may say.
 
     A chunk edge can cut a speech and leave no doubt about the marks between its two speeches. They are read as a chunk
     of their own, where the reply decides what Auto only guesses (#4269). If marks inside the chunk are in doubt, only a
     paragraph whose quotations are all words that the narrator may say is a stretch (#4250). The paragraphs are read in
     order, as the chunks of a book are, because a term in a speech that is still open belongs to the speaker.
-    `is_older` keeps the rules that a saved reading or an older Auto policy has.
+    `reading_policy` carries the explicit `QuoteReadingPolicy` of the caller or saved analysis (#4785).
     """
-    options = dict(style="", earlier_reading=is_older and BEFORE_SETTLED_MARKS)
+    if isinstance(reading_policy, bool):
+        policy = QuoteReadingPolicy(before_settled_marks=reading_policy)
+    else:
+        policy = resolve_quote_reading_policy(reading_policy, analysis)
+    stretch_policy = QuoteReadingPolicy(
+        before_paragraph_join=policy.is_before_paragraph_join(),
+        before_settled_marks=policy.is_before_settled_marks(),
+        before_label_doubts=policy.before_label_doubts,
+    )
+    options = dict(style="", reading_policy=stretch_policy)
     if _LEADING_PAUSE_HALF.match(source_text.strip()) or _TRAILING_PAUSE_HALF.search(source_text.strip()):
         return  # Beside a pause that a chunk edge cuts, every row keeps its check (#3305, #3358).
     start, end = _get_closed_range(source_text, analysis)
@@ -1146,9 +1161,10 @@ def _iter_term_stretches(source_text, analysis, is_older):
             yield start, end, [(start + first, start + last) for first, last, _ in spans]
 
 
-def _iter_term_paragraphs(source_text, analysis):
+def _iter_term_paragraphs(source_text, analysis, reading_policy=None):
     """-> the range of each stretch of `_iter_term_stretches`."""
-    return ((start, end) for start, end, _ in _iter_term_stretches(source_text, analysis, is_before_settled_marks(analysis)))
+    policy = resolve_quote_reading_policy(reading_policy, analysis)
+    return ((start, end) for start, end, _ in _iter_term_stretches(source_text, analysis, policy))
 
 
 # The region gate checks all paired marks but these.
@@ -1164,8 +1180,13 @@ class _DashTurnTerms(NamedTuple):
     has_turn: bool     # False if all dash lines are credits, which the narrator says with their titles
 
 
-def _get_dash_turn_terms(source_text, analysis, is_older=False):
+def _get_dash_turn_terms(source_text, analysis, reading_policy=None):
     """-> the `_DashTurnTerms` of a chunk, or None without such words or such a turn or credit."""
+    if isinstance(reading_policy, bool):
+        policy = QuoteReadingPolicy(before_settled_marks=reading_policy)
+    else:
+        policy = resolve_quote_reading_policy(reading_policy, analysis)
+    is_older = policy.is_before_settled_marks()
     # The older readings, from before #4605, call a credit a turn.
     credit_lines = [] if is_older else get_settled_credit_lines(
         source_text, reads_single_quotes="later_quote_reading" in analysis)
@@ -1173,7 +1194,7 @@ def _get_dash_turn_terms(source_text, analysis, is_older=False):
     dash_lines = [] if credit_lines else [
         (match.end() - len(match.group().lstrip(_HORIZONTAL_SPACE)), match.start(1), match.end(1))
         for match in _iter_dash_lines(source_text)]
-    marks = {at: first for _, _, terms in _iter_term_stretches(source_text, analysis, is_older)
+    marks = {at: first for _, _, terms in _iter_term_stretches(source_text, analysis, policy)
              for first, last in terms for at in (first, last)}
     for start, end in credit_lines:
         titles = [at for at in range(start, end) if source_text[at] in _PAIRED_QUOTE_CHARS]
@@ -1201,12 +1222,20 @@ def _is_no_dash_turn_voiced(terms, narrated):
     return not terms.has_turn or bool(terms.dashes) and all(word is not None and is_narrated(word) for word in terms.first_words)
 
 
-def _read_without_term_marks(source_text, analysis, terms, none_voiced, auto_quote_roles):
+def _read_without_term_marks(source_text, analysis, terms, none_voiced, auto_quote_roles, *, reading_policy=None):
     """-> (the marks that are left out, the source without them, its analysis), or None if the gate cannot read that text."""
     marks = {**terms.marks, **(terms.dashes if none_voiced else {})}
     masked = _blank_positions(source_text, marks)
     # The credits of this text have no marks left.
     context = {**analysis.get("chunk_quote_context", {}), "settled_lines": ((), _get_western_line_names(source_text))}
+    if reading_policy is not None:
+        policy = coerce_quote_reading_policy(reading_policy)
+        if policy.is_before_settled_marks():
+            context[BEFORE_SETTLED_MARKS] = True
+        if policy.is_before_paragraph_join():
+            context["before_paragraph_join"] = True
+        if policy.before_label_doubts:
+            context["before_label_doubts"] = True
     reading = _analyze_chunk_quotes(masked, context, auto_quote_roles, analysis.get("html_lines"), analysis.get("html_roles"))
     if none_voiced and _PAIRED_QUOTE_CHARS.isdisjoint(masked):
         reading["regions"] = [{"type": "NARRATOR", "text": masked}]
@@ -1228,7 +1257,7 @@ def _blank_positions(text, positions):
     return "".join(signs)
 
 
-def get_narrated_term_reading(source_text, entries, analysis, auto_quote_roles):
+def get_narrated_term_reading(source_text, entries, analysis, auto_quote_roles, *, reading_policy=None):
     """-> (source, rows, analysis) without the marks of the terms that the narrator may say beside a dash turn, or None (#4471).
 
     Quotation marks off the dash lines show a book that marks its speech with them, where a plain dash line is narration
@@ -1239,8 +1268,11 @@ def get_narrated_term_reading(source_text, entries, analysis, auto_quote_roles):
     if not _has_strong_dash_line(source_text) or not isinstance(entries, list) or "lexical_title_context" in (analysis or {}):
         return None
     is_paste = analysis is None
-    analysis = analysis or analyze_outer_quote_regions(source_text)
-    terms = _get_dash_turn_terms(source_text, analysis, not is_paste and is_before_settled_marks(analysis))
+    policy = (coerce_quote_reading_policy(reading_policy) if reading_policy is not None
+              else DEFAULT_QUOTE_READING_POLICY if is_paste
+              else get_quote_reading_policy(analysis))
+    analysis = analysis or analyze_outer_quote_regions(source_text, **policy.as_standalone_kwargs(default_earlier=True))
+    terms = _get_dash_turn_terms(source_text, analysis, policy)
     if terms is None:
         return None
     entries = _get_source_spelled_rows(source_text, entries)
@@ -1249,7 +1281,8 @@ def get_narrated_term_reading(source_text, entries, analysis, auto_quote_roles):
     none_voiced = _is_no_dash_turn_voiced(terms, list(places.values()))
     if none_voiced and terms.has_turn and (auto_quote_roles or is_paste):
         return None  # Auto lets the reply narrate the terms anyway, so its own check of the dash lines is final.
-    found = _read_without_term_marks(source_text, analysis, terms, none_voiced, auto_quote_roles)
+    found = _read_without_term_marks(
+        source_text, analysis, terms, none_voiced, auto_quote_roles, reading_policy=policy)
     if found is None:
         return None
     marks, masked, reading = found
@@ -1271,34 +1304,37 @@ def get_narrated_term_reading(source_text, entries, analysis, auto_quote_roles):
 
 
 @lru_cache(maxsize=16)
-def _get_narrated_term_dash_index(source_text):
+def _get_narrated_term_dash_index(source_text, reading_policy=DEFAULT_QUOTE_READING_POLICY):
     """-> what `is_narrated_term_beside_dash_row` needs to know about a chunk, or None if no row of it can pass.
 
     The cache hands the same value to every caller, so nothing in it can change.
+    `reading_policy` is part of the cache key so different reading policies never poison each other (#4785).
     """
+    policy = coerce_quote_reading_policy(reading_policy)
     if not _has_strong_dash_line(source_text):
         return None
     # A row can encode `é` in another way than the book (#3246).
     source_text = unicodedata.normalize("NFC", source_text)
-    analysis = analyze_outer_quote_regions(source_text)
+    analysis = analyze_outer_quote_regions(source_text, **policy.as_standalone_kwargs(default_earlier=True))
     # Single-quoted words can hide the dash turns from the gate, which then takes them only beside quoted speech.
     if any(source_text[start] in _SINGLE_QUOTE_OPEN_CLOSE for start, _, _ in analysis.get("outer_quote_pairs", ())):
         return None
-    terms = _get_dash_turn_terms(source_text, analysis)
+    terms = _get_dash_turn_terms(source_text, analysis, policy)
     if terms is None:
         return None
     marks = tuple(found and (MappingProxyType(found[0]), MappingProxyType(Counter(found[0].values()))) for found in (
-        _read_without_term_marks(source_text, analysis, terms, none_voiced, False) for none_voiced in (False, True)))
+        _read_without_term_marks(source_text, analysis, terms, none_voiced, False, reading_policy=policy)
+        for none_voiced in (False, True)))
     words, indexes = _index_placement_words(source_text)
     return source_text, (tuple(words), MappingProxyType({key: tuple(at) for key, at in indexes.items()})), terms, marks
 
 
-def is_narrated_term_beside_dash_row(source_text, row_text):
+def is_narrated_term_beside_dash_row(source_text, row_text, *, reading_policy=None):
     """True if a narrator row has quotation marks only around words that the narrator may say beside a dash turn (#4471).
 
     The `llm` repair asks this about each quoted narrator row, so the chunk is read once for all its rows.
     """
-    index = _get_narrated_term_dash_index(source_text)
+    index = _get_narrated_term_dash_index(source_text, coerce_quote_reading_policy(reading_policy))
     if index is None:
         return False
     source_text, words, terms, marks = index
@@ -1319,7 +1355,7 @@ def _is_local_dash_paste_candidate(source_text):
 
 
 def _get_typed_quote_region_findings(source_text, entries, quote_analysis, *, quoted_must_be_spoken,
-                                     unquoted_must_be_narrator, model_system):
+                                     unquoted_must_be_narrator, model_system, reading_policy=None):
     """Return (findings, quote_gate) with telemetry local to this validation.
 
     NOT A FINDING - TELEMETRY. A narration-only chunk legitimately contains no
@@ -1340,11 +1376,14 @@ def _get_typed_quote_region_findings(source_text, entries, quote_analysis, *, qu
     disables itself without saying so is the shape that has already cost this
     project three separate measurements ([[Rule 8]]).
     """
+    policy = resolve_quote_reading_policy(reading_policy, quote_analysis)
     unverified_prefixes = None
     unverified_ranges = []
     if quote_analysis is None and _is_local_dash_paste_candidate(source_text):
         # A paste without a saved analysis needs the same line boundaries.
-        local = analyze_outer_quote_regions(source_text, allow_open_end=True, auto_quote_roles=False)
+        local = analyze_outer_quote_regions(
+            source_text, allow_open_end=True, auto_quote_roles=False,
+            **policy.as_standalone_kwargs(default_earlier=True))
         if local.get("dash_quote_marks") or local.get("unverified_quote_ranges") or local.get("reply_ranges"):
             quote_analysis = local
     single_roles = quote_analysis and (quote_analysis.get("single_quote_roles") or quote_analysis.get(SETTLED_SINGLE_ROLES_KEY))
@@ -1389,7 +1428,8 @@ def _get_typed_quote_region_findings(source_text, entries, quote_analysis, *, qu
                                 for opener in _SINGLE_QUOTE_OPEN_CLOSE)):
                     # Nested guillemets can establish a paired-quote
                     # convention inside an outer single-quoted speech.
-                    single_analysis = analyze_outer_quote_regions(source_text)
+                    single_analysis = analyze_outer_quote_regions(
+                        source_text, **policy.as_standalone_kwargs(default_earlier=True))
                     if (single_analysis.get("adopted_single_quote_spans")
                             or single_analysis.get("unresolved_single_boundary")
                             or (single_analysis.get("uncertain_single_quoted_speech")
@@ -1421,7 +1461,7 @@ def _get_typed_quote_region_findings(source_text, entries, quote_analysis, *, qu
     if not quote_analysis:
         if unverified_prefixes is not None:
             return findings, "ran"
-        source_analysis, outside, inside = _split_quote_regions(source_text)
+        source_analysis, outside, inside = _split_quote_regions(source_text, reading_policy=policy)
         adopted_spans = None
     else:
         source_regions = quote_analysis["regions"]
@@ -1526,8 +1566,9 @@ def _get_typed_quote_region_findings(source_text, entries, quote_analysis, *, qu
                                                          spoken_ranges=[span[:2] for span in reply_ranges])
                           if unverified_ranges or quote_ranges or reply_ranges else set())
     if range_analysis and range_analysis.get("auto_quote_unverified") and not range_analysis.get("auto_quote_spans"):
-        terms = _get_unverified_entry_numbers(source_text, entries, (), speech_starts=speech_starts,
-                                              narrated_ranges=_iter_term_paragraphs(source_text, range_analysis))
+        terms = _get_unverified_entry_numbers(
+            source_text, entries, (), speech_starts=speech_starts,
+            narrated_ranges=_iter_term_paragraphs(source_text, range_analysis, reading_policy=policy))
         # A row without words has no place in a paragraph.
         for number in terms:
             entry = entries[number - 1]
@@ -1620,24 +1661,27 @@ def _get_typed_quote_region_findings(source_text, entries, quote_analysis, *, qu
 
 def _quote_region_findings(source_text, entries, quote_analysis=None,
                            quoted_must_be_spoken=True,
-                           unquoted_must_be_narrator=True, *, model_system=False):
+                           unquoted_must_be_narrator=True, *, model_system=False, reading_policy=None):
     """Judge the rows in the character encoding of the source, and if they fail as they are typed (#3246)."""
     def judge(rows):
         return _get_typed_quote_region_findings(
             source_text, rows, quote_analysis, quoted_must_be_spoken=quoted_must_be_spoken,
-            unquoted_must_be_narrator=unquoted_must_be_narrator, model_system=model_system)
+            unquoted_must_be_narrator=unquoted_must_be_narrator, model_system=model_system,
+            reading_policy=reading_policy)
 
     spelled = _get_source_spelled_rows(source_text, entries)
     findings, quote_gate = judge(spelled)
     if findings:
         # Where a source holds a word in both encodings, a row can take the one of another copy.
-        for rows in (_get_role_spelled_rows(source_text, spelled, quote_analysis), entries):
+        for rows in (_get_role_spelled_rows(source_text, spelled, quote_analysis, reading_policy=reading_policy), entries):
             if rows is not spelled and not (other := judge(rows))[0]:
                 return other
         if quoted_must_be_spoken and unquoted_must_be_narrator:
-            for text, analysis in _iter_reply_readings(source_text, spelled, quote_analysis):
+            for text, analysis in _iter_reply_readings(
+                    source_text, spelled, quote_analysis, reading_policy=reading_policy):
                 other = _get_typed_quote_region_findings(
-                    text, spelled, analysis, quoted_must_be_spoken=True, unquoted_must_be_narrator=True, model_system=model_system)
+                    text, spelled, analysis, quoted_must_be_spoken=True, unquoted_must_be_narrator=True,
+                    model_system=model_system, reading_policy=reading_policy)
                 if not other[0]:
                     return other
     return findings, quote_gate
@@ -1647,16 +1691,19 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
 _FINAL_VERDICTS = "unresolved_single_boundary", "exact_displayed_object", "exact_sibling_regions"
 
 
-def _iter_reply_readings(source_text, entries, analysis):
+def _iter_reply_readings(source_text, entries, analysis, *, reading_policy=None):
     """Yield (source, analysis) for each reading of the marks that is as good as `analysis` and that the reply can choose."""
     if not isinstance(entries, list):
         return
     if is_paste := analysis is None:
-        analysis = next(iter_chunk_quote_analyses([source_text], auto_quote_roles=False, style=""))
+        policy = coerce_quote_reading_policy(reading_policy)
+        analysis = next(iter_chunk_quote_analyses(
+            [source_text], auto_quote_roles=False, style="", reading_policy=policy))
         if analysis.get("reads_settled_marks"):
             yield source_text, analysis
     context, is_auto = analysis.get("chunk_quote_context"), bool(analysis.get("later_quote_reading"))
-    if (not context or context.get(BEFORE_SETTLED_MARKS) or "system_masked_source" in analysis
+    policy = resolve_quote_reading_policy(reading_policy, analysis)
+    if (not context or policy.is_before_settled_marks() or "system_masked_source" in analysis
             or not is_auto and UNCLOSED_REGIONS_KEY not in analysis):
         return  # A saved reading and an older Auto policy keep their marks.
     if (not analysis["regions"] or any(analysis.get(key) for key in _FINAL_VERDICTS)

@@ -2,8 +2,6 @@
 
 import bisect
 import re
-from contextlib import contextmanager
-from contextvars import ContextVar
 from lazy_regex import lazy_compile
 from recall_core import tokens
 from qwen_align import split_sentences
@@ -34,7 +32,11 @@ from dialogue_spans import (
 )
 
 from roxy_quote_vocabulary import (
+    BEFORE_DAMAGED_MARKS as _BEFORE_DAMAGED_MARKS,
+    BEFORE_LABEL_DOUBTS as _BEFORE_LABEL_DOUBTS,
+    BEFORE_LATER_MARKS,
     QUOTE_MARKS,
+    coerce_quote_reading_policy,
     _AUTO_BOUND_CONTEXT,
     _AUTO_CONTEXT,
     _AUTO_HINT_LATER_SPEECH_VERB,
@@ -76,7 +78,6 @@ from roxy_auto_quote_roles import (
 )
 from roxy_single_quote_spans import (
     DashSpeech,
-    EarlierText,
     OpenSpeech,
     _agrees_with_open_turn,
     _follows_sentence_end,
@@ -149,11 +150,6 @@ from roxy_single_quote_spans import (
 
 _CURLY_AND_JAPANESE_OPEN = set(QUOTE_MARKS) - {'"', '＂', '«', '»'}
 _WORD = lazy_compile(r"\S+")
-# Two older readings that `earlier_reading` can name: the one without the rules of #3091, #3198 to #3200, #4536 and #4541,
-# and the one without the rules of #3194, #4413, #4597 and #4603. The first one has none of the second group either.
-BEFORE_LATER_MARKS, BEFORE_DAMAGED_MARKS = "before_later_marks", "before_damaged_marks"
-# `iter_chunk_quote_analyses` takes this alone or behind the name of another reading, and then reads with `before_label_doubts` too.
-BEFORE_LABEL_DOUBTS = "before_label_doubts"
 _SPACED_ELLIPSIS = lazy_compile(rf"\.[{_HORIZONTAL_SPACE}]+\.[{_HORIZONTAL_SPACE}]+\.")
 
 
@@ -210,34 +206,19 @@ def _crosses_joined_speech(breaks, start, stop):
     return at < len(breaks) and breaks[at] < stop
 
 
-_applies_older_reading = ContextVar("applies_older_quote_reading", default=False)
-
-
-def is_older_quote_reading_applied():
-    return _applies_older_reading.get()
-
-
-@contextmanager
-def apply_older_quote_reading(applies):
-    """If `applies`, each reading within it is the one of `before_paragraph_join`.
-
-    The gate also reads parts of a chunk on their own, and those readers do not know that it checks a saved row.
-    """
-    token = _applies_older_reading.set(applies)
-    try:
-        yield
-    finally:
-        _applies_older_reading.reset(token)
+BEFORE_DAMAGED_MARKS = _BEFORE_DAMAGED_MARKS
+BEFORE_LABEL_DOUBTS = _BEFORE_LABEL_DOUBTS
+_UNSET_READING = object()
 
 
 def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, mixed_siblings=True,
                                 unverified_continuation=False, initial_outer_opener=None, unmarked_start=False,
                                 auto_quote_roles=True, previous_tail="", next_head="", enclosing_speech=None,
                                 carried_cut_word_roles=False, single_turns=None, closes_later=True,
-                                earlier_reading=True, is_copy=False, before_post_carry=False,
+                                earlier_reading=_UNSET_READING, is_copy=False, before_post_carry=False,
                                 before_asked_her=False, before_label_doubts=False, straight_close_ahead=False,
                                 lexical_dash_singles=None, line_width=None, before_paragraph_join=False,
-                                joins_paragraphs=False, follows_pair=False):
+                                joins_paragraphs=False, follows_pair=False, reading_policy=None):
     """Split source into narrator/spoken regions using outer quote boundaries.
 
     Curly quotes may be nested. Some source dialogue also uses an inner opening
@@ -256,7 +237,19 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     With `joins_paragraphs` an earlier reading joins the speeches of #3191 too, for a part of a chunk that is read so.
     With `follows_pair` a double-quoted speech stands in front of that part.
     `line_width` is the wrap width of the whole chunk, for a caller that reads one part of it.
+    `reading_policy` supplies an explicit immutable `QuoteReadingPolicy` without ambient state (#4785).
     """
+    if reading_policy is not None:
+        policy = coerce_quote_reading_policy(reading_policy)
+        if earlier_reading is _UNSET_READING:
+            earlier_reading = policy.earlier_reading
+        before_post_carry = bool(before_post_carry or policy.before_post_carry)
+        before_asked_her = bool(before_asked_her or policy.before_asked_her)
+        before_label_doubts = bool(before_label_doubts or policy.before_label_doubts)
+        before_paragraph_join = bool(before_paragraph_join or policy.before_paragraph_join)
+        joins_paragraphs = bool(joins_paragraphs or policy.joins_paragraphs)
+    elif earlier_reading is _UNSET_READING:
+        earlier_reading = True
     context = dict(initial_depth=initial_depth, initial_outer_opener=initial_outer_opener,
                    allow_open_end=allow_open_end, unverified_continuation=unverified_continuation,
                    mixed_siblings=mixed_siblings, previous_tail=previous_tail, next_head=next_head,
@@ -270,7 +263,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         context["before_asked_her"] = True
     if before_label_doubts:
         context["before_label_doubts"] = True
-    is_current = joins_paragraphs or not (before_paragraph_join or _applies_older_reading.get()
+    is_current = joins_paragraphs or not (before_paragraph_join
                                           or earlier_reading or before_post_carry or before_asked_her)
     if not is_current:
         context["before_paragraph_join"] = True  # each older reading is from before it too
@@ -1975,10 +1968,9 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                 # Without these marks the others pair, so each quotation keeps its role (#4541, #3091, #4597).
                 pairing_text = _get_text_without_marks(
                     text, doubled_closers.union(line_continuations, (at - 1 for at in extra_closers)))
-            if not is_current:
-                pairing_text = EarlierText(pairing_text)
             reading = _get_auto_quote_reading(pairing_text, _all_single_spans, auto_quote_roles, previous_tail,
-                                              next_head, abstention_sink=abstentions, **hint_options)
+                                              next_head, abstention_sink=abstentions,
+                                              before_paragraph_join=not is_current, **hint_options)
             result.update(reading)
             if joined:
                 # A save from before #2735 has the split of an older reading, so its rule does not hold here.
@@ -2253,7 +2245,8 @@ def _get_post_carry_reading(text, analysis, carried_until, reopenings, auto_quot
                 full_text[:carry_stop], carry_spans, (), auto_quote_roles, "", full_text[carry_stop:],
                 abstention_sink=carry_abst, default_sink=carry_defs, continuations=carry_conts,
                 soft_hint_sink=carry_soft, is_copy=bool(ctx.get("is_copy")),
-                before_asked_her=bool(ctx.get("before_asked_her")))
+                before_asked_her=bool(ctx.get("before_asked_her")),
+                before_paragraph_join=bool(ctx.get("before_paragraph_join")))
             carried_paired = (
                 carry_roles is not None
                 and not carry_abst

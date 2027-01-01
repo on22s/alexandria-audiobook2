@@ -99,11 +99,14 @@ def _speech(text, name=None):
     return {"type": "SPOKEN", "text": text, **({"source_label": name} if name else {})}
 
 
+@contextlib.contextmanager
 def _older_labels():
-    """Read the marks as the version before #4693 did."""
+    """Read the marks as the version before #4693 did (no step1_reading marker)."""
     real = regions._is_source_label
-    return mock.patch.object(regions, "_is_source_label", lambda *cue, before_label_doubts=False: real(
-        *cue, before_label_doubts=True))
+    with (mock.patch.object(regions, "_is_source_label", lambda *cue, before_label_doubts=False: real(
+            *cue, before_label_doubts=True)),
+          mock.patch.object(tp, "get_step1_reading_version", return_value=None)):
+        yield
 
 
 def _get_save(chunks, mode):
