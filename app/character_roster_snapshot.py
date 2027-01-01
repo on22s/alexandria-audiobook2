@@ -92,16 +92,20 @@ def get_character_roster_snapshot(root, *, load_saved=True):
     return snapshot, source, data, saved
 
 
+def validate_book_import_roster(imported_roster, proposal):
+    validate_character_roster(imported_roster)
+    if len(imported_roster['entries']) > MAX_ENTRIES:
+        raise ValueError('A series roster is read-only. Select the book cast first.')
+    if imported_roster.get('series_id') is not None and imported_roster['series_id'] != proposal.get('series_id'):
+        raise ValueError('Imported series differs from the draft')
+
+
 def get_character_roster_preview(root, proposal, imported_roster=None, import_id_mapping=None):
     """Recompute inputs and explicit identity decisions; this never approves them."""
     get_roster_json_bytes({'proposal': proposal, 'imported_roster': imported_roster, 'import_id_mapping': import_id_mapping})
     validate_character_roster_proposal(proposal)
     if imported_roster is not None:
-        validate_character_roster(imported_roster)
-        if len(imported_roster['entries']) > MAX_ENTRIES:
-            raise ValueError('A series roster is read-only. Select the book cast first.')
-        if imported_roster.get('series_id') is not None and imported_roster['series_id'] != proposal.get('series_id'):
-            raise ValueError('Imported series differs from the draft')
+        validate_book_import_roster(imported_roster, proposal)
     if imported_roster is None and import_id_mapping is not None:
         raise ValueError('An ID mapping requires an imported roster')
     snapshot, source, data, saved = get_character_roster_snapshot(root)

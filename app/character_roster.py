@@ -8,6 +8,7 @@ import copy
 import hashlib
 import re
 
+from json_depth import SCRIPT_MAX_JSON_DEPTH, is_json_depth_exceeded
 from json_metadata import get_metadata_json_bytes
 from speaker_identity import get_normalized_speaker_label
 from source_evidence import (MAX_ENTRIES, MAX_EVIDENCE, MAX_SOURCE_CHARS, _require_keys, _require_text,
@@ -38,11 +39,22 @@ def _get_schema(value, *, proposal=False):
             _require_text(value['series_id'], 1024, 'Series ID')
     _require_keys(value, keys, 'Proposal' if proposal else 'Roster')
     if schema == 2:
-        get_metadata_json_bytes(value, MAX_ROSTER_BYTES, 'Character review')
         if proposal:
             validate_book_number(value['book_number'])
             for field in ('speakers', 'mentions'):
+                if not isinstance(value[field], (list, tuple)):
+                    raise ValueError('Expected at most 200 attested book labels')
                 get_book_labels(value[field])
+        if (isinstance(value['entries'], list) and len(value['entries']) > MAX_SERIES_ENTRIES
+                or isinstance(value.get('retired_ids'), list) and len(value['retired_ids']) > MAX_RETIRED_IDS
+                or isinstance(value.get('decisions'), list) and len(value['decisions']) > MAX_SERIES_ENTRIES):
+            raise ValueError('Character review exceeds its entry limit')
+        if is_json_depth_exceeded(value, SCRIPT_MAX_JSON_DEPTH):
+            raise ValueError('Character review exceeds maximum nesting depth')
+        try:
+            get_metadata_json_bytes(value, MAX_ROSTER_BYTES, 'Character review')
+        except TypeError as exc:
+            raise ValueError('Character review must contain JSON values') from exc
     return schema
 
 
@@ -65,10 +77,12 @@ def get_book_labels(names):
 def get_alias_edge(alias):
     """A plain alias is available from the start, with no hidden link."""
     if isinstance(alias, str):
+        _require_text(alias, 1024, 'Alias')
         return alias, 1, 1, 'series'
     if not isinstance(alias, dict) or 'name' not in alias or alias.keys() - {
             'name', 'scope', 'valid_from_book', 'reveal_at_book'}:
         raise ValueError('Invalid roster alias')
+    _require_text(alias['name'], 1024, 'Alias')
     scope = alias.get('scope', 'series')
     start = alias.get('valid_from_book', 1)
     reveal = alias.get('reveal_at_book', start)
@@ -111,9 +125,12 @@ def _get_entry_packets(source_characters, fingerprint, entries, *, schema, serie
             seen = set()
             for alias in aliases:
                 name, start, _, _ = get_alias_edge(alias)
-                _require_text(name, 1024, 'Alias')
                 label = get_normalized_speaker_label(name).upper()
-                if not label or label in seen or (label, start) in starts:
+                if not label:
+                    raise ValueError('Alias must have a visible name')
+                if label in seen:
+                    raise ValueError('A character can list the same alias only once')
+                if (label, start) in starts:
                     raise ValueError('Each alias needs one owner at its starting book')
                 if not is_cast_alias_allowed(label, owner, saved=saved or (label, owner) in kept):
                     raise ValueError('Invalid protected cast alias')
@@ -264,7 +281,7 @@ def get_character_roster_review(source_text, previous, proposal, *, source_chang
     roster = {'schema': schema, 'source_sha256': fingerprint, 'source_characters': len(source_text),
               'entries': proposal['entries'], 'retired_ids': retired}
     if schema == 2:
-        from series_cast import get_book_cast_view
+        from fitts_series_cast import get_book_cast_view
         if 'series_id' in proposal:
             roster['series_id'] = proposal['series_id']
         cast = get_book_cast_view(roster, proposal['book_number'], speakers=proposal['speakers'],

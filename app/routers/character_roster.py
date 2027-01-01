@@ -8,13 +8,14 @@ from core import ScriptJSONRoute
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 import core
 from book_state_transaction import get_snapshot_digest
-from character_roster import validate_character_roster_proposal, validate_character_roster
+from character_roster import validate_character_roster_proposal
 from character_roster_import import get_roster_import_reconciliation
 from character_roster_apply import (ensure_character_roster_admission, apply_character_roster,
     apply_character_roster_undo, get_character_roster_undo_status, discard_character_roster_undo,
     get_character_roster_error_detail)
 from character_roster_snapshot import (MAX_ROSTER_BYTES, DOMAIN, get_character_roster_snapshot,
-    get_character_roster_preview, get_roster_json_bytes, is_character_roster_approval_current)
+    get_character_roster_preview, get_roster_json_bytes, is_character_roster_approval_current,
+    validate_book_import_roster)
 from project_scope_admission import ensure_scope_admission
 from source_evidence import MAX_SOURCE_CHARS, MAX_QUOTE_CHARS, _require_keys, _require_text
 from json_metadata import get_unique_json_object as _get_unique_object
@@ -109,7 +110,7 @@ def _run_operation(operation, raw=None, selection=None):
             if operation in ('preview', 'apply'):
                 validate_character_roster_proposal(payload['proposal'])
                 if payload['imported_roster'] is not None:
-                    validate_character_roster(payload['imported_roster'])
+                    validate_book_import_roster(payload['imported_roster'], payload['proposal'])
                 if payload['import_id_mapping'] is not None:
                     if payload['imported_roster'] is None:
                         raise ValueError('An ID mapping requires an imported roster')

@@ -109,7 +109,7 @@ def alias_registry_admission(root):
 
 def get_book_alias_registry(roster, book_number, *, speakers, mentions=()):
     """Resolve scoped edges read-only. Never copy the series into the shared file."""
-    from series_cast import get_book_cast_view
+    from fitts_series_cast import get_book_cast_view
     from speaker_identity import get_saveable_alias_graph
 
     view = get_book_cast_view(roster, book_number, speakers=speakers, mentions=mentions)

@@ -17,8 +17,18 @@ def get_book_cast_view(roster, book_number, *, speakers, mentions=(), approved_v
     """
     validate_book_number(book_number)
     validate_character_roster(roster)
+    for mapping, label in ((approved_voices, 'Approved voices'), (voice_profiles, 'Voice profiles'),
+                           (voice_pool, 'Voice pool')):
+        if mapping is not None and not isinstance(mapping, dict):
+            raise ValueError(f'{label} must be a mapping')
     spoken = get_book_labels(speakers)
     present = spoken | get_book_labels(mentions)
+    canonicals = set()
+    for row in roster['entries']:
+        canonical = get_normalized_speaker_label(row['canonical_name']).upper()
+        if canonical in canonicals:
+            raise ValueError('Duplicate canonical name')
+        canonicals.add(canonical)
     owners = {}
     for row in roster['entries']:
         for alias in row['aliases']:
@@ -26,6 +36,10 @@ def get_book_cast_view(roster, book_number, *, speakers, mentions=(), approved_v
             if start > book_number or (scope == 'book' and start != book_number):
                 continue
             label = get_normalized_speaker_label(name).upper()
+            if label in canonicals:
+                raise ValueError('An alias collides with a canonical name')
+            if label in owners and start == owners[label][0]:
+                raise ValueError('Each alias needs one owner at its starting book')
             if label not in owners or start > owners[label][0]:
                 owners[label] = (start, row['id'], name, reveal)
 
