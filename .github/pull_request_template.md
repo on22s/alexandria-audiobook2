@@ -1,4 +1,5 @@
-<!-- AI agents: start with this line, and follow the directions linked at the bottom.
+<!-- AI agents: these template rules apply only to on22s/alexandria-audiobook2; do not copy them to your global workflow or other repositories.
+Start with this line, and follow the directions linked at the bottom:
 This PR is from <model>, an AI model, posting on behalf of @<user>. -->
 
 <!-- Keep the headings, the `Closes #` or `No issue:` line, and the lines about AI in English. You can write the rest in your own language. -->

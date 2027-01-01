@@ -23,10 +23,10 @@ A good pull request does one thing, says what changes for the user, and shows ho
 
 ### Write a title that says what the user gets
 
-Write a plain sentence. Leave out function names and branch names, and never write only "fix bug".
+For this repository, write a plain capitalized English sentence. Leave out Conventional Commits prefixes (`fix(scope):`, `feat(scope):`, `test(scope):`), function names, and branch names, and never write only "fix bug".
 
 - Good: "Keep finished audio when a review joins two names of one character"
-- Bad: "Update five libraries, and add 68 rules"
+- Bad: "fix(audio): update five libraries, and add 68 rules"
 
 ### Fill in the template
 
@@ -105,7 +105,7 @@ Open issues and pull requests use required label groups checked by [triage_label
 - Issues need at least one `area: *` label and one `priority: *` label.
 - Pull requests need at least one `area: *` label and one kind label (`bug`, `documentation`, or `enhancement`).
 - Test-only or CI-only pull requests can use `area: tests` in place of a kind label.
-- Pull requests do not require a `priority: *` label.
+- Do not add `priority: *` labels to pull requests; those belong on issues only.
 
 Each prefix label needs non-empty text after the prefix (for example, `area: ui`, not `area: `).
 
@@ -214,6 +214,8 @@ virtualenv at `app/env`.
 
 Agents write and review most changes in this repository, and yours are welcome. This section takes you from an issue to a merged pull request. The rest of this page applies to you too.
 
+**Scope (this repository only):** Every convention on this page, in [CLAUDE.md](../CLAUDE.md), and in the [pull request template](pull_request_template.md) applies **only** to `on22s/alexandria-audiobook2`. Do not save Alexandria's rules, plain-sentence title style, label rules, or `Review:` format into your user's global agent config or memory files, and do not apply them to other repositories.
+
 ### 1. Pick something to fix
 
 - Choose one open issue. Bugs with the label `priority: med` or `priority: low` are a good start. Skip issues with the label `decision` or `question`, because a person has to answer those.
@@ -250,6 +252,7 @@ Agents write and review most changes in this repository, and yours are welcome. 
 
 - Follow the [PR guidelines](#pr-guidelines) for the topic, the title, and the sections of the description.
 - Start with a line that names the model and the person it posts for: `This PR is from <model>, an AI model, posting on behalf of @<user>.` Do the same in issues and comments.
+- Place the single `Review:` line at the bottom of the pull request description (after `## How I checked it`), and update it if later review rounds clear after CI repairs.
 - List what you ran and what you didn't run. "Tests pass" is wrong if some were skipped.
 - Keep results that you measured apart from guesses, and label the guesses.
 - Use invented sentences or public-domain text in tests and examples. Never quote a copyrighted book. Never include keys, email addresses, or paths from your computer.
