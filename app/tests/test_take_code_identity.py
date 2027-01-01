@@ -869,7 +869,7 @@ class ReviewTests(unittest.TestCase):
     # Importing these changes no other library.
     LIBRARIES = WEB_LIBRARIES | {
         'PIL', 'ahocorasick', 'aiofiles', 'argostranslate', 'av', 'bs4', 'charset_normalizer', 'ebooklib', 'ftfy',
-        'gradio_client', 'h11', 'httpcore2', 'httpx2',
+        'gliner', 'gradio_client', 'h11', 'httpcore2', 'httpx2',
         'huggingface_hub', 'keyring', 'librosa', 'llama_cpp', 'lxml', 'msgspec', 'numpy', 'onnxruntime', 'openai', 'peft', 'psutil', 'pydub',
         'pyloudnorm', 'qwen_tts', 'rapidfuzz', 'regex', 'requests', 'safetensors', 'scipy', 'selectolax', 'soundfile', 'spacy', 'tokenizers', 'torch',
         'transformers', 'triton', 'uvicorn', 'voice_profiler'}

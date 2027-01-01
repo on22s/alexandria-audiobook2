@@ -97,6 +97,8 @@ DEP001 = [
     # Optional backends behind an ImportError guard, never in requirements.txt:
     # argostranslate (translated_edition.py reports "not available"),
     "argostranslate",
+    # Only cast_list.py --gliner-audit loads this optional model backend.
+    "gliner",
     # app/chunk_outliers.py guards the pyloudnorm import and falls back to active RMS.
     "pyloudnorm",
     # mlx and mlx_audio (Apple only, installed from root requirements-mlx.txt
