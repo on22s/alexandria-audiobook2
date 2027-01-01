@@ -270,7 +270,7 @@ TAIL_LINES = 10
 
 
 def _is_valid_summary(text):
-    return isinstance(text, str) and bool(text) and len(text) <= SUMMARY_MAX_TOKENS * 3 and len(text.split()) <= 150
+    return isinstance(text, str) and bool(text.strip()) and len(text) <= SUMMARY_MAX_TOKENS * 3 and len(text.split()) <= 150
 
 
 def rolling_summary(client, model_name, params, previous_summary, passage):
@@ -654,6 +654,12 @@ def make_provider(variant, alias_groups=None, texts=None):
         getattr(provider, "remember_speakers", remember_speakers)(frozen_batch, ordered)
         memory["summary"] = summary
 
+    def record_rejected_window(frozen_batch, *, client=None, model_name=None,
+                               params=None, neighbor_contexts=None):
+        if not hold_depth and variant == "continuity" and client is not None and params is not None:
+            rolling_summary(client, model_name, params, memory["summary"],
+                            passage_text(frozen_batch, neighbor_contexts))
+
     def provider(client, model_name, sys_prompt, user_prompt, params, log_name, label,
                  max_retries, validate_entries, attempt_observer, frozen_batch,
                  roster=None, neighbor_contexts=None, surround=None, roster_traits=None,
@@ -704,7 +710,7 @@ def make_provider(variant, alias_groups=None, texts=None):
             if not defer_memory:
                 commit_memory(frozen_batch, ordered, client=client, model_name=model_name,
                               params=params, neighbor_contexts=neighbor_contexts)
-        elif not hold_depth and variant == "continuity" and not transform_entries:
+        elif not defer_memory and not hold_depth and variant == "continuity" and not transform_entries:
             # Preserve the original source-summary call on rejection, but never
             # carry a rejected passage into the next request.
             rolling_summary(client, model_name, params, memory["summary"],
@@ -723,6 +729,8 @@ def make_provider(variant, alias_groups=None, texts=None):
         entries_provider.restore_memory = restore_memory
         entries_provider.get_summary = lambda: memory["summary"]
         entries_provider.advances_memory = advances_memory
+    if variant == "continuity":
+        entries_provider.record_rejected_window = record_rejected_window
     entries_provider.hold_memory = hold_memory
     entries_provider.commit_memory = commit_memory
     entries_provider.variant = variant

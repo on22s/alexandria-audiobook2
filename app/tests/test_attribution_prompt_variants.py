@@ -947,6 +947,7 @@ class RollingMemoryRecoveryTests(unittest.TestCase):
                     call(client, "m", batch, _params(), ROSTER, entries_provider=provider,
                          attempt_observer=observe, max_retries=0, **({"votes": votes} if votes else {}))
                 self.assertEqual(before, provider.build_request(batch, _params(), ROSTER))
+                self.assertEqual(0, len(client.summary_prompts))
 
     def test_successful_split_commits_the_full_accepted_window(self):
         for variant in ("incremental", "michel2", "continuity"):
@@ -1070,6 +1071,231 @@ class RollingMemoryRecoveryTests(unittest.TestCase):
                     self.assertIn('VELLORAN: "Open door 1."', actual[0])
                 else:
                     self.assertEqual(expected[1], actual[0])
+
+    def test_direct_split_summary_count_and_fallback_rollback(self):
+        import contextlib
+        import io
+        batch = FROZEN[1:]
+        provider = make_provider("continuity")
+        client = _ScriptedVoteClient([
+            ([], "length"),
+            ([{"n": 0, "speaker": "TOVIN"}], "stop"),
+            ([{"n": 0, "speaker": "VELLORAN"}], "stop"),
+        ], switched=True)
+        with contextlib.redirect_stdout(io.StringIO()), patch("time.sleep"):
+            tp.attribute_batch(client, "m", batch, _params(), ROSTER, max_retries=0,
+                               entries_provider=provider)
+        self.assertEqual(1, len(client.summary_prompts))
+
+        prior = [{"type": "SPOKEN", "text": "Close the door."}]
+        fallback_provider = make_provider("michel2_full")
+        fallback_provider.commit_memory(prior, [{"speaker": "TOVIN"}])
+        surround = {"before": "", "after": ""}
+        before = fallback_provider.build_request(batch, _params(), ROSTER, surround=surround)
+        bad_client = _ScriptedVoteClient([
+            ([], "length"),
+            ([{"n": 0, "speaker": "VELLORAN"}], "stop"),
+            ([{"n": 0, "speaker": "NARRATOR"}], "stop"),
+        ], switched=True)
+        with contextlib.redirect_stdout(io.StringIO()), patch("time.sleep"):
+            tp.attribute_batch(bad_client, "m", batch, _params(), ROSTER, max_retries=0,
+                               on_exhaustion="fallback", entries_provider=fallback_provider,
+                               surround=surround)
+        self.assertEqual(before, fallback_provider.build_request(batch, _params(), ROSTER, surround=surround))
+
+    def test_second_resume_preserves_non_contiguous_partial_batch_memory(self):
+        import contextlib
+        import io
+        from pathlib import Path
+        import tempfile
+        from tests.test_three_pass_generate import _load_orchestration_fixture_cast
+
+        rows = [
+            {"type": "NARRATOR", "text": "Dusk fell."},
+            {"type": "SPOKEN", "text": "Go now."},
+            {"type": "NARRATOR", "text": "Rain started."},
+            {"type": "SPOKEN", "text": "Stay here."},
+            {"type": "SPOKEN", "text": "Come back."},
+            {"type": "SPOKEN", "text": "Never."},
+        ]
+        source = "\n".join(row["text"] for row in rows)
+        cast = _load_orchestration_fixture_cast(ROSTER)
+
+        class StopAfterAttribution(Exception):
+            pass
+
+        real_vote = tp.attribute_batch_voted
+        for variant in ("continuity", "incremental", "michel2_full", "michel2_spoken"):
+            with self.subTest(variant=variant), tempfile.TemporaryDirectory() as tmp:
+                def answer(indices, speaker, variant=variant):
+                    return [{"n": i, "speaker": "NARRATOR" if rows[idx]["type"] == "NARRATOR" else speaker}
+                            for i, idx in enumerate(indices)
+                            if variant != "michel2_spoken" or rows[idx]["type"] == "SPOKEN"]
+
+                out = Path(tmp) / "book.json"
+                cp_path = Path(tp.three_pass_checkpoint_path(str(out)))
+
+                def fail_second_half(client, model, batch, *args, **kwargs):
+                    if len(batch) > 2:
+                        raise tp.PassExhausted("subdivide")
+                    if any(row["text"] == "Stay here." for row in batch):
+                        raise tp.PassExhausted("interrupt")
+                    return real_vote(client, model, batch, *args, **kwargs)
+
+                def fail_window_two(client, model, batch, *args, **kwargs):
+                    if any(row["text"] == "Come back." for row in batch):
+                        raise tp.PassExhausted("interrupt window 2")
+                    return real_vote(client, model, batch, *args, **kwargs)
+
+                params = LLMGenParams(max_tokens=800, context_length=8192, structured_output="off")
+                with (contextlib.redirect_stdout(io.StringIO()), patch("time.sleep"),
+                      patch.object(tp, "segment_chunk_adaptively", return_value=rows)):
+                    with (patch.object(tp, "attribute_batch_voted", fail_second_half),
+                          self.assertRaises(tp.PassExhausted)):
+                        tp.run_three_pass(_ScriptedVoteClient([(answer((0, 1), "TOVIN"), "stop")]),
+                                          "m", source, params, chunk_size=6000, output_path=str(out),
+                                          attribute_batch_size=4, attribute_prompt_variant=variant, cast=cast)
+                    cp1 = tp.load_generation_delta_checkpoint(cp_path)
+                    ref_out = Path(tmp) / "ref.json"
+                    Path(tp.three_pass_checkpoint_path(str(ref_out))).write_text(json.dumps(cp1), encoding="utf-8")
+                    ref_client = _ScriptedVoteClient([
+                        (answer((0, 2, 3), "VELLORAN"), "stop"),
+                        (answer((4, 5), "TOVIN"), "stop"),
+                    ])
+                    with (patch.object(tp, "instruct_batch", side_effect=StopAfterAttribution),
+                          self.assertRaises(StopAfterAttribution)):
+                        tp.run_three_pass(ref_client, "m", source, params, chunk_size=6000,
+                                          output_path=str(ref_out), attribute_batch_size=4,
+                                          attribute_prompt_variant=variant, cast=cast)
+                    with (patch.object(tp, "attribute_batch_voted", fail_window_two),
+                          self.assertRaises(tp.PassExhausted)):
+                        tp.run_three_pass(_ScriptedVoteClient([(answer((0, 2, 3), "VELLORAN"), "stop")]),
+                                          "m", source, params, chunk_size=6000, output_path=str(out),
+                                          attribute_batch_size=4, attribute_prompt_variant=variant, cast=cast)
+                    res_client = _ScriptedVoteClient([(answer((4, 5), "TOVIN"), "stop")])
+                    with (patch.object(tp, "instruct_batch", side_effect=StopAfterAttribution),
+                          self.assertRaises(StopAfterAttribution)):
+                        tp.run_three_pass(res_client, "m", source, params, chunk_size=6000,
+                                          output_path=str(out), attribute_batch_size=4,
+                                          attribute_prompt_variant=variant, cast=cast)
+                self.assertEqual(ref_client.prompts[1], res_client.prompts[0])
+
+    def test_resume_handles_nonverbal_spoken_fallback_empty_spoken_only_and_corrupt_memory(self):
+        import contextlib
+        import io
+        from pathlib import Path
+        import tempfile
+        from tests.test_three_pass_generate import _load_orchestration_fixture_cast
+
+        cast = _load_orchestration_fixture_cast(ROSTER)
+        params = LLMGenParams(max_tokens=800, context_length=8192, structured_output="off")
+
+        class StopAfterAttribution(Exception):
+            pass
+
+        nv_rows = [
+            {"type": "SPOKEN", "text": "Go now."},
+            {"type": "SPOKEN", "text": "..."},
+            {"type": "SPOKEN", "text": "Stay here."},
+            {"type": "SPOKEN", "text": "Fine."},
+        ]
+        nv_source = "\n".join(row["text"] for row in nv_rows)
+        with (tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()),
+              patch("time.sleep"), patch.object(tp, "segment_chunk_adaptively", return_value=nv_rows),
+              patch.object(tp, "instruct_batch", side_effect=StopAfterAttribution)):
+            saved = []
+            orig_save = tp._save_three_pass_checkpoint
+
+            def capture(out, *args, **kwargs):
+                orig_save(out, *args, **kwargs)
+                saved.append(tp.load_generation_delta_checkpoint(tp.three_pass_checkpoint_path(out)))
+
+            full_client = _ScriptedVoteClient([
+                ([{"n": 0, "speaker": "TOVIN"}, {"n": 1, "speaker": "VELLORAN"}], "stop"),
+                ([{"n": 0, "speaker": "TOVIN"}, {"n": 1, "speaker": "VELLORAN"}], "stop"),
+            ])
+            with (patch.object(tp, "_save_three_pass_checkpoint", capture),
+                  self.assertRaises(StopAfterAttribution)):
+                tp.run_three_pass(full_client, "m", nv_source, params, chunk_size=6000,
+                                  output_path=str(Path(tmp) / "nv_full.json"), attribute_batch_size=2,
+                                  attribute_prompt_variant="michel2_full", cast=cast)
+            res_out = Path(tmp) / "nv_res.json"
+            Path(tp.three_pass_checkpoint_path(str(res_out))).write_text(json.dumps(saved[1]), encoding="utf-8")
+            res_client = _ScriptedVoteClient([
+                ([{"n": 0, "speaker": "TOVIN"}, {"n": 1, "speaker": "VELLORAN"}], "stop"),
+            ])
+            with self.assertRaises(StopAfterAttribution):
+                tp.run_three_pass(res_client, "m", nv_source, params, chunk_size=6000,
+                                  output_path=str(res_out), attribute_batch_size=2,
+                                  attribute_prompt_variant="michel2_full", cast=cast)
+            self.assertEqual(full_client.prompts[1], res_client.prompts[0])
+
+            fb_rows = [{"type": "SPOKEN", "text": f"Fallback line {i}."} for i in range(4)]
+            fb_source = "\n".join(row["text"] for row in fb_rows)
+            bad = ([{"n": 0, "speaker": "NARRATOR"}, {"n": 1, "speaker": "NARRATOR"}], "stop")
+            good = ([{"n": 0, "speaker": "TOVIN"}, {"n": 1, "speaker": "VELLORAN"}], "stop")
+            saved.clear()
+            fb_full = _ScriptedVoteClient([bad, bad, bad, bad, good])
+            with (patch.object(tp, "segment_chunk_adaptively", return_value=fb_rows),
+                  patch.object(tp, "_save_three_pass_checkpoint", capture),
+                  self.assertRaises(StopAfterAttribution)):
+                tp.run_three_pass(fb_full, "m", fb_source, params, chunk_size=6000,
+                                  output_path=str(Path(tmp) / "fb_full.json"), attribute_batch_size=2,
+                                  on_exhaustion="fallback", attribute_prompt_variant="michel2_full", cast=cast)
+            self.assertEqual({"indices": []}, saved[1]["pass2_memory"])
+            fb_res_out = Path(tmp) / "fb_res.json"
+            Path(tp.three_pass_checkpoint_path(str(fb_res_out))).write_text(json.dumps(saved[1]), encoding="utf-8")
+            fb_res = _ScriptedVoteClient([good])
+            with (patch.object(tp, "segment_chunk_adaptively", return_value=fb_rows),
+                  self.assertRaises(StopAfterAttribution)):
+                tp.run_three_pass(fb_res, "m", fb_source, params, chunk_size=6000,
+                                  output_path=str(fb_res_out), attribute_batch_size=2,
+                                  on_exhaustion="fallback", attribute_prompt_variant="michel2_full", cast=cast)
+            self.assertEqual(fb_full.prompts[-1], fb_res.prompts[0])
+
+            sp_rows = [
+                {"type": "SPOKEN", "text": "Hold on."},
+                {"type": "SPOKEN", "text": "Move."},
+                {"type": "NARRATOR", "text": "Wind blew."},
+                {"type": "NARRATOR", "text": "Leaves fell."},
+                {"type": "SPOKEN", "text": "Now."},
+                {"type": "SPOKEN", "text": "Wait."},
+            ]
+            sp_source = "\n".join(row["text"] for row in sp_rows)
+            real_vote = tp.attribute_batch_voted
+
+            def force_split(client, model, batch, *args, **kwargs):
+                if len(batch) > 2:
+                    raise tp.PassExhausted("subdivide")
+                return real_vote(client, model, batch, *args, **kwargs)
+
+            saved.clear()
+            sp_full = _ScriptedVoteClient([good, good])
+            with (patch.object(tp, "segment_chunk_adaptively", return_value=sp_rows),
+                  patch.object(tp, "attribute_batch_voted", force_split),
+                  patch.object(tp, "_save_three_pass_checkpoint", capture),
+                  self.assertRaises(StopAfterAttribution)):
+                tp.run_three_pass(sp_full, "m", sp_source, params, chunk_size=6000,
+                                  output_path=str(Path(tmp) / "sp_full.json"), attribute_batch_size=4,
+                                  attribute_prompt_variant="michel2_spoken", cast=cast)
+            self.assertEqual([0, 1], saved[2]["pass2_memory"]["indices"])
+
+        p = make_provider("continuity")
+        p.restore_memory([{"type": "SPOKEN", "text": "Hi."}], [{"speaker": "TOVIN"}], "   ")
+        self.assertEqual("", p.get_summary())
+        p2 = make_provider("continuity")
+        p2.restore_memory([{"type": "SPOKEN", "text": "Hi."}], [{"speaker": "TOVIN"}], "x" * 2000)
+        self.assertEqual("", p2.get_summary())
+        batches = [[(0, {"type": "SPOKEN", "text": "Hi."}), (1, {"type": "SPOKEN", "text": "Bye."})]]
+        seg = [{"type": "SPOKEN", "text": "Hi."}, {"type": "SPOKEN", "text": "Bye."}]
+        named = [{"speaker": "TOVIN", "text": "Hi."}, {"speaker": "VELLORAN", "text": "Bye."}]
+        p3 = make_provider("continuity")
+        self.assertEqual({"indices": [], "summary": ""}, tp._restore_attribution_memory(
+            p3, {"indices": [], "summary": 999}, batches, seg, named, {}, cast))
+        p4 = make_provider("continuity")
+        restored = tp._restore_attribution_memory(
+            p4, {"indices": [True], "summary": "Should not match."}, batches, seg, named, {}, cast)
+        self.assertEqual({"indices": [0, 1], "summary": ""}, restored)
 
 
 if __name__ == "__main__":

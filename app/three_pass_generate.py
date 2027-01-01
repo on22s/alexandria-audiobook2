@@ -974,7 +974,7 @@ def _restore_attribution_memory(provider, saved, batches, segmented, named, dete
     previous = []
     indices = saved.get("indices") if isinstance(saved, dict) else None
     if indices == []:
-        return saved
+        return {"indices": [], "summary": ""}
     if not isinstance(indices, list) or not all(type(i) is int for i in indices):
         indices = None
     summary = ""
@@ -987,14 +987,13 @@ def _restore_attribution_memory(provider, saved, batches, segmented, named, dete
                 break
             if index in deterministic or get_deterministic_named_entry(row, cast) is None:
                 prefix.append(index)
-        # A budget split can end partway through a duplicate-free batch.
-        # Check the saved subdivision against accepted rows before using it.
-        if indices and indices[0] in prefix:
-            start = prefix.index(indices[0])
-            if prefix[start:start + len(indices)] == indices:
-                previous = indices
-                summary = saved.get("summary")
-                break
+        # A budget split, partial-batch resume, or unchecked-line retry can
+        # save a contiguous or non-contiguous ordered subsequence of a batch.
+        prefix_iter = iter(prefix)
+        if indices and all(index in prefix_iter for index in indices):
+            previous = indices
+            summary = saved.get("summary")
+            break
         # Older checkpoints have rows but no subdivision boundary or summary.
         if any(i not in deterministic for i in prefix):
             previous = prefix
@@ -1947,6 +1946,9 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                 roster = get_attribution_roster()
                 elapsed_s["attribute"] = attr_base + time.time() - attr_start
                 if rolling and not exhausted and entries_provider.advances_memory(batch):
+                    if any(index in deterministic and row["type"] == "SPOKEN" for index, row in current):
+                        entries_provider.restore_memory(
+                            batch, [named[index] for index, _ in current], entries_provider.get_summary())
                     pass2_memory = {"indices": [index for index, _ in current],
                                     "summary": entries_provider.get_summary()}
                 elif rolling and pass2_memory is None:

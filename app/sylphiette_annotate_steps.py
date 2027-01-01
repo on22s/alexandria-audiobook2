@@ -655,6 +655,11 @@ def attribute_batch(client, model_name, frozen_batch, params, roster,
                     preceding_entries=preceding_entries[start:end],
                     _batch_offset=_batch_offset + start))
         return accept(combined) if len(exhausted) == start_count else combined
+    if not repair_exact_shift:
+        reject = getattr(entries_provider, "record_rejected_window", None)
+        if reject is not None:
+            reject(frozen_batch, client=client, model_name=model_name,
+                   params=call_params, neighbor_contexts=neighbor_contexts)
     if exhaustion_sink is not None:
         # Positions refer to the caller's batch, even through nested splits.
         # A later sibling can succeed and replace the global latest attempt.
