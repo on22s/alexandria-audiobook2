@@ -1476,6 +1476,72 @@ class EslintGateTests(unittest.TestCase):
         self.check("b(late);\n", 0)
         self.assertIn("app/static/js/b.js:1:1: no-global-assign", self.check("late = 2;\n", 1))
 
+    def test_function_in_a_block_is_a_global_declaration(self):
+        """Sloppy-mode block FunctionDeclarations hoist via Annex B and shadow other scripts (#4700)."""
+        for source in (
+            "if (true) { function sharedHelper() { return 1; } }",
+            "if (a) { b(); } else if (b) { c(); } else { function sharedHelper() { return 1; } }",
+            "{ { function sharedHelper() { return 1; } } }",
+            "while (a) { function sharedHelper() { return 1; } }",
+            "do { function sharedHelper() { return 1; } } while (a);",
+            "for (; a;) { function sharedHelper() { return 1; } }",
+            "for (const x of a) { function sharedHelper() { return 1; } }",
+            "try { function sharedHelper() { return 1; } } catch { b(); }",
+            "try { b(); } catch (e) { function sharedHelper() { return 1; } }",
+            "try { b(); } finally { function sharedHelper() { return 1; } }",
+            "switch (a) { case 1: b(); break; default: function sharedHelper() { return 1; } }",
+            "outer: { function sharedHelper() { return 1; } }",
+            "outer: function sharedHelper() { return 1; }",
+            "try { b(); } catch (sharedHelper) { { function sharedHelper() { return 1; } } }",
+            "a; 'use strict'; if (true) { function sharedHelper() { return 1; } }",
+            "'use\\x20strict'; if (true) { function sharedHelper() { return 1; } }",
+        ):
+            with self.subTest(source=source):
+                column = source.index("sharedHelper") + 1
+                if source.startswith("try { b(); } catch (sharedHelper)"):
+                    column = source.rindex("sharedHelper") + 1
+                output = self.check(source + "\n", 1)
+                self.assertIn(
+                    f"app/static/js/b.js:1:{column}: aa2/no-duplicate-global-decl "
+                    "Top-level function 'sharedHelper' is already declared in app/static/js/a.js (function).",
+                    output,
+                )
+
+        # Strict mode, async/generator block functions, enclosing lexical bindings, and nested functions stay local.
+        for source in (
+            "'use strict'; if (a) { function sharedHelper() { return 1; } b(sharedHelper); }",
+            "if (a) { async function sharedHelper() { return 1; } b(sharedHelper); }",
+            "if (a) { function* sharedHelper() { yield 1; } b(sharedHelper); }",
+            "{ let sharedHelper = 1; { function sharedHelper() { return 2; } b(sharedHelper); } b(sharedHelper); }",
+            "{ const sharedHelper = 1; { function sharedHelper() { return 2; } b(sharedHelper); } b(sharedHelper); }",
+            "{ class sharedHelper {} { function sharedHelper() { return 2; } b(sharedHelper); } b(sharedHelper); }",
+            "{ async function sharedHelper() { return 1; } { function sharedHelper() { return 2; } b(sharedHelper); } b(sharedHelper); }",
+            "{ function* sharedHelper() { yield 1; } { function sharedHelper() { return 2; } b(sharedHelper); } b(sharedHelper); }",
+            "switch (a) { case 1: async function sharedHelper() { return 1; } b(sharedHelper); break; case 2: { function sharedHelper() { return 2; } b(sharedHelper); } break; }",
+            "for (let sharedHelper = 0; ;) { { function sharedHelper() { return 2; } b(sharedHelper); } b(sharedHelper); break; }",
+            "for (let sharedHelper in a) { { function sharedHelper() { return 2; } b(sharedHelper); } b(sharedHelper); }",
+            "for (let sharedHelper of a) { { function sharedHelper() { return 2; } b(sharedHelper); } b(sharedHelper); }",
+            "switch (a) { case 1: { let sharedHelper = 1; { function sharedHelper() { return 2; } b(sharedHelper); } b(sharedHelper); } break; }",
+            "try { b(); } catch ({ x: sharedHelper }) { { function sharedHelper() { return 2; } b(sharedHelper); } b(sharedHelper); }",
+            "for (a ? function sharedHelper() { return 1; } : 0; ;) { break; }",
+            "function own() { if (a) { function sharedHelper() { return 1; } b(sharedHelper); } }",
+            "const own = () => { if (a) { function sharedHelper() { return 1; } b(sharedHelper); } };",
+            "class Own { static { if (a) { function sharedHelper() { return 1; } b(sharedHelper); } } }",
+        ):
+            with self.subTest(local_source=source):
+                self.check(source + "\n", 0)
+
+        # Top-level async and generator functions still collide across scripts.
+        self.assertIn("Top-level function 'sharedHelper'", self.check("async function sharedHelper() {}\n", 1))
+        self.assertIn("Top-level function 'sharedHelper'", self.check("function* sharedHelper() {}\n", 1))
+
+        # A block function in an inline script also becomes a visible readonly global for later scripts.
+        self.write_page("if (a) { function lateFn() { return 1; } }")
+        self.assertIn("app/static/js/b.js:1:10: aa2/no-duplicate-global-decl",
+                      self.check("function lateFn() {}\n", 1))
+        self.check("b(lateFn);\n", 0)
+        self.assertIn("app/static/js/b.js:1:1: no-global-assign", self.check("lateFn = 2;\n", 1))
+
     def test_equality_radix_and_finally_rules(self):
         cases = {
             "eqeqeq": ("if (a == b) { ping(); }\n", "app/static/js/b.js:1:7: eqeqeq"),
