@@ -5,6 +5,7 @@ import copy
 import json
 import os
 import tempfile
+from typing import Any
 from core import BoundedJSONRoute
 from fastapi import APIRouter, BackgroundTasks, HTTPException
 from pydantic import BaseModel
@@ -162,7 +163,7 @@ async def benchmark_start(background_tasks: BackgroundTasks,
     report_dir = os.path.join(REPORTS_DIR, "benchmarks")
     os.makedirs(report_dir, exist_ok=True)
     report_path = os.path.join(report_dir, f"{preflight['preflight_id']}.json")
-    state = process_state["benchmark"]
+    state: dict[str, Any] = process_state["benchmark"]
     claim_id = reserve_background_task("benchmark")
     try:
         _init_batch_state(state, ["Benchmark queued."],
@@ -228,7 +229,7 @@ async def benchmark_start(background_tasks: BackgroundTasks,
 
 @router.post("/api/benchmark/cancel")
 async def benchmark_cancel():
-    state = process_state["benchmark"]
+    state: dict[str, Any] = process_state["benchmark"]
     if not state["running"]:
         raise HTTPException(status_code=400, detail="No benchmark is currently running.")
     set_running_task_flag(state, "cancel")

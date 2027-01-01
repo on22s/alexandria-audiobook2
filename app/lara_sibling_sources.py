@@ -382,13 +382,12 @@ def _collect_pronoun_evidence_step(i, sentences, context, links, mentioned_peopl
         place = action["place"]
         valid_place = not place or (_is_evidence_lower_word(place) and not _matches_noun_set(place, _HUMAN_ROLE_NOUNS))
         subj_words = _extract_valid_person_words(subject, context) if valid_place else None
-        subj_key = " ".join(subj_words).casefold() if subj_words else None
-        if subj_key is not None:
-            # Record bystander presence even when no pronoun follows this sentence.
-            prior_snapshot = dict(mentioned_people)
-            mentioned_people[subj_key] = tuple(subj_words)
-        else:
+        if not subj_words:
             return
+        subj_key = " ".join(subj_words).casefold()
+        # Record bystander presence even when no pronoun follows this sentence.
+        prior_snapshot = dict(mentioned_people)
+        mentioned_people[subj_key] = tuple(subj_words)
         if i + 1 == len(sentences):
             return
         next_start, following, next_question = sentences[i + 1]
@@ -536,10 +535,10 @@ def _quote_source_matches_tag(source_np, tag_words, nfc, *, passage_record=None)
     # Direct appositive role+name (including premodified and postposed forms).
     raw_src_role, raw_src_name = _split_appositive_role_name(src_toks)
     raw_tag_role, raw_tag_name = _split_appositive_role_name(tag_core)
-    src_role = tuple(w.casefold() for w in raw_src_role) if raw_src_role else None
-    src_name = tuple(w.casefold() for w in raw_src_name) if raw_src_name else None
-    tag_role = tuple(w.casefold() for w in raw_tag_role) if raw_tag_role else None
-    tag_name = tuple(w.casefold() for w in raw_tag_name) if raw_tag_name else None
+    src_role = tuple(w.casefold() for w in (raw_src_role or ()))
+    src_name = tuple(w.casefold() for w in (raw_src_name or ()))
+    tag_role = tuple(w.casefold() for w in (raw_tag_role or ()))
+    tag_name = tuple(w.casefold() for w in (raw_tag_name or ()))
     if source_np.get("appos_role") and not src_role and _is_valid_proper_name_words(src_toks):
         src_role = tuple(w.casefold() for w in source_np["appos_role"])
         src_name = src_cf
@@ -818,7 +817,7 @@ def _build_passage_attribution_record(context, *, tail=""):
         known_pronouns, None, _DeviceReferent(None),
     )
 
-    res = None
+    res: dict | None = None
     adjacent = _DeviceReferent(None)
     prev_clause_sent = ""
     for idx, ((_, raw_sent, is_q), (clause_sent, _)) in enumerate(
@@ -839,7 +838,7 @@ def _build_passage_attribution_record(context, *, tail=""):
             if res and res.get("prospective") and not sub_q and _is_speech_withdrawn(
                     sent, res["np"], nfc, passage_record=record):
                 res = {"kind": "unresolved"}
-            event = _evaluate_sentence_quote_source(sent, nfc, is_question=sub_q, prev_sentence=prev_clause_sent)
+            event: dict | None = _evaluate_sentence_quote_source(sent, nfc, is_question=sub_q, prev_sentence=prev_clause_sent)
             if event and event.get("scheduled") and res and res["kind"] == "media":
                 prev_clause_sent = sent
                 continue
@@ -876,7 +875,7 @@ def _build_passage_attribution_record(context, *, tail=""):
                 res = _apply_playback_transition(res, event, nfc, referent=referent)
                 if res is not before:
                     adjacent = _DeviceReferent(None)
-                    if referent and res["kind"] in {"media", "cancelled"}:
+                    if referent and before is not None and res["kind"] in {"media", "cancelled"}:
                         adjacent = referent
                         if len(res.get("other_devices", ())) > len(before.get("other_devices", ())):
                             adjacent = _DeviceReferent(False, (len(res["other_devices"]) - 1,))

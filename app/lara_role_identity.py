@@ -1141,6 +1141,7 @@ class _PassageIdentityState:
                 is_additional = bool(naming["additional"])
                 is_replace_naming = bool(naming["replace"] or naming["instead"])
             else:
+                assert equation
                 owner, name = equation
                 if name.startswith("the ") and not owner.startswith("the "):
                     owner, name = name, owner

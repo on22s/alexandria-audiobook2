@@ -12,6 +12,7 @@ from json_depth import loads_bounded
 from ariel_editor_views import BatchToken
 from book_state_transaction import ensure_book_state
 from pathlib import Path
+from typing import Any
 from core import (
     ScriptJSONRoute,
     AppError,
@@ -129,7 +130,7 @@ async def get_status(task_name: str, include_health: bool = False, batch_token: 
     def get_snapshot():
         import core
         with (core._gpu_lock if needs_lock else contextlib.nullcontext()):
-            status = dict(process_state[task_name])
+            status: dict[str, Any] = dict(process_state[task_name])
             lifecycle = get_task_lifecycle(task_name, states={task_name: status})
             # Look up only the caller's batch. Claim release records the
             # terminal result under this same lock, with no gap between them.
@@ -366,7 +367,7 @@ def start_delivery_retry(background_tasks, request):
     config = copy.deepcopy(load_app_config(CONFIG_PATH))
 
     def run():
-        state = process_state["script"]
+        state: dict[str, Any] = process_state["script"]
         state["logs"] = [f"Retrying delivery for {count} entries; segmentation and speakers retained."]
         state["start_time"] = time.time()
         client = None
@@ -442,5 +443,5 @@ async def get_delivery_retry_status(claim_id: str):
         owner = core._task_claims.get("script")
         matches = owner is not None and owner["id"] == claim_id
         lifecycle = get_task_lifecycle('script', states=process_state) if matches else get_task_lifecycle('', states={})
-        return {**lifecycle,
-                "logs": list(process_state["script"].get("logs", []))[-20:] if matches else []}
+        state: dict[str, Any] = process_state["script"] if matches else {}
+        return {**lifecycle, "logs": list(state.get("logs", []))[-20:]}

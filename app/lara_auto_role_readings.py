@@ -461,7 +461,7 @@ def _get_auto_reader_confirmation(subjects, prior, confirmation, *, adjacent, gr
         return None
 
     readers = set()
-    distinct_readers = set() if adjacent else None
+    distinct_readers = set()
     numbers = set()
     reader_pronouns = set()
     # The prior paragraph only. A blank line is dialogue_spans.BLANK_LINE, so
@@ -506,7 +506,7 @@ def _get_auto_reader_confirmation(subjects, prior, confirmation, *, adjacent, gr
     same_reading = bool(_AUTO_REFERENCE_OBJECT.search(match["action"]))
     rivals = _get_auto_reader_rivals(". ".join(context), readers, plural,
                                      voices_carry_reading=role == "SPOKEN" and same_reading,
-                                     distinct_readers=distinct_readers)
+                                     distinct_readers=distinct_readers if adjacent else None)
 
     def binds_owner(owner):
         owner = owner.casefold().removeprefix("the ")

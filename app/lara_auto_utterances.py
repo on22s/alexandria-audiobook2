@@ -465,7 +465,8 @@ def _is_auto_plain_speaker_subject(raw_subject):
 
 def _is_auto_open_delivery(tail, *, named=True, audible=False):
     """True when the clause ends after the noun, or names only open places, channels, speakers, and listeners."""
-    pos = re.match(_AUTO_TAIL_ADVERB, tail, re.I).end()
+    adverb = re.match(_AUTO_TAIL_ADVERB, tail, re.I)
+    pos = adverb.end() if adverb else 0
     while True:
         if _AUTO_SILENT_DELIVERY_START.match(tail, pos):
             return False
@@ -567,7 +568,7 @@ def _is_auto_utterance_noun(prefix, body, suffix, *, article_start=0, quoted_lea
         if aloud and not sentence.strip():
             remainder = tail[aloud.end():]
             phrase = _AUTO_ALOUD_PHRASE.match(remainder)
-            if ((phrase["stop"] is not None
+            if (phrase is not None and (phrase["stop"] is not None
                  or aloud["done"] and re.match(r"\s*[,;:—–]|\s+(?:and|as|but|so|when|while)\b", remainder[phrase.end():]))
                     and not _AUTO_WRITTEN_VETO.search(remainder)
                     and not _AUTO_FIGURATIVE_VETO.search(phrase[0])

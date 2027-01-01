@@ -122,7 +122,7 @@ def _get_single_speeches(text, turns, is_cut, next_head=""):
                 # A term stands right behind a word (`the ‘Tern’ and`), and it never goes on in the next paragraph.
                 runs_on = runs_on and not (ends and _is_single_opener_behind_word(text, start))
             tag = _find_tag_behind_lost_closer(text, marks[text[start]], start, ends[-1]) if ends and (paragraph or not runs_on) else None
-            if tag is not None:
+            if tag is not None and ends:
                 # The speech has lost its closer there, or it goes on up to the last mark.
                 stop, ends, runs_on = stop if paragraph else ends[-1] + 1, tuple(at for at in ends if at < tag), False
             elif ends and not runs_on:
@@ -371,7 +371,7 @@ def _choose_single_turn_end(source, marks, ends, stop, following, padded=False):
         sure = False
     else:
         # Only the punctuation after the marks is left to decide. A later mark wins only at the paragraph's end.
-        best = max(letters, key=levels.get)
+        best = max(letters, key=levels.__getitem__)
         sure = (levels[best] > max((levels[mark] for mark in letters if mark != best), default=0)
                 and (levels[best] == 3 or not any(levels[mark] for mark in letters if mark < best))
                 and (levels[best] == 3 or following != "cut")

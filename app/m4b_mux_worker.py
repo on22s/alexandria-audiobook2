@@ -12,6 +12,7 @@ from pathlib import Path
 import subprocess
 import sys
 import threading
+from typing import Any
 from export_staging import get_encoder_staging_source_root
 
 from audio_encoder_identity import require_ffmpeg_binary_identity
@@ -64,14 +65,18 @@ def run_m4b_mux_worker(directory):
         raise ValueError('Invalid M4B worker metadata')
     previous = 0
     for row in chapters:
-        start, end = row['start']*row['time_base'], row['end']*row['time_base']
+        time_base = row['time_base']
+        if time_base is None:
+            raise ValueError('Invalid M4B worker chapter clock')
+        start, end = row['start']*time_base, row['end']*time_base
         if (not 0 <= previous <= start < end <= request.frames/request.frame_rate+.002
                 or set(row['metadata']) != {'title'} or len(row['metadata']['title'])>20000):
             raise ValueError('Invalid M4B worker chapter clock')
         previous = end
     process = reader = None
     tail, reader_errors = bytearray(), []
-    def drain():
+    def drain(process: subprocess.Popen[bytes]):
+        assert process.stderr is not None
         try:
             while block := process.stderr.read(4096):
                 tail.extend(block)
@@ -105,8 +110,11 @@ def run_m4b_mux_worker(directory):
             require_ffmpeg_binary_identity(request.encoder.binary)
             process = subprocess.Popen(command, stdin=source, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 close_fds=True, start_new_session=False, creationflags=0, env=environment)
-            reader = threading.Thread(target=drain, daemon=True); reader.start()
-            with av.open(ForwardOnlyMediaInput(process.stdout),format='mp4') as input_container, av.open(output,'w',format='mp4',
+            if process.stdout is None or process.stderr is None:
+                raise ValueError('Missing M4B encoder pipes')
+            reader = threading.Thread(target=drain, args=(process,), daemon=True)
+            reader.start()
+            with av.open(ForwardOnlyMediaInput(process.stdout),'r',format='mp4') as input_container, av.open(output,'w',format='mp4',
                     options={'movflags':'+faststart','movie_timescale':str(math.lcm(request.output_rate,1000))},
                     io_open=output.reopen) as mux:
                 if (len(input_container.streams)!=1 or len(input_container.streams.audio)!=1
@@ -117,9 +125,11 @@ def run_m4b_mux_worker(directory):
                 audio_stream = mux.add_stream_from_template(input_container.streams.audio[0])
                 mux.metadata.update(tags); mux.set_chapters(chapters)
                 if cover_raw is not None:
-                    with av.open(io.BytesIO(cover_raw)) as cover:
+                    with av.open(io.BytesIO(cover_raw), 'r') as cover:
                         picture_stream = mux.add_stream_from_template(cover.streams.video[0])
-                        picture_stream.disposition = 1024
+                        # PyAV 17 returns a Disposition flag but its setter requires an integer.
+                        attached_pic: Any = 1024
+                        picture_stream.disposition = attached_pic
                         for packet in cover.demux(video=0):
                             if packet.size:
                                 packet.pts=packet.dts=0; packet.stream=picture_stream; mux.mux(packet)
@@ -152,7 +162,9 @@ def run_m4b_mux_worker(directory):
                     process.kill(); process.wait(timeout=5)
             if reader is not None:
                 reader.join(timeout=5)
-            process.stdout.close(); process.stderr.close()
+            for stream in (process.stdout, process.stderr):
+                if stream is not None:
+                    stream.close()
         if tail:
             sys.stderr.buffer.write(tail); sys.stderr.buffer.flush()
 

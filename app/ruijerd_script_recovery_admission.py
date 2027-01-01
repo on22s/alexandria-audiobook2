@@ -17,11 +17,15 @@ import re
 import tempfile
 import threading
 from pathlib import Path
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 from fastapi import HTTPException
 from speaker_identity import get_normalized_speaker_label
 from diagnostics import redact_text
-from llm_provider import SERVING_EFFORT_LEVELS, _REASONING_EFFORT_MESSAGES
+from llm_provider import SERVING_EFFORT_LEVELS
+if TYPE_CHECKING:
+    from almanfi_error_policy import _REASONING_EFFORT_MESSAGES
+else:
+    from llm_provider import _REASONING_EFFORT_MESSAGES
 from generation_checkpoint_deltas import load_generation_delta_checkpoint
 from generation_checkpoint_shards import get_generation_checkpoint_artifacts
 from config_settings import load_app_config, get_llm_retry_delay_settings
@@ -999,9 +1003,10 @@ def get_setup_changes(saved_spec, current_spec):
     elements.update(_SETUP_SETTING_ELEMENTS)
     saved_spec = saved_spec if isinstance(saved_spec, dict) else {}
     current_spec = current_spec if isinstance(current_spec, dict) else {}
-    saved = saved_spec.get('settings') if isinstance(saved_spec.get('settings'), dict) else {}
-    current = current_spec.get('settings') if isinstance(current_spec.get('settings'), dict) else {}
-    changes = [('model_name', 'llm-model', saved_spec.get('model_name'), current_spec.get('model_name'))]
+    saved = saved_spec['settings'] if isinstance(saved_spec.get('settings'), dict) else {}
+    current = current_spec['settings'] if isinstance(current_spec.get('settings'), dict) else {}
+    changes: list[tuple[str, str | None, object, object]] = [
+        ('model_name', 'llm-model', saved_spec.get('model_name'), current_spec.get('model_name'))]
     changes += [(key, elements.get(key), saved.get(key), current.get(key))
                 for key in [*saved, *(key for key in current if key not in saved)]]
     entries, lines = [], []
@@ -2080,7 +2085,7 @@ def get_pass2_recovery_source(checkpoint):
     failed = checkpoint["failed"]
     segmented = checkpoint.get("segmented")
     indices = failed.get("indices")
-    texts = None
+    texts = []
     if (isinstance(indices, list) and indices and isinstance(segmented, list)
             and all(type(i) is int and 0 <= i < len(segmented)
                     and isinstance(segmented[i], dict)

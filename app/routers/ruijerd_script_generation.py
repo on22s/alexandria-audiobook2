@@ -365,7 +365,7 @@ def start_book_preflight(background_tasks, request):
         receipt_path = os.path.join(DATA_DIR, "script_preflight.json")
 
         def run():
-            state = process_state["script"]
+            state: dict[str, Any] = process_state["script"]
             result = dict(receipt)
             try:
                 if state.get("cancel"):
@@ -763,7 +763,7 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
     require_whole_source_generation(safe_load_json(os.path.join(DATA_DIR, 'state.json'), {}))
     check_global_gpu_lock("script")
     try:
-        options = {
+        options: dict[str, Any] = {
             "strip_front_matter": request is None or request.strip_front_matter,
             "first_person_narrator": get_valid_narrator_name(
                 request.first_person_narrator if request is not None else None),
@@ -874,7 +874,7 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                     first_person_narrator=options["first_person_narrator"],
                     reasoning_effort=get_active_reasoning_effort(),
                     cast_file=get_run_cast_path() if uses_cast else None,
-                    **({"literal_source_preserving": True} if options.get("literal_source_preserving") else {}),
+                    literal_source_preserving=bool(options.get("literal_source_preserving")),
                     bracket_roles=options.get("bracket_roles"),
                     model_system=is_model_system_allowed(options),
                 )
@@ -1126,7 +1126,10 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                                            key='safety.generation.recovery_manifest_mismatch')
                 upgrade_legacy = saved_receipt is None and _can_upgrade_failed_legacy(
                     saved_checkpoint, saved_manifest, current_state)
+                legacy_fingerprint = None
                 if upgrade_legacy:
+                    assert saved_checkpoint is not None
+                    legacy_fingerprint = saved_checkpoint['fingerprint']
                     _, _, _, _, source_cut, _ = ensure_recovery_identity_pair(
                         saved_checkpoint, saved_manifest, current_state)
                     if source_cut is not None:
@@ -1145,12 +1148,13 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                         saved_receipt.get('run_id') if saved_receipt is not None else claim_id,
                         legacy_runtime=legacy_runtime, saved_receipt=saved_receipt, verify_runtime=True,
                         native_plan=get_native_checkpoint_plan(saved_checkpoint) if upgrade_legacy else False,
-                        native_identity=saved_checkpoint.get('fingerprint') if upgrade_legacy else None)
+                        native_identity=legacy_fingerprint)
                 except (OSError, ValueError) as error:
                     if saved_receipt is not None or upgrade_legacy:
                         _refuse_recovery_identity(error, field='run_spec')
                     raise
                 if saved_receipt is not None:
+                    assert receipt is not None
                     mismatch = run_spec_receipt.get_attempt_inputs_mismatch(saved_receipt, receipt)
                     if mismatch is not None:
                         # The book switch is in options, compared before the spec.
@@ -1171,7 +1175,7 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                                                   found=attempt_id)
                     receipt = saved_receipt
                 if upgrade_legacy:
-                    legacy_identity = get_run_fingerprint_identity(saved_checkpoint['fingerprint'])
+                    legacy_identity = get_run_fingerprint_identity(legacy_fingerprint)
                     upgraded_identity = get_run_fingerprint_identity(
                         get_receipt_checkpoint_fingerprint(receipt))
                     if legacy_identity != upgraded_identity:

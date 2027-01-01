@@ -9,6 +9,7 @@ import os
 import stat
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 from export_staging_directory import StageDirectoryChanged, OWNER_FILE, RECOVERY_FILE
 from audio_take_history import _version
@@ -54,6 +55,11 @@ def _api():
     return api
 
 
+def _get_last_error():
+    windows: Any = ctypes
+    return windows.WinError(windows.get_last_error())
+
+
 class _Handle:
     def __init__(self, api, path, *, delete=False, create=False, protect_rename=False):
         self.api = api
@@ -72,18 +78,18 @@ class _Handle:
                                       0x02000000 | 0x00200000, None)
         if self.handle == ctypes.c_void_p(-1).value:
             self.handle = None
-            raise ctypes.WinError(ctypes.get_last_error())
+            raise _get_last_error()
 
     def close(self):
         if self.handle is not None:
             handle, self.handle = self.handle, None
             if not self.api.CloseHandle(handle):
-                raise ctypes.WinError(ctypes.get_last_error())
+                raise _get_last_error()
 
     def information(self):
         info = _FileInformation()
         if not self.api.GetFileInformationByHandle(self.handle, ctypes.byref(info)):
-            raise ctypes.WinError(ctypes.get_last_error())
+            raise _get_last_error()
         if is_windows_file_identity_split():
             return self._get_information_with_file_id(info)
         return info
@@ -109,7 +115,7 @@ class _Handle:
     def delete(self):
         delete = ctypes.c_ubyte(1)
         if not self.api.SetFileInformationByHandle(self.handle, 4, ctypes.byref(delete), 1):
-            error = ctypes.WinError(ctypes.get_last_error())
+            error = _get_last_error()
             from windows_read_only_file import delete_read_only_object
             if error.winerror != 5 or not delete_read_only_object(self):
                 raise error
@@ -194,7 +200,7 @@ def windows_rename_verified(source, destination, expected=None):
         request = _get_rename_request(str(Path(destination).absolute()))
         # FileRenameInfo = 3.
         if not api.SetFileInformationByHandle(handle.handle, 3, request, ctypes.sizeof(request)):
-            raise ctypes.WinError(ctypes.get_last_error())
+            raise _get_last_error()
     finally:
         handle.close()
 
@@ -764,6 +770,7 @@ class WindowsStageDirectory:
         self.check()
         if self.has_recovery_guard():
             raise StageDirectoryChanged('Staging recovery guard requires explicit recovery')
+        assert self.stage is not None  # check() requires an active staging handle.
         self.stage.delete()
 
     def has_recovery_guard(self, *, base=None):

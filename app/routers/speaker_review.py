@@ -12,7 +12,7 @@ from pathlib import Path
 import re
 import stat
 import time
-from typing import Literal
+from typing import Any, Literal
 
 from core import ScriptJSONRoute
 from fastapi import APIRouter, BackgroundTasks, HTTPException
@@ -634,8 +634,9 @@ def _start(request, background_tasks):
             _cancel_path(run_id).unlink(missing_ok=True)
             record.update(status='running', error=None)
             _write_run(record)
-            core.process_state[TASK].update(review_run_id=run_id, book_id=record['book_id'],
-                status='running', logs=['Reviewing explicitly selected speaker evidence.'])
+            state: dict[str, Any] = core.process_state[TASK]
+            state.update(review_run_id=run_id, book_id=record['book_id'],
+                         status='running', logs=['Reviewing explicitly selected speaker evidence.'])
             atomic_json_write({'run_id': run_id, 'book_id': record['book_id'], 'status': 'running'},
                               str(_runs_dir() / 'latest.json'), allow_nonatomic_fallback=False)
             core.register_claimed_background_task(background_tasks, TASK, claim, _run_review,

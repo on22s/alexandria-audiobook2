@@ -218,8 +218,9 @@ def build_page(entries, source, settled=()):
     units = []
     for k, row in enumerate(rows):
         before, after = rows[k - 1] if k else None, rows[k + 1] if k + 1 < len(rows) else None
-        row["first"] = before is None or before["end_para"] != row["para"]
-        start = (breaks[row["para"] - 1] if row["para"] else 0) if row["first"] else before["end"]
+        first = before is None or before["end_para"] != row["para"]
+        row["first"] = first
+        start = (breaks[row["para"] - 1] if row["para"] else 0) if first else before["end"]
         end = breaks[row["end_para"]] if row["end_para"] < len(breaks) else len(source)
         if after is not None and after["para"] == row["end_para"]:
             end = after["start"]
@@ -227,7 +228,8 @@ def build_page(entries, source, settled=()):
         row["lead_words"], row["tail_words"] = count_words(row["lead"]), count_words(row["tail"])
         row["rest"], row["beat"] = (None, row["lead"]) if row["first"] else get_lead_parts(row["lead"])
         # A quotation left open at the end of a paragraph is one speech that goes on in the next.
-        closing = re.match(r"\W*", row["tail"]).group(0)
+        marks = re.match(r"\W*", row["tail"])
+        closing = marks[0] if marks else ""
         row["closed"] = not QUOTE_MARKS.isdisjoint(closing) or QUOTE_MARKS.isdisjoint(row["lead"][-4:])
         row["tag"], row["likely"] = get_tag_subject(row), get_likely_speaker(row["tail"])
         if row["first"]:
@@ -754,8 +756,8 @@ def get_saved_record(saved):
     look leaves their speakers alone.
     """
     saved = saved if isinstance(saved, dict) else {}
-    by_hand = saved.get("by_hand") if isinstance(saved.get("by_hand"), list) else ()
-    answers, changed = (saved.get(key) if isinstance(saved.get(key), dict) else {} for key in ("answers", "changed"))
+    by_hand = saved["by_hand"] if isinstance(saved.get("by_hand"), list) else ()
+    answers, changed = (saved[key] if isinstance(saved.get(key), dict) else {} for key in ("answers", "changed"))
     return {"answers": {key: value for key, value in answers.items() if value is None or (
                 isinstance(value, list) and all(isinstance(who, str) for who in value))},
             "changed": {int(key): row for key, row in changed.items() if key.isdecimal() and isinstance(row, dict)
