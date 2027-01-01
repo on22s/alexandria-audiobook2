@@ -167,7 +167,8 @@ class LinuxTerminationGraceTest(unittest.TestCase):
                 "import ctypes, os, pathlib, sys, time; "
                 "libc = ctypes.CDLL(None, use_errno=True); "
                 "assert libc.prctl(15, b'bad\\xff) (z\\x00', 0, 0, 0) == 0; "
-                "pathlib.Path(sys.argv[1]).write_text(str(os.getpid()), encoding='utf-8'); "
+                "p = pathlib.Path(sys.argv[1]); tmp = p.with_suffix('.tmp'); "
+                "tmp.write_text(str(os.getpid()), encoding='utf-8'); os.replace(tmp, p); "
                 "time.sleep(60)"
             )
             owner_code = (
