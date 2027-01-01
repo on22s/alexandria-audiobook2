@@ -498,6 +498,7 @@ class _PassageIdentityState:
         "_assigned_to_groups",
         "_core_edges",
         "_direct_core_edges",
+        "_alias_edge_support",
         "_just_group_op",
         "_plural_focus",
     )
@@ -515,6 +516,7 @@ class _PassageIdentityState:
         self._assigned_to_groups = {}
         self._core_edges = set()
         self._direct_core_edges = set()
+        self._alias_edge_support = {}
         self._just_group_op = None
         self._plural_focus = set()
         if statements:
@@ -577,30 +579,55 @@ class _PassageIdentityState:
             self._add_core_label(gid, label)
         return gid
 
+    def _resolve_group_label(self, gid, label, *, include_retired=False):
+        group = self._groups[gid]
+        if (
+            label in group["core"]
+            or label in group["assigned"]
+            or (include_retired and label in group["retired_by"])
+        ):
+            return label
+        alias = self._unique_appositive_alias(label)
+        if alias and (
+            alias in group["core"]
+            or alias in group["assigned"]
+            or (include_retired and alias in group["retired_by"])
+        ):
+            return alias
+        return label
+
     def _add_core_label(self, gid, label):
         if not label:
             return
-        self._groups[gid]["core"].add(label)
+        group = self._groups[gid]
+        group["core"].add(label)
         self._label_to_groups.setdefault(label, set()).add(gid)
+        if label in group["assigned"]:
+            group["assigned"].discard(label)
+            group["assigned_by"].pop(label, None)
+            holders = self._assigned_to_groups.get(label)
+            if holders is not None:
+                holders.discard(gid)
+        group["retired"].discard(label)
+        group["retired_by"].pop(label, None)
 
     def _add_assigned_name(self, gid, name, owner_label=None):
         if not name:
             return
         group = self._groups[gid]
+        if name in group["core"]:
+            return
         group["retired"].discard(name)
         group["retired_by"].pop(name, None)
         group["assigned"].add(name)
         self._assigned_to_groups.setdefault(name, set()).add(gid)
         owners = group["assigned_by"].setdefault(name, set())
         if owner_label:
-            if owner_label in group["core"]:
-                owners.add(owner_label)
-            elif owner_label in group["assigned_by"]:
-                owners.update(group["assigned_by"][owner_label])
-            else:
-                alias = self._unique_appositive_alias(owner_label)
-                if alias and alias in group["core"]:
-                    owners.add(alias)
+            owner_key = self._resolve_group_label(gid, owner_label)
+            if owner_key in group["core"]:
+                owners.add(owner_key)
+            elif owner_key in group["assigned_by"]:
+                owners.update(group["assigned_by"][owner_key] & group["core"])
 
     def _retire_assigned_names(self, gid):
         group = self._groups[gid]
@@ -614,14 +641,21 @@ class _PassageIdentityState:
             if holders is not None:
                 holders.discard(gid)
 
-    def _add_core_edge(self, left, right, *, direct=True):
+    def _add_core_edge(self, left, right, *, direct=True, via_aliases=()):
         if not left or not right or left == right:
             return None
         edge = frozenset((left, right))
         self._core_edges.add(edge)
         if direct:
             self._direct_core_edges.add(edge)
+        elif via_aliases:
+            self._alias_edge_support.setdefault(edge, set()).add(frozenset(via_aliases))
         return edge
+
+    def _discard_core_edge(self, edge):
+        self._core_edges.discard(edge)
+        self._direct_core_edges.discard(edge)
+        self._alias_edge_support.pop(edge, None)
 
     def _direct_core_component(self, core_nodes, seeds):
         adj = {node: set() for node in core_nodes}
@@ -644,7 +678,12 @@ class _PassageIdentityState:
     def _find_groups_for_retired(self, label):
         if not label:
             return set()
-        return {gid for gid, group in enumerate(self._groups) if label in group["retired_by"]}
+        found = {gid for gid, group in enumerate(self._groups) if label in group["retired_by"]}
+        if not found:
+            alias = self._unique_appositive_alias(label)
+            if alias:
+                found = {gid for gid, group in enumerate(self._groups) if alias in group["retired_by"]}
+        return found
 
     def _core_components(self, core_nodes):
         adj = {node: set() for node in core_nodes}
@@ -672,54 +711,29 @@ class _PassageIdentityState:
         return components, adj
 
     @staticmethod
-    def _bfs_distances(adj, seeds):
+    def _bfs_distances(adj, seeds, *, direct_edges=None):
         dist = {node: 0 for node in seeds}
-        queue = sorted(seeds)
-        head = 0
-        while head < len(queue):
-            cur = queue[head]
-            head += 1
-            next_dist = dist[cur] + 1
+        cur_layer = sorted(seeds)
+        next_layer = []
+        while cur_layer or next_layer:
+            if not cur_layer:
+                cur_layer, next_layer = next_layer, []
+            cur = cur_layer.pop()
+            cur_dist = dist[cur]
             for nxt in sorted(adj[cur]):
-                if nxt not in dist:
+                weight = 0 if (direct_edges is not None and frozenset((cur, nxt)) in direct_edges) else 1
+                next_dist = cur_dist + weight
+                if next_dist < dist.get(nxt, next_dist + 1):
                     dist[nxt] = next_dist
-                    queue.append(nxt)
+                    if weight == 0:
+                        cur_layer.append(nxt)
+                    else:
+                        next_layer.append(nxt)
         return dist
 
-    def _split_core_sets(self, gid, left_set, right_set):
-        left_set = set(left_set)
-        right_set = set(right_set) - left_set
-        if not left_set or not right_set:
-            return set()
+    def _rebuild_group_components(self, gid, components):
         group = self._groups[gid]
         severed_labels = set(self._group_active_labels(gid))
-        for u in left_set:
-            for v in right_set:
-                edge = frozenset((u, v))
-                self._core_edges.discard(edge)
-                self._direct_core_edges.discard(edge)
-        core_nodes = set(group["core"])
-        components, adj = self._core_components(core_nodes)
-        if any((comp & left_set) and (comp & right_set) for comp in components):
-            for comp in components:
-                comp_left = comp & left_set
-                comp_right = comp & right_set
-                if not (comp_left and comp_right):
-                    continue
-                dist_left = self._bfs_distances(adj, comp_left)
-                dist_right = self._bfs_distances(adj, comp_right)
-                limit = len(comp) + 1
-                left_side = {
-                    node for node in comp
-                    if dist_left.get(node, limit) <= dist_right.get(node, limit)
-                }
-                right_side = comp - left_side
-                for u in left_side:
-                    for v in right_side:
-                        edge = frozenset((u, v))
-                        self._core_edges.discard(edge)
-                        self._direct_core_edges.discard(edge)
-            components, _ = self._core_components(core_nodes)
         old_assigned = list(group["assigned"])
         old_assigned_by = {k: set(v) for k, v in group["assigned_by"].items()}
         old_retired = set(group["retired"])
@@ -750,6 +764,69 @@ class _PassageIdentityState:
                     self._groups[cgid]["retired_by"].setdefault(name, set()).update(owners_in_comp)
         return severed_labels
 
+    def _drop_alias_supported_edges(self, gid, alias_label, owner_nodes):
+        group = self._groups[gid]
+        core_nodes = set(group["core"])
+        dropped = False
+        for edge in list(self._core_edges):
+            if edge in self._direct_core_edges or len(edge) != 2:
+                continue
+            u, v = tuple(edge)
+            if u not in core_nodes or v not in core_nodes or not (owner_nodes & edge):
+                continue
+            supports = self._alias_edge_support.get(edge)
+            if not supports:
+                continue
+            remaining = {s for s in supports if alias_label not in s}
+            if len(remaining) == len(supports):
+                continue
+            if remaining:
+                self._alias_edge_support[edge] = remaining
+            else:
+                self._discard_core_edge(edge)
+                dropped = True
+        if not dropped:
+            return set()
+        components, _ = self._core_components(core_nodes)
+        if len(components) <= 1:
+            return set()
+        return self._rebuild_group_components(gid, components)
+
+    def _split_core_sets(self, gid, left_set, right_set):
+        left_set = set(left_set)
+        right_set = set(right_set) - left_set
+        if not left_set or not right_set:
+            return set()
+        group = self._groups[gid]
+        for u in left_set:
+            for v in right_set:
+                self._discard_core_edge(frozenset((u, v)))
+        core_nodes = set(group["core"])
+        components, adj = self._core_components(core_nodes)
+        if any((comp & left_set) and (comp & right_set) for comp in components):
+            for comp in components:
+                comp_left = comp & left_set
+                comp_right = comp & right_set
+                if not (comp_left and comp_right):
+                    continue
+                limit = len(comp) + 1
+                dist_left = self._bfs_distances(adj, comp_left, direct_edges=self._direct_core_edges)
+                if any(dist_left.get(node, limit) == 0 for node in comp_right):
+                    dist_left = self._bfs_distances(adj, comp_left)
+                    dist_right = self._bfs_distances(adj, comp_right)
+                else:
+                    dist_right = self._bfs_distances(adj, comp_right, direct_edges=self._direct_core_edges)
+                left_side = {
+                    node for node in comp
+                    if dist_left.get(node, limit) <= dist_right.get(node, limit)
+                }
+                right_side = comp - left_side
+                for u in left_side:
+                    for v in right_side:
+                        self._discard_core_edge(frozenset((u, v)))
+            components, _ = self._core_components(core_nodes)
+        return self._rebuild_group_components(gid, components)
+
     def _sever_pair(self, left, right):
         """Remove an explicitly denied alias/role equivalence from shared person groups."""
         left = left.removeprefix("“").removesuffix("”")
@@ -766,60 +843,57 @@ class _PassageIdentityState:
         severed_labels = set()
         for gid in shared:
             group = self._groups[gid]
-            if left in group["core"] and right in group["core"]:
-                severed_labels.update(self._split_core_sets(gid, {left}, {right}))
-            elif (right in group["assigned"] and left in group["core"]) or (
-                left in group["assigned"] and right in group["core"]
+            g_left = self._resolve_group_label(gid, left)
+            g_right = self._resolve_group_label(gid, right)
+            if g_left == g_right:
+                continue
+            if g_left in group["core"] and g_right in group["core"]:
+                severed_labels.update(self._split_core_sets(gid, {g_left}, {g_right}))
+            elif (g_right in group["assigned"] and g_left in group["core"]) or (
+                g_left in group["assigned"] and g_right in group["core"]
             ):
-                core_label, alias_label = (left, right) if left in group["core"] else (right, left)
+                core_label, alias_label = (g_left, g_right) if g_left in group["core"] else (g_right, g_left)
                 alias_owners = group["assigned_by"].get(alias_label, set()) & group["core"]
-                if alias_owners and core_label not in alias_owners:
-                    core_comp = self._direct_core_component(group["core"], {core_label})
-                    if not (core_comp & alias_owners):
-                        alias_comp = self._direct_core_component(group["core"], alias_owners)
-                        severed_labels.update(self._split_core_sets(gid, core_comp, alias_comp))
-                        continue
+                core_comp = self._direct_core_component(group["core"], {core_label})
+                if alias_owners and not (core_comp & alias_owners):
+                    severed_labels.update(self._split_core_sets(gid, {core_label}, alias_owners))
+                    continue
                 severed_labels.update(self._group_active_labels(gid))
                 group["assigned"].discard(alias_label)
                 group["assigned_by"].pop(alias_label, None)
                 self._assigned_to_groups.get(alias_label, set()).discard(gid)
-            elif right in group["assigned"] and left in group["assigned"]:
-                left_owners = group["assigned_by"].get(left, set()) & group["core"]
-                right_owners = group["assigned_by"].get(right, set()) & group["core"]
+                severed_labels.update(self._drop_alias_supported_edges(gid, alias_label, core_comp))
+            elif g_right in group["assigned"] and g_left in group["assigned"]:
+                left_owners = group["assigned_by"].get(g_left, set()) & group["core"]
+                right_owners = group["assigned_by"].get(g_right, set()) & group["core"]
                 if left_owners and right_owners and not (left_owners & right_owners):
-                    left_comp = self._direct_core_component(group["core"], left_owners)
-                    right_comp = self._direct_core_component(group["core"], right_owners)
-                    if not (left_comp & right_comp):
-                        severed_labels.update(self._split_core_sets(gid, left_comp, right_comp))
-                    else:
-                        severed_labels.update(self._split_core_sets(gid, left_owners, right_owners))
+                    severed_labels.update(self._split_core_sets(gid, left_owners, right_owners))
                 else:
                     severed_labels.update(self._group_active_labels(gid))
-                    group["assigned"].discard(right)
-                    group["assigned_by"].pop(right, None)
-                    self._assigned_to_groups.get(right, set()).discard(gid)
+                    group["assigned"].discard(g_right)
+                    group["assigned_by"].pop(g_right, None)
+                    self._assigned_to_groups.get(g_right, set()).discard(gid)
         for gid in retired_shared:
             group = self._groups[gid]
-            if (right in group["retired_by"] and left in group["core"]) or (
-                left in group["retired_by"] and right in group["core"]
+            g_left = self._resolve_group_label(gid, left, include_retired=True)
+            g_right = self._resolve_group_label(gid, right, include_retired=True)
+            if g_left == g_right:
+                continue
+            if (g_right in group["retired_by"] and g_left in group["core"]) or (
+                g_left in group["retired_by"] and g_right in group["core"]
             ):
-                core_label, alias_label = (left, right) if left in group["core"] else (right, left)
+                core_label, alias_label = (g_left, g_right) if g_left in group["core"] else (g_right, g_left)
                 alias_owners = group["retired_by"].get(alias_label, set()) & group["core"]
-                if alias_owners and core_label not in alias_owners:
-                    core_comp = self._direct_core_component(group["core"], {core_label})
-                    if not (core_comp & alias_owners):
-                        alias_comp = self._direct_core_component(group["core"], alias_owners)
-                        severed_labels.update(self._split_core_sets(gid, core_comp, alias_comp))
+                core_comp = self._direct_core_component(group["core"], {core_label})
+                if alias_owners and not (core_comp & alias_owners):
+                    severed_labels.update(self._split_core_sets(gid, {core_label}, alias_owners))
+                else:
+                    severed_labels.update(self._drop_alias_supported_edges(gid, alias_label, core_comp))
             else:
-                left_owners = (group["assigned_by"].get(left, set()) | group["retired_by"].get(left, set())) & group["core"]
-                right_owners = (group["assigned_by"].get(right, set()) | group["retired_by"].get(right, set())) & group["core"]
+                left_owners = (group["assigned_by"].get(g_left, set()) | group["retired_by"].get(g_left, set())) & group["core"]
+                right_owners = (group["assigned_by"].get(g_right, set()) | group["retired_by"].get(g_right, set())) & group["core"]
                 if left_owners and right_owners and not (left_owners & right_owners):
-                    left_comp = self._direct_core_component(group["core"], left_owners)
-                    right_comp = self._direct_core_component(group["core"], right_owners)
-                    if not (left_comp & right_comp):
-                        severed_labels.update(self._split_core_sets(gid, left_comp, right_comp))
-                    else:
-                        severed_labels.update(self._split_core_sets(gid, left_owners, right_owners))
+                    severed_labels.update(self._split_core_sets(gid, left_owners, right_owners))
         return frozenset(severed_labels)
 
     def _merge_groups(self, gids):
@@ -833,15 +907,16 @@ class _PassageIdentityState:
                 self._add_core_label(keep, label)
                 self._label_to_groups.get(label, set()).discard(other)
             for name in list(src["assigned"]):
-                self._add_assigned_name(keep, name)
-                if name in src["assigned_by"]:
-                    self._groups[keep]["assigned_by"].setdefault(name, set()).update(src["assigned_by"][name])
+                if name not in self._groups[keep]["core"]:
+                    self._add_assigned_name(keep, name)
+                    if name in src["assigned_by"]:
+                        self._groups[keep]["assigned_by"].setdefault(name, set()).update(src["assigned_by"][name])
                 self._assigned_to_groups.get(name, set()).discard(other)
             for name in src["retired"]:
-                if name not in self._groups[keep]["assigned"]:
+                if name not in self._groups[keep]["core"] and name not in self._groups[keep]["assigned"]:
                     self._groups[keep]["retired"].add(name)
             for name, owners in src["retired_by"].items():
-                if name not in self._groups[keep]["assigned"]:
+                if name not in self._groups[keep]["core"] and name not in self._groups[keep]["assigned"]:
                     self._groups[keep]["retired_by"].setdefault(name, set()).update(owners)
             src["core"].clear()
             src["assigned"].clear()
@@ -1031,13 +1106,9 @@ class _PassageIdentityState:
                 gids = self._find_groups_for_label(subject)
                 if not gids and not foreign:
                     alias = self._unique_appositive_alias(subject)
-                    if alias and alias != subject and not self._find_groups_for_label(alias):
-                        seed = [subject, alias]
-                    else:
-                        alias = None
-                        seed = [subject]
+                    seed = [subject, alias] if alias and alias != subject else [subject]
                     gid = self._new_group(seed)
-                    if alias:
+                    if len(seed) == 2:
                         self._add_core_edge(subject, alias, direct=True)
                     gids = {gid}
                 if len(gids) == 1:
@@ -1046,19 +1117,18 @@ class _PassageIdentityState:
                     group_ids = {gid}
                     if not foreign:
                         if naming:
+                            subj_key = self._resolve_group_label(gid, subject)
                             inherited_owners = set()
-                            if subject in self._groups[gid]["core"]:
-                                inherited_owners.add(subject)
-                            elif subject in self._groups[gid]["assigned_by"]:
-                                inherited_owners.update(self._groups[gid]["assigned_by"][subject])
-                            else:
-                                alias_subj = self._unique_appositive_alias(subject)
-                                if alias_subj and alias_subj in self._groups[gid]["core"]:
-                                    inherited_owners.add(alias_subj)
+                            if subj_key in self._groups[gid]["core"]:
+                                inherited_owners.add(subj_key)
+                            elif subj_key in self._groups[gid]["assigned_by"]:
+                                inherited_owners.update(
+                                    self._groups[gid]["assigned_by"][subj_key] & self._groups[gid]["core"]
+                                )
                             if not is_additional:
                                 self._retire_assigned_names(gid)
                             self._add_assigned_name(gid, name, owner_label=subject)
-                            if inherited_owners:
+                            if inherited_owners and name in self._groups[gid]["assigned"]:
                                 self._groups[gid]["assigned_by"].setdefault(name, set()).update(inherited_owners)
                             self._just_group_op = ("naming", gid, name, (), ())
                             self._plural_focus = set()
@@ -1070,34 +1140,38 @@ class _PassageIdentityState:
                                 self._just_group_op = ("alias", gid, name, (), ())
                                 self._plural_focus = set()
                             else:
+                                subj_key = self._resolve_group_label(gid, subject)
                                 anchors = set()
                                 subject_assigned_only = False
-                                if subject in self._groups[gid]["core"]:
-                                    anchors.add(subject)
-                                elif subject in self._groups[gid]["assigned_by"]:
+                                if subj_key in self._groups[gid]["core"]:
+                                    anchors.add(subj_key)
+                                elif subj_key in self._groups[gid]["assigned_by"]:
                                     anchors.update(
-                                        self._groups[gid]["assigned_by"][subject] & self._groups[gid]["core"]
+                                        self._groups[gid]["assigned_by"][subj_key] & self._groups[gid]["core"]
                                     )
                                     subject_assigned_only = bool(anchors)
-                                else:
-                                    alias_subj = self._unique_appositive_alias(subject)
-                                    if alias_subj and alias_subj in self._groups[gid]["core"]:
-                                        anchors.add(alias_subj)
-                                    elif alias_subj and alias_subj in self._groups[gid]["assigned_by"]:
-                                        anchors.update(
-                                            self._groups[gid]["assigned_by"][alias_subj] & self._groups[gid]["core"]
-                                        )
-                                        subject_assigned_only = bool(anchors)
+                                alias_name = self._unique_appositive_alias(name)
                                 assigned_only_target = bool(
                                     target_gids
-                                    and all(name not in self._groups[tgid]["core"] for tgid in target_gids)
+                                    and all(
+                                        name not in self._groups[tgid]["core"]
+                                        and (not alias_name or alias_name not in self._groups[tgid]["core"])
+                                        for tgid in target_gids
+                                    )
                                 )
-                                target_anchors = set()
+                                target_anchor_keys = []
+                                for tgid in target_gids:
+                                    tgrp = self._groups[tgid]
+                                    if name in tgrp["core"] or (alias_name and alias_name in tgrp["core"]):
+                                        continue
+                                    tkey = self._resolve_group_label(tgid, name)
+                                    if tkey in tgrp["assigned_by"]:
+                                        target_anchor_keys.extend(
+                                            (t_anchor, tkey)
+                                            for t_anchor in tgrp["assigned_by"][tkey] & tgrp["core"]
+                                        )
+                                target_anchors = {t_anchor for t_anchor, _ in target_anchor_keys}
                                 if assigned_only_target:
-                                    for tgid in target_gids:
-                                        tgrp = self._groups[tgid]
-                                        if name in tgrp["assigned_by"]:
-                                            target_anchors.update(tgrp["assigned_by"][name] & tgrp["core"])
                                     assigned_only_target = bool(target_anchors)
                                 if target_gids - {gid}:
                                     gid = self._merge_groups(target_gids | {gid})
@@ -1105,18 +1179,25 @@ class _PassageIdentityState:
                                 added_edges = []
                                 if assigned_only_target:
                                     for anchor in anchors:
-                                        for t_anchor in target_anchors:
-                                            edge = self._add_core_edge(anchor, t_anchor, direct=False)
+                                        for t_anchor, tkey in target_anchor_keys:
+                                            via = ({subj_key} if subject_assigned_only else set()) | {tkey}
+                                            edge = self._add_core_edge(anchor, t_anchor, direct=False, via_aliases=via)
                                             if edge is not None:
                                                 added_edges.append(edge)
-                                    op_target = sorted(target_anchors)[0]
+                                    op_target = sorted((target_anchors - anchors) or target_anchors)[0]
                                 else:
                                     self._add_core_label(gid, name)
                                     for anchor in anchors:
-                                        edge = self._add_core_edge(anchor, name, direct=not subject_assigned_only)
+                                        via = {subj_key} if subject_assigned_only else ()
+                                        edge = self._add_core_edge(
+                                            anchor, name, direct=not subject_assigned_only, via_aliases=via,
+                                        )
                                         if edge is not None:
                                             added_edges.append(edge)
-                                    alias_name = self._unique_appositive_alias(name)
+                                    for t_anchor, tkey in target_anchor_keys:
+                                        edge = self._add_core_edge(t_anchor, name, direct=False, via_aliases={tkey})
+                                        if edge is not None:
+                                            added_edges.append(edge)
                                     if (
                                         alias_name
                                         and alias_name != name
@@ -1124,8 +1205,13 @@ class _PassageIdentityState:
                                     ):
                                         self._add_core_label(gid, alias_name)
                                         self._add_core_edge(name, alias_name, direct=True)
-                                    op_target = name
-                                self._just_group_op = ("core", gid, op_target, tuple(added_edges), tuple(sorted(anchors)))
+                                    op_target = (
+                                        sorted(target_anchors - anchors)[0]
+                                        if name in anchors and (target_anchors - anchors)
+                                        else name
+                                    )
+                                op_anchors = tuple(sorted((anchors - {op_target}) or anchors))
+                                self._just_group_op = ("core", gid, op_target, tuple(added_edges), op_anchors)
                                 self._plural_focus = {subject, name} if subject != name else set()
                 elif len(gids) > 1:
                     # Competing owners share this alias; keep each candidate separate so len(owners) > 1.
@@ -1155,8 +1241,7 @@ class _PassageIdentityState:
                     post_sever = self._make_post_sever(severed_labels)
                 elif op_kind == "core":
                     for edge in op_edges:
-                        self._core_edges.discard(edge)
-                        self._direct_core_edges.discard(edge)
+                        self._discard_core_edge(edge)
                     if op_anchors:
                         severed_labels = self._sever_pair(op_anchors[0], op_name)
                     else:
@@ -1164,8 +1249,7 @@ class _PassageIdentityState:
                         self._groups[op_gid]["core"].discard(op_name)
                         for edge in list(self._core_edges):
                             if op_name in edge:
-                                self._core_edges.discard(edge)
-                                self._direct_core_edges.discard(edge)
+                                self._discard_core_edge(edge)
                         holders = self._label_to_groups.get(op_name)
                         if holders is not None:
                             holders.discard(op_gid)

@@ -826,6 +826,192 @@ class Issue2622SharedAttributionStateTests(unittest.TestCase):
         self._assert_sibling_reading(mixed_core_assigned_target, "Sable asked.", "live")
         self._assert_sibling_reading(self_denial_noop, "Finch asked.", "live")
         self._assert_sibling_reading(appositive_split_no_dup, "Sable asked.", "live")
+        # Mixed core/assigned merges stay connected and disjoint, 0-1 BFS preserves direct edges symmetrically,
+        # appositive aliases resolve across denials/renames/retirements, and owner alias denials sever alias bridges.
+        for score7_ctx, live_name in (
+            (
+                "The porter Finch waited. The guard was named Finch. Vera was named Lark. "
+                "The guard is Lark. The porter Finch is not Lark. Vera was renamed Sable. "
+                "The next question comes from the guard.",
+                "Finch",
+            ),
+            (
+                "The porter Finch waited. The guard was named Finch. Vera was named Lark. "
+                "The guard is Lark. The guard was renamed Wren. The porter Finch is not Lark. "
+                "Vera was renamed Sable. The next question comes from the guard.",
+                "Wren",
+            ),
+            (
+                "The porter Finch waited. The guard was named Finch. Vera was named Lark. "
+                "The guard is Lark. The porter Finch is Lark's sister. Vera was renamed Sable. "
+                "The next question comes from the guard.",
+                "Finch",
+            ),
+            (
+                "The porter Finch waited. The guard was named Finch. Vera was named Lark. "
+                "The guard is Lark. The guard was renamed Wren. The porter Finch is Lark's sister. "
+                "Vera was renamed Sable. The next question comes from the guard.",
+                "Wren",
+            ),
+            (
+                "The porter is the warden. The warden was named Lark. Vera was named Wren. "
+                "The warden is Wren. Vera is not the porter. Vera was renamed Sable. "
+                "The next question comes from the warden.",
+                "Lark",
+            ),
+            (
+                "The guard was named Finch. The clerk is Finch. The guard was renamed Wren. "
+                "The guard is not Finch. The clerk was renamed Sable. The next question comes from the guard.",
+                "Wren",
+            ),
+            (
+                "The porter was named Finch. The clerk is the porter. Vera was named Lark. "
+                "The porter is Lark. The porter was renamed Wren. The clerk is not the porter. "
+                "The porter is not Lark. Vera was renamed Sable. The next question comes from the porter.",
+                "Wren",
+            ),
+            (
+                "The porter was named Wren. Vera was named Finch. Vera was renamed Lark. "
+                "The porter is Lark. The porter is not Finch. Vera was renamed Sable. "
+                "The next question comes from the porter.",
+                "Wren",
+            ),
+            (
+                "Vera was named Lark. The porter was named Vera. The clerk is Vera. "
+                "The clerk is not Vera. The clerk was renamed Sable. The next question comes from the porter.",
+                "Vera",
+            ),
+        ):
+            self._assert_sibling_reading(score7_ctx, "Sable asked.", "conflict")
+            self._assert_sibling_reading(score7_ctx, f"{live_name} asked.", "live")
+        for score7_conflict_ctx in (
+            "Vera was named Lark. The porter was named Vera. The clerk is Vera. "
+            "The porter is not Vera. The guard is Vera. Vera was renamed Sable. "
+            "The next question comes from the porter.",
+            "The porter was named Vera. The porter was renamed Wren. Vera was named Lark. "
+            "The porter was also called Vera. The clerk is Vera. The porter is not Vera. "
+            "The guard is Vera. Vera was renamed Sable. The next question comes from the porter.",
+            "The clerk is Lark. The clerk is not Lark. Vera was also called Lark. "
+            "The guard is Lark. Vera is not Lark. The steward is Lark. Lark was renamed Sable. "
+            "The next question comes from Vera.",
+            "The porter is Rowan. The porter was named Rowan. The porter is not Rowan. "
+            "The guard is Rowan. Rowan was renamed Sable. The next question comes from the porter.",
+            "The guard was named Finch. The clerk is Finch. The guard is not Finch. "
+            "The clerk was renamed Sable. The next question comes from the guard.",
+            "The warden is the guard. The guard was named Finch. The clerk is Finch. "
+            "The warden is not Finch. The clerk was renamed Sable. The next question comes from the guard.",
+            "The guard was named Finch. Vera was named Lark. Finch is Lark. "
+            "The guard is not Finch. Vera was renamed Sable. The next question comes from the guard.",
+            "The guard was named Wren. The clerk is Wren. The guard is not the clerk. "
+            "The guard was also called Finch. The clerk is Finch. The guard is not Finch. "
+            "The clerk was renamed Sable. The next question comes from the guard.",
+            "The porter Vera waited. The guard was named Vera. The clerk is the porter Vera. "
+            "The guard is not the porter Vera. The clerk was renamed Sable. The next question comes from the guard.",
+            "The porter Finch waited. The guard was named Finch. Vera was named Lark. "
+            "The porter Finch is Lark. The guard is not Finch. Vera was renamed Sable. "
+            "The next question comes from the guard.",
+            "The steward was named Vera. The porter was named Vera. The porter is Vera. "
+            "That is not true. The steward was renamed Sable. The next question comes from the porter.",
+            "The porter Vera waited. Vera was also called Rowan. The porter was renamed Vera. "
+            "Rowan is Vera. That is not true. The porter was renamed Sable. "
+            "The next question comes from Vera.",
+        ):
+            self._assert_sibling_reading(score7_conflict_ctx, "Sable asked.", "conflict")
+        for score7_live_ctx, live_name in (
+            (
+                "Vera was named Lark. The porter was named Vera. The clerk is Vera. "
+                "The porter is not Vera. Vera was renamed Sable. The next question comes from the clerk.",
+                "Sable",
+            ),
+            (
+                "Vera was named Lark. The porter was named Vera. The clerk is Vera. "
+                "The porter is not the clerk. Lark was renamed Sable. The next question comes from the clerk.",
+                "Sable",
+            ),
+            (
+                "The porter is the warden. The warden was named Lark. Vera was named Wren. "
+                "The warden is Wren. Vera is not the porter. The warden was renamed Sable. "
+                "The next question comes from the porter.",
+                "Sable",
+            ),
+            (
+                "The porter is the warden. The clerk is the steward. The guard is Vera. "
+                "The warden was named Finch. The clerk was named Lark. The guard was named Wren. "
+                "The porter is Lark. The steward is Wren. The porter is not Vera. "
+                "The clerk was renamed Sable. The next question comes from the steward.",
+                "Sable",
+            ),
+            (
+                "The clerk is Lark. The clerk is not Lark. Vera was also called Lark. "
+                "The guard is Lark. The guard is the steward. The steward is not the guard. "
+                "Vera was renamed Sable. The next question comes from the guard.",
+                "Sable",
+            ),
+            (
+                "The porter Finch waited. The guard was named Finch. The porter Finch was renamed Wren. "
+                "The clerk is the guard. The clerk is not the guard. The next question comes from the guard.",
+                "Wren",
+            ),
+            (
+                "The porter Finch waited. The guard was named Finch. The porter Finch is not Finch. "
+                "The next question comes from the guard.",
+                "Finch",
+            ),
+            (
+                "The guard was named Finch. The clerk is the guard. The clerk is Finch. "
+                "The guard is not Finch. The clerk was renamed Sable. The next question comes from the guard.",
+                "Sable",
+            ),
+            (
+                "The guard was named Finch. Vera was named Lark. Finch is Lark. The guard is Lark. "
+                "The guard is not Finch. Vera was renamed Sable. The next question comes from the guard.",
+                "Sable",
+            ),
+            (
+                "The guard was named Finch. The clerk is Finch. The clerk is the steward. "
+                "The steward is the guard. The guard is not Finch. The clerk was renamed Sable. "
+                "The next question comes from the guard.",
+                "Sable",
+            ),
+            (
+                "The porter was named Finch. The porter was renamed Wren. Vera was named Lark. "
+                "The porter is Lark. Vera was also called Finch. Vera is not Finch. Vera is not Finch. "
+                "Vera was renamed Sable. The next question comes from the porter.",
+                "Sable",
+            ),
+            (
+                "The porter was named Finch. Vera is the porter. The porter was renamed Wren. "
+                "Vera is not Finch. Vera was renamed Sable. The next question comes from the porter.",
+                "Sable",
+            ),
+            (
+                "Vera was named Finch. Vera was also called Lark. The porter was named Finch. "
+                "The porter was renamed Wren. The porter is Lark. Vera is not Finch. Vera is not Finch. "
+                "Vera was renamed Sable. The next question comes from the porter.",
+                "Sable",
+            ),
+            (
+                "The porter was named Vera. The porter was renamed Wren. Vera was named Lark. "
+                "The porter is Vera. The clerk is the porter. The clerk is not Vera. "
+                "The porter was renamed Sable. The next question comes from the clerk.",
+                "Sable",
+            ),
+        ):
+            self._assert_sibling_reading(score7_live_ctx, f"{live_name} asked.", "live")
+        inv_state = rsp._PassageIdentityState()
+        for stmt in (
+            "Vera was named Lark",
+            "The porter was named Vera",
+            "The clerk is Vera",
+            "The porter is not Vera",
+        ):
+            inv_state.advance(stmt)
+            for grp in inv_state._groups:
+                self.assertFalse(grp["core"] & grp["assigned"])
+                self.assertFalse(grp["core"] & grp["retired"])
+                self.assertFalse(grp["assigned"] & grp["retired"])
+                self.assertLessEqual(set(grp["assigned_by"]), grp["assigned"])
+                self.assertLessEqual(set(grp["retired_by"]), grp["retired"])
         retract_appositive_rename = (
             "The porter Vera was named Finch. The clerk is Vera. That is not true. "
             "Vera was renamed Wren. The next question comes from the porter Vera."
