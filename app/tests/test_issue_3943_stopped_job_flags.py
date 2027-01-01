@@ -13,6 +13,7 @@ from hypothesis.stateful import RuleBasedStateMachine, invariant, precondition, 
 
 import app as app_module
 import core
+from tests import hypothesis_profile  # noqa: F401 - load the bounded profile
 from tests.property_rules_pools import stateful_settings
 
 FLAGS = ("paused", "cancel")

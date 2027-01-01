@@ -14,6 +14,8 @@ from tests import hypothesis_profile  # noqa: F401 - install the shared test pro
 from tests.pass_quality_family import PASS_QUALITY_FAMILY
 from tests.test_issue_2928_comma_quotes import get_client
 from tests.test_issue_3784_long_single_quotes import read_rows
+from tests.test_support import assert_linear_time, get_cpu_seconds
+from tests.test_text_check_growth import count_calls
 import three_pass_generate as tp
 
 
@@ -584,20 +586,36 @@ class QuotedExclamationTests(unittest.TestCase):
             quote_resolutions=[None], resolutions=["clean"], segment_chunk_counts=[len(rows)]))
 
     def test_a_very_long_lead_stays_cheap(self):
-        for lead in (
-            "in the letter from t" * 4000,
-            "He to not to not to " * 4000,
-            "The guard " + "(" * 20000 + "a" + ")" * 20000 + " ",
-            "Captain " + "Vane " * 20000 + "gave the ",
-            "The notices fell silent." + ". " * 20000 + "Nora gave the ",
+        """The CPU time counts and not the clock on the wall, which also runs while other programs work (#4791)."""
+        def read(texts):
+            lead, tail, article_start = texts
+            return pq._is_auto_utterance_noun(lead, "Help!", tail, article_start=article_start)
+
+        def get_lead(make):
+            def get_texts(count):
+                lead = make(count)
+                return lead, " cry.", max(0, len(lead) - 4)
+            return get_texts
+
+        for make in (
+            lambda n: "in the letter from t" * n,
+            lambda n: "He to not to not to " * n,
+            lambda n: "The guard " + "(" * 5 * n + "a" + ")" * 5 * n + " ",
+            lambda n: "Captain " + "Vane " * 5 * n + "gave the ",
+            lambda n: "The notices fell silent." + ". " * 5 * n + "Nora gave the ",
         ):
-            with self.subTest(lead=lead[:24]):
-                start = time.perf_counter()
-                pq._is_auto_utterance_noun(lead, "Help!", " cry.", article_start=max(0, len(lead) - 4))
-                self.assertLess(time.perf_counter() - start, 0.25)
-        start = time.perf_counter()
-        pq._is_auto_utterance_noun("She heard the ", "Help!", " cry" + " " * 20000 + "x", article_start=10)
-        self.assertLess(time.perf_counter() - start, 0.25)
+            get_texts = get_lead(make)
+            with self.subTest(lead=make(4000)[:24]):
+                self.assertLess(get_cpu_seconds(lambda get_texts=get_texts: read(get_texts(4000))), 0.25)
+                assert_linear_time(self, read, get_texts, 4000)
+                # A longer lead starts no more functions, on any computer.
+                steps = [count_calls(lambda count=count, get_texts=get_texts: read(get_texts(count))) for count in (4000, 16000)]
+                self.assertEqual(steps[0], steps[1])
+
+        def get_tail(count):
+            return "She heard the ", " cry" + " " * count + "x", 10
+        self.assertLess(get_cpu_seconds(lambda: read(get_tail(20000))), 0.25)
+        assert_linear_time(self, read, get_tail, 20000)
 
     def test_singular_noun_and_veto_edge_cases(self):
         self.assertEqual("cry", pq._singular_auto_noun("cries"))

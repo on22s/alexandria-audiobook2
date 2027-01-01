@@ -6,13 +6,13 @@ between two parts of a pattern. A quote that starts with 70 dots kept a book
 busy for hours.
 
 The loops are checked by counting steps. A pattern has no steps to count, so its
-time at growing lengths is compared, never with a number of seconds. The guards
+CPU time at growing lengths is compared, never with a number of seconds and never
+by the clock on the wall, which other programs change (#4791). The guards
 that make a pattern fast must not change its matches: each guarded pattern is
 compared with its plain form.
 """
 import re
 import sys
-import time
 import unittest
 from unittest.mock import Mock
 
@@ -23,21 +23,33 @@ import pass_quality as pq
 from tests import hypothesis_profile  # noqa: F401  (registers the profile)
 from tests.pass_quality_family import PASS_QUALITY_FAMILY
 from tests.refactor_patch_helpers import patch_family
+from tests.test_support import get_cpu_seconds
 
 SPACE_RUNS = (' ', '\n', ' \n', '\u3000')
 
 
-def get_best_time(call, text):
-    """-> the shortest of up to five runs: another process can only make a run longer."""
+def get_best_time(call, text, calls=1):
+    """-> the least CPU time of up to five runs of `calls` calls: another process can only make a run longer."""
     best, spent = None, 0.0
     for _ in range(5):
-        start = time.perf_counter()
-        call(text)
-        took = time.perf_counter() - start
+        took = get_cpu_seconds(lambda: [call(text) for _ in range(calls)])
         best, spent = took if best is None else min(best, took), spent + took
         if spent > 0.05:
             break
     return best
+
+
+def _get_clock_floor():
+    """-> CPU-time cushion for coarse thread clocks such as Windows's 15.6 ms tick (#4523, #4791)."""
+    return 0.05 if sys.platform == 'win32' else 1e-4
+
+
+def _get_measured_calls(call, text, target, max_calls=100_000):
+    """-> a call count whose CPU time reaches `target`, without dividing by a zero clock reading (#4791)."""
+    calls = 1
+    while calls < max_calls and get_best_time(call, text, calls) < target:
+        calls = min(calls * 2, max_calls)
+    return calls
 
 
 class GrowthCase(unittest.TestCase):
@@ -48,11 +60,13 @@ class GrowthCase(unittest.TestCase):
         four doublings, and the loop stops there. So a failure is quick as well.
         Another process can slow a measurement down, so only three in a row count.
         """
+        floor = _get_clock_floor()
         for factor in (4, 8, 16):
-            ratios = []
-            while not ratios or ratios[-1] >= 6 * factor:
-                self.assertLess(len(ratios), 3, f'{start * factor} characters against {start}: {ratios}')
-                ratios.append(get_best_time(call, make(start * factor)) / get_best_time(call, make(start)))
+            short_text, long_text = make(start), make(start * factor)
+            readings = []
+            while not readings or readings[-1][1] >= 6 * factor * readings[-1][0] + floor:
+                self.assertLess(len(readings), 3, f'{start * factor} characters against {start}: {readings}')
+                readings.append((get_best_time(call, short_text), get_best_time(call, long_text)))
 
 
 class PatternGrowthTests(GrowthCase):
@@ -141,12 +155,17 @@ class DottedLineTests(GrowthCase):
     """One row of dots had 2,000 times more ways to be read for each 20 dots more."""
 
     def test_a_row_of_dots_before_a_word(self):
+        target = 0.02 if sys.platform == 'win32' else 0.002
+        floor = _get_clock_floor()
         for mark in '.・。':
             with self.subTest(mark=mark):
                 self.assertTrue(pq._PAUSE_BODY.fullmatch(mark * 40 + '!'))
                 # Longer rows would keep the old pattern busy for minutes.
-                times = [get_best_time(pq._PAUSE_BODY.fullmatch, mark * n + ' name') for n in (16, 28)]
-                self.assertLess(times[1] / times[0], 20)
+                # One call takes about a microsecond, so enough of them for a clear reading run together.
+                short, long = (mark * n + ' name' for n in (16, 28))
+                calls = _get_measured_calls(pq._PAUSE_BODY.fullmatch, short, target)
+                times = [get_best_time(pq._PAUSE_BODY.fullmatch, text, calls) for text in (short, long)]
+                self.assertLess(times[1], 20 * times[0] + floor)
 
     def test_a_quote_that_starts_with_dots(self):
         def analyze(text):
@@ -155,9 +174,35 @@ class DottedLineTests(GrowthCase):
         def make(dots):
             return f'“{"." * dots} what?” he asked.\n\nThe form said “{"." * dots} name” in red.'
         analyze(make(3))
-        self.assertLess(get_best_time(analyze, make(44)) / get_best_time(analyze, make(22)), 60)
+        short, long = get_best_time(analyze, make(22)), get_best_time(analyze, make(44))
+        self.assertLess(long, 60 * short + _get_clock_floor())
         for dots in (3, 3000):
             self.assertEqual(['SPOKEN', 'NARRATOR', 'SPOKEN', 'NARRATOR'], [region['type'] for region in analyze(make(dots))['regions']])
+
+    def test_coarse_cpu_clock_stays_safe(self):
+        """A 15.6 ms thread clock on Windows never divides by zero on short calls (#4523, #4791)."""
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        import tests.test_support as support
+
+        now = [0.0]
+        step = 1 / 64
+
+        def tick():
+            return now[0] // step * step
+
+        def linear(text):
+            now[0] += 1e-6 * len(text)
+
+        def quadratic(text):
+            now[0] += 1e-7 * len(text) * len(text)
+
+        with patch.object(support, 'time', SimpleNamespace(thread_time=tick, process_time=tick)), \
+                patch.object(sys, 'platform', 'win32'):
+            self.check_growth(linear, 'a'.__mul__, 10)
+            self.assertEqual(100_000, _get_measured_calls(lambda _t: None, 'a', 0.02))
+            with self.assertRaises(AssertionError):
+                self.check_growth(quadratic, 'a'.__mul__, 250)
 
 
 class CountedText(str):
