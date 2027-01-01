@@ -225,6 +225,7 @@ class ChunkStatusJournal:
         self._sequence = 0
         self._prefix = None
         self._compacted = False
+        self._adopted_restart = False
 
     @staticmethod
     def get_row_for_save(row):
@@ -302,6 +303,8 @@ class ChunkStatusJournal:
         return True
 
     def _load(self, *, compact=False):
+        if compact and self._adopted_restart:
+            raise ValueError("Chunk status files changed outside this journal")
         checked_at_ns = time.time_ns()
         versions = self._get_versions()
         cached = versions == self._versions
@@ -323,6 +326,8 @@ class ChunkStatusJournal:
         """Replay caller-bound immutable file snapshots using the native rules."""
         self._versions = None
         self._load_bytes(snapshot_bytes, journal_bytes, compact=compact)
+        if not compact:
+            self._adopted_restart = False
         return copy.deepcopy(self._rows)
 
     def _load_bytes(self, raw, journal, *, compact=False):
@@ -382,9 +387,15 @@ class ChunkStatusJournal:
         # from an earlier read. Keep the last fsynced or cold-loaded pair
         # pinned, including across get_rows_from_bytes and failed rechecks.
         journal_hash = hashlib.sha256(journal) if journal is not None else None
+        if compact and self._adopted_restart:
+            raise ValueError("Chunk status files changed outside this journal")
+        adopted_restart = False
+        adopted_compaction = False
         if compact and self._snapshot_sha256 is not None and (
                 digest != self._snapshot_sha256 or (journal_hash is None) != (self._journal_hash is None)):
             raise ValueError("Chunk status files changed outside this journal")
+        if self._journal_hash is not None and journal_hash is None:
+            adopted_compaction = True
         if self._journal_hash is not None and journal_hash is not None:
             same = journal_hash.digest() == self._journal_hash.digest()
             published = digest == self._snapshot_sha256
@@ -401,6 +412,7 @@ class ChunkStatusJournal:
                     # That writer compacted our journal and started this one.
                     # The header check above ties it to this snapshot.
                     same = published = True
+                    adopted_restart = True
             if not (same and published):
                 raise ValueError("Chunk status files changed outside this journal")
         rows = list(by_uid.values())
@@ -420,9 +432,18 @@ class ChunkStatusJournal:
         self._kept_hash = hashlib.sha256(prefix) if prefix is not None else journal_hash
         self._kept_size = len(prefix if prefix is not None else journal or b"")
         self._journal_start = start
+        if adopted_restart or adopted_compaction:
+            self._adopted_restart = True
+        if adopted_restart:
+            logger.info(
+                "Adopted restarted chunk status journal %s (generation %s)",
+                self.path.name,
+                start[3] if start[3] is not None else "legacy",
+            )
 
     def get_rows(self):
         self._load()
+        self._adopted_restart = False
         return copy.deepcopy(self._rows)
 
     def get_row(self, uid):
@@ -445,12 +466,13 @@ class ChunkStatusJournal:
     @classmethod
     def _get_journal_start(cls, header):
         """Tell one journal from the next. Older app versions write no ID, epoch or generation."""
-        journal_id = header.get("journal_id")
+        raw_id = header.get("journal_id")
+        journal_id = raw_id if cls._is_token(raw_id) else None
         epoch = header.get("journal_epoch")
         generation = header.get("journal_generation")
-        if (not cls._is_token(journal_id) or not cls._is_token(epoch)
+        if (journal_id is None or not cls._is_token(epoch)
                 or not cls._is_generation(generation)):
-            journal_id = epoch = generation = None
+            epoch = generation = None
         return header.get("snapshot_sha256"), journal_id, epoch, generation
 
     def _is_later_journal(self, start):
@@ -464,9 +486,11 @@ class ChunkStatusJournal:
         """
         old_snapshot, old_id, old_epoch, old_generation = self._journal_start
         snapshot, journal_id, epoch, generation = start
+        if old_id is not None and journal_id == old_id:
+            return False
         if old_generation is None:
             return generation is not None or snapshot != old_snapshot
-        return epoch == old_epoch and journal_id != old_id and generation > old_generation
+        return epoch == old_epoch and generation > old_generation
 
     def _get_saved_generation(self):
         """Read the last journal's epoch and number, or (None, 0) if missing or damaged.

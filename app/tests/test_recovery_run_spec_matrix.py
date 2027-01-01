@@ -87,8 +87,13 @@ class RunSpecReceiptTests(unittest.TestCase):
         digest = three_pass_run_spec.get_provider_request_digest(primary, secondary)
         self.assertEqual(digest, three_pass_run_spec.get_provider_request_digest(
             primary, dict(secondary, structured_output='auto', api_retry_limit=None,
-                          retry_initial_delay_seconds=0.0, retry_multiplier=2.0,
-                          retry_max_delay_seconds=30.0, retry_jitter=-0.0)))
+                          retry_initial_delay_seconds=1.0, retry_multiplier=2.0,
+                          retry_max_delay_seconds=30.0, retry_jitter=0.2)))
+        zero_digest = three_pass_run_spec.get_provider_request_digest(
+            primary, dict(secondary, retry_initial_delay_seconds=0, retry_jitter=0))
+        self.assertNotEqual(digest, zero_digest)
+        self.assertEqual(zero_digest, three_pass_run_spec.get_provider_request_digest(
+            primary, dict(secondary, retry_initial_delay_seconds=-0.0, retry_jitter=-0.0)))
         for changes in ({'structured_output': 'off'}, {'api_retry_limit': 0},
                         {'api_retry_limit': 2}, {'retry_multiplier': 3},
                         {'on_api_exhaustion': 'pause'}):

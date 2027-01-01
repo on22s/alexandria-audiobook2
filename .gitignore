@@ -61,6 +61,8 @@ audiobook.mp3
 
 # Generated runtime files
 chunks.json
+chunks.json.status.jsonl
+chunks.json.status.jsonl.torn-*
 reports/
 temp_batch_*.wav
 app/flash-attention/

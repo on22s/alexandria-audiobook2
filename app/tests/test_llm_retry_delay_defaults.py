@@ -33,7 +33,8 @@ APP = Path(__file__).resolve().parent.parent
 FIELDS = ("retry_initial_delay_seconds", "retry_multiplier",
           "retry_max_delay_seconds", "retry_jitter")
 # (file, function, config argument) for every site that builds retry settings from an llm dict.
-SITES = (("sylphiette_three_pass_settings.py", "get_three_pass_run_params", "llm"),
+SITES = (("badigadi_llm.py", "get_failover_request_policy", "config"),
+         ("sylphiette_three_pass_settings.py", "get_three_pass_run_params", "llm"),
          ("sylphiette_three_pass_settings.py", "get_batch_config_digest", "failover"),
          ("generate_script.py", "main", "llm_config"),
          ("review_script.py", "main", "llm_config"),
