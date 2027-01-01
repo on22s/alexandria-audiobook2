@@ -29,8 +29,7 @@ from core import (
     ensure_saved_book_destination_available,
     process_state,
 )
-from diagnostics import (get_redacted_credentials, get_safe_load_error, get_shareable_text,
-                         get_task_failure_text)
+from diagnostics import get_redacted_credentials, get_safe_load_error, get_shareable_text
 from fastapi import APIRouter, BackgroundTasks, HTTPException
 from pydantic import BaseModel, Field, StrictBool
 from llm_provider import get_effective_authorization
@@ -70,7 +69,12 @@ from ruijerd_batch_script_jobs import (
     three_pass_refusal,
     unquoted_book_refusal,
 )
-from ruijerd_script_requests import BracketRolesChoice, CastListBuildRequest, MAX_SCRIPT_BATCH_ITEMS
+from ruijerd_script_requests import (
+    BracketRolesChoice,
+    CastListBuildRequest,
+    MAX_SCRIPT_BATCH_ITEMS,
+    ensure_queued_books_end_with_batch,
+)
 from routers.ruijerd_script_generation import (
     _validate_saved_script_prompts,
     _validate_saved_script_prompts_for_format_error,
@@ -423,17 +427,7 @@ def get_validated_batch_script_narrators(request):
     return [job["first_person_narrator"] for job in get_prepared_batch_script_jobs(request)]
 
 
-@contextlib.contextmanager
-def ensure_queued_books_fail_with_batch(state):
-    """Fail each book still queued when an error ends the batch, so the rows agree with the run history (#4673)."""
-    try:
-        yield
-    except Exception as error:
-        reason = get_task_failure_text(error)
-        for task in state["tasks"]:
-            if task["status"] == "pending":
-                task.update(status="failed", failure_message=reason)
-        raise
+ensure_queued_books_fail_with_batch = ensure_queued_books_end_with_batch
 
 
 @router.post("/api/generate_script/batch/start")
@@ -451,6 +445,7 @@ async def generate_script_batch_start(request: BatchScriptRequest, background_ta
                           [{"filename": t.filename, "status": "pending"} for t in request.tasks])
         with ensure_queued_books_fail_with_batch(state):
             _run_queued_books(state)
+        state["running"] = False
 
     def _run_queued_books(state):
         with ensure_saved_book_state(DATA_DIR, SCRIPTS_DIR):
@@ -518,19 +513,20 @@ async def generate_script_batch_start(request: BatchScriptRequest, background_ta
                 llm.get("model_name", ""), config.get("llm_remote_ssh"), api_key=llm.get("api_key"),
                 authorization=get_effective_authorization(llm), llm_config=llm)
             state["logs"].append(f"Batch LM Studio preflight: {settings_message}")
-            workers, worst, context = _get_batch_script_workers(jobs, config=config)
-            config_digest = get_batch_config_digest(config)
-            state["workers"] = workers
-            state["logs"].append(
-                f"Batch preflight: workers={workers}, worst_request={worst}, context={context}")
-            with ThreadPoolExecutor(max_workers=workers) as executor:
-                dispatch = {"dispatch_context": context, "dispatch_config_sha256": config_digest}
-                futures = [executor.submit(_run_batch_script_job, {**job, **dispatch}, state, log_path,
-                                           len(request.tasks)) for job in jobs]
-                for future in futures:
-                    future.result()
+            if not state.get("cancel"):
+                workers, worst, context = _get_batch_script_workers(jobs, config=config)
+                config_digest = get_batch_config_digest(config)
+                state["workers"] = workers
+                state["logs"].append(
+                    f"Batch preflight: workers={workers}, worst_request={worst}, context={context}")
+                if not state.get("cancel"):
+                    with ThreadPoolExecutor(max_workers=workers) as executor:
+                        dispatch = {"dispatch_context": context, "dispatch_config_sha256": config_digest}
+                        futures = [executor.submit(_run_batch_script_job, {**job, **dispatch}, state, log_path,
+                                                   len(request.tasks)) for job in jobs]
+                        for future in futures:
+                            future.result()
 
-        state["running"] = False
         state["logs"].append("Batch script generation finished.")
 
     schedule_claimed_background_task(background_tasks, "batch_script", _run_claimed_background_task, "batch_script", _run)
