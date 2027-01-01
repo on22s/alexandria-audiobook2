@@ -177,6 +177,13 @@ KEEP_ENGLISH = frozenset({
     'btn-cast-apply-bulk-submit', 'cast-bulk-apply-wait',
     # #4591 DOM ID of the same note for the open book.
     'cast-apply-wait',
+    # #4672/#4725 Batch upload-warning element id, control-character and
+    # ambiguous-navigation server message keys, and skipped-page reason codes;
+    # wiring and status vocabulary, never display copy (visible strings are keyed).
+    'script-batch-upload-warnings', 'script.upload.control-characters',
+    'script.upload.ambiguous-navigation', 'removed_from_source',
+    'partly_removed_from_source', 'non_linear_spine_item',
+    'blank_media_type', 'refused_svg_markup',
 })
 
 # Measured 2026-11-10 on the P5 tree by the counters below. A pane or file that

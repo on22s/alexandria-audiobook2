@@ -521,6 +521,28 @@ def build_epub_readaloud(*, script_entries, **inputs):
     return book
 
 
+_REDUNDANT_COPYRIGHT_RE = re.compile(r"\bcopyright\s*©|©\s*copyright\b", re.IGNORECASE)
+
+
+class _VerbalizedCopyrightTexts(dict):
+    """Match chunks where group_into_chunks verbalized © next to 'copyright' (#4725)."""
+
+    def __init__(self, reading):
+        super().__init__()
+        self._reading = reading
+
+    def __contains__(self, key):
+        return True
+
+    def __getitem__(self, key):
+        if not super().__contains__(key):
+            from speech_policy import get_spoken_symbol, get_spoken_word_text
+            from speech_text import get_speech_normalization
+            value = key.replace("©", get_spoken_word_text(get_spoken_symbol("©"))) if "©" in key else key
+            super().__setitem__(key, get_speech_normalization(value, self._reading)["text"])
+        return super().__getitem__(key)
+
+
 def _build_matching_book(script_entries, **inputs):
     """Match the whole EPUB and the takes under one reading, newest first.
 
@@ -537,6 +559,15 @@ def _build_matching_book(script_entries, **inputs):
     except _ExportCancelledError:
         raise
     except ValueError:
+        has_redundant_copyright = any(_REDUNDANT_COPYRIGHT_RE.search(text) for text in texts)
+        if has_redundant_copyright:
+            _matched_book.set((True, _VerbalizedCopyrightTexts(True)))
+            try:
+                return _build_from_either_html(script_entries=script_entries, **inputs), script_entries
+            except _ExportCancelledError:
+                raise
+            except ValueError:
+                pass
         for reading in SAVED_SPEECH_READINGS:
             if reading == SPEECH_BEFORE_4343 and not any("~~" in text for text in texts):
                 continue
@@ -550,6 +581,14 @@ def _build_matching_book(script_entries, **inputs):
             except _ExportCancelledError:
                 raise
             except ValueError:
+                if has_redundant_copyright:
+                    _matched_book.set((reading, _VerbalizedCopyrightTexts(reading)))
+                    try:
+                        return _build_from_either_html(script_entries=former, **inputs), former
+                    except _ExportCancelledError:
+                        raise
+                    except ValueError:
+                        pass
                 continue
         raise
     finally:
@@ -1477,12 +1516,43 @@ def _get_inline_segment_texts(archive_bytes, *, legacy_bodyless_root=False, olde
     return overrides
 
 
-def _get_removed_segments(archive_bytes, ends, *, legacy_bodyless_root=False, cancel_check=None,
-                          inline_texts=None):
+def _get_empty_page_labels(root, toc, path, excluded):
+    """Return valid TOC labels targeting an image-only or empty spine document (#4725)."""
+    targets = [(entry.get("fragment"), entry["label"]) for entry in toc
+               if entry.get("path") == path and entry.get("label")]
+    if not targets:
+        return []
+    by_id = set()
+    stack = [root]
+    while stack:
+        element = stack.pop()
+        if _is_hidden_element(element, excluded):
+            continue
+        for key in (element.get("id"), element.get("{http://www.w3.org/XML/1998/namespace}id")):
+            if key:
+                by_id.add(key)
+        stack.extend(element)
+    labels = []
+    seen = set()
+    for fragment, label in targets:
+        key = (fragment, label.casefold())
+        if key in seen:
+            continue
+        seen.add(key)
+        if fragment is not None and fragment not in by_id:
+            continue
+        if get_spoken_words(label):
+            labels.append(label)
+    return labels
+
+
+def _get_removed_segments(archive_bytes, ends, *, legacy_bodyless_root=False, older_ruby=False,
+                          cancel_check=None, inline_texts=None):
     """Return {path: {segment index: text}} of the segments that hold cut lines only.
 
     Each end of the book is read toward the story, and stops at the first segment
-    that does not fit its lines.
+    that does not fit its lines. When ``older_ruby`` is True, cut segments are
+    keyed by their index and text under the pre-#4019 ruby rule (#4725).
     """
     opf_path, _package, _namespace, manifest, spine, meta = get_spine_documents(archive_bytes)
     declared_paths = get_declared_manifest_paths(manifest)
@@ -1502,6 +1572,13 @@ def _get_removed_segments(archive_bytes, ends, *, legacy_bodyless_root=False, ca
             _root, segments, _full = get_xhtml_segments(
                 archive_bytes, item["path"], media_type=item["media_type"], declared_paths=declared_paths,
                 package_path=opf_path, legacy_bodyless_root=legacy_bodyless_root)
+            older_by_element = None
+            if older_ruby and segments:
+                older_segments = _get_older_ruby_segments(segments, item["media_type"])
+                older_by_element = {
+                    id(seg["element"]): (older_index, seg["text"])
+                    for older_index, seg in enumerate(older_segments)
+                }
             page_inline = (inline_texts or {}).get(item["path"], {})
             for index, segment in list(enumerate(segments))[::step]:
                 match_text = page_inline.get(index, segment["text"])
@@ -1512,7 +1589,12 @@ def _get_removed_segments(archive_bytes, ends, *, legacy_bodyless_root=False, ca
                 # A segment without letters goes with the text around it.
                 around = marks[at - len(letters):at] if letters else marks[max(at - 1, 0):at + 1]
                 if "-" not in around:
-                    removed.setdefault(item["path"], {})[index] = segment["text"]
+                    if older_by_element is not None:
+                        mapped = older_by_element.get(id(segment["element"]))
+                        if mapped is not None:
+                            removed.setdefault(item["path"], {})[mapped[0]] = mapped[1]
+                    else:
+                        removed.setdefault(item["path"], {})[index] = segment["text"]
     return removed
 
 
@@ -1549,8 +1631,8 @@ def _build_with_or_without_removed_text(*, get_source_texts, get_inline_texts=No
     tried = [{}]
     get_removed = partial(
         _get_removed_segments, options["retained_epub_bytes"],
-        legacy_bodyless_root=legacy_bodyless_root, cancel_check=cancel_check,
-        inline_texts=inline_texts or None)
+        legacy_bodyless_root=legacy_bodyless_root, older_ruby=older_ruby,
+        cancel_check=cancel_check, inline_texts=inline_texts or None)
     try:
         source_texts = get_source_texts()
         _ensure_not_cancelled(cancel_check)
@@ -1632,6 +1714,7 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
     modified_xhtml = {}
     cursor = 0
     carry = None  # a span group the previous spine document left open
+    pending_labels = []  # TOC labels from preceding empty or fully-cut pages (#4725)
     consumed_normalizations = set()
     def read_chapter(path, *, media_type, legacy_joined=False):
         try:
@@ -1659,19 +1742,31 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
             else ({**segment, "text": inline[index]} if index in inline else segment)
             for index, segment in enumerate(ch_segments)
         ]
+        ch_optional = _get_optional_titles(ch_root, ch_segments, meta.get("toc") or [],
+                                           spine_path, _get_excluded_tags(mtype))
+        if pending_labels:
+            ch_optional = dict(ch_optional)
+            ch_optional[0] = [*pending_labels, *ch_optional.get(0, ())]
+
+        def _get_chapter_inserted_titles():
+            inserted = (_get_inserted_title_prefixes(
+                retained_epub_bytes, spine_path, mtype, ch_root, ch_segments, get_targets,
+                legacy_joined=legacy_joined, older_ruby=older_ruby)
+                if meta["toc"] else {})
+            if pending_labels:
+                inserted = dict(inserted)
+                inserted[0] = [*pending_labels, *inserted.get(0, ())]
+            return inserted
+
         ch_mapping, ch_cursor, ch_consumed = map_spine_to_chunks(
             sync_segments,
             script_entries, start=start_cursor, allow_span=True,
-            optional_titles=_get_optional_titles(ch_root, ch_segments, meta.get("toc") or [],
-                                                 spine_path, _get_excluded_tags(mtype)),
+            optional_titles=ch_optional,
             carry=start_carry, allow_open_end=True,
             source_normalizations=source_normalizations,
             initial_consumed_normalizations=start_consumed,
             allow_joined_title=aligned_rows is None,
-            get_inserted_titles=(partial(_get_inserted_title_prefixes, retained_epub_bytes,
-                                         spine_path, mtype, ch_root, ch_segments, get_targets,
-                                         legacy_joined=legacy_joined, older_ruby=older_ruby)
-                                 if meta["toc"] else None),
+            get_inserted_titles=(_get_chapter_inserted_titles if (meta["toc"] or pending_labels) else None),
             get_hidden_note=get_hidden_note)
         if not ch_mapping:
             return ch_mapping, ch_cursor, start_carry, ch_consumed, set()
@@ -1866,8 +1961,10 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
         if on_decomposed_reading is not None and _has_visible_decomposed_reading(root, segments, mtype):
             on_decomposed_reading(spine_item["path"])
         if not segments:
-            # Image-only / empty XHTML (cover, title page): no narration
-            # required and no chunks consumed; real visible text still maps.
+            # Image-only / empty XHTML (cover, imprint, title page): carry any
+            # spoken navigation labels so narration aligns cleanly (#4725).
+            pending_labels.extend(
+                _get_empty_page_labels(root, meta["toc"], spine_item["path"], _get_excluded_tags(mtype)))
             continue
         removed = (unspoken or {}).get(spine_item["path"])
         if removed:
@@ -1879,13 +1976,12 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
                             "Source preparation removed part of this page. "
                             "That part is not narrated and has no highlight.")})
             if whole:
-                # A closing page can leave its navigation label in the narration, without a highlight.
+                # A cut page (front or closing) can leave its navigation label in the narration, without a highlight.
                 labels = _get_optional_titles(root, segments, meta["toc"], spine_item["path"],
                                               _get_excluded_tags(mtype))
-                for label in chain.from_iterable(labels.values()):
-                    if smil_records and cursor < len(script_entries) and (
-                            _get_script_words(script_entries[cursor]["prepared_text"]) == get_spoken_words(label)):
-                        cursor += 1
+                pending_labels.extend(
+                    label for label in chain.from_iterable(labels.values())
+                    if get_spoken_words(label))
                 continue
 
         try:
@@ -1927,6 +2023,7 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
         mapping, cursor, carry, consumed_normalizations, existing_ids = synced
         if not mapping:
             continue
+        pending_labels.clear()
         del recent_chapters[:-1]
         heading = next((label for segment in segments
                         if _local(segment['element'].tag) in ('h1', 'h2', 'h3')
@@ -1954,6 +2051,11 @@ def _build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, s
     if not smil_records:
         raise _SynchronizationRefusal(
             "No spine document could be synchronized; refusing to substitute a text-only EPUB.")
+    if carry is None and pending_labels:
+        for label in pending_labels:
+            if cursor < len(script_entries) and (
+                    _get_script_words(script_entries[cursor]["prepared_text"]) == get_spoken_words(label)):
+                cursor += 1
     if carry is not None:
         raise _SynchronizationRefusal(
             "The book ends inside a script chunk that has more words than the EPUB text; failing closed."

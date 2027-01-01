@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 from book_state_transaction import is_book_state_admitted, get_snapshot_digest
 from chunk_status_journal import ChunkStatusJournal
-from project_scope_files import capture_scope_file
+from project_scope_files import MAX_SCOPE_METADATA_BYTES, capture_scope_file
 from project_scope_source import get_scope_source_snapshot, get_source_scope
 from project_scope_partition import get_scope_partition
 from project_scope_voices import get_scope_voice_plan
@@ -39,6 +39,99 @@ def _get_plan_revision(plan):
     return digest.hexdigest()
 
 
+def _get_explicit_scope_proofs(root, state, script, expected_raw):
+    """Collect saved (raw_sha256, prepared_sha256) pairs matching ``expected_raw``."""
+    proofs = []
+    previous_scope = state.get('_source_scope')
+    if (isinstance(previous_scope, dict)
+            and previous_scope.get('input_sha256') == expected_raw
+            and isinstance(previous_scope.get('source_text_sha256'), str)):
+        proofs.append((expected_raw, previous_scope['source_text_sha256']))
+    policy = get_literal_policy(script)
+    if isinstance(policy, dict):
+        if policy.get('input_sha256') == expected_raw and isinstance(policy.get('source_sha256'), str):
+            proofs.append((expected_raw, policy['source_sha256']))
+        prior = policy.get('prior_scope')
+        if isinstance(prior, dict) and isinstance(prior.get('prepared_source_sha256'), str):
+            proofs.append((expected_raw, prior['prepared_source_sha256']))
+    selection = state.get('script_generation_selection')
+    if isinstance(selection, dict) and selection.get('source_sha256') == expected_raw:
+        from generation_checkpoint_deltas import get_generation_checkpoint_snapshot
+        from script_recovery_facts import get_saved_source_proof, three_pass_checkpoint_path
+        try:
+            checkpoint, _ = get_generation_checkpoint_snapshot(
+                three_pass_checkpoint_path(str(root / 'annotated_script.json')))
+        except (OSError, ValueError, RecursionError):
+            checkpoint = None
+        proof = get_saved_source_proof(selection, checkpoint=checkpoint)
+        if proof is not None:
+            proofs.append(proof)
+    return list(dict.fromkeys(proofs))
+
+
+def _resolve_scope_source_and_range(root, state, script, start_entry, *, cancel_check=None):
+    """Resolve source snapshot and word scope, replaying pre-#4674 decoding for finished scripts (#4717)."""
+    source_file, prepared = get_scope_source_snapshot(state, cancel_check=cancel_check)
+    previous_scope = state.get('_source_scope')
+
+    def build_range(candidate_file, candidate_prepared):
+        comparison = candidate_prepared
+        if '_source_scope' in state:
+            comparison = get_selected_source_words(
+                candidate_prepared, candidate_file['sha256'],
+                candidate_file['strip_front_matter'], previous_scope)
+        return get_source_scope(comparison, script, start_entry)
+
+    try:
+        return source_file, prepared, build_range(source_file, prepared)
+    except ValueError as primary_error:
+        for proof in _get_explicit_scope_proofs(root, state, script, source_file['sha256']):
+            try:
+                alt_file, alt_prepared = get_scope_source_snapshot(
+                    state, cancel_check=cancel_check, recovery_proof=proof)
+                if alt_file['sha256'] == source_file['sha256'] and alt_prepared != prepared:
+                    return alt_file, alt_prepared, build_range(alt_file, alt_prepared)
+            except ValueError:
+                continue
+        if source_file.get('encoding', '').split('/', 1)[0] not in ('cp1250', 'iso8859_2'):
+            raise
+        from merge_integrity import get_prepared_source
+        from source_encoding import (
+            get_decoded_source_text,
+            get_legacy_source_text,
+            get_normalized_source_newlines,
+        )
+        source_path = Path(source_file['absolute_path'])
+        proof, raw = capture_scope_file(
+            source_path.parent, source_path.name, include_bytes=True,
+            limit=MAX_SCOPE_METADATA_BYTES, cancel_check=cancel_check)
+        if not proof['exists'] or proof['sha256'] != source_file['sha256'] or raw is None:
+            raise
+        strip_front_matter = source_file['strip_front_matter']
+        for candidate_text, candidate_encoding in (
+            get_legacy_source_text(raw),
+            get_decoded_source_text(raw, central_european=False),
+        ):
+            candidate_prepared = get_normalized_source_newlines(candidate_text)
+            if strip_front_matter is not None:
+                try:
+                    candidate_prepared = get_prepared_source(candidate_prepared, strip_front_matter)
+                except ValueError:
+                    continue
+            if candidate_prepared == prepared:
+                continue
+            alt_file = {
+                **source_file,
+                'encoding': candidate_encoding,
+                'prepared_text_sha256': hashlib.sha256(candidate_prepared.encode('utf-8')).hexdigest(),
+            }
+            try:
+                return alt_file, candidate_prepared, build_range(alt_file, candidate_prepared)
+            except ValueError:
+                continue
+        raise primary_error
+
+
 def get_scope_preview(root, start_entry, *, cancel_check=None):
     """Caller must exclude conflicting tasks as well as hold book admission.
 
@@ -67,13 +160,9 @@ def get_scope_preview(root, start_entry, *, cancel_check=None):
     chunks = ChunkStatusJournal(root/'chunks.json', identity).get_rows_from_bytes(
         data['chunks.json'], data['chunks.json.status.jsonl'])
     partition = get_scope_partition(script, chunks, start_entry)
-    source_file, prepared = get_scope_source_snapshot(state, cancel_check=cancel_check)
     previous_scope = state.get('_source_scope')
-    comparison_source = prepared
-    if '_source_scope' in state:
-        comparison_source = get_selected_source_words(prepared, source_file['sha256'],
-            source_file['strip_front_matter'], previous_scope)
-    source_scope = get_source_scope(comparison_source, script, start_entry)
+    source_file, prepared, source_scope = _resolve_scope_source_and_range(
+        root, state, script, start_entry, cancel_check=cancel_check)
     if previous_scope is not None:
         source_scope = {**source_scope,
             'source_text_sha256': previous_scope['source_text_sha256'],

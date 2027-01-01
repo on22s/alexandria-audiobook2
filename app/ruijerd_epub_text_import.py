@@ -45,6 +45,7 @@ from alexandria_alignment import (
     get_epub_mixed_encoding_count,
     get_epub_navigation_export_bytes,
     get_epub_utf8_recovery,
+    get_epub_xml_parser_encoding,
     unescape_html_bounded,
     validate_epub_manifest_ids,
     html_hidden_handling_applies,
@@ -69,6 +70,7 @@ from epub_package import (
     get_declared_manifest_paths,
     get_epub_manifest,
     get_epub_package,
+    get_normalized_media_type,
     get_package_without_nav,
     get_epub_toc_entries,
     get_spine_index_by_key,
@@ -1347,6 +1349,54 @@ def _get_epub_encoding_warnings(data, visible, *, recovered=False):
             yield reason, count
 
 
+def _format_control_character_snippet(line, found):
+    start, end = max(found.start() - 60, 0), found.end() + 60
+    words = ''.join(f'[U+{ord(char):04X}]' if get_unsafe_text_controls(char) else char
+                    for char in line[start:end])
+    return ('…' if start else '') + words + ('…' if end < len(line) else '')
+
+
+def _build_control_character_warning(count, codes, places, *, source_kind):
+    values = {'count': count, 'characters': ', '.join(codes), 'places': '; '.join(places)}
+    noun = 'EPUB' if source_kind == 'epub' else 'file'
+    template = (
+        f'Script generation refuses this book because of 1 invisible control character ({{characters}}). '
+        f'It is in {{places}}. Remove it from the {noun}, then upload the book again.' if count == 1 else
+        f'Script generation refuses this book because of {{count}} invisible control characters ({{characters}}). '
+        f'They are in {{places}}. Remove them from the {noun}, then upload the book again.'
+    )
+    return {
+        'readaloud_warning': template.format(**values),
+        'readaloud_warning_key': 'script.upload.control-characters',
+        'readaloud_warning_values': values,
+        'control_character_warning': {**values, 'source_kind': source_kind},
+    }
+
+
+def get_text_control_character_warning(raw_bytes, filename):
+    """Return the notice fields for characters generation refuses in a TXT/MD upload, or None (#4672)."""
+    from source_encoding import get_decoded_source_text, get_normalized_source_newlines
+    repaired = get_normalized_source_newlines(get_decoded_source_text(raw_bytes)[0])
+    codes = get_unsafe_text_controls(set(repaired))
+    if not codes:
+        return None
+    control = re.compile('[' + ''.join(chr(int(code[2:], 16)) for code in codes) + ']')
+    places, count, lines = [], 0, 0
+    label = (filename or 'file')[:160]
+    for number, line in enumerate(repaired.split('\n'), 1):
+        found = control.search(line)
+        if found is None:
+            continue
+        lines += 1
+        if len(places) < 3:
+            words = _format_control_character_snippet(line, found)
+            places.append(f'{label}, line {number} ("{words}")')
+        count += len(control.findall(line))
+    if lines > len(places):
+        places.append(f'and {lines - len(places)} more')
+    return _build_control_character_warning(count, codes, places, source_kind='text')
+
+
 def _get_control_character_warning(text, chapters, navigation_file):
     """Return the notice fields for characters generation refuses, or None (#4660).
 
@@ -1373,21 +1423,12 @@ def _get_control_character_warning(text, chapters, navigation_file):
             continue
         lines += 1
         if len(places) < 3:
-            start, end = max(found.start() - 60, 0), found.end() + 60
-            words = ''.join(f'[U+{ord(char):04X}]' if get_unsafe_text_controls(char) else char
-                            for char in line[start:end])
-            words = ('…' if start else '') + words + ('…' if end < len(line) else '')
+            words = _format_control_character_snippet(line, found)
             places.append(f'{file[:160]}, line {number} of the imported text ("{words}")')
         count += len(control.findall(line))
     if lines > len(places):
         places.append(f'and {lines - len(places)} more')
-    values = {'count': count, 'characters': ', '.join(codes), 'places': '; '.join(places)}
-    template = ('Script generation refuses this book because of 1 invisible control character ({characters}). '
-                'It is in {places}. Remove it from the EPUB, then upload the book again.' if count == 1 else
-                'Script generation refuses this book because of {count} invisible control characters ({characters}). '
-                'They are in {places}. Remove them from the EPUB, then upload the book again.')
-    return {'readaloud_warning': template.format(**values),
-            'readaloud_warning_key': 'script.upload.control-characters', 'readaloud_warning_values': values}
+    return _build_control_character_warning(count, codes, places, source_kind='epub')
 
 
 @dataclass(slots=True)
@@ -1605,13 +1646,44 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                 except ValueError as error:
                     blocker = error
 
+        def _needs_readaloud_chapter_check(data, member, media_type):
+            if get_normalized_media_type(media_type) != 'application/xhtml+xml':
+                return True
+            if (len(data) > MAX_EPUB_XML_MEMBER_BYTES
+                    or b'<!ENTITY' in data or b'<!ATTLIST' in data):
+                return True
+            root_ns = [None]
+            parser = None
+
+            def on_root(name, _attrs):
+                root_ns[0] = name.partition(' ')[0] if ' ' in name else ''
+                if parser is not None:
+                    parser.StartElementHandler = None
+
+            try:
+                encoding = get_epub_xml_parser_encoding(data)
+                parser = (expat.ParserCreate(encoding=encoding, namespace_separator=' ')
+                          if encoding else expat.ParserCreate(namespace_separator=' '))
+                parser.StartElementHandler = on_root
+                parser.Parse(data, True)
+            except (expat.ExpatError, LookupError, ValueError):
+                return True
+            finally:
+                if parser is not None:
+                    parser.StartElementHandler = None
+            if root_ns[0] != 'http://www.w3.org/1999/xhtml':
+                return True
+            if b'&' in data or b'\x00' in data[:4] or data.startswith((b'+/v8', b'+/v9', b'+/v+', b'+/v/', b'+ADw-')):
+                return bool(_HTML_NAME_HINT.search(get_epub_xhtml_text(data, resource=member)))
+            return False
+
         def check_chapter(data, member, media_type):
             # Only export's own reader knows which chapters it refuses.
             nonlocal blocker
             if blocker is not None or not (include_report or include_navigation_only):
                 return
             try:
-                if _HTML_NAME_HINT.search(get_epub_xhtml_text(data, resource=member)):
+                if _needs_readaloud_chapter_check(data, member, media_type):
                     # The reader opens its archive for each chapter. Give it one
                     # with this chapter only, or a long book takes minutes.
                     archive = io.BytesIO()
@@ -1620,10 +1692,8 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                     get_xhtml_segments(archive.getvalue(), member, media_type=media_type,
                                        declared_paths=(), package_path=opf_path)
             except ValueError as error:
-                blocker = error
-                if isinstance(error.__cause__, ParseError):
-                    # Name the line to correct in the book.
-                    blocker = ValueError(f'{error} ({error.__cause__})')
+                blocker = (ValueError(f'{error} ({error.__cause__})')
+                           if isinstance(error.__cause__, ParseError) else error)
 
         def read_evidence_member(name):
             if stat.S_ISLNK(zf.getinfo(name).external_attr >> 16):
@@ -1934,6 +2004,47 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                 chapters.append(text)
                 chapter_sources.append((href, title_lines))
 
+        if blocker is None and (report is not None or include_navigation_only):
+            # Read-along export normalizes and parses every manifest XHTML
+            # document, including off-spine pages and non-linear pages beside
+            # narrated chapters (#4672).
+            from epub_package import EpubXmlEncodingError
+            from epub_readaloud import (
+                _ensure_html5_doctype,
+                _get_retained_xml_limit,
+                _normalize_retained_xhtml,
+                _parse_safe_epub_xml,
+                _read_archive_xml_bounded,
+            )
+            spine_id_set = set(spine_ids)
+            for item_id, item in toc_manifest.items():
+                if item.get('media_type') != 'application/xhtml+xml':
+                    continue
+                if is_navigation_document(item.get('properties')):
+                    continue
+                if item_id in spine_id_set:
+                    if not (has_body_text and skipped_paths.get(item['path']) == 'non_linear_spine_item'):
+                        continue
+                try:
+                    member, _ = resolver.resolve(item['path'])
+                except EpubAmbiguousResourceError:
+                    continue
+                if (member is None or member in processed_paths or member in omitted_names
+                        or member not in archive_paths):
+                    continue
+                if stat.S_ISLNK(zf.getinfo(member).external_attr >> 16):
+                    continue
+                try:
+                    raw = _read_archive_xml_bounded(zf, member, _get_retained_xml_limit())
+                    normalized = _ensure_html5_doctype(_normalize_retained_xhtml(raw, member))
+                    _parse_safe_epub_xml(normalized, member)
+                except (ParseError, EpubXmlEncodingError) as error:
+                    blocker = ValueError(f'Built EPUB XHTML is malformed: {member} ({error})')
+                    break
+                except (EpubMarkupRefusal, ValueError) as error:
+                    blocker = error
+                    break
+
         if report is not None:
             # main's label parity: a navigation target is "in the manifest"
             # only when an item declares that path exactly. A resolved member
@@ -2001,27 +2112,34 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
         text, [(file, chapter, titles) for (file, titles), chapter in zip(chapter_sources, chapters, strict=True)],
         navigation[-1][0]) if include_navigation_only or include_report else None)
     if controls:
-        # The page shows this key's text as written, so it carries any other warning too.
         extracted = extracted or {}
-        extracted.pop('ambiguous_navigation_encoding', None)
         other = extracted.get('readaloud_warning')
+        other_key = extracted.get('readaloud_warning_key')
+        other_values = extracted.get('readaloud_warning_values')
         extracted.update(controls)
         if other:
             extracted['readaloud_warning'] += ' ' + other
+            if other_key and other_key != 'script.upload.control-characters':
+                extracted['secondary_readaloud_warning'] = {
+                    'key': other_key,
+                    'values': other_values or {},
+                    'text': other,
+                }
     inline_notice = bool(unread_images or ((changed_images or joins) and not blocker))
     if inline_notice and (include_navigation_only or include_report):
         extracted = extracted or {}
-        warnings = [extracted.get('readaloud_warning')]
+        inline_parts = []
         if unread_images:
-            warnings.append(f'Check the text before recording. The EPUB has {unread_images} unreadable inline '
-                            f'{"image" if unread_images == 1 else "images"}. Letters or symbols may be missing.')
+            inline_parts.append(f'Check the text before recording. The EPUB has {unread_images} unreadable inline '
+                                f'{"image" if unread_images == 1 else "images"}. Letters or symbols may be missing.')
         if (changed_images or joins) and not blocker:
-            warnings.append('Read-along export may fail because the imported words differ from the original EPUB '
-                            'where it uses pictures or separate capital letters.')
-        extracted['readaloud_warning'] = ' '.join(filter(None, warnings))
-        # As with control characters, show the complete message through
-        # getReadaloudExportWarning's plain-text fallback, once per upload.
-        if not controls:
+            inline_parts.append('Read-along export may fail because the imported words differ from the original EPUB '
+                                'where it uses pictures or separate capital letters.')
+        inline_text = ' '.join(inline_parts)
+        extracted['readaloud_warning'] = ' '.join(filter(None, [extracted.get('readaloud_warning'), inline_text]))
+        if controls:
+            extracted['inline_text_warning'] = inline_text
+        else:
             extracted.pop('ambiguous_navigation_encoding', None)
             extracted.update(readaloud_warning_key='script.upload.inline-text',
                              readaloud_warning_values={'count': unread_images})

@@ -504,10 +504,25 @@ _PACKAGE_TAG = re.compile(rb'<(?:[^\s<>/:]+:)?package(?=\s)')
 _TAG_ATTRIBUTE = re.compile(rb'\s+([^\s<>=/"\']+)\s*=\s*(?:"([^"<]*)"|\'([^\'<]*)\')')
 
 
+def _drop_repeated_root_xmlns(raw, *, error_index):
+    tag = _PACKAGE_TAG.match(raw, max(raw.rfind(b'<', 0, error_index + 1), 0))
+    values, kept, position = set(), [], 0
+    attribute = _TAG_ATTRIBUTE.match(raw, tag.end()) if tag else None
+    while attribute:
+        if attribute[1] == b'xmlns':
+            if values:
+                kept.append(raw[position:attribute.start()])
+                position = attribute.end()
+            values.add(attribute[2] if attribute[2] is not None else attribute[3])
+        attribute = _TAG_ATTRIBUTE.match(raw, attribute.end())
+    return b''.join([*kept, raw[position:]]) if len(values) == 1 and kept else raw
+
+
 def get_opf_without_repeated_xmlns(raw):
-    """Drop repeats of one default namespace from the root package tag (#4649).
+    """Drop repeats of one default namespace from the root package tag (#4649, #4672).
 
     If the values differ, nothing changes and the parser still refuses them.
+    Supports both ASCII-compatible and UTF-16 OPF package documents.
     """
     sound_tags = []
     parser = expat.ParserCreate(get_epub_xml_parser_encoding(raw))
@@ -518,17 +533,24 @@ def get_opf_without_repeated_xmlns(raw):
         pass  # The caller got the same error. Only its place counts here.
     if sound_tags:
         return raw  # The root tag has no fault (#4681).
-    tag = _PACKAGE_TAG.match(raw, max(raw.rfind(b'<', 0, parser.ErrorByteIndex + 1), 0))
-    values, kept, position = set(), [], 0
-    attribute = _TAG_ATTRIBUTE.match(raw, tag.end()) if tag else None
-    while attribute:
-        if attribute[1] == b'xmlns':
-            if values:
-                kept.append(raw[position:attribute.start()])
-                position = attribute.end()
-            values.add(attribute[2] if attribute[2] is not None else attribute[3])
-        attribute = _TAG_ATTRIBUTE.match(raw, attribute.end())
-    return b''.join([*kept, raw[position:]]) if len(values) == 1 else raw
+    if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)) or b'\x00' in raw[:4]:
+        try:
+            decoded = decode_epub_markup(raw, errors='strict', package=True)
+            utf8 = encode_epub_markup_as_utf8(decoded)
+        except (EpubMarkupRefusal, LookupError, UnicodeError, ValueError):
+            return raw
+        utf8_tags = []
+        utf8_parser = expat.ParserCreate()
+        utf8_parser.StartElementHandler = lambda name, _: utf8_tags.append(name)
+        try:
+            utf8_parser.Parse(utf8, True)
+        except (expat.ExpatError, LookupError, ValueError):
+            pass
+        if utf8_tags:
+            return raw
+        repaired = _drop_repeated_root_xmlns(utf8, error_index=utf8_parser.ErrorByteIndex)
+        return repaired if repaired != utf8 else raw
+    return _drop_repeated_root_xmlns(raw, error_index=parser.ErrorByteIndex)
 
 
 def get_epub_package(archive, *, max_xml_bytes=None, require_unique=False, include_details=False,

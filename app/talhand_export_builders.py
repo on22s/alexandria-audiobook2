@@ -48,6 +48,25 @@ from talhand_retained_source import (
 from tts import ExportCancelled, ensure_audio_export_active, get_trim_bounds_ms
 from windows_subprocess_owner import WindowsOwnerCleanupError
 
+class _EpubExportMessage(str):
+    """Carry bounded skipped-page metadata alongside the existing string result (#4725)."""
+
+    skipped_spine_items: tuple = ()
+
+    def __new__(cls, text, *, skipped_spine_items=()):
+        value = super().__new__(cls, text)
+        value.skipped_spine_items = tuple(
+            {
+                "resource": str(item.get("resource", ""))[:240],
+                "reason": str(item.get("reason", ""))[:80],
+                "message": str(item.get("message", ""))[:240],
+            }
+            for item in (skipped_spine_items or ())[:50]
+            if isinstance(item, dict) and item.get("resource")
+        )
+        return value
+
+
 def build_sidecar_export(manager, cancel_check, progress_callback=None, *,
                          includes_text=False, chunks=None, audio_path=None,
                          book_token=None, runtime=None):
@@ -346,6 +365,12 @@ def build_epub_export(manager, cancel_check, progress_callback=None, *, chunks=N
                     progress_callback(
                         f"Mixed encoding in {warning['resource']} at label {warning['label_position']}. "
                         "The exported table of contents uses a replacement title.")
+                skipped_items = report.get('skipped_spine_items') or ()
+                if skipped_items:
+                    names = ", ".join(str(item.get("resource", "")) for item in skipped_items[:5])
+                    extra = f", and {len(skipped_items) - 5} more" if len(skipped_items) > 5 else ""
+                    progress_callback(
+                        f"Skipped {len(skipped_items)} page(s) without highlights: {names}{extra}.")
             Path(pending).write_bytes(epub_bytes)
             publish_report = get_export_report_for_staged(pending, {"epub_bytes": len(epub_bytes)})
             publish_report["epub"] = report
@@ -387,7 +412,11 @@ def build_epub_export(manager, cancel_check, progress_callback=None, *, chunks=N
              (pending, output_path, publish_report),
              (pending_receipt, receipt_output_path, receipt_report)],
             cancel_check, staging.path, retain)
-        return True, f"readaloud.epub ({report['spine_documents']} spine documents, {report['bytes']} bytes)"
+        summary = f"readaloud.epub ({report['spine_documents']} spine documents, {report['bytes']} bytes)"
+        skipped_items = report.get("skipped_spine_items") or ()
+        if skipped_items:
+            return True, _EpubExportMessage(summary, skipped_spine_items=skipped_items)
+        return True, summary
     except ExportCancelled:
         return False, "Export cancelled"
     except AudioGenerationCancelled as error:

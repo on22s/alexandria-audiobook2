@@ -73,9 +73,50 @@
       },
       cancelUrl: '/api/readaloud_epub/cancel',
       downloadUrl: '/api/readaloud_epub', downloadName: 'readaloud.epub',
-      doneMessage: function () { return t('readalong.done.epub', 'EPUB read-aloud is ready. Download it below.'); },
+      doneMessage: function (result) {
+        var ready = t('readalong.done.epub', 'EPUB read-aloud is ready. Download it below.');
+        var notice = formatSkippedPages(result && result.skipped_spine_items);
+        if (!notice) { return ready; }
+        return typeof joinUiSentences === 'function' ? joinUiSentences([ready, notice]) : (ready + ' ' + notice);
+      },
     }),
   };
+
+  function getSkippedReasonLabel(item) {
+    switch (item.reason) {
+      case 'removed_from_source':
+        return t('readalong.skipped.reason.removed', 'removed by source preparation');
+      case 'partly_removed_from_source':
+        return t('readalong.skipped.reason.partly-removed', 'partly removed by source preparation');
+      case 'non_linear_spine_item':
+        return t('readalong.skipped.reason.non-linear', 'outside reading order');
+      case 'blank_media_type':
+        return t('readalong.skipped.reason.blank-media-type', 'no declared media type');
+      case 'refused_svg_markup':
+        return t('readalong.skipped.reason.refused-svg', 'unreadable SVG markup');
+      default:
+        return typeof item.message === 'string' && item.message ? item.message : String(item.reason || '');
+    }
+  }
+
+  function formatSkippedPages(items) {
+    if (!Array.isArray(items) || !items.length) { return ''; }
+    var valid = items.filter(function (item) { return item && typeof item.resource === 'string' && item.resource; });
+    if (!valid.length) { return ''; }
+    var limit = 5;
+    var shown = valid.slice(0, limit).map(function (item) {
+      var reason = getSkippedReasonLabel(item);
+      return reason ? (item.resource + ' (' + reason + ')') : item.resource;
+    });
+    var pages = shown.join(', ');
+    if (valid.length > limit) {
+      pages = t('readalong.done.skipped.more', '{pages}, and {extra} more', {pages: pages, extra: valid.length - limit});
+    }
+    if (valid.length === 1) {
+      return t('readalong.done.skipped.one', 'Skipped {count} page without highlights: {pages}.', {count: valid.length, pages: pages});
+    }
+    return t('readalong.done.skipped.many', 'Skipped {count} pages without highlights: {pages}.', {count: valid.length, pages: pages});
+  }
 
   // Zero means acknowledged; counters distinguish edits made during a start.
   var timingDirty = { mode: 0, device: 0, language: 0 };
@@ -306,7 +347,7 @@
         var message = typeof result.message === 'string' ? result.message : '';
         setBusy(channel, false);
         if (result.status === 'done') {
-          statusEl(channel).textContent = channel.doneMessage();
+          statusEl(channel).textContent = channel.doneMessage(result);
           markBuild(channel, 'done');
           if (channel.downloadUrl) {
             var anchor = document.createElement('a');
