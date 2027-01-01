@@ -271,10 +271,8 @@
             const refreshEditor = show && !hasDraft;
             if (refreshEditor) {
                 castListOpenRequested = true;
-                if (force) {
-                    castListForceReloadSnapshot = editorSnapshot;
-                }
             }
+            castListForceReloadSnapshot = (refreshEditor && force) ? editorSnapshot : null;
             const book = currentBookFilename;
             const request = ++castListRequest;
             castListRequestBook = book;

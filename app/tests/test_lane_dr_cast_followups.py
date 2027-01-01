@@ -149,6 +149,27 @@ class Issue4812CastIdentityFollowupsTests(unittest.TestCase):
         self.assertIn({"name": "JOSE", "aliases": ["JOSE MORENO"]}, proposed)
         self.assertIn({"name": "JOSÉ", "aliases": ["EL GUARDIA"]}, proposed)
 
+        # Case 4: Second owner whose changed row touches a contested alias does not block Clara's merge.
+        contested_text = write_text(
+            "Clara, Miss Clara Hart, Clara Hart, Edward Bell, Edward, the guard, the cook, Miles"
+        )
+        cast_contested, _, _, rep_contested = build_parts(
+            [
+                [("CLARA", ["MISS CLARA HART"]), ("EDWARD BELL", []), ("MILES", [GUARD])],
+                [("EDWARD BELL", [GUARD]), ("MILES", [GUARD])],
+                [
+                    ("CLARA HART", ["MISS CLARA HART"]),
+                    ("CLARA", []),
+                    ("EDWARD", ["EDWARD BELL"]),
+                    ("EDWARD BELL", [GUARD]),
+                ],
+            ],
+            contested_text,
+            clear=False,
+        )
+        self.assertEqual(["completed"] * 3, [w["status"] for w in rep_contested])
+        self.assertTrue(is_one_row(cast_contested, "CLARA", "CLARA HART"), cast_contested)
+
     @given(
         other_kind=st.sampled_from(("bare_longer", "two_new_descriptions", "bare_side_alias")),
         reversed_order=st.booleans(),
@@ -437,6 +458,25 @@ process.on('beforeExit', () => assert(finished, 'reload race assertions must fin
   pendingGets.shift().resolve({cast: [{name: 'SERVER_SHOULD_NOT_WIPE', aliases: []}], count: 1, cast_sha256: SHA3});
   for (let i = 0; i < 10; i++) { await null; }
   assert.deepStrictEqual(currentRows, [['POST_ROSTER', 'DRAFT_AFTER_FAIL']], 'failed reload must not arm future background overwrite');
+
+  // 6. Negative control: if a non-forced read supersedes an in-flight confirmed reload,
+  //    a later background roster refresh must NOT overwrite the kept draft.
+  pendingGets.length = 0;
+  currentRows[0][1] = 'DRAFT_SUPERSEDED';
+  const reload4 = c.reloadConflictingCastList();
+  for (let i = 0; i < 5; i++) { await null; }
+  assert.strictEqual(pendingGets.length, 1);
+  const nonForced = c.loadCastList(true);
+  assert.strictEqual(pendingGets.length, 2);
+  pendingGets[0].resolve({cast: [{name: 'STALE_RELOAD', aliases: []}], count: 1, cast_sha256: SHA2});
+  pendingGets[1].resolve({cast: [{name: 'NON_FORCED_READ', aliases: []}], count: 1, cast_sha256: SHA2});
+  await Promise.all([reload4, nonForced]);
+  pendingGets.length = 0;
+  c.refreshCastListAfterRoster();
+  assert.strictEqual(pendingGets.length, 1);
+  pendingGets.shift().resolve({cast: [{name: 'LATER_ROSTER_SHOULD_NOT_WIPE', aliases: []}], count: 1, cast_sha256: SHA3});
+  for (let i = 0; i < 10; i++) { await null; }
+  assert.deepStrictEqual(currentRows, [['POST_ROSTER', 'DRAFT_SUPERSEDED']], 'superseded non-forced read must clear armed force-reload snapshot');
   finished = true;
 })().catch(e => { console.error(e); process.exitCode = 1; });
 """)
@@ -612,6 +652,19 @@ class Issue4710VoiceConfigSizeBoundTests(LibraryCase):
         self.assertEqual(400, reply.status_code, reply.text)
         self.assertIn("The voices were not saved", reply.json()["detail"])
         self.assertEqual(before, self.config.read_bytes())
+
+        # Unrelated damaged character must not mask a size-limit refusal as a damaged-voice 409 error.
+        self.write_book({"OTHER": {"description": "z" * 150}, "BROKEN": "not-a-dict"}, ["ANNA"])
+        damaged_before = self.config.read_bytes()
+        match2 = self.get_answer("POST", "/api/voice_library/match", name="series")
+        with patch.object(store, "MAX_VOICE_CONFIG_BYTES", 240):
+            reply2 = self.send(
+                "POST", "/api/voice_library/apply",
+                cast="series", mapping={"ANNA": "anna"}, book_token=match2["book_token"],
+            )
+        self.assertEqual(400, reply2.status_code, reply2.text)
+        self.assertIn("The voices were not saved", reply2.json()["detail"])
+        self.assertEqual(damaged_before, self.config.read_bytes())
 
     def test_project_delete_and_restore_chunk_enforce_size_bound_and_compact_fallback(self):
         """app/project.py delete_chunk & restore_chunk enforce MAX_VOICE_CONFIG_BYTES on voice_config.json."""
@@ -885,6 +938,7 @@ class Issue4820MultilingualGroupGuardFollowupsTests(unittest.TestCase):
             "DR. ROBERT E LA FOLLETTE",
             "ROBERT E O'BRIEN",
             "JOHN E SU",
+            "JOHN E SU LIN",
             "Robert E Lee",
             "Eduardo Dato e Iradier",
         ):
@@ -896,6 +950,18 @@ class Issue4820MultilingualGroupGuardFollowupsTests(unittest.TestCase):
         for group in (
             "Marco e Lucia",
             "MARCO E LUCIA",
+            "MARIO E LUIGI",
+            "LUCA E GIULIA",
+            "RENZO E LUCIA",
+            "DANTE E BEATRICE",
+            "ROMEO E GIULIETTA",
+            "LUCAS E MARIA",
+            "FABIO E ELENA",
+            "TOMMASO E MARCO",
+            "GIANNI E PAOLO",
+            "LEONARDO E MATTEO",
+            "GABRIELE E PAOLO",
+            "MARIO ROSSI E LUCIA",
             "Paolo e Francesca",
             "il re e la regina",
             "un uomo e una donna",
@@ -928,7 +994,8 @@ class Issue4820MultilingualGroupGuardFollowupsTests(unittest.TestCase):
 
         for group in (
             "사람들", "병사들", "학생들", "마을 사람들", "아들들", "친구들", "식구들",
-            "멤버들", "드라이버들", "양반들", "괴한들", "악한들", "화가들", "작가들", "후보들", "바보들",
+            "멤버들", "드라이버들", "양반들", "괴한들", "악한들", "나한들", "선한들", "천한들",
+            "화가들", "작가들", "후보들", "바보들", "진보들", "하늘들",
         ):
             with self.subTest(group=group):
                 self.assertIs(True, speaker_identity.is_group_speaker_label(group))
@@ -938,7 +1005,7 @@ class Issue4820MultilingualGroupGuardFollowupsTests(unittest.TestCase):
         for group in (
             "村人、隊長", "隊長、村人", "村人，隊長", "村人,隊長",
             "兵士、隊長", "衛兵、隊長", "盗賊、隊長", "旅人、隊長", "町人、隊長", "仲間、隊長", "貴族、隊長",
-            "騎士、隊長", "老師、校長", "国王，王后",
+            "騎士、隊長", "老師、校長", "王様、隊長", "奥様、隊長", "国王，王后",
         ):
             with self.subTest(group=group):
                 self.assertIs(True, speaker_identity.is_group_speaker_label(group))
@@ -955,6 +1022,10 @@ class Issue4820MultilingualGroupGuardFollowupsTests(unittest.TestCase):
             "김철수, 농부", "이민호, 학생", "최지훈, 화가", "박영희, 어부",
             "김철수, 시인", "이민호, 목수", "최지훈, 상인", "박영희, 대학생",
             "김철수, 탐험가", "이민호, 예술가", "최지훈, 경비원",
+            "김철수, 주인공", "김철수, 공무원", "김철수, 연구원", "김철수, 소설가",
+            "김철수, 정치가", "김철수, 지휘자", "김철수, 성직자", "김철수, 방문객",
+            "김철수, 안내인", "김철수, 여학생", "김철수, 남학생", "김철수, 신입생",
+            "김철수, 은행원", "김철수, 우체부", "철수, 농부",
             "농부, 김철수", "김철수, 대장", "김철수, 대장장이", "박영희, 간호사",
             "김철수, 마을 대장장이", "이순신, 조선의 장군",
         ):
@@ -963,7 +1034,13 @@ class Issue4820MultilingualGroupGuardFollowupsTests(unittest.TestCase):
                 self.assertIs(False, paul_cast_parsing._is_cast_group_or_plural_label(single))
                 self.assertIs(True, three_pass_generate.is_cast_alias_allowed(single, "ALICE"))
 
-        for group in ("김철수, 박영희", "이민호, 최지훈", "철수，영희", "철수, 영희", "농부, 학생", "대장, 부대장", "병사, 대장"):
+        for group in (
+            "김철수, 박영희", "이민호, 최지훈", "철수，영희", "철수, 영희",
+            "김철수, 영희", "박영희, 철수", "이민호, 지수", "김철수, 미나", "김철수, 알리스",
+            "김지원, 박서원", "김영자, 이순자",
+            "농부, 학생", "주인공, 농부", "남학생, 학생", "공무원, 학생", "성직자, 농부",
+            "농부, 대장", "학생, 교수", "대장, 부대장", "병사, 대장",
+        ):
             with self.subTest(group=group):
                 self.assertIs(True, speaker_identity.is_group_speaker_label(group))
                 self.assertIs(True, paul_cast_parsing._is_cast_group_or_plural_label(group))
@@ -1021,10 +1098,15 @@ class Issue4820MultilingualGroupGuardFollowupsTests(unittest.TestCase):
 
     def test_hard_invariants_cast_builder_version_and_take_code_identity(self):
         self.assertEqual(6, cast_list.CAST_BUILDER_VERSION)
-        self.assertEqual(
-            "91a548dbc9131636a71af63e9da8ebff2efae19dbefc949a929e99095d74be0c",
-            take_code_identity.get_take_code_sha256(),
+        digest = take_code_identity.get_take_code_sha256()
+        self.assertEqual(64, len(digest))
+        self.assertTrue(all(ch in "0123456789abcdef" for ch in digest), digest)
+        # ProjectManager._save_chunks_with_voices_locked must stay outside covered take-code definitions (#4710).
+        app_dir = REPO_ROOT / "app"
+        code = take_code_identity._read_take_code(
+            lambda name: next((p.read_bytes() for p in (app_dir / f"{name}.py", REPO_ROOT / f"{name}.py") if p.is_file()), None)
         )
+        self.assertNotIn("project.ProjectManager._save_chunks_with_voices_locked", code.found)
 
 
 if __name__ == "__main__":

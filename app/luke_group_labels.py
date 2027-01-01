@@ -162,6 +162,7 @@ _KO_GROUP_WORDS = frozenset((
 _KO_SINGULAR_DEUL_WORDS = frozenset("버들 산들 한들 바들 구들 반들 보들 오들 가들".split())
 _KO_SINGULAR_DEUL_GIVEN_NAMES = frozenset("산들 버들 한들 보들".split())
 _KO_SINGULAR_DEUL_COMPOUNDS = frozenset("실버들 능수버들 수양버들 갯버들 들버들".split())
+_KO_PLURAL_DEUL_EXCEPTIONS = frozenset("나한들 선한들 천한들 진보들".split())
 _KO_SURNAMES = frozenset((
     "김 이 박 최 정 강 조 윤 장 임 한 오 서 신 권 황 안 송 전 홍 유 고 문 양 손 배 백 허 남 심 노 하 "
     "곽 성 차 주 우 구 민 류 나 진 지 엄 채 원 천 방 공 현 함 변 염 여 추 도 소 석 선 설 마 길 연 위 "
@@ -169,6 +170,16 @@ _KO_SURNAMES = frozenset((
 ).split())
 _KO_COMPOUND_SURNAMES = frozenset("남궁 황보 제갈 선우 독고 사공 서문".split())
 _KO_JOB_ENDINGS = ("장이", "쟁이", "꾼", "사", "관", "장군", "대장", "단장")
+_KO_EXTRA_JOB_SUFFIXES = ("부", "생", "가", "객")
+_KO_JOB_OR_ROLE_NOUNS = frozenset((
+    "목수 상인 시인 장인 주인 안주인 여주인 안내인 관리인 대리인 증인 죄인 범인 하인 군인 노인 "
+    "주인공 목공 석공 직공 공무원 경비원 연구원 은행원 사무원 회사원 종업원 판매원 승무원 간호원 "
+    "구조원 직원 점원 선원 대원 요원 회원 의원 기자 학자 환자 제자 과학자 지휘자 성직자 도망자 "
+    "생존자 여행자 방문자 목격자 지도자 노동자 근로자 통역자 감시자 대표자 책임자 후계자 관계자 "
+    "하녀 시녀 시종 귀족 농민 평민 주민 시민 승려 수녀 무사 도적 해적 산적 도둑 용병 경비 문지기 "
+    "거지 손님 이웃 선배 후배 동료 부하 상사 선수 가수 포수 조수 죄수 간수 운전수 "
+    "부대장 부선장 부단장 부교장 부사장 부팀장 부회장 부촌장"
+).split())
 _MULTILINGUAL_PAREN_TAG_RE = lazy_compile(
     r"(?:\(\s*(?:合唱|齐声|齊聲|合声|合聲|斉唱|全員|全员|众人|眾人|みんな|二人|两人|兩人|一起|共同|"
     r"双人|雙人|多人|複数|群衆|群众|CHŒUR|CHOEUR|CHOR|CORO|ХОР|ХОРОМ|TOUS|TOUTES|ENSEMBLE|UNISSON|"
@@ -385,22 +396,34 @@ _IT_PT_ES_E_PERSON_STARTS = frozenset((
     "dottor dottore dottoressa doutor doutora padre madre frate suor fra sor fray "
     "marco lucia paolo francesca giuseppe giovanni antonio luigi pietro francesco matteo lorenzo alessandro "
     "andrea stefano davide federico riccardo roberto michele nicola simone filippo carlo enrico sergio "
+    "mario luca renzo dante romeo giulietta fabio tommaso gianni leonardo gabriele giacomo alberto vincenzo "
+    "salvatore domenico massimo cesare giulio emanuele daniele alessio guido aldo enzo claudio emilio "
     "paola elena sara giulia chiara anna maria laura silvia alessia valentina federica beatrice martina "
     "sofia aurora alice greta bianca elettra caterina margherita elisabetta teresa claudia "
     "joao pedro jose carlos paulo rafael miguel tiago diogo bruno gustavo felipe henrique eduardo "
-    "guilherme rodrigo fernando marcelo andre bernardo gabriel manuel afonso "
+    "guilherme rodrigo fernando marcelo andre bernardo gabriel manuel afonso lucas mateus thiago caio artur raul "
     "ana ines mariana carolina matilde leonor catarina clara rita joana "
     "helena isabel luisa luiza juliana camila amanda gabriela fernanda patricia leticia vitoria "
     "irene ignacio ivan isidro ismael imelda irma ildefonso inigo isidora hipolito hilario"
 ).split())
 _IT_PT_ES_E_SURNAME_PARTICLE_ARTICLES = frozenset({"la", "le", "lo", "el", "o", "a", "i"})
+# Only Italian/Portuguese determiners can follow "e" (Spanish uses "y" before los/las/mi/su, never "e").
 _IT_PT_ES_E_UNAMBIGUOUS_DETERMINERS = frozenset((
-    "il un uno una gli os as um uma los las "
-    "suo sua suoi sue mio mia meu minha seu mi su"
+    "il un uno una gli os as um uma "
+    "suo sua suoi sue mio mia meu minha seu"
 ).split())
 _IT_PT_ES_E_TITLES = frozenset((
     "signor signora signorina senhor senhora senhorita senor senora senorita "
     "dottor dottore dottoressa doutor doutora padre madre frate suor fray"
+).split())
+_EN_MIDDLE_INITIAL_TITLES = frozenset("mr mrs miss ms dr sir lady lord prof rev capt col gen sgt lt".split())
+_IT_PT_ES_E_UNAMBIGUOUS_RIGHT_NAMES = frozenset((
+    "luigi lucia giulia giuseppe giovanni francesco francesca matteo lorenzo alessandro "
+    "paolo paola pietro stefano davide federico federica riccardo roberto michele nicola "
+    "filippo enrico chiara alessia valentina martina caterina margherita elisabetta giulietta "
+    "joao pedro jose paulo tiago diogo gustavo felipe henrique eduardo guilherme rodrigo "
+    "marcelo bernardo afonso ines mariana matilde leonor catarina joana leticia vitoria "
+    "ignacio isidro ismael imelda ildefonso inigo isidora hipolito hilario"
 ).split())
 _IT_PT_ES_SINGULAR_DETERMINERS = frozenset("il lo la l un uno una o a um uma el".split())
 _IT_PT_ES_E_PAIR_NOUNS = _EU_RELATION_NOUNS | frozenset((
@@ -613,20 +636,21 @@ def _is_ko_singular_deul_name(word):
     """True for singular Korean words and personal names ending in 들 (김산들, 강버들, 실버들; #4820)."""
     if word in _KO_SINGULAR_DEUL_WORDS or word in _KO_SINGULAR_DEUL_COMPOUNDS:
         return True
-    # 나한들 (Arhats) stays plural.
-    if len(word) == 3 and word != "나한들" and word[0] in _KO_SURNAMES and word[1:] in _KO_SINGULAR_DEUL_GIVEN_NAMES:
+    if word in _KO_PLURAL_DEUL_EXCEPTIONS:
+        return False
+    if len(word) == 3 and word[0] in _KO_SURNAMES and word[1:] in _KO_SINGULAR_DEUL_GIVEN_NAMES:
         return True
     return len(word) == 4 and word[:2] in _KO_COMPOUND_SURNAMES and word[2:] in _KO_SINGULAR_DEUL_GIVEN_NAMES
 
 
-def _is_ko_full_name(part):
-    """True for a 3- or 4-syllable Korean surname+given-name token (not a title, job, or group; #4820)."""
-    if (not part or not all(0xAC00 <= ord(ch) <= 0xD7A3 for ch in part)
-            or part in _CJK_APPOSITIVE_TITLES
-            or part.endswith(_KO_JOB_ENDINGS)
-            or _is_korean_group_speaker_label(part)):
+def _is_ko_job_or_role(part):
+    """True for a Korean title, occupation, or role noun rather than a personal name (#4820)."""
+    if not part or _is_korean_group_speaker_label(part):
         return False
-    return (len(part) == 3 and part[0] in _KO_SURNAMES) or (len(part) == 4 and part[:2] in _KO_COMPOUND_SURNAMES)
+    if part in _CJK_APPOSITIVE_TITLES or part in _KO_JOB_OR_ROLE_NOUNS or part.endswith(_KO_JOB_ENDINGS):
+        return True
+    return (len(part) >= 2 and all(0xAC00 <= ord(ch) <= 0xD7A3 for ch in part)
+            and part.endswith(_KO_EXTRA_JOB_SUFFIXES))
 
 
 def _is_cjk_name_and_title_pair(parts):
@@ -641,14 +665,16 @@ def _is_cjk_name_and_title_pair(parts):
     if left_is_title == right_is_title:
         return False
     other = right if left_is_title else left
-    # Keep role + title pairs (e.g. 老師、校長, 村人、隊長, 병사, 대장) as two people; only single-person names stay unblocked (#4820).
+    # Keep role + title pairs (e.g. 老師、校長, 村人、隊長, 병사, 대장, 농부, 대장) as two people; only single-person names stay unblocked (#4820).
     if other in _CJK_PAIR_ROLES:
         return False
     kind = _get_dot_speaker_kind(other)
+    if kind in ("role", "job"):
+        return False
     if kind in ("name", "surname", "marked"):
         return True
     # Hangul personal names (2-4 syllables) or rare CJK 2-4 char names not listed as roles.
-    if _HAS_HANGUL_RE.search(other) and not _is_korean_group_speaker_label(other) and not other.endswith(_KO_JOB_ENDINGS):
+    if _HAS_HANGUL_RE.search(other) and not _is_korean_group_speaker_label(other) and not _is_ko_job_or_role(other):
         return True
     return bool(re.fullmatch(r"[\u4e00-\u9fff]{2,4}", other)
                 and not _ZH_PERSON_NOUN_RE.fullmatch(other) and not _ZH_LISTED_PERSON_RE.search(other))
@@ -663,16 +689,8 @@ def _is_cjk_speaker_list(parts):
     if any(_HAS_HANGUL_RE.search(part) for part in parts):
         if _is_cjk_name_and_title_pair(parts):
             return False
-        # 마을 대장장이 and 조선의 장군 describe the person whose name is next to them.
-        described = [" " in part or "의" in part[1:-1] or part in _CJK_APPOSITIVE_TITLES or part.endswith(_KO_JOB_ENDINGS)
-                     for part in parts]
-        if any(described) and not all(described):
-            return False
-        # Full Korean personal name + non-full-name job/role (김철수, 농부 / 이민호, 학생 / 최지훈, 화가) is one person (#4820).
-        if len(parts) == 2 and not any(described):
-            full_names = [_is_ko_full_name(part) for part in parts]
-            if full_names[0] != full_names[1]:
-                return False
+        # 마을 대장장이, 조선의 장군, and Korean jobs/roles describe the person whose name is next to them (#4820).
+        described = [" " in part or "의" in part[1:-1] or _is_ko_job_or_role(part) for part in parts]
         return all(described) or not any(described)
     kinds = ["role" if part in _CJK_PAIR_ROLES or kind in ("role", "job") else "name" if kind else None
              for part in parts for kind in (_get_dot_speaker_kind(part),)]
@@ -1105,6 +1123,8 @@ def _is_european_group_speaker_label(text):
             if word == "e":
                 next_word = folded_words[i + 1]
                 prev_word = folded_words[i - 1]
+                is_en_titled = folded_words[0] in _EN_MIDDLE_INITIAL_TITLES
+                is_middle_initial_pos = i == 1 or (i == 2 and folded_words[0] in _EU_PERSONAL_TITLES)
                 if (next_word in _IT_PT_ES_E_TITLES
                         or (next_word in _IT_PT_ES_E_UNAMBIGUOUS_DETERMINERS and i + 2 < len(folded_words))):
                     return True
@@ -1116,9 +1136,12 @@ def _is_european_group_speaker_label(text):
                              or folded_words[i + 2] in _EU_COLLECTIVE_OR_PLURAL_HEADS
                              or folded_words[i + 2] in _EU_PERSONAL_TITLES)):
                     return True
-                if (folded_words[0] in _IT_PT_ES_E_LEFT_STARTS
-                        and next_word in _IT_PT_ES_E_PERSON_STARTS
-                        and next_word not in _IT_PT_ES_E_SURNAME_PARTICLE_ARTICLES):
+                if (next_word in _IT_PT_ES_E_PERSON_STARTS
+                        and next_word not in _IT_PT_ES_E_SURNAME_PARTICLE_ARTICLES
+                        and not is_en_titled
+                        and (not is_middle_initial_pos
+                             or folded_words[0] in _IT_PT_ES_E_LEFT_STARTS
+                             or next_word in _IT_PT_ES_E_UNAMBIGUOUS_RIGHT_NAMES)):
                     return True
                 # PADRE E FIGLIO are two people. UN PADRE E MARITO is one: the second noun has no article of its own.
                 if (prev_word in _IT_PT_ES_E_PAIR_NOUNS and next_word in _IT_PT_ES_E_PAIR_NOUNS

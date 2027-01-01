@@ -1110,10 +1110,14 @@ def _get_rows_with_known_names(rows, prior, text, *, is_refused=False, contested
     if active_changed:
         counts = collections.Counter(k for own in keys for k in own)
         lead_counts = collections.Counter(own[0] for own in keys if own)
+        contested_keys = frozenset(contested)
         collision_owners, bad_owners = set(), set()
         for owner, idxs in active_changed.items():
             if any(keys[idx] != before[idx] and not collisions.isdisjoint((*keys[idx], *before[idx])) for idx in idxs):
                 collision_owners.add(owner)
+                continue
+            if any(keys[idx] != before[idx] and not contested_keys.isdisjoint((*keys[idx], *before[idx])) for idx in idxs):
+                bad_owners.add(owner)
                 continue
             if any(k not in prior and k in bare for idx in idxs if keys[idx] != before[idx] for k in (*keys[idx], *before[idx])):
                 bad_owners.add(owner)
