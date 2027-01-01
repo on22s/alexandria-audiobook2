@@ -368,12 +368,17 @@ def main(argv=None):
             try:
                 audit = audit_candidates(text, cast)
             except ValueError:
-                print("GLiNER audit skipped: invalid or oversized input.")
+                provenance["gliner_audit"] = {
+                    "model": MODEL_ID,
+                    "status": "skipped (invalid or oversized input)",
+                    "excluded": [],
+                }
+                _print_safe("GLiNER audit skipped: invalid or oversized input.")
             else:
                 excluded = audit.excluded
                 provenance["gliner_audit"] = {"model": MODEL_ID, "status": audit.status, "excluded": list(excluded)}
                 cast = [row for row in cast if row["name"] not in excluded]
-                print(f"GLiNER audit: {audit.status}. Excluded {len(excluded)} candidate(s).")
+                _print_safe(f"GLiNER audit: {audit.status}. Excluded {len(excluded)} candidate(s).")
         save_cast_list(args.out, cast, provenance, source_guard=require_current_source)
     except _CastAdmissionError as exc:
         if not cast:

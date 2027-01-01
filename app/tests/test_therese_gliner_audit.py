@@ -77,6 +77,51 @@ class CastBuildTests(unittest.TestCase):
         self.assertEqual(saved["cast"], rows("MARA", "VALE", "EMBER", "SOL"))
         self.assertIn("not installed", log)
 
+    def test_partial_build_and_oversized_input_preserve_cast(self):
+        fixture = test_cast_list.CastListTest()
+        fixture.setUp()
+        self.addCleanup(fixture.tearDown)
+        first = "Mara walked to Vale.\n\n"
+        Path(fixture.source).write_text(first + "Sol walked to Ember.\n", encoding="utf-8")
+        replies = [json.dumps(rows("MARA")), "bad", "bad", "bad"]
+        partial_client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(
+            create=lambda **kw: SimpleNamespace(
+                choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content=replies.pop(0)))],
+                usage=SimpleNamespace(prompt_tokens=10, completion_tokens=5)))))
+        output = io.StringIO()
+        with patch.dict(sys.modules, therese_gliner_audit=None, gliner=None), contextlib.redirect_stdout(output):
+            code, path = fixture.run_main(partial_client, "--incremental", "--source-chars", str(len(first)),
+                                          "--gliner-audit")
+        self.assertEqual(code, 1)
+        self.assertTrue(Path(path + ".partial.json").is_file())
+        self.assertNotIn("gliner", output.getvalue().lower())
+
+        names = [f"Char{i}" for i in range(129)]
+        Path(fixture.source).write_text(" ".join(f"Then {name} appeared." for name in names), encoding="utf-8")
+        big_output = io.StringIO()
+        with contextlib.redirect_stdout(big_output):
+            code, path = fixture.run_main(test_cast_list._Client(json.dumps(rows(*(n.upper() for n in names)))),
+                                          "--incremental", "--gliner-audit")
+        self.assertEqual(code, 0, big_output.getvalue())
+        saved = json.loads(Path(path).read_bytes())
+        self.assertEqual(len(saved["cast"]), 129)
+        self.assertEqual(saved["provenance"]["gliner_audit"]["status"], "skipped (invalid or oversized input)")
+        self.assertEqual(saved["provenance"]["gliner_audit"]["excluded"], [])
+        self.assertIn("skipped", big_output.getvalue().lower())
+
+        Path(fixture.source).write_text("The guide saw Vale and Mara.", encoding="utf-8")
+        class Éxception(Exception):
+            pass
+        raw = io.BytesIO()
+        ascii_out = io.TextIOWrapper(raw, encoding="ascii", errors="strict")
+        with patch.dict(sys.modules, gliner=SimpleNamespace(GLiNER=SimpleNamespace(
+                from_pretrained=Mock(side_effect=Éxception("boom"))))), contextlib.redirect_stdout(ascii_out):
+            code, path = fixture.run_main(test_cast_list._Client(json.dumps(rows("MARA", "VALE"))), "--gliner-audit")
+            ascii_out.flush()
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(Path(path).read_bytes())["cast"], rows("MARA", "VALE"))
+        self.assertIn("GLiNER audit: model unavailable", raw.getvalue().decode("ascii"))
+
 
 class AuditTests(unittest.TestCase):
     def setUp(self):
@@ -121,6 +166,36 @@ import therese_gliner_audit
         result = self.audit(text, cast, spoken_rows=spoken, loader=lambda _: model)
         self.assertEqual(result.excluded, ("Lake",))
         self.assertEqual(cast[1]["aliases"], ["Red"])
+
+    def test_wrapped_silent_accented_apostrophe_and_titled_speech_tags_win(self):
+        text = (
+            'They passed the detective, Mara, Rene, O\'Connor, Vale, and Ember.\n'
+            '"Wait," said the\ndetective. "Stop," said Ma\u00adra. "Go," said Ren\u00e9.\n'
+            '"Now," said O\u2019Connor. "Stay," said Mr. Vale.'
+        )
+        cast = rows("THE DETECTIVE", "MARA", "RENE", "O'CONNOR", "VALE", "EMBER")
+        model = Model(**{
+            "the detective": {"title": .92},
+            "Mara": {"place": .92},
+            "Rene": {"place": .92},
+            "O'Connor": {"place": .92},
+            "Vale": {"place": .92},
+            "Ember": {"spell": .95},
+        })
+        result = self.audit(text, cast, loader=lambda _: model)
+        self.assertEqual(result.excluded, ("EMBER",))
+
+    def test_person_veto_boundary_at_thirty_percent(self):
+        model = Model(Keep={"place": .95, "person": .3}, Drop={"place": .95, "person": .29})
+        result = self.audit("Keep and Drop stood nearby.", rows("Keep", "Drop"), loader=lambda _: model)
+        self.assertEqual(result.excluded, ("Drop",))
+
+    def test_wrapped_mentions_keep_the_model_window_bounded(self):
+        load = Mock()
+        text = "North Vale and North" + " " * 100_000 + "Vale"
+        result = self.audit(text, rows("North Vale"), loader=load)
+        load.assert_not_called()
+        self.assertEqual(result.excluded, ())
 
     def test_no_work_and_invalid_requests_do_not_load(self):
         load = Mock()

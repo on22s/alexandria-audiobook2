@@ -5,17 +5,31 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 import re
 from typing import TYPE_CHECKING, Protocol
+import unicodedata
 
-from paul_cast_parsing import MAX_SOURCE_CHARS
-from roxy_quote_vocabulary import _AUTO_REPORTING_VERB, _AUTO_TAG_ADVERB
-from speaker_identity import get_speaker_identity_key
+from luke_identity_keys import _fold_optional_accent
+from paul_cast_parsing import MAX_SOURCE_CHARS, _GROUP_HYPHENS
+from roxy_quote_vocabulary import NAME_TITLE_PREFIXES, _AUTO_REPORTING_VERB, _AUTO_TAG_ADVERB
+from speaker_identity import get_speaker_identity_key, remove_silent_word_characters
+from zenith_text_normalization import _APOSTROPHE_VARIANTS
 
 MODEL_ID = "urchade/gliner_small-v2.1"
 _LABELS = ("person", "skill", "spell", "place", "title", "organization", "item")
 _CONTEXT = 96
+_MAX_LABEL_CHARS = 96
 _BATCH = 8
-_BEFORE = re.compile(rf"\b{_AUTO_REPORTING_VERB}{_AUTO_TAG_ADVERB}\s+$", re.I)
+_TITLE_PREFIX = (
+    "(?:"
+    + "|".join(sorted(re.escape(title) for title in NAME_TITLE_PREFIXES - {"the", "his", "her"}))
+    + r")\.?"
+)
+_BEFORE = re.compile(rf"\b{_AUTO_REPORTING_VERB}{_AUTO_TAG_ADVERB}(?:\s+{_TITLE_PREFIX})?\s+$", re.I)
 _AFTER = re.compile(rf"^{_AUTO_TAG_ADVERB}\s+{_AUTO_REPORTING_VERB}\b", re.I)
+_NON_ASCII_SIGN_FOLD = {
+    **{char: "'" for char in _APOSTROPHE_VARIANTS if ord(char) >= 128},
+    **{char: "-" for char in _GROUP_HYPHENS if ord(char) >= 128},
+    "\u0131": "i",
+}
 
 
 class Backend(Protocol):
@@ -88,17 +102,37 @@ class _Mention:
     end: int
 
 
-def _get_mentions(text: str, index: int, name: str) -> list[_Mention]:
+def _fold_search_text(text: str) -> str:
+    """Return a 1-to-1 search view with accents, apostrophes, and hyphens folded."""
+    if text.isascii():
+        return text
+    table = {
+        ord(char): _NON_ASCII_SIGN_FOLD.get(char, _fold_optional_accent(char))
+        for char in set(text)
+        if ord(char) >= 128
+    }
+    return text.translate(table)
+
+
+def _get_mentions(text: str, search_text: str, index: int, name: str) -> list[_Mention]:
+    search_name = _fold_search_text(unicodedata.normalize("NFC", remove_silent_word_characters(name)))
+    parts = search_name.split()
+    if not parts:
+        return []
+    pattern = r"\s+".join(re.escape(part) for part in parts)
     windows = []
-    matches = re.finditer(rf"(?<!\w){re.escape(name)}(?!\w)", text, re.I)
+    matches = re.finditer(rf"(?<!\w){pattern}(?!\w)", search_text, re.I)
     for number, match in enumerate(matches):
         if number >= 256:  # Too frequent to rule out a speaker from two samples.
+            return []
+        # Wrapped whitespace can make a short label span an entire book.
+        if match.end() - match.start() > _MAX_LABEL_CHARS:
             return []
         left = max(0, match.start() - _CONTEXT)
         right = match.end() + _CONTEXT
         # A tag anywhere in the book protects the name, even beyond the two
         # mentions sent to the model. The builder runs before Pass 2 has rows.
-        if _BEFORE.search(text[left:match.start()]) or _AFTER.match(text[match.end():right]):
+        if _BEFORE.search(search_text[left:match.start()]) or _AFTER.match(search_text[match.end():right]):
             return []
         if len(windows) < 2:
             windows.append(_Mention(index, text[left:right], match.start() - left, match.end() - left))
@@ -126,7 +160,7 @@ def _get_score(previous: Verdict, mention: _Mention, entities: list[dict]) -> Ve
 
 
 def _check_label(value: object) -> str:
-    if not isinstance(value, str) or not 1 <= len(value) <= 96 or not value.strip():
+    if not isinstance(value, str) or not 1 <= len(value) <= _MAX_LABEL_CHARS or not value.strip():
         raise ValueError("Invalid cast label")
     return value
 
@@ -150,6 +184,8 @@ def audit_candidates(text: str, cast: Sequence[Mapping], *, spoken_rows: Sequenc
             raise ValueError("Invalid dialogue row")
         if entry.get("type") == "SPOKEN":
             spoken.add(get_speaker_identity_key(_check_label(entry.get("speaker"))))
+    cleaned_text = unicodedata.normalize("NFC", remove_silent_word_characters(text))
+    search_text = _fold_search_text(cleaned_text)
     verdicts = []
     mentions = []
     seen = set()
@@ -169,7 +205,7 @@ def audit_candidates(text: str, cast: Sequence[Mapping], *, spoken_rows: Sequenc
         # One label cannot disprove an entire alias group. Never orphan its aliases.
         if aliases or get_speaker_identity_key(name) in spoken:
             continue
-        mentions.extend(_get_mentions(text, index, name))
+        mentions.extend(_get_mentions(cleaned_text, search_text, index, name))
     if not mentions:
         return Audit("ok", tuple(verdicts))
     try:
