@@ -57,6 +57,7 @@ from paul_cast_parts import (
     _get_provider_errors,
     build_incremental_prompt,
     get_cast_prompt_settings,
+    get_dropped_alias_records,
     iter_source_windows,
     log_malformed_cast_reply,
     merge_cast_window,
@@ -330,8 +331,7 @@ def main(argv=None):
         cast, legacy_dropped = get_cast_without_refused_aliases(cast)
         dropped.extend(legacy_dropped)
     if dropped:
-        provenance["dropped_aliases"] = [
-            {"alias": alias, "name": name, "reason": reason} for alias, name, reason in dropped]
+        provenance["dropped_aliases"] = get_dropped_alias_records(dropped, text)
     if refused_names:
         provenance["refused_names"] = [
             {"name": name, "reason": reason} for name, reason in refused_names]

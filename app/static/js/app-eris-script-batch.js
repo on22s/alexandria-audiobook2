@@ -211,7 +211,7 @@
                     return;
                 }
                 const oldCasts = preflight.books.filter(book => book.cast_from_older_reading).map(book => '\n' + book.filename + ': '
-                    + t('script.cast_list.older-version', 'An older version of the app built this cast list. Newer versions fix mistakes, such as two characters in one row, misspelled names, or mis-decoded names. You can keep this list or rebuild it.')).join('');
+                    + t('script.cast_list.older-version', 'An older version of the app built this cast list. Newer versions fix mistakes, such as two characters in one row, misspelled names, mis-decoded names, or missing earlier-voice offers on older whole-book casts. You can keep this list or rebuild it.')).join('');
                 const preflightHeading = preflight.book_count === 1
                     ? t('script.batch.preflight-heading.one', 'Batch preflight ({count} book):', {count: preflight.book_count})
                     : t('script.batch.preflight-heading.many', 'Batch preflight ({count} books):', {count: preflight.book_count});

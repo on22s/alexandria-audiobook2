@@ -6,6 +6,7 @@ Layer 2 of the cast list split (#4261). Depends only on
 
 import bisect
 import collections
+import heapq
 import itertools
 import json
 import re
@@ -52,6 +53,7 @@ from paul_cast_names import (
     _is_part_of_fuller_name_in_text,
     _is_titled_name_of,
     _iter_label_occurrences,
+    _iter_name_forms,
     get_cast_with_full_names,
 )
 
@@ -345,18 +347,22 @@ def _get_group_owners(claims):
     return owners
 
 
-def _get_rows_without_group_names(rows, replies, groups):
+def _get_rows_without_group_names(rows, replies, groups, *, reply_lead_keys=None):
     """(rows, dropped) without THECROWD in the row of THE TALL MAN, if another row of a reply has THE CROWD (#4622).
 
     Both have one key, so the lines of the crowd would get his voice. ``groups`` comes from _get_group_owners.
     A label that leads a row of a reply still leads its own.
     """
     result, dropped = [], []
+    lead_keys = reply_lead_keys
     for row in rows:
         own = {label: get_speaker_identity_key(label) for label in (row["name"], *row["aliases"])}
         lost = [label for label, key in own.items() if not _is_closed_cast_label(label) and groups.get(key, set()) - ({*own.values()} - {key})]
-        if row["name"] in lost and any(get_speaker_identity_key(other["name"]) == own[row["name"]] for reply in replies for other in reply):
-            lost.remove(row["name"])
+        if row["name"] in lost:
+            if lead_keys is None:
+                lead_keys = {get_speaker_identity_key(other["name"]) for reply in replies for other in reply}
+            if own[row["name"]] in lead_keys:
+                lost.remove(row["name"])
         if kept := [label for label in own if label not in lost]:
             result.append({**row, "name": kept[0], "aliases": kept[1:]} if lost else row)
             dropped += [(label, kept[0], _SEPARATE_SPEAKER_REASON) for label in lost]
@@ -448,14 +454,14 @@ def _get_finished_cast(cast, dropped, replies, rows, text, answers=(), *, isolat
     """(cast, dropped) after the last steps of a build. ``replies`` has the rows of each reply, ``rows`` the accepted ones."""
     from three_pass_generate import is_cast_alias_allowed
     groups = _get_group_owners(set().union(*map(_get_group_claims, replies)))
-    cast, lost = _get_rows_without_group_names(cast, replies, groups)
+    leads = {get_speaker_identity_key(row["name"]): row["name"] for reply in replies for row in reply}
+    cast, lost = _get_rows_without_group_names(cast, replies, groups, reply_lead_keys=leads.keys())
     # THECROWD [THE GUARD] can add the guard to the row of THE CROWD, or THE CROWD to his. No book accepts a cast with that alias.
     lost += [(alias, item["name"], _SEPARATE_SPEAKER_REASON) for item in cast for alias in item["aliases"]
              if not is_cast_alias_allowed(alias, item["name"])]
     refused = {(alias, name) for alias, name, _ in lost}
     cast = [{**item, "aliases": [alias for alias in item["aliases"] if (alias, item["name"]) not in refused]} for item in cast]
     # If such a label led a row of a reply, it gets its row back. The merge gave THE CROWD to the man with THECROWD.
-    leads = {get_speaker_identity_key(row["name"]): row["name"] for reply in replies for row in reply}
     alone = [leads[key] for alias, _ in refused if (key := get_speaker_identity_key(alias)) in leads]
     cast, others, split_rows = _get_rows_without_two_of_a_family(cast, replies, text, answers)      # So MISS HART has a row for her held aliases.
     cast = [*cast, *split_rows]
@@ -546,13 +552,43 @@ def _get_answer_lookup(answers):
         answer in found for pair in itertools.product(one, other) for answer in told.get(frozenset(pair), ()))
 
 
-def _is_shared_short_name(alias, ours, listed, labels, text, *, owner=None):
+def _get_query_pieces(label):
+    """Return hyphen-split pieces of a cased label's name words, or () when uncased or empty (#4788)."""
+    from pass_quality import _has_cased_letter
+    if not _has_cased_letter(label):
+        return ()
+    return tuple(piece for word in _get_name_words(label) for piece in word.split("-") if piece)
+
+
+def _get_target_pieces(label):
+    """Return all hyphen-split pieces of ``label``'s name forms and untitled bare name (#4788)."""
+    pieces = {piece for form in _iter_name_forms(label) for word in form for piece in word.split("-") if piece}
+    _, bare = _get_personal_titles_and_name(label)
+    if bare and bare != label:
+        pieces.update(piece for form in _iter_name_forms(bare) for word in form for piece in word.split("-") if piece)
+    return pieces
+
+
+def _get_name_of_query_strings(label):
+    """Return the left-hand strings that ``_is_name_of(label, ...)`` passes to ``_is_part_of``."""
+    strings = [label]
+    stem = _get_romanized_name_stem(label) or _get_untitled_name(label)
+    if stem and stem != label:
+        strings.append(stem)
+    titles, bare = _get_personal_titles_and_name(label)
+    if titles and bare and bare != label:
+        strings.append(bare)
+    return strings
+
+
+def _is_shared_short_name(alias, ours, listed, labels, text, *, owner=None, get_kind=None, name_index=None):
     """True if the alias alone can be another person too: HART of CLARA HART or of MABEL, next to TOBY HART.
 
     ``listed`` has the other names in the row. If one of them is the person's own too, the row is clear.
     """
     name = labels[alias]
-    mine = {key: labels[key] for key in ours if key != alias and key in labels and _get_label_kind(labels[key], text) == "name"}
+    kind_of = get_kind or (lambda key: _get_label_kind(labels[key], text))
+    mine = {key: labels[key] for key in ours if key != alias and key in labels and kind_of(key) == "name"}
     # After a split, HART can be the person's only name. HART [CLARA HART]
     # still needs the family-name check, whichever name leads the row.
     if alias == owner and not mine:
@@ -560,12 +596,22 @@ def _is_shared_short_name(alias, ours, listed, labels, text, *, owner=None):
     if not mine.keys().isdisjoint(listed):
         return False
     full = [label for label in mine.values() if _is_part_of(name, label)]
-    theirs = [label for key, label in labels.items()
-              if key not in ours and _is_part_of(name, label) and _get_label_kind(label, text) == "name"]
+    if not full and _is_full_name(name):
+        return False
+    if name_index is not None:
+        name_keys, name_by_piece = name_index
+        pieces = _get_query_pieces(name)
+        if pieces:
+            candidates = min((name_by_piece.get(piece, ()) for piece in pieces), key=len)
+        else:
+            candidates = name_keys
+        theirs = [labels[key] for key in candidates if key not in ours and _is_part_of(name, labels[key])]
+    else:
+        theirs = [label for key, label in labels.items()
+                  if key not in ours and _is_part_of(name, label) and kind_of(key) == "name"]
     if not full:        # TOBY HART can be the full name of TOBY [HART], but CLARA HART can't.
-        return not _is_full_name(name) and (
-            any(not any(_is_form_of(one, label) for one in mine.values()) for label in theirs)
-            or _is_part_of_fuller_name_in_text(name, text, min_others=2))
+        return (any(not any(_is_form_of(one, label) for one in mine.values()) for label in theirs)
+                or _is_part_of_fuller_name_in_text(name, text, min_others=2))
     return (any(_is_family_name_of_two(name, full, [label]) for label in theirs)
             or _is_part_of_fuller_name_in_text(name, text, other_than=tuple(sorted(full))))
 
@@ -648,7 +694,17 @@ def _get_restated_labels(rows, prior, text, contested, retry_disputes):
     # transfer either person's descriptions or invalidate their other links.
     canonical = {key for key in labels if key in prior and prior[key][0] == key and kind[key] == "name"}
     claims = [[own[0], *(key for key in own[1:] if key not in canonical)] if own[0] in canonical else own for own in keys]
+    by_head = collections.defaultdict(list)
+    rows_with = collections.defaultdict(list)
+    claims_with = collections.defaultdict(list)
+    for idx, (own, claim) in enumerate(zip(keys, claims, strict=True)):
+        by_head[own[0]].append(idx)
+        for key in own:
+            rows_with[key].append(idx)
+        for key in claim:
+            claims_with[key].append(idx)
     heads = {own[0]: None for own in keys}
+    blocked = {*contested, *retry_disputes}
     result, tied = {}, {}
     for key in heads:
         owner, aliases, spellings = prior.get(key, (None, (), ()))
@@ -657,13 +713,15 @@ def _get_restated_labels(rows, prior, text, contested, retry_disputes):
         spellings = [spellings] if isinstance(spellings, str) else spellings
         if any(_is_closed_cast_label(label) or is_group_mention(label) for label in spellings):
             continue
-        ours, mine = aliases | {owner}, [own for own in keys if own[0] == key]
+        ours = aliases | {owner}
+        mine_idxs = by_head[key]
+        mine = [keys[idx] for idx in mine_idxs]
         said = set().union(*mine)
         # One established description can introduce fresh descriptions. Another
         # row for any of these labels could instead be about a second guard.
         if (kind[key] == "words" and len(mine) == 1 and len(said) > 1 and (said - {key}).isdisjoint(prior)
-                and all(kind[other] == "words" for other in said) and (ours | said).isdisjoint({*contested, *retry_disputes})
-                and all(own is mine[0] or (ours | said).isdisjoint(own) for own in keys)):
+                and all(kind[other] == "words" for other in said) and (ours | said).isdisjoint(blocked)
+                and all(idx == mine_idxs[0] for other in ours | said for idx in rows_with.get(other, ()))):
             name = next((label for label in spellings if get_speaker_identity_key(label) == owner), None)
             if name and _get_label_kind(name, text) == "name":
                 result[key], tied[key] = (name, ours), said
@@ -673,11 +731,12 @@ def _get_restated_labels(rows, prior, text, contested, retry_disputes):
         if any(ours.isdisjoint(own[1:]) for own in mine) or any(kind[other] != "words" for other in said - ours):
             continue
         # TOBY [THE GUARD] and HART [TOBY] are claims of their own, and HART can be in dispute.
-        ties = said | {own[0] for own in keys if key in own}
-        if any(not ties.isdisjoint(own) and (own[0] not in ours or not prior.keys().isdisjoint({*own} - ours)) for own in claims):
+        ties = said | {keys[idx][0] for idx in rows_with.get(key, ())}
+        touched_claims = {idx for other in ties for idx in claims_with.get(other, ())}
+        if any(claims[idx][0] not in ours or not prior.keys().isdisjoint({*claims[idx]} - ours) for idx in touched_claims):
             continue
-        leads = [own[0] for own in keys if len(own) > 1 and own[0] in ties - {key}]
-        if leads and (ties - {key}).isdisjoint({*contested, *retry_disputes}):
+        leads = [keys[idx][0] for other in ties - {key} for idx in by_head.get(other, ()) if len(keys[idx]) > 1]
+        if leads and (ties - {key}).isdisjoint(blocked):
             # A name says more than a description: HART, not THE TALL MAN.
             lead = min(leads, key=lambda other: (kind[other] != "name", other not in said))
             result[key], tied[key] = (labels[lead], ours), ties
@@ -722,6 +781,8 @@ def _get_rows_with_known_names(rows, prior, text, *, is_refused=False, contested
     The rows stay as they are if CLARA can be somebody else's name. If the reply ``is_refused``, CLARA [THE GUARD] says whose it is
     too, and only the cast and the reply can show somebody else with the name.
     """
+    if not prior or not rows:
+        return rows
     keys = [[*dict.fromkeys(map(get_speaker_identity_key, (row["name"], *row["aliases"])))] for row in rows]
     before = [[*own] for own in keys]
     spelled = [label for _, _, spellings in {*prior.values()} for label in ([spellings] if isinstance(spellings, str) else sorted(spellings))]
@@ -736,24 +797,128 @@ def _get_rows_with_known_names(rows, prior, text, *, is_refused=False, contested
     home = {key: owner for key, (owner, _, _) in prior.items()}
     ours = {owner: {owner, *aliases} & labels.keys() for owner, aliases, _ in prior.values()}
 
+    rows_with = collections.defaultdict(set)
+    lead_rows = collections.defaultdict(set)
+    for idx, own in enumerate(keys):
+        if own:
+            lead_rows[own[0]].add(idx)
+            for key in own:
+                rows_with[key].add(idx)
+
+    def set_row(idx, new_own):
+        old_own = keys[idx]
+        if new_own == old_own:
+            return
+        if old_own:
+            lead_rows[old_own[0]].discard(idx)
+            for k in old_own:
+                rows_with[k].discard(idx)
+        old_own[:] = new_own
+        if new_own:
+            lead_rows[new_own[0]].add(idx)
+            for k in new_own:
+                rows_with[k].add(idx)
+
+    label_kind = {}
+
+    def get_kind(key):
+        if key not in label_kind:
+            label_kind[key] = _get_label_kind(labels[key], text)
+        return label_kind[key]
+
     def is_name(key):
-        return _get_label_kind(labels[key], text) == "name"
+        return get_kind(key) == "name"
+
+    name_index_cache = None
+    full_index_cache = None
+    unowned_lead_index_cache = None
+
+    def get_name_index():
+        nonlocal name_index_cache
+        if name_index_cache is None:
+            name_keys = [key for key in labels if is_name(key)]
+            by_piece = collections.defaultdict(list)
+            for key in name_keys:
+                for piece in _get_target_pieces(labels[key]):
+                    by_piece[piece].append(key)
+            name_index_cache = (name_keys, by_piece)
+        return name_index_cache
+
+    def get_full_index():
+        nonlocal full_index_cache
+        if full_index_cache is None:
+            full_keys = [key for key in labels if _is_full_name(labels[key])]
+            by_piece = collections.defaultdict(list)
+            for key in full_keys:
+                for piece in _get_target_pieces(labels[key]):
+                    by_piece[piece].append(key)
+            full_index_cache = (full_keys, by_piece)
+        return full_index_cache
+
+    def get_unowned_lead_index():
+        nonlocal unowned_lead_index_cache
+        if unowned_lead_index_cache is None:
+            by_piece = collections.defaultdict(set)
+            fallback = set()
+            for lead in lead_rows:
+                if lead in prior or lead in contested or lead not in labels:
+                    continue
+                for text_form in _get_name_of_query_strings(labels[lead]):
+                    pieces = _get_query_pieces(text_form)
+                    if pieces:
+                        by_piece[pieces[0]].add(lead)
+                    else:
+                        fallback.add(lead)
+            unowned_lead_index_cache = (by_piece, fallback)
+        return unowned_lead_index_cache
 
     def is_shared(key, hers):
         """True if ``key`` can be somebody else's name: HART, if TOBY HART is in the cast, the reply or the book."""
         if not is_refused:
-            return _is_shared_short_name(key, hers | {key}, (), labels, text)
-        return any(other not in hers and other != key and _is_full_name(labels[other]) and _is_name_of(labels[key], labels[other]) for other in labels)
+            return _is_shared_short_name(key, hers | {key}, (), labels, text, get_kind=get_kind, name_index=get_name_index())
+        full_keys, by_piece = get_full_index()
+        candidates = set()
+        for text_form in _get_name_of_query_strings(labels[key]):
+            pieces = _get_query_pieces(text_form)
+            if not pieces:
+                candidates = full_keys
+                break
+            candidates.update(min((by_piece.get(piece, ()) for piece in pieces), key=len))
+        return any(other not in hers and other != key and _is_name_of(labels[key], labels[other]) for other in candidates)
 
     def is_hers(key, hers, full):
         """True for a known label of hers, and for a new name that is short for ``full`` and nobody else's."""
         return key in hers or key not in home and key not in contested and _is_name_of(labels[key], labels[full], [labels[other] for other in hers]) and (
             _is_short_form_of(labels[key], labels[full])) and not is_shared(key, hers)
 
+    def is_sole_pair_row(short, fit, all_hers, full_key):
+        """Equivalent to ``[[short, fit]] == [own for own in keys if fit in own or is_hers(own[0], all_hers, full_key)]``."""
+        fit_rows = rows_with[fit]
+        if len(fit_rows) != 1:
+            return False
+        sole_idx = next(iter(fit_rows))
+        if keys[sole_idx] != [short, fit]:
+            return False
+        for key in all_hers:
+            if lead_rows[key] - fit_rows:
+                return False
+        by_piece, fallback = get_unowned_lead_index()
+        candidate_leads = set(fallback)
+        for piece in _get_target_pieces(labels[full_key]):
+            candidate_leads.update(by_piece.get(piece, ()))
+        for lead in candidate_leads:
+            if lead in home or lead in all_hers or not (lead_rows[lead] - fit_rows):
+                continue
+            if is_hers(lead, all_hers, full_key):
+                return False
+        return True
+
     def get_full_names(short):
         """Her full names, if the rows with ``short`` say that it is a short or titled name of one known person."""
         # For a known name, only her own rows count. THE COOK [CLARA] doesn't change whose name CLARA is.
-        its = [own for own in keys if short in own and (short not in home or own[0] in ours[home[short]])]
+        its = [keys[idx] for idx in sorted(rows_with[short]) if short not in home or keys[idx][0] in ours[home[short]]]
+        if not its:
+            return []
         said = set().union(*its)
         owners = {home[key] for key in said & home.keys()}
         if len(owners) != 1:
@@ -781,7 +946,7 @@ def _get_rows_with_known_names(rows, prior, text, *, is_refused=False, contested
                             and not is_shared(key, all_hers) for key in hers_names if key in said)):
                 # Let _get_reply_rows judge a single-row restatement like CAPTAIN FREDERICK WENTWORTH [CAPTAIN WENTWORTH].
                 fits = sorted(hers_names, key=lambda key: (not _is_full_name(labels[key]), key))
-                if [[short, fits[0]]] == [own for own in keys if fits[0] in own or is_hers(own[0], all_hers, short)]:
+                if is_sole_pair_row(short, fits[0], all_hers, short):
                     return []
                 return fits
         if any(own[0] == short and hers.isdisjoint(own) for own in its):
@@ -810,60 +975,118 @@ def _get_rows_with_known_names(rows, prior, text, *, is_refused=False, contested
             return []
         if short in prior:
             # If the reply fits, the merge reads her only row well. Without a row that CLARA HART leads, HART [CLARA HART] can be about another Hart.
-            leads = ours[home[short]].intersection(own[0] for own in keys)
+            leads = {key for key in ours[home[short]] if lead_rows[key]}
             return [] if len(leads) < 2 and not is_refused or fits[0] not in leads and _is_only_family_name_of(labels[short], full) else fits
         # _get_reply_rows judges a reply with only CLARA [CLARA HART].
-        return [] if [[short, fits[0]]] == [own for own in keys if fits[0] in own or is_hers(own[0], all_hers, fits[0])] else fits
+        return [] if is_sole_pair_row(short, fits[0], all_hers, fits[0]) else fits
 
     replied = [*dict.fromkeys(filter(None, itertools.chain.from_iterable(keys)))]
+    replied_pos = {key: idx for idx, key in enumerate(replied)}
     # Resolve leads before aliases. Neither this choice nor a tie between host rows should depend on reply order.
     leads = {own[0] for own in keys}
-    waiting = [key for key in replied if key not in contested and _get_label_kind(labels[key], text) in ("name", None)]
+    waiting = [key for key in replied if key not in contested and get_kind(key) in ("name", None)]
     waiting.sort(key=lambda key: (key not in leads, key))
-    known, new, count = {}, {}, None
-    while count != len(waiting):        # CLARA [MISS CLARA] says whose name CLARA is only after MISS CLARA [CLARA HART] does.
-        count = len(waiting)
-        for short in [*waiting]:
-            if not (fits := get_full_names(short)):
-                continue
-            waiting.remove(short)
+    rank = {key: pos for pos, key in enumerate(waiting)}
+    waiting_set = set(waiting)
+    curr_heap = [(pos, key) for pos, key in enumerate(waiting)]
+    in_curr = set(waiting)
+    next_heap, in_next = [], set()
+    known, new = {}, {}
+
+    def schedule_affected(owner_keys, touched_idxs, current_rank):
+        affected = {key for idx in touched_idxs for key in keys[idx] if key in waiting_set}
+        affected |= owner_keys & waiting_set
+        for other in affected:
+            other_rank = rank[other]
+            if other_rank > current_rank:
+                if other not in in_curr:
+                    in_curr.add(other)
+                    heapq.heappush(curr_heap, (other_rank, other))
+            elif other not in in_next:
+                in_next.add(other)
+                heapq.heappush(next_heap, (other_rank, other))
+
+    while curr_heap:        # CLARA [MISS CLARA] says whose name CLARA is only after MISS CLARA [CLARA HART] does.
+        short_rank, short = heapq.heappop(curr_heap)
+        in_curr.discard(short)
+        if short not in waiting_set:
+            if not curr_heap and next_heap:
+                curr_heap, next_heap = next_heap, []
+                in_curr, in_next = in_next, set()
+            continue
+        if fits := get_full_names(short):
+            waiting_set.remove(short)
             owner = home[short] = home[fits[0]]
             hers = ours[owner]
             hers.add(short)
-            its = [own for own in keys if short in own]
+            short_idxs = sorted(rows_with[short])
+            its = [keys[idx] for idx in short_idxs]
             is_led = any(own[0] == short for own in its)
             its = [own for own in its if own[0] in hers or hers.issuperset(own[1:])]
+            touched_idxs = set(short_idxs)
             if not is_led and len(its) == 1 and is_name(its[0][0]):
-                continue        # THE COOK [CLARA, THE TALL MAN] next to CLARA HART [CLARA] is for _get_people.
-            linked = {short, *fits}
-            while more := {key for own in keys if not linked.isdisjoint(own) for key in own if key in hers} - linked:
-                linked |= more
-            if short in prior and any(own[0] in hers - linked and is_name(own[0]) for own in keys):
-                continue        # MR. VANE [THE COOK] next to MILES [MILES VANE]: with a row of MILES VANE, MR. VANE would be somebody else.
-            linked = {short, *filter(is_name, linked)}
-            full_key = short if short not in prior and _is_full_name(labels[short]) and not _is_name_of(labels[short], labels[fits[0]]) else fits[0]
-            canonical = owner if is_name(owner) and (_is_full_name(labels[owner]) or not _is_full_name(labels[fits[0]])) else fits[0]
-            name, _ = known.setdefault(owner, (canonical, full_key))
-            if full_key == short and not _is_full_name(labels[known[owner][1]]):
-                known[owner] = (name, full_key)
-            for own in keys:
-                # ANNE HART [MISS HART] next to MARY [MISS HART] is about her sister.
-                replaced = linked if own[0] in hers or not is_name(own[0]) else {short}
-                own[:] = dict.fromkeys(name if key in replaced else key for key in own)
-            new.setdefault(owner, set()).update(linked - {name})
+                for k in hers:
+                    touched_idxs |= rows_with[k]
+                schedule_affected(hers, touched_idxs, short_rank)
+            else:
+                linked = {short, *fits}
+                frontier = list(linked)
+                while frontier:
+                    item_key = frontier.pop()
+                    for idx in rows_with[item_key]:
+                        for key in keys[idx]:
+                            if key in hers and key not in linked:
+                                linked.add(key)
+                                frontier.append(key)
+                if short in prior and any(lead_rows[k] and is_name(k) for k in hers - linked):
+                    for k in hers:
+                        touched_idxs |= rows_with[k]
+                    schedule_affected(hers, touched_idxs, short_rank)
+                else:
+                    linked = {short, *filter(is_name, linked)}
+                    full_key = short if short not in prior and _is_full_name(labels[short]) and not _is_name_of(labels[short], labels[fits[0]]) else fits[0]
+                    canonical = owner if is_name(owner) and (_is_full_name(labels[owner]) or not _is_full_name(labels[fits[0]])) else fits[0]
+                    name, _ = known.setdefault(owner, (canonical, full_key))
+                    if full_key == short and not _is_full_name(labels[known[owner][1]]):
+                        known[owner] = (name, full_key)
+                    candidate_idxs = set().union(*(rows_with[k] for k in linked))
+                    touched_idxs |= candidate_idxs
+                    for idx in candidate_idxs:
+                        own = keys[idx]
+                        # ANNE HART [MISS HART] next to MARY [MISS HART] is about her sister.
+                        replaced = linked if own[0] in hers or not is_name(own[0]) else {short}
+                        set_row(idx, [*dict.fromkeys(name if key in replaced else key for key in own)])
+                    new.setdefault(owner, set()).update(linked - {name})
+                    for k in hers:
+                        touched_idxs |= rows_with[k]
+                    schedule_affected(hers, touched_idxs, short_rank)
+        if not curr_heap and next_heap:
+            curr_heap, next_heap = next_heap, []
+            in_curr, in_next = in_next, set()
     if is_refused and home.keys() == prior.keys() and not prior.keys() >= {*replied}:
         return rows         # It has a new description but no new name, so the model must say whose it is.
     for owner, (name, full) in known.items():
         hers = ours[owner]
-        claimed = {key for own in keys if own and not is_hers(own[0], hers, full) for key in own if not is_name(key)}
+        candidate_idxs = sorted({idx for k in hers for idx in rows_with[k]})
+        candidate_non_names = {k for idx in candidate_idxs for k in keys[idx] if not is_name(k)}
+        claimed = {
+            k for k in candidate_non_names
+            if any(keys[j] and not is_hers(keys[j][0], hers, full) for j in rows_with[k])
+        }
         # THE COOK [CLARA HART] can't become a part of THE GUARD [CLARA HART] if the cook is new. So her name stays with the cook.
-        host = min((own for own in keys if name in own),
-                   key=lambda own: (own[0] != name, all(is_hers(key, hers, full) for key in own), own[0] in hers, own))
-        for own in keys:
-            if own and own is not host and not hers.isdisjoint(own) and claimed.isdisjoint(own) and all(is_hers(key, hers, full) for key in own):
-                host += [key for key in own if key not in host]
-                own.clear()
-        host += [key for key in replied if key in new[owner] and key not in host]
+        host_idx = min(sorted(rows_with[name]),
+                       key=lambda idx: (keys[idx][0] != name, all(is_hers(key, hers, full) for key in keys[idx]),
+                                        keys[idx][0] in hers, keys[idx]))
+        host = keys[host_idx]
+        for idx in candidate_idxs:
+            own = keys[idx]
+            if own and idx != host_idx and not hers.isdisjoint(own) and claimed.isdisjoint(own) and all(is_hers(key, hers, full) for key in own):
+                merged_host = [*host, *(key for key in own if key not in host)]
+                set_row(host_idx, merged_host)
+                set_row(idx, [])
+        extra = sorted((key for key in new[owner] if key in replied_pos and key not in host), key=replied_pos.__getitem__)
+        if extra:
+            set_row(host_idx, [*host, *extra])
     if any(own != old and not collisions.isdisjoint((*own, *old)) for own, old in zip(keys, before, strict=True)):
         return rows
     return [row if own == old else {"name": labels[own[0]], "aliases": [labels[key] for key in own[1:]]}
@@ -877,20 +1100,45 @@ def _get_rows_per_known_person(rows, prior, text, contested):
     because they share a label. Her rows stay as they are if they can be about two people: with TOBY [THE GUARD], with a label of
     another known person, with the names CLARA HART and MILES, or with a row that shares no label with the others.
     """
+    if not prior or len(rows) < 2:
+        return rows
     keys = [[*dict.fromkeys(map(get_speaker_identity_key, (row["name"], *row["aliases"])))] for row in rows]
     labels = {get_speaker_identity_key(label): label for row in rows for label in (row["name"], *row["aliases"])}
+    rows_with = collections.defaultdict(set)
+    for number, own in enumerate(keys):
+        for key in own:
+            rows_with[key].add(number)
+    label_kind = {}
+
+    def get_kind(key):
+        if key not in label_kind:
+            label_kind[key] = _get_label_kind(labels[key], text)
+        return label_kind[key]
+
     result = dict(enumerate(rows))
-    for owner, aliases, spellings in {*prior.values()}:
+    seen_persons = {prior[key] for own in keys for key in own if key in prior}
+    for owner, aliases, spellings in seen_persons:
         ours = aliases | {owner}
-        hers = [number for number, own in enumerate(keys) if not ours.isdisjoint(own)]
-        said = {*keys[hers[0]]} if hers else set()
-        while more := {key for number in hers if not (ours & said).isdisjoint(keys[number]) for key in keys[number]} - said:
-            said |= more
-        names = [labels[key] for key in said if _get_label_kind(labels[key], text) == "name"]
+        hers = sorted({number for key in ours for number in rows_with.get(key, ())})
+        if len(hers) <= 1:
+            continue
+        hers_set = set(hers)
+        said = {*keys[hers[0]]}
+        frontier = [key for key in said if key in ours]
+        while frontier:
+            item_key = frontier.pop()
+            for number in rows_with.get(item_key, ()):
+                if number in hers_set:
+                    for key in keys[number]:
+                        if key not in said:
+                            said.add(key)
+                            if key in ours:
+                                frontier.append(key)
+        names = [labels[key] for key in said if get_kind(key) == "name"]
         full_names = [*names, *([spellings] if isinstance(spellings, str) else spellings)]
-        named_leads = {keys[number][0] for number in hers if _get_label_kind(labels[keys[number][0]], text) == "name"}
+        named_leads = {keys[number][0] for number in hers if get_kind(keys[number][0]) == "name"}
         is_pure_restatement = said <= ours and len(named_leads) <= 1 and all(len(keys[number]) > 1 for number in hers)
-        if (len(hers) > 1 and all(keys[number][0] in ours & said for number in hers) and said.isdisjoint((prior.keys() - ours) | contested)
+        if (all(keys[number][0] in ours & said for number in hers) and said.isdisjoint((prior.keys() - ours) | contested)
                 and (is_pure_restatement or any(all(_is_part_of(name, full) or _is_titled_name_of(name, full) for name in names) for full in full_names))):
             order = sorted(dict.fromkeys(key for number in hers for key in keys[number]), key=lambda key: key != owner)
             result[hers[0]] = {"name": labels[order[0]], "aliases": [labels[key] for key in order[1:]]}
@@ -1429,14 +1677,17 @@ def _get_people_drops(people, dropped, rows, labels, text):
     home = {get_speaker_identity_key(label): number for number, item in enumerate(people) for label in (item["name"], *item["aliases"])}
     named = _get_claims([{"name": name, "aliases": [alias]} for alias, name, _ in dropped])
     lost = {alias for alias, _ in named if alias not in home}
+    kind_cache = {}
     drops = {}
     for _, (first, *others) in _get_led_rows(rows):
+        first_kind = kind_cache.setdefault(first, _get_label_kind(labels[first], text))
         for key in others:
-            kinds = [_get_label_kind(labels[other], text) for other in (first, key)]
-            if ({None, "words"}.isdisjoint(kinds) or home.get(key, -1) == home.get(first) or key in lost or (key, first) in named):
+            key_kind = kind_cache.setdefault(key, _get_label_kind(labels[key], text))
+            if ({None, "words"}.isdisjoint((first_kind, key_kind)) or home.get(key, -1) == home.get(first)
+                    or key in lost or (key, first) in named):
                 continue
             drops[labels[key], labels[first], "more than one character claims it" if key not in home else
-                  _DESCRIPTION_JOIN_REASON if kinds[1] == "name" else _SHARED_DESCRIPTION_REASON] = None
+                  _DESCRIPTION_JOIN_REASON if key_kind == "name" else _SHARED_DESCRIPTION_REASON] = None
     return list(drops)
 
 

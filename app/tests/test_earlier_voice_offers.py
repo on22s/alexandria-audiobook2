@@ -951,10 +951,12 @@ class OfferTests(OfferCase):
                     self.assertEqual([(name, offered)], self.names())
 
     def test_the_place_in_the_record_can_be_wrong_for_a_label_without_an_article(self):
-        """A record has no better sign of a name. An old cast can have TOM in the place of a description, and then the offer
-        of HARRY is lost. OLD MAN can be in the place of a name, and then the offer of the baker stays, as before #4690."""
+        """A legacy record without explicit kinds has no book text. An old cast can have TOM in the place of a description,
+        and an opaque label like WILL in the place of a name, while a detectable article-free description like OLD MAN still
+        closes the old offer when reassigned (#4780)."""
         for alias, name, reason, offered in (("HARRY", "TOM", _DESCRIPTION_JOIN_REASON, ["MABEL"]),
-                                             ("THE BAKER", "OLD MAN", _SHARED_DESCRIPTION_REASON, ["THE BAKER", "MABEL"])):
+                                             ("THE BAKER", "WILL", _SHARED_DESCRIPTION_REASON, ["THE BAKER", "MABEL"]),
+                                             ("THE BAKER", "OLD MAN", _SHARED_DESCRIPTION_REASON, ["MABEL"])):
             with self.subTest(name):
                 self.write_cast(row(alias), row(name), row("MABEL"), dropped_aliases=[dropped(alias, name, reason)])
                 self.edit_cast(row(alias), row("MABEL", name))
@@ -968,7 +970,10 @@ class OfferTests(OfferCase):
         for names in (("MISS VANE", "MABEL"), ("MABEL", "MISS VANE")):
             with self.subTest(names=names):
                 built = self.build_cast(text, [row(crowd, "MABEL", "THE GUARD")], [mabel, vane], [row(crowd, "TOBY HART", "THE GUARD")])
-                self.assertIn(dropped("TOBY HART", "MABEL", _DESCRIPTION_JOIN_REASON), built["provenance"]["dropped_aliases"])
+                self.assertIn(
+                    {**dropped("TOBY HART", "MABEL", _DESCRIPTION_JOIN_REASON), "alias_kind": "name", "name_kind": "name"},
+                    built["provenance"]["dropped_aliases"],
+                )
                 self.write_book({"MABEL": OLD}, ["MISS VANE", "TOBY HART"])
                 self.assertEqual([("MABEL", ["TOBY HART"])], self.names())
                 self.edit_cast(row(*names), *(item for item in built["cast"] if item["name"] not in names))

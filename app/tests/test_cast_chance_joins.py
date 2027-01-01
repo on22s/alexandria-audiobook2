@@ -71,7 +71,7 @@ class ChanceJoinTests(unittest.TestCase):
             load_cast(out)      # The next step must accept the file.
             data = json.loads(out.read_text(encoding="utf-8"))
         return ({row["name"]: row["aliases"] for row in data["cast"]},
-                [tuple(row.values()) for row in data["provenance"].get("dropped_aliases", [])],
+                [(row["alias"], row["name"], row["reason"]) for row in data["provenance"].get("dropped_aliases", [])],
                 [prompt for request in client.requests if "PASSAGES:\n" not in (prompt := request["messages"][0]["content"])])
 
     def assert_cast(self, expected, windows, text, second_replies=()):
