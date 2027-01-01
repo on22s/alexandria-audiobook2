@@ -114,8 +114,18 @@ VERBALIZE = SPOKEN_SYMBOLS
 # it usually brackets sung dialogue, and "music note la la la music note" is
 # worse than leaving it in place.
 ELONGATION_CHARS = frozenset("~～")
-# Between two digits it draws out no word: "3~5 days" is a range like "3-5 days" (#4441).
-_RANGE_TILDE_RE = re.compile(rf"(?<=\d)[{''.join(sorted(ELONGATION_CHARS))}]+(?=\d)")
+# Between two numbers it draws out no word: "3~5 days", "$3~$5", "3%~5%",
+# and spaced "3 ~ 5 days" are ranges rather than drawn-out cues (#4441, #4654).
+_RANGE_HSPACE = frozenset(
+    " \t\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u202f\u205f\u3000"
+)
+_RANGE_HSPACE_CLASS = r"[ \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]"
+_RANGE_TILDE_RUN_RE = re.compile(rf"[{''.join(sorted(ELONGATION_CHARS))}]+")
+_RANGE_CURRENCY_PREFIX_RE = re.compile(r"(?:CAD|US|CA|AU|HK|NZ|SG|NT|MX|[CASR])\$")
+_RANGE_UNIT_TAIL_RE = re.compile(
+    r"(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)"
+    r"(?:" + _RANGE_HSPACE_CLASS + r"+(?:(?P<word>percent|degrees)\b|(?P<sym_ws>[%°]))|(?P<sym>[%°]))"
+)
 MUSIC_CHARS = frozenset("♪♫")
 
 # Appended to an entry's existing instruct when a cue is removed from the text,
@@ -233,6 +243,130 @@ def strip_strikethrough(text):
     return "".join(parts)
 
 
+def _classify_range_tilde_left(text, left_end):
+    """Return left-endpoint kind for a candidate range tilde, or None."""
+    if left_end <= 0:
+        return None
+    prev = text[left_end - 1]
+    if prev.isdecimal():
+        return "digit"
+    if prev in ("%", "°"):
+        num_end = left_end - 1
+        while num_end > 0 and text[num_end - 1] in _RANGE_HSPACE:
+            num_end -= 1
+        if num_end > 0 and text[num_end - 1].isdecimal():
+            return "percent" if prev == "%" else "degrees"
+    if prev == "％" and left_end >= 2 and text[left_end - 2].isdecimal():
+        return "fullwidth_percent"
+    if unicodedata.category(prev) == "Sc" and left_end >= 2 and text[left_end - 2].isdecimal():
+        return "postfix_currency"
+    # orsted_chunk_builder verbalizes '%'/'°' before extract_delivery_cues runs.
+    for unit in ("percent", "degrees"):
+        unit_start = left_end - len(unit)
+        if unit_start > 0 and text[unit_start:left_end] == unit:
+            num_end = unit_start
+            while num_end > 0 and text[num_end - 1] in _RANGE_HSPACE:
+                num_end -= 1
+            if num_end < unit_start and num_end > 0 and text[num_end - 1].isdecimal():
+                return unit
+    return None
+
+
+def _is_keycap_digit(text, pos):
+    nxt = pos + 1
+    if nxt < len(text) and text[nxt] in "\ufe0e\ufe0f":
+        nxt += 1
+    return nxt < len(text) and text[nxt] == "\u20e3"
+
+
+def has_numeric_decimal_at(text, pos):
+    """True when ``text[pos:]`` opens an ordinary decimal digit or ``.digit`` (not a keycap emoji)."""
+    if pos >= len(text):
+        return False
+    if text[pos].isdecimal():
+        return not _is_keycap_digit(text, pos)
+    return (
+        text[pos] == "."
+        and pos + 1 < len(text)
+        and text[pos + 1].isdecimal()
+        and not _is_keycap_digit(text, pos + 1)
+    )
+
+
+def has_currency_number_at(text, pos):
+    """True when ``text[pos:]`` opens a currency symbol or supported code+``$`` before a number."""
+    if pos >= len(text):
+        return False
+    code = _RANGE_CURRENCY_PREFIX_RE.match(text, pos)
+    if code is not None:
+        return has_numeric_decimal_at(text, code.end())
+    if unicodedata.category(text[pos]) == "Sc":
+        return has_numeric_decimal_at(text, pos + 1)
+    return False
+
+
+def _is_range_tilde_right(text, right_start, left_kind):
+    """Whether ``text[right_start:]`` opens a valid right endpoint for ``left_kind``."""
+    if right_start >= len(text):
+        return False
+    if text[right_start] in "-\u2212":
+        right_start += 1
+        if right_start >= len(text):
+            return False
+    if left_kind in ("percent", "degrees"):
+        if not has_numeric_decimal_at(text, right_start):
+            return False
+        tail = _RANGE_UNIT_TAIL_RE.match(text, right_start)
+        if tail is None:
+            return False
+        sym = tail.group("sym") or tail.group("sym_ws")
+        right_unit = ("percent" if sym == "%" else "degrees") if sym else tail.group("word")
+        return right_unit == left_kind
+    if has_numeric_decimal_at(text, right_start):
+        return True
+    if left_kind != "digit":
+        return False
+    return has_currency_number_at(text, right_start)
+
+
+def _replace_range_tildes(text):
+    """Replace tilde runs acting as numeric, currency, or unit range separators."""
+    if not any(char in ELONGATION_CHARS for char in text):
+        return text
+    parts = []
+    cursor = 0
+    changed = False
+    for match in _RANGE_TILDE_RUN_RE.finditer(text):
+        start, end = match.span()
+        if start < cursor:
+            continue
+        left_end = start
+        while left_end > cursor and text[left_end - 1] in _RANGE_HSPACE:
+            left_end -= 1
+        left_kind = _classify_range_tilde_left(text, left_end)
+        if left_kind is None:
+            continue
+        right_start = end
+        while right_start < len(text) and text[right_start] in _RANGE_HSPACE:
+            right_start += 1
+        if not _is_range_tilde_right(text, right_start, left_kind):
+            continue
+        right_signed = text[right_start] in "-\u2212"
+        parts.append(text[cursor:left_end])
+        parts.append(" - " if left_kind in ("percent", "degrees") or right_signed else "-")
+        cursor = right_start
+        changed = True
+    if not changed:
+        return text
+    parts.append(text[cursor:])
+    return "".join(parts)
+
+
+def has_number_range_tilde(text):
+    """Whether text has a tilde range that keep_number_ranges=True turns into a hyphen."""
+    return _replace_range_tildes(text) != text
+
+
 def extract_delivery_cues(text, *, strip_struck_text=True, keep_number_ranges=True):
     """Strip delivery cues from text, returning (text, instruct_hints).
 
@@ -240,8 +374,9 @@ def extract_delivery_cues(text, *, strip_struck_text=True, keep_number_ranges=Tr
     mid-sentence note has no safe interpretation, so it is left in place and
     reported for review rather than guessed at. Paired ASCII markdown
     strikethrough (``~~text~~``) is dropped without emitting an elongation hint.
-    A tilde between digits becomes a hyphen, also without a hint. Takes from before
-    #4441 say "35" for "3~5", which keep_number_ranges=False still reads.
+    A tilde between numbers (including currency, percent, and spaced forms)
+    becomes a hyphen, also without a hint. Takes from before #4441 say "35"
+    for "3~5", which keep_number_ranges=False still reads.
     """
     hints = []
     stripped = text.strip()
@@ -252,7 +387,7 @@ def extract_delivery_cues(text, *, strip_struck_text=True, keep_number_ranges=Tr
     if strip_struck_text:
         text = strip_strikethrough(text)
     if keep_number_ranges:
-        text = _RANGE_TILDE_RE.sub("-", text)
+        text = _replace_range_tildes(text)
     if any(char in ELONGATION_CHARS for char in text):
         text = "".join(c for c in text if c not in ELONGATION_CHARS)
         hints.append(ELONGATION_HINT)

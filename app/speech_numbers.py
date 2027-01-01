@@ -100,6 +100,17 @@ _RANGE_RE, _FORMER_RANGE_RE = (
     re.compile(_BEFORE + r"(" + digits + r")[-–](" + digits + r")" + _AFTER)
     for digits in (_BOUNDED_DIGITS, r"\d+")
 )
+_HSPACE_CHARS = frozenset(
+    " \t\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u202f\u205f\u3000"
+)
+_HSPACE = r"[ \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]"
+_PERCENT_RANGE_RE = re.compile(
+    _BEFORE
+    + r"(" + _BOUNDED_DIGITS + r")(?:"
+    + _HSPACE + r"+percent" + _HSPACE + r"*[-–]" + _HSPACE + r"*(" + _BOUNDED_DIGITS + r")" + _HSPACE + r"+percent\b"
+    + r"|" + _HSPACE + r"*%" + _HSPACE + r"*[-–]" + _HSPACE + r"*(" + _BOUNDED_DIGITS + r")" + _HSPACE + r"*%(?!\w)"
+    + r")(?![/\-–]|" + _HSPACE + r"*[-–]" + _HSPACE + r"*\d)"
+)
 _DATE_RE = re.compile(_BEFORE + r"(\d{1,2})/(\d{1,2})/(\d{4})" + _AFTER)
 
 # British and American spellings of the same words, for where the book was written.
@@ -246,6 +257,14 @@ def _is_money_range_tail(text, start):
             and _MONEY_TAIL_AMOUNT_RE.fullmatch(text, dollar + 1, start - 1) is not None)
 
 
+def _has_dash_before(text, start):
+    """True when the non-horizontal-space character before ``start`` is a dash."""
+    index = start
+    while index and text[index - 1] in _HSPACE_CHARS:
+        index -= 1
+    return bool(index) and text[index - 1] in "-–"
+
+
 def verbalize_numbers(text, date_order=None, *, read_legacy_amounts=False):
     """-> (text, transformations). Only the three conventions; everything else unchanged."""
     changes, ambiguous = [], 0
@@ -314,10 +333,22 @@ def verbalize_numbers(text, date_order=None, *, read_legacy_amounts=False):
         changes.append({"kind": "range", "source": match.group(0), "spoken": spoken})
         return spoken
 
+    def percent_range(match):
+        first = match.group(1)
+        second = match.group(2) if match.group(2) is not None else match.group(3)
+        if _has_dash_before(match.string, match.start()) or not _is_range(first, second):
+            return match.group(0)
+        unit = " percent" if match.group(2) is not None else "%"
+        spoken = f"{first}{unit} to {second}{unit}"
+        changes.append({"kind": "range", "source": match.group(0), "spoken": spoken})
+        return spoken
+
     value = _MONEY_RANGE_RE.sub(money_range, text)
     value = _PREFIXED_MONEY_RE.sub(prefixed_money, value)
     value = (_FORMER_MONEY_RE if read_legacy_amounts else _MONEY_RE).sub(money, value)
     value = _DATE_RE.sub(date, value)
+    if not read_legacy_amounts:
+        value = _PERCENT_RANGE_RE.sub(percent_range, value)
     value = (_FORMER_RANGE_RE if read_legacy_amounts else _RANGE_RE).sub(number_range, value)
     transformations = []
     if changes:

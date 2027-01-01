@@ -8,7 +8,8 @@ from itertools import product, takewhile
 from script_repair import EXPLICIT_SILENCE_MS
 from speech_policy import (get_spoken_symbol, get_spoken_word_text, get_spoken_text_spacing,
                            get_inline_sign_text, get_divider_text, has_scene_break, has_former_scene_break,
-                           is_read_as_in_3768, STOP_MARKS, SIGNS_OF_3768, get_marks_end, strip_strikethrough)
+                           has_number_range_tilde, is_read_as_in_3768, STOP_MARKS, SIGNS_OF_3768,
+                           get_marks_end, strip_strikethrough)
 from verbalization import (SET_APART_HINT, classify, extract_delivery_cues, is_pictographic_kana,
                            split_bracketed_spans)
 from utils import is_nonverbal_text
@@ -81,7 +82,7 @@ def _make_chunk(speaker, text, instruct, pause_after=None, source_indices=None,
 
 def split_on_unspeakable(entry, scene_break_pause_ms, *, previous_part=None,
                          coalesce_scene_breaks=True, contextual_breaks=True,
-                         strip_struck_text=True):
+                         strip_struck_text=True, keep_number_ranges=True):
     """Split one entry into speakable parts, handling each glyph by class.
 
     A scene break inside prose becomes a boundary carrying pause_after rather
@@ -95,7 +96,7 @@ def split_on_unspeakable(entry, scene_break_pause_ms, *, previous_part=None,
     behavior to keep the stored boundaries and audio: contextual_breaks=False
     reads every sign as a break, as before #3768, and SIGNS_OF_3768 leaves out
     the rules that came after it. Matching saved chunks can also keep struck
-    words as they were originally prepared.
+    words and pre-#4441 merged tilde ranges as they were originally prepared.
     """
     # A run of repeated emoji is a section divider, the same role as a row of
     # box-drawing characters, so it is folded to a scene-break glyph before
@@ -124,14 +125,14 @@ def split_on_unspeakable(entry, scene_break_pause_ms, *, previous_part=None,
             head_parts, head_review = split_on_unspeakable(
                 first, scene_break_pause_ms, previous_part=previous_part,
                 coalesce_scene_breaks=coalesce_scene_breaks, contextual_breaks=False,
-                strip_struck_text=False)
+                strip_struck_text=False, keep_number_ranges=keep_number_ranges)
             if not rest.strip():
                 return head_parts, head_review
             rest_parts, rest_review = split_on_unspeakable(
                 dict(entry, text=rest), scene_break_pause_ms,
                 previous_part=head_parts[-1] if head_parts else previous_part,
                 coalesce_scene_breaks=coalesce_scene_breaks, contextual_breaks=False,
-                strip_struck_text=False)
+                strip_struck_text=False, keep_number_ranges=keep_number_ranges)
             return head_parts + rest_parts, head_review + rest_review
     split_chapters = (str(get_speaker(entry)).upper() == "NARRATOR"
                       and entry.get("spoken") is not True
@@ -164,7 +165,11 @@ def split_on_unspeakable(entry, scene_break_pause_ms, *, previous_part=None,
         # so it becomes its own part rather than inheriting the entry's
         # instruct. These boundaries are NOT scene breaks and carry no pause.
         for fragment, set_apart in split_bracketed_spans(segment):
-            cleaned, hints = extract_delivery_cues(fragment, strip_struck_text=False)
+            cleaned, hints = (
+                extract_delivery_cues(fragment, strip_struck_text=False)
+                if keep_number_ranges
+                else extract_delivery_cues(fragment, strip_struck_text=False, keep_number_ranges=False)
+            )
             if set_apart:
                 hints = hints + [SET_APART_HINT]
             if not cleaned.strip():
@@ -250,7 +255,8 @@ def split_on_unspeakable(entry, scene_break_pause_ms, *, previous_part=None,
 
 
 def get_speakable_entries(script_entries, review_sink=None, *, coalesce_scene_breaks=True,
-                          contextual_breaks=True, strip_struck_text=True):
+                          contextual_breaks=True, strip_struck_text=True,
+                          keep_number_ranges=True):
     """Return copied TTS entries, converting nonverbal marks into a pause.
 
     Punctuation-only and block-glyph dialogue remains in annotated_script.json
@@ -275,7 +281,7 @@ def get_speakable_entries(script_entries, review_sink=None, *, coalesce_scene_br
                 entry, EXPLICIT_SILENCE_MS,
                 previous_part=speakable[-1] if speakable else None,
                 coalesce_scene_breaks=coalesce_scene_breaks, contextual_breaks=contextual_breaks,
-                strip_struck_text=strip_struck_text)
+                strip_struck_text=strip_struck_text, keep_number_ranges=keep_number_ranges)
             if review_sink is not None:
                 review_sink.extend({"entry_index": entry_index,
                                     "character": character}
@@ -616,6 +622,14 @@ def _get_strikethrough_readings(texts):
         yield {"strip_struck_text": False}
 
 
+def _get_number_range_readings(texts):
+    """Try old tilde-range merging only if a script contains a tilde range (#4654)."""
+    yield {}
+    if any(has_number_range_tilde(text) or has_number_range_tilde(strip_strikethrough(text))
+           for text in texts):
+        yield {"keep_number_ranges": False}
+
+
 def get_sign_readings(texts):
     """Grouping parameters for each way to read the signs in ``texts``, today's first.
 
@@ -662,13 +676,14 @@ def find_stored_chunk_grouping(script_entries, chunks, matches):
     policies = readings = get_sign_readings(texts)
     if any(map(has_scene_break, texts)):
         policies = [*readings, {"coalesce_scene_breaks": False}]
-    for markup, policy in product(_get_strikethrough_readings(texts), policies):
+    for markup, ranges, policy in product(
+            _get_strikethrough_readings(texts), _get_number_range_readings(texts), policies):
         # The content key is invariant across chunk cuts for each scene-break
         # policy. An older policy may leave standalone glyphs in the text.
         for index, profile in enumerate(get_chunk_grouping_profiles(script_entries)):
             if index and policy in readings[:-1]:
                 break  # No book has older cuts together with a newer reading.
-            profile = {**profile, **policy, **markup}
+            profile = {**profile, **policy, **markup, **ranges}
             groups = group_into_chunks(script_entries, include_source_indices=True,
                                        **profile)
             if matches(groups, chunks):
@@ -702,7 +717,8 @@ def group_into_chunks(script_entries, max_chars=MAX_CHUNK_CHARS,
                       review_sink=None, include_source_indices=False, cjk_limits=True,
                       coalesce_unlocated=True, sentence_cuts=True,
                       terminal_abbreviations=True, *, coalesce_scene_breaks=True,
-                      keep_together=True, contextual_breaks=True, strip_struck_text=True):
+                      keep_together=True, contextual_breaks=True, strip_struck_text=True,
+                      keep_number_ranges=True):
     """Group consecutive entries by same speaker into chunks up to max_chars
 
     cjk_limits=False reproduces grouping from before the Chinese/Japanese
@@ -718,8 +734,9 @@ def group_into_chunks(script_entries, max_chars=MAX_CHUNK_CHARS,
     reproduces the breaks at a drawn dash, a closing italic mark and a sign
     before a stop saved before #3768, and SIGNS_OF_3768 those saved before
     #3831. strip_struck_text=False keeps the original speech of saved
-    strikethrough rows. Rebuilds keep the current defaults (see get_chunk_grouping_profiles
-    for the recognition order).
+    strikethrough rows. keep_number_ranges=False reproduces pre-#4441 merged
+    tilde ranges for saved chunk matching. Rebuilds keep the current defaults
+    (see get_chunk_grouping_profiles for the recognition order).
     """
     if not isinstance(max_chars, int) or isinstance(max_chars, bool) or max_chars < 1:
         raise ValueError("max_chars must be a positive integer")
@@ -731,7 +748,8 @@ def group_into_chunks(script_entries, max_chars=MAX_CHUNK_CHARS,
                                            review_sink=review_sink,
                                            coalesce_scene_breaks=coalesce_scene_breaks,
                                            contextual_breaks=contextual_breaks,
-                                           strip_struck_text=strip_struck_text)
+                                           strip_struck_text=strip_struck_text,
+                                           keep_number_ranges=keep_number_ranges)
     if not script_entries:
         return []
 
