@@ -2522,7 +2522,7 @@
   "preparer.source-threshold.help": "ソース一致率の下限（0–1）。一致したチャンクはソーステキストの表記を使います。このしきい値を下回るチャンクは、アラインメントされなかったチャンクを残すが有効でない限り破棄されます。値を大きくするほど、より近い一致が必要になります。",
   "preparer.source-threshold.label": "ソースしきい値",
   "preparer.source.help": "ソースに基づく分割とアラインメントの復元を有効にします。",
-  "preparer.source.label": "ソーステキスト（EPUB/TXT、任意）",
+  "preparer.source.label": "ソーステキスト（EPUB/TXT/MD、任意）",
   "preparer.start": "準備を開始",
   "preparer.start.no-audio": "音声ファイルが必要です",
   "preparer.start.no-files": "ファイルが選択されていません",

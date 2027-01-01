@@ -3023,7 +3023,7 @@
   "preparer.source-threshold.help": "Minimum source-match ratio (0–1). Matching chunks use the source text’s spelling; chunks below this threshold are dropped unless Keep unaligned chunks is enabled. Higher values require a closer match.",
   "preparer.source-threshold.label": "Source Threshold",
   "preparer.source.help": "Enables source-guided chunking and alignment recovery.",
-  "preparer.source.label": "Source Text (EPUB/TXT, optional)",
+  "preparer.source.label": "Source Text (EPUB/TXT/MD, optional)",
   "preparer.start": "Start Preparation",
   "preparer.start.batch-unconfirmed": "Batch preparer start is unconfirmed",
   "preparer.start.no-audio": "Audio file required",

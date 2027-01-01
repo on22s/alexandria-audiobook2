@@ -399,7 +399,7 @@ def main():
     # threshold are dropped (likely audio-only material — credits, narrator
     # intros, content the source doesn't have) unless --keep-unaligned is set.
     parser.add_argument("--source", metavar="PATH",
-                        help="Optional source EPUB or TXT. Enables source-guided "
+                        help="Optional source EPUB, TXT, or Markdown (.md). Enables source-guided "
                              "chunking: chunk text is replaced with the source's "
                              "spelling for high-confidence alignments, audio-only "
                              "passages are dropped.")

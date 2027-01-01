@@ -1724,7 +1724,7 @@ def annotate_chunks(word_segments, model_path, chunk_size, audio_24k_source,
                     f"{_src_cursor:,} / {_src_total:,} ({_src_pct:.0f}% coverage)")
         if _src_pct < 60:
             logger.warning(
-                f"  ⚠ Low source coverage ({_src_pct:.0f}%): the EPUB likely contains "
+                f"  ⚠ Low source coverage ({_src_pct:.0f}%): the source text likely contains "
                 f"more content than this audio file (e.g. multiple volumes)."
             )
         if stats['reanchor_backward'] >= 2:

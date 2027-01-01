@@ -52,7 +52,6 @@ def _is_inherited_test_gpu_lock():
     repo_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     lock_module = sys.modules.get('alexandria_file_lock')
     if lock_module is None:
-        import importlib.util
         spec = importlib.util.spec_from_file_location(
             'alexandria_file_lock', os.path.join(repo_dir, 'alexandria_file_lock.py'))
         if spec is None or spec.loader is None:

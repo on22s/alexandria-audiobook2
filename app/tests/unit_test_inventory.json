@@ -16404,6 +16404,13 @@
     , "tests.test_lane_dr_cast_followups.Issue4820MultilingualGroupGuardFollowupsTests.test_korean_personal_names_ending_in_deul_stay_single_while_plurals_stay_groups"
     , "tests.test_lane_dr_cast_followups.Issue4820MultilingualGroupGuardFollowupsTests.test_korean_surname_plus_singular_deul_given_name_never_flags_group"
   ]
+  , "test_lane_dr_polish_4841_4848_4851": [
+    "tests.test_lane_dr_polish_4841_4848_4851.DependencyReviewPermissionsTests.test_dependency_review_workflow_requests_contents_read_only"
+    , "tests.test_lane_dr_polish_4841_4848_4851.PreparerLowCoverageLogTests.test_low_source_coverage_warning_uses_format_neutral_source_text_wording"
+    , "tests.test_lane_dr_polish_4841_4848_4851.PreparerMissingPathHintTests.test_validate_inputs_distinguishes_missing_source_path_from_directory"
+    , "tests.test_lane_dr_polish_4841_4848_4851.PreparerSourceLabelsAndCliHelpTests.test_preparer_cli_source_help_mentions_epub_txt_and_markdown"
+    , "tests.test_lane_dr_polish_4841_4848_4851.PreparerSourceLabelsAndCliHelpTests.test_preparer_source_label_names_epub_txt_md_in_index_html_and_all_catalogs"
+  ]
   , "test_lane_dr_q_cuts_preflight": [
     "tests.test_lane_dr_q_cuts_preflight.CarriedDepthAutoCertificationTests.test_carried_depth_certification_keeps_checkpoint_resume_parity_and_refuses_tampering"
     , "tests.test_lane_dr_q_cuts_preflight.CarriedDepthAutoCertificationTests.test_carried_depth_with_title_hint_or_unmarked_start_still_defers"
@@ -17930,7 +17937,11 @@
     , "tests.test_local_unit_shards.NumbaWorkerTests.test_a_template_that_cannot_be_copied_leaves_a_cold_private_cache"
     , "tests.test_local_unit_shards.NumbaWorkerTests.test_direct_unittest_process_keeps_the_lock_watch_on_the_shard_runner"
     , "tests.test_local_unit_shards.NumbaWorkerTests.test_direct_unittest_process_seeds_its_cache_and_respects_an_inherited_one"
+    , "tests.test_local_unit_shards.NumbaWorkerTests.test_has_prepared_librosa_cache_handles_absent_non_package_asymmetric_and_code_only_caches"
+    , "tests.test_local_unit_shards.NumbaWorkerTests.test_missing_or_invalid_numba_cache_template_leaves_numba_cpu_name_unset"
     , "tests.test_local_unit_shards.NumbaWorkerTests.test_template_defaults_numba_cpu_name_to_generic_without_overriding_caller"
+    , "tests.test_local_unit_shards.NumbaWorkerTests.test_tests_init_reuses_top_level_importlib_util_for_inherited_gpu_lock"
+    , "tests.test_local_unit_shards.NumbaWorkerTests.test_tests_package_prepare_numba_cache_cleans_up_mid_copy_failure"
     , "tests.test_local_unit_shards.NumbaWorkerTests.test_tests_package_self_contained_numba_helpers_match_shard_helpers"
     , "tests.test_local_unit_shards.NumbaWorkerTests.test_without_a_template_workers_keep_their_private_cold_cache"
     , "tests.test_local_unit_shards.NumbaWorkerTests.test_workers_can_update_private_copies_of_a_read_only_template"

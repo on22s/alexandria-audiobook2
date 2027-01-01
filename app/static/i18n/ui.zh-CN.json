@@ -2557,7 +2557,7 @@
   "preparer.source-threshold.help": "最低来源匹配比例（0–1）。匹配的分块使用来源文本的拼写；低于该阈值的分块会被丢弃，除非启用了“保留未对齐的分块”。数值越高，要求匹配越接近。",
   "preparer.source-threshold.label": "来源阈值",
   "preparer.source.help": "启用来源引导的分块和对齐恢复。",
-  "preparer.source.label": "来源文本（EPUB/TXT，可选）",
+  "preparer.source.label": "来源文本（EPUB/TXT/MD，可选）",
   "preparer.start": "开始准备",
   "preparer.start.no-audio": "需要音频文件",
   "preparer.start.no-files": "未选择文件",

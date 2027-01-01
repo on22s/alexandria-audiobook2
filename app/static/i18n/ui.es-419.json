@@ -2522,7 +2522,7 @@
   "preparer.source-threshold.help": "Proporción mínima de coincidencia con el texto fuente (0–1). Los fragmentos que coinciden usan la ortografía del texto fuente; los que quedan por debajo de este umbral se descartan salvo que esté activo Conservar los fragmentos sin alinear. Un valor más alto exige una coincidencia más cercana.",
   "preparer.source-threshold.label": "Umbral del texto fuente",
   "preparer.source.help": "Activa la división guiada por el texto fuente y la recuperación de la alineación.",
-  "preparer.source.label": "Texto fuente (EPUB/TXT, opcional)",
+  "preparer.source.label": "Texto fuente (EPUB/TXT/MD, opcional)",
   "preparer.start": "Empezar la preparación",
   "preparer.start.no-audio": "Se necesita un archivo de audio",
   "preparer.start.no-files": "No hay archivos seleccionados",
