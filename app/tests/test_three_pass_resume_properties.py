@@ -383,6 +383,10 @@ class TurnSlipBoundaryProperties(unittest.TestCase):
                                                        max_size=5), settled=st.sets(st.integers(12, 24), max_size=3))
     @example(paragraph=("“It is far,” said Nita, “and it is cold.”\n", ["NITA", "NITA"]),
              names=["OLAF", "NITA"] * 2 + ["OLAF"], settled=set())
+    @example(paragraph=("“Come,” he said, “quickly!” Olaf went on packing. "
+                        "“Stay,” he said, “still,” said Olaf quietly, “please.”\n",
+                        ["OLAF", "OLAF", "OLAF", "OLAF", "OLAF"]),
+             names=["NITA", "OLAF", "NITA", "OLAF", "OLAF"], settled=set())
     def test_a_repair_only_spreads_a_speaker_of_the_paragraph(self, paragraph, names, settled):
         page, real = paragraph
         types, before, repairs, again = self.get_repairs(page, names[:len(real)], settled)

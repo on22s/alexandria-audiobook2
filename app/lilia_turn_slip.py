@@ -38,6 +38,7 @@ _SPEAKER_FIELDS = frozenset(("speaker_gender", "speaker_age_group", "speaker_age
 
 # Calibrated on seven public-domain novels; a change here needs the same measurement again.
 BEAT_WORDS = 8          # more narration than this can hand the turn to somebody else
+TAG_BEAT_WORDS = 24     # one trailing-tag sentence with no second sentence or other speaker
 REACH = 2               # paragraphs either side of a contradiction that are asked again
 MAX_UNITS = 24
 BEFORE_CHARS, AFTER_CHARS, ANCHOR_CHARS = 1500, 800, 4000
@@ -73,6 +74,8 @@ _OWN_OBJECT = lazy_compile(
     r"|[A-Z])|\w+(?:\s+[a-z]+ly)?\s+(?:nothing|no\s+more|that)\b)")
 # "A--" Nita began, but Olaf cut in, "B."
 _OTHER_SPEAKS = lazy_compile(rf"\b[A-Z][\w’'-]*(?:,[^,]*,)?\s+(?:[a-z]+ly\s+)?(?:{_VERB}|{_FINITE_CUT_IN_PAT}|interposed)\b")
+# A compound clause after a trailing tag ("said he, and a voice answered." / "said he; she turned.").
+_COMPOUND_REST = lazy_compile(r",\s*(?i:and|but)\b|;\s*\w")
 _TAG_BEFORE = lazy_compile(rf"(?P<s>{_SUBJECT})\s+(?:[a-z]+ly\s+)?(?i:{_VERB})\b[^.!?]*[:,]\W*$")
 # A stop that ends a sentence of narration, not a title.
 _SENTENCE_END = lazy_compile(r"(?<!\bMr)(?<!\bMs)(?<!\bDr)(?<!\bSt)(?<!\bMrs)[.!?…]")
@@ -339,8 +342,8 @@ def find_turn_slips(page, speakers, alias_groups=(), narrator=None):
     `narrator` is the first-person teller the user named; without one the book's own "I said" tags decide.
     """
     rows, cues, anchors = page["rows"], defaultdict(set), set()
-    names = get_cast_names(frozenset(speakers[row["index"]] for row in rows),
-                           tuple(tuple(group) for group in alias_groups or ()))
+    groups = tuple(tuple(group) for group in alias_groups or ())
+    names = get_cast_names(frozenset(speakers[row["index"]] for row in rows), groups)
     genders, teller = get_genders(rows, speakers, names)
     teller = next((person for person, forms in names.forms.items() if narrator in forms), teller)
 
@@ -366,13 +369,23 @@ def find_turn_slips(page, speakers, alias_groups=(), narrator=None):
     def get_speaker(k):
         return speakers[rows[k]["index"]]
 
+    def is_same_speaker_gap(row):
+        if row["lead_words"] <= BEAT_WORDS:
+            return True
+        rest = row["rest"]
+        return (row["lead_words"] <= TAG_BEAT_WORDS and rest is not None
+                and not count_words(row["beat"])
+                and not _OTHER_SPEAKS.search(rest)
+                and not _COMPOUND_REST.search(rest)
+                and not _TAG_BEFORE.search(rest))
+
     for chain in page["chains"]:
         for unit in chain:
             indexes = [rows[k]["index"] for k in unit]
             verdicts = [read(k, get_speaker(k))[0] for k in unit]
             # Two people can share a paragraph if the page speaks for both: "A," said Olaf. Nita turned. "B."
             # or if a dash can hand over: "A," said Olaf, "--B."
-            if any(get_speaker(a) != get_speaker(b) and rows[b]["lead_words"] <= BEAT_WORDS
+            if any(get_speaker(a) != get_speaker(b) and is_same_speaker_gap(rows[b])
                    and not _QUOTE_EDGE_DASH.search(rows[b]["lead"]) and not (
                     (verdicts[n] == "own" or is_brought_in(a, get_speaker(a), get_speaker(b)))
                     and (verdicts[n + 1] == "own" or is_brought_in(b, get_speaker(b), get_speaker(a))))
@@ -393,7 +406,8 @@ def find_turn_slips(page, speakers, alias_groups=(), narrator=None):
                 for k in unit + following:
                     cues[rows[k]["index"]].add("bounce")
     return {"speakers": speakers, "cues": dict(cues), "anchors": anchors, "read": read,
-            "is_brought_in": is_brought_in, "names": names, "genders": genders, "teller": teller}
+            "is_brought_in": is_brought_in, "names": names, "genders": genders, "teller": teller,
+            "alias_groups": groups, "narrator": narrator}
 
 
 def is_joined(before, row):
@@ -447,8 +461,8 @@ def get_split_speaker(part, found, get_speaker):
     return None
 
 
-def get_split_repairs(page, found):
-    """{entry index: speaker} for split paragraphs that their own short tag settles (#4633). No model."""
+def _get_split_repairs_once(page, found):
+    """One pass of split-paragraph repairs against `found`."""
     rows, repairs = page["rows"], {}
 
     def get_speaker(k):
@@ -476,29 +490,132 @@ def get_split_repairs(page, found):
     return repairs
 
 
+def _resolve_split_repairs(page, found, alias_groups=(), narrator=None):
+    """Converge split-paragraph repairs to a fixpoint (#4633, #4766).
+
+    Each repaired joined part becomes single-speaker and is never split again, so every iteration
+    strictly shrinks the remaining split parts and never revisits a repaired entry.
+    """
+    repairs, current = {}, found
+    for _ in range(len(page["rows"])):
+        step = {index: who for index, who in _get_split_repairs_once(page, current).items()
+                if index not in repairs}
+        if not step:
+            break
+        repairs.update(step)
+        repaired = [step.get(index, speaker) for index, speaker in enumerate(current["speakers"])]
+        current = find_turn_slips(page, repaired, alias_groups, narrator)
+    return repairs, current
+
+
+def get_split_repairs(page, found):
+    """{entry index: speaker} for split paragraphs that their own short tag settles (#4633, #4766). No model."""
+    return _resolve_split_repairs(page, found, found.get("alias_groups", ()), found.get("narrator"))[0]
+
+
+def _extend_alternating_run(rows, chain, units, stop, page, found, base_left, base_right, min_left=0):
+    """Extend a run across contiguous unanchored untagged alternating two-speaker paragraphs (#4867)."""
+    def unit_speaker(pos):
+        present = {found["speakers"][index] for index in units[pos]}
+        if len(present) != 1:
+            return None
+        who = next(iter(present))
+        return None if who in NOT_PEOPLE else who
+
+    def is_untagged_open(pos):
+        return (not stop[pos]
+                and units[pos][0] not in found["anchors"]
+                and all(index not in page["settled"] for index in units[pos])
+                and all(rows[k]["tag"] is None and rows[k]["likely"] is None for k in chain[pos]))
+
+    def can_bounce_adjacent(first, second):
+        a, b = rows[chain[first][-1]], rows[chain[second][0]]
+        return bool(a["closed"] and a["tail_words"] <= BEAT_WORDS and not b["lead_words"])
+
+    left, right = base_left, base_right
+    sp_r_prev = unit_speaker(right - 1) if right > left else None
+    sp_r_cur = unit_speaker(right) if right > left else None
+    can_right = (right < len(chain) - 1 and is_untagged_open(right)
+                 and sp_r_prev is not None and sp_r_cur is not None and sp_r_prev != sp_r_cur)
+    pair_r = (sp_r_prev, sp_r_cur)
+    sp_l_cur = unit_speaker(left) if right > left else None
+    sp_l_next = unit_speaker(left + 1) if right > left else None
+    can_left = (left > min_left and is_untagged_open(left)
+                and sp_l_cur is not None and sp_l_next is not None and sp_l_cur != sp_l_next)
+    pair_l = (sp_l_cur, sp_l_next)
+
+    while (can_left or can_right) and right - left + 1 < MAX_UNITS:
+        if can_right:
+            nxt = right + 1
+            if nxt < len(chain) and can_bounce_adjacent(right, nxt):
+                if stop[nxt]:
+                    right = nxt
+                    can_right = False
+                else:
+                    sp_nxt = unit_speaker(nxt)
+                    if is_untagged_open(nxt) and sp_nxt in pair_r and sp_nxt != sp_r_cur:
+                        right = nxt
+                        sp_r_cur = sp_nxt
+                    else:
+                        can_right = False
+            else:
+                can_right = False
+        if can_left and right - left + 1 < MAX_UNITS:
+            prv = left - 1
+            if prv >= min_left and can_bounce_adjacent(prv, left):
+                if stop[prv]:
+                    left = prv
+                    can_left = False
+                else:
+                    sp_prv = unit_speaker(prv)
+                    if is_untagged_open(prv) and sp_prv in pair_l and sp_prv != sp_l_cur:
+                        left = prv
+                        sp_l_cur = sp_prv
+                    else:
+                        can_left = False
+            else:
+                can_left = False
+    return left, right
+
+
 def build_slices(page, found):
     """The shortest stretches worth asking about again, each inside one exchange.
 
     -> [{"targets": entry indexes to ask, "chain": number, "left", "right": first and last unit}].
-    A slice runs from a contradiction to the nearest anchor on each side, at most REACH paragraphs. An
-    anchor that is itself part of a contradiction does not stop it and is asked again too.
+    A slice runs from a contradiction to the nearest anchor on each side, at most REACH paragraphs,
+    and extends across contiguous unanchored untagged alternating two-speaker paragraphs up to the
+    next anchor, the end of the chain, or MAX_UNITS (#4867). An anchor that is itself part of a
+    contradiction does not stop it and is asked again too.
     """
     rows, slices = page["rows"], []
     for number, chain in enumerate(page["chains"]):
         units = [[rows[k]["index"] for k in unit] for unit in chain]
         seeded = [any(found["cues"].get(index) for index in unit) for unit in units]
         stop = [unit[0] in found["anchors"] and not seed for unit, seed in zip(units, seeded, strict=True)]
-        runs = []
+        base_runs = []
         for n in (n for n, seed in enumerate(seeded) if seed):
             left = right = n
             while left > 0 and not stop[left] and n - left < REACH:
                 left -= 1
             while right < len(chain) - 1 and not stop[right] and right - n < REACH:
                 right += 1
-            if runs and left <= runs[-1][1] and right - runs[-1][0] < MAX_UNITS:
-                runs[-1][1] = max(right, runs[-1][1])
+            if base_runs and left <= base_runs[-1][1] and right - base_runs[-1][0] < MAX_UNITS:
+                base_runs[-1][1] = max(right, base_runs[-1][1])
             else:
-                runs.append([left, right])
+                base_runs.append([left, right])
+        runs = []
+        for base_left, base_right in base_runs:
+            left, right = _extend_alternating_run(rows, chain, units, stop, page, found, base_left, base_right)
+            if runs and left <= runs[-1][1]:
+                merged_left, merged_right = min(left, runs[-1][0]), max(right, runs[-1][1])
+                if merged_right - merged_left < MAX_UNITS:
+                    runs[-1] = [merged_left, merged_right]
+                    continue
+                min_left = max(left, min(base_left, runs[-1][1] + 1))
+                if min_left > left:
+                    left, right = _extend_alternating_run(
+                        rows, chain, units, stop, page, found, base_left, base_right, min_left=min_left)
+            runs.append([left, right])
         for left, right in runs:
             targets = [index for n in range(left, right + 1) if not stop[n]
                        for index in units[n] if index not in page["settled"]]
@@ -560,15 +677,31 @@ def build_slice_passage(page, found, piece):
     return "".join(parts).strip(), " > ".join(turns)
 
 
+def _checked_window_indexes(page, piece):
+    chain = page["chains"][piece["chain"]]
+    return [page["rows"][k]["index"]
+            for unit in chain[max(0, piece["left"] - 1):piece["right"] + 2] for k in unit]
+
+
 def count_contradictions(page, found, piece):
     """Entries that carry a cue in the slice or in the paragraph on either side of it."""
-    chain = page["chains"][piece["chain"]]
-    return sum(bool(found["cues"].get(page["rows"][k]["index"]))
-               for unit in chain[max(0, piece["left"] - 1):piece["right"] + 2] for k in unit)
+    return sum(bool(found["cues"].get(index)) for index in _checked_window_indexes(page, piece))
+
+
+def _introduces_forbidden_contradiction(page, before, after, piece):
+    """True if `after` adds a `tag` cue in the checked window or a `bounce` on a clean anchor (#4868)."""
+    for index in _checked_window_indexes(page, piece):
+        old_cues = before["cues"].get(index, ())
+        new_cues = after["cues"].get(index, ())
+        if "tag" in new_cues and "tag" not in old_cues:
+            return True
+        if index in before["anchors"] and "bounce" in new_cues and "bounce" not in old_cues:
+            return True
+    return False
 
 
 def get_checked_speakers(page, found, piece, answer, roster, alias_groups=(), narrator=None):
-    """`found` with the answer applied if that leaves fewer contradictions, else `found` unchanged.
+    """`found` with the answer applied if that leaves fewer contradictions without breaking tags or clean anchors.
 
     An answer that is not a person on the roster leaves the Step 2 speaker alone.
     """
@@ -579,6 +712,8 @@ def get_checked_speakers(page, found, piece, answer, roster, alias_groups=(), na
     if trial == found["speakers"]:
         return found
     after = find_turn_slips(page, trial, alias_groups, narrator)
+    if _introduces_forbidden_contradiction(page, found, after, piece):
+        return found
     return after if count_contradictions(page, after, piece) < count_contradictions(page, found, piece) else found
 
 
@@ -589,10 +724,7 @@ def build_recheck_plan(entries, speakers, source, settled=(), alias_groups=(), n
     """
     page = build_page(entries, source, settled)
     found = find_turn_slips(page, list(speakers), alias_groups, narrator)
-    repairs = get_split_repairs(page, found)
-    if repairs:
-        repaired = [repairs.get(index, speaker) for index, speaker in enumerate(speakers)]
-        found = find_turn_slips(page, repaired, alias_groups, narrator)
+    repairs, found = _resolve_split_repairs(page, found, found["alias_groups"], found["narrator"])
     return {"page": page, "found": found, "repairs": repairs,
             "slices": build_slices(page, found) if asks else []}
 
