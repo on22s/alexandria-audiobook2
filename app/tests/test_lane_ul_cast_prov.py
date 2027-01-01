@@ -3,7 +3,6 @@
 All fixtures and texts are synthetic.
 """
 import json
-import time
 import tracemalloc
 import unittest
 from pathlib import Path
@@ -436,17 +435,40 @@ class Issue4788PerformanceAndParityTests(unittest.TestCase):
         # Warm text attestation token cache once so timing measures the worklist itself.
         paul_cast_names._get_label_kind("PERSON0 ALPHA0", text)
 
+        counts = {"part": 0, "kind": 0, "name_of": 0}
+        real_part = paul_cast_identity._is_part_of
+        real_kind = paul_cast_identity._get_label_kind
+        real_name_of = paul_cast_identity._is_name_of
+
+        def count_part(*args, **kwargs):
+            counts["part"] += 1
+            return real_part(*args, **kwargs)
+
+        def count_kind(*args, **kwargs):
+            counts["kind"] += 1
+            return real_kind(*args, **kwargs)
+
+        def count_name_of(*args, **kwargs):
+            counts["name_of"] += 1
+            return real_name_of(*args, **kwargs)
+
         for is_refused in (False, True):
             with self.subTest(is_refused=is_refused):
+                counts["part"] = counts["kind"] = counts["name_of"] = 0
                 tracemalloc.start()
-                t0 = time.perf_counter()
-                out = paul_cast_identity._get_rows_with_known_names(rows, prior, text, is_refused=is_refused)
-                elapsed = time.perf_counter() - t0
+                with (
+                    patch.object(paul_cast_identity, "_is_part_of", side_effect=count_part),
+                    patch.object(paul_cast_identity, "_get_label_kind", side_effect=count_kind),
+                    patch.object(paul_cast_identity, "_is_name_of", side_effect=count_name_of),
+                ):
+                    out = paul_cast_identity._get_rows_with_known_names(rows, prior, text, is_refused=is_refused)
                 _, peak = tracemalloc.get_traced_memory()
                 tracemalloc.stop()
                 self.assertEqual(n, len(out))
-                # Base takes ~5s on 600 rows; worklist + index should stay well under 1.0s.
-                self.assertLess(elapsed, 1.0, f"elapsed={elapsed:.3f}s")
+                # Worklist + piece indices must stay linear in n (quadratic restarts exceed 100k+ calls on 600 rows).
+                self.assertLessEqual(counts["part"], 6 * n, counts)
+                self.assertLessEqual(counts["kind"], 4 * n, counts)
+                self.assertLessEqual(counts["name_of"], 3 * n, counts)
                 self.assertLess(peak, 32 * 1024 * 1024)
 
     def test_multi_hop_chain_and_cast_builder_version_and_tci_invariants(self):
