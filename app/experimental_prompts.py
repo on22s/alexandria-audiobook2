@@ -252,11 +252,33 @@ def get_prompt_templates_to_check(
 
     if mode == "save":
         saved = _get_saved_prompt_texts_by_scope(saved_config)
+        saved_dict = saved_config if isinstance(saved_config, dict) else {}
+        submitted_presets = prompt_presets is not None or ("prompts" in config and "prompt_presets" in config)
+        saved_presets = saved_dict.get("prompt_presets")
+        effective_presets = presets_list if submitted_presets else (
+            saved_presets if isinstance(saved_presets, list) else []
+        )
         user_prompt = prompts.get("user_prompt")
-        attribution_preset = prompts.get("attribution_preset") or "michel2_full"
+        attribution_preset = prompts.get("attribution_preset")
+        if not attribution_preset:
+            from attribution_prompt_variants import resolve_attribution_preset
+            saved_generation = saved_dict.get("generation")
+            merged_generation = {
+                **(saved_generation if isinstance(saved_generation, dict) else {}),
+                **generation,
+            }
+            baseline = {
+                **saved_dict,
+                "generation": merged_generation,
+                "prompt_presets": effective_presets,
+            }
+            try:
+                _, _, attribution_preset = resolve_attribution_preset(baseline)
+            except ValueError:
+                attribution_preset = "michel2_full"
         if isinstance(user_prompt, str) and user_prompt and _get_comparable_text(user_prompt) not in saved["user_box"]:
-            if not _is_passage_shaped_instruction(user_prompt, attribution_preset, presets_list):
-                effective_variant = _get_effective_attribution_variant(attribution_preset, presets_list)
+            if not _is_passage_shaped_instruction(user_prompt, attribution_preset, effective_presets):
+                effective_variant = _get_effective_attribution_variant(attribution_preset, effective_presets)
                 if effective_variant in _TEMPLATE_ATTRIBUTION_VARIANTS:
                     if "{roster}" in user_prompt and "{batch}" in user_prompt:
                         checks.append(PromptTemplateCheck(

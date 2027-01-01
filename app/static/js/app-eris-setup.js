@@ -706,7 +706,12 @@
             const config = savedConfig || await API.get('/api/config');
             if (!Array.isArray(config.prompt_presets)) { throw new Error('Saved prompt preset list is unavailable'); }
             if (editorSnapshot !== getPromptPresetEditorSnapshot('attribution')) { return false; }
-            activePromptPreset = activeName || (config.prompts && config.prompts.attribution_preset) || 'default';
+            const savedPreset = config.prompts && config.prompts.attribution_preset;
+            const legacyVariant = config.generation && config.generation.three_pass_attribute_prompt_variant;
+            const hasPreset = name => typeof name === 'string' && name
+                && (!config.prompt_presets.length || config.prompt_presets.some(preset => preset && preset.name === name));
+            activePromptPreset = activeName
+                || (hasPreset(savedPreset) ? savedPreset : (hasPreset(legacyVariant) ? legacyVariant : 'michel2_full'));
             renderPromptPresets(config.prompt_presets, activePromptPreset);
             return true;
         }
@@ -1377,8 +1382,15 @@
                         document.getElementById('voice_design-system-prompt').value = config.prompts.voice_design_system_prompt;
                     }
                 }
-                activePromptPreset = (config.prompts && config.prompts.attribution_preset) || 'michel2_full';
-                renderPromptPresets(config.prompt_presets || [], activePromptPreset);
+                const presets = Array.isArray(config.prompt_presets) ? config.prompt_presets : [];
+                const savedPreset = config.prompts && config.prompts.attribution_preset;
+                const legacyVariant = config.generation && config.generation.three_pass_attribute_prompt_variant;
+                const hasPreset = name => typeof name === 'string' && name
+                    && (!presets.length || presets.some(preset => preset && preset.name === name));
+                activePromptPreset = hasPreset(savedPreset)
+                    ? savedPreset
+                    : (hasPreset(legacyVariant) ? legacyVariant : 'michel2_full');
+                renderPromptPresets(presets, activePromptPreset);
                 // Review and persona text is persisted in prompts.* (unlike the numbered
                 // passes, which store it only in presets). Applying the Default
                 // preset on load would replace a saved custom text with the

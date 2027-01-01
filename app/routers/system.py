@@ -803,6 +803,7 @@ async def get_config():
             pass
         config["prompts"] = prompts
     else:
+        config["prompts"] = dict(config["prompts"])
         if not config["prompts"].get("system_prompt") or not config["prompts"].get("user_prompt"):
             sys_prompt, usr_prompt = load_default_prompts()
             if not config["prompts"].get("system_prompt"):
@@ -833,6 +834,15 @@ async def get_config():
     if not config["prompts"].get("voice_design_system_prompt"):
         from elinalise_persona_llm import VOICE_DESIGN_SYSTEM_PROMPT
         config["prompts"]["voice_design_system_prompt"] = VOICE_DESIGN_SYSTEM_PROMPT
+
+    # Keep Setup in sync with the worker for legacy configs without
+    # prompts.attribution_preset, "prompts": null, or a removed preset (#4739).
+    from attribution_prompt_variants import resolve_attribution_preset
+    try:
+        _, _, resolved_preset = resolve_attribution_preset(loaded_config)
+    except ValueError:
+        resolved_preset = "michel2_full"
+    config["prompts"]["attribution_preset"] = resolved_preset
 
     # Local/Remote LLM toggle: ensure mode + both profiles are present so the UI
     # can populate the toggle. Migrate older config.json (only had `llm`) by

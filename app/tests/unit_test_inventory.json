@@ -16378,6 +16378,21 @@
     , "tests.test_label_graphify_opencode.LabelGraphifyOpenCodeTests.test_refresh_removes_stale_sig_before_cluster_only_and_preserves_file_mode"
     , "tests.test_label_graphify_opencode.LabelGraphifyOpenCodeTests.test_summaries_rank_by_file_frequency_and_degree_and_skip_docstrings"
   ]
+  , "test_lane_dr_attr_setup": [
+    "tests.test_lane_dr_attr_setup.EmbeddedOpeningMarkPrefixTests.test_both_leading_and_embedded_opening_marks_in_same_row"
+    , "tests.test_lane_dr_attr_setup.EmbeddedOpeningMarkPrefixTests.test_missing_words_still_refuse_prefix_and_normal_quotes_keep_parity"
+    , "tests.test_lane_dr_attr_setup.EmbeddedOpeningMarkPrefixTests.test_preceding_row_with_leading_or_embedded_repeated_opening_mark"
+    , "tests.test_lane_dr_attr_setup.EmbeddedOpeningMarkPrefixTests.test_repeated_opening_mark_never_tags_text_before_it"
+    , "tests.test_lane_dr_attr_setup.LaterQuotationLeadInTagBoundsTests.test_later_quotation_clause_after_tag_with_trailing_quote_does_not_leak"
+    , "tests.test_lane_dr_attr_setup.LaterQuotationLeadInTagBoundsTests.test_later_quotation_lead_in_tag_bounds_across_positions"
+    , "tests.test_lane_dr_attr_setup.LaterQuotationLeadInTagBoundsTests.test_prefix_quotations_never_change_later_lead_in_tag_decision"
+    , "tests.test_lane_dr_attr_setup.LegacyAttributionPresetSetupAndPreviewTests.test_experimental_prompts_save_validation_uses_legacy_variant_when_preset_omitted"
+    , "tests.test_lane_dr_attr_setup.LegacyAttributionPresetSetupAndPreviewTests.test_get_config_and_preview_match_runtime_preset_resolution"
+    , "tests.test_lane_dr_attr_setup.LegacyAttributionPresetSetupAndPreviewTests.test_get_config_resolves_legacy_null_and_removed_attribution_preset"
+    , "tests.test_lane_dr_attr_setup.LegacyAttributionPresetSetupAndPreviewTests.test_preview_reports_no_spurious_preset_change_for_legacy_and_null_prompts"
+    , "tests.test_lane_dr_attr_setup.LegacyAttributionPresetSetupAndPreviewTests.test_setup_js_round_trip_keeps_legacy_null_and_removed_variant_with_zero_spurious_preview_diff"
+    , "tests.test_lane_dr_attr_setup.SharedHypothesisProfileTests.test_uses_shared_hypothesis_profile"
+  ]
   , "test_lane_dr_cast_4865": [
     "tests.test_lane_dr_cast_4865.Issue4865UnclosedGroupAliasTests.test_bare_unspaced_row_before_closed_group_row_stays_clean"
     , "tests.test_lane_dr_cast_4865.Issue4865UnclosedGroupAliasTests.test_closed_cast_row_is_not_absorbed_when_later_row_names_both_labels"
