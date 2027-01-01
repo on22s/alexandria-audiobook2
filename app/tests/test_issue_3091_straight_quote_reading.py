@@ -284,14 +284,16 @@ class VerseLinesTests(_GateCase):
     @given(st.sampled_from(("Go home", "I can’t stay here", "Wait for me at the gate, boy", "All is well")),
            st.sampled_from(("The lamp went out behind Ada.", "Tom sat down on the step and shut the old book.", "Rain fell.")),
            st.integers(30, 76), st.sampled_from(("", "  ")), st.booleans())
+    @example("Wait for me at the gate, boy", "Tom sat down on the step and shut the old book.", 31, "  ", False)
+    @example("Wait for me at the gate, boy", "Tom sat down on the step and shut the old book.", 31, "  ", True)
     def test_a_wrap_between_two_speeches_makes_no_verse(self, first, beat, width, indent, carried):
         """A full line above the mark is a wrap, so a speech that lost its closer before plain narration stays a question."""
         def wrap(words):
             return textwrap.fill(words, width, initial_indent=indent, subsequent_indent=indent)
 
         for lead in range(4 * width):  # move the second mark until the wrap puts it at the start of a line
-            words = "Go, " * (lead // 4) + "N" + "o" * (lead % 4) + ", "
-            paragraph = wrap(f'"{words}{first}. {beat} "Run, all of you, before they shut the gate."')
+            pad = "Go, " * (lead // 4) + "N" + "o" * (lead % 4)
+            paragraph = wrap(f'"{first}, {pad}. {beat} "Run, all of you, before they shut the gate."')
             if '\n' + indent + '"' in paragraph:
                 break
         else:
