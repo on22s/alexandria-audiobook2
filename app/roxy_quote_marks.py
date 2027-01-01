@@ -78,7 +78,7 @@ def _contains_paired_quote(text, start=0, end=None):
             if not _is_inch_mark(text, position, opener):
                 candidate = text.find(closer, position + 1, stop)
                 while (candidate != -1
-                       and _is_inch_mark(text, candidate, closer)):
+                       and _is_inch_mark(text, candidate, closer, inside_speech=True, opener=opener)):
                     candidate = text.find(closer, candidate + 1, stop)
                 if candidate != -1:
                     return True

@@ -52,7 +52,8 @@ from lara_single_quote_marks import (
 )
 
 
-def _paired_quote_intervals(text, start, end, continuations=None, unpaired=None, *, content_marks=(), keep_open_turn=False):
+def _paired_quote_intervals(text, start, end, continuations=None, unpaired=None, *,
+                            content_marks=(), keep_open_turn=False, close_digit_self_pair=False):
     """Return top-level balanced paired-quote `(open, close)` offsets, or None if unbalanced.
 
     The stack is strict unless `continuations` is a list (#2735). Then a
@@ -135,12 +136,14 @@ def _paired_quote_intervals(text, start, end, continuations=None, unpaired=None,
                 was_empty = True
             if char in _SELF_PAIRED:
                 if _is_inch_mark(text, pos, char):
-                    # When locating unpaired stretches, let the continuation
-                    # reading check a possible closer in its speech (#2314).
-                    # Otherwise a real closer after a number exempts the
-                    # speech and its tag from validation (#2815).
-                    if (reading and unpaired is not None and len(stack) == 1
-                            and not _is_inch_mark(text, pos, char, True, opener=text[outer_open])):
+                    # When an outer speech or inner straight quotation is already open,
+                    # a digit-preceded closing mark (`"1984"`) closes that quote rather
+                    # than acting as an inch mark (#2314, #2815, #4776).
+                    if (close_digit_self_pair and stack and stack[-1] == char
+                            and not _is_inch_mark(text, pos, char, True, opener=char)):
+                        stack.pop()
+                    elif (reading and unpaired is not None and len(stack) == 1
+                          and not _is_inch_mark(text, pos, char, True, opener=text[outer_open])):
                         stack.pop()
                     else:
                         continue

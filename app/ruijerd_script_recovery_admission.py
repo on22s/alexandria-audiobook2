@@ -2330,17 +2330,14 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                     bracket_roles=bracket_roles, style=segment_controls[QUOTATION_STYLE_KEY])
                 chunk_analysis = next(item for number, item in enumerate(analyses, 1) if number == failed["chunk"])
             if pass_fallback:
-                # Skip saves the marks' own split. A chunk the run entered
-                # inside a quotation is read with that depth, as generation
-                # reads it; any other chunk is read alone, as before (#2700).
-                marks = (chunk_analysis if chunk_analysis and (
-                            chunk_analysis["initial_depth"] or chunk_analysis.get("html_lines") or "marks" in chunk_analysis
-                            or chunk_analysis.get("tagged_single_speech"))
-                         else analyze_outer_quote_regions(failed["source"]))
+                # Skip saves the marks' own split using the full saved or
+                # book-aware chunk_analysis whenever available (#4773), falling
+                # back to standalone analysis only when no analysis exists (#2700).
+                marks = chunk_analysis if chunk_analysis is not None else analyze_outer_quote_regions(failed["source"])
                 entries = [{"type": r["type"], "text": r["text"].strip(),
                             **({"source_label": r["source_label"]} if r.get("source_label") else {})}
                            for r in get_settled_marks_regions(failed["source"], marks) if r.get("text", "").strip()]
-                if "marks" in marks:
+                if marks.get("marks"):
                     entries = respell_marks(entries, failed["source"])
                 # Skip itself authorizes one intact row for unmarked text
                 # (#3267). Never replace a split or a partially answered unit.

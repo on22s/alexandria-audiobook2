@@ -39,6 +39,7 @@ from roxy_quote_vocabulary import (
     _QUOTED_NAME_OPERAND,
     _QUOTED_NAME_REFERENCE,
     _SOURCE_PREP_STOPS,
+    _TAG_ABBREVIATIONS,
     _UNRESOLVED_SOURCE_HEADS,
     _UNRESOLVED_SOURCE_MODS,
     _WRITTEN_SOURCE_NOUNS,
@@ -234,6 +235,9 @@ def _is_plural_human_form(word_cf):
             or word_cf in _IRREGULAR_HUMAN_PLURALS)
 
 
+_DOTTED_SPEAKER_TITLES = DOTTED_TITLE_PREFIXES | _TAG_ABBREVIATIONS
+
+
 def _is_valid_np_words(words):
     if not words:
         return False
@@ -241,7 +245,7 @@ def _is_valid_np_words(words):
         nfc = _normalize_evidence_text(word)
         if not _is_evidence_word(nfc, allow_period=True, allow_possessive=True):
             return False
-        if nfc.endswith(".") and nfc[:-1].casefold() not in DOTTED_TITLE_PREFIXES:
+        if nfc.endswith(".") and nfc[:-1].casefold() not in _DOTTED_SPEAKER_TITLES:
             return False
     return True
 
@@ -275,13 +279,13 @@ def _is_valid_proper_name_words(words):
             return False
         bare = word.rstrip(".")
         bare_cf = bare.casefold()
-        if word.endswith(".") and bare_cf not in DOTTED_TITLE_PREFIXES:
+        if word.endswith(".") and bare_cf not in _DOTTED_SPEAKER_TITLES:
             return False
         if (_matches_noun_set(bare_cf, _WRITTEN_SOURCE_NOUNS)
                 or bare_cf in _NUMBER_WORDS
                 or (len(bare) == 1 and len(norm_words) > 1 and not word.endswith("."))):
             return False
-    return True
+    return not all(word.endswith(".") for word in norm_words)
 
 
 def _parse_subject_np(words, *, allow_capitalized_det=True):

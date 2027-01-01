@@ -9,6 +9,7 @@ from english_noun_heads import (
 )
 from lazy_regex import lazy_compile
 from dialogue_spans import BLANK_LINE as _BLANK_LINE
+from lara_auto_asides import _is_auto_sentence_dot
 
 from roxy_quote_vocabulary import (
     _CLAUSE_TOKEN_RE,
@@ -92,6 +93,7 @@ from roxy_quote_vocabulary import (
     _STRICT_PLAYBACK_VERB_PAT,
     _SUBJECT_MODAL_RE,
     _SUBJECT_PRONOUNS,
+    _TAG_ABBREVIATIONS,
     _TAG_ADVERBIAL_PHRASE,
     _TAG_OBJECT_PRONOUNS,
     _UNRESOLVED_SOURCE_HEADS,
@@ -294,6 +296,7 @@ from lara_sibling_sources import (
     _get_device_adjacency,
     _get_pronoun_links,
     _get_sibling_source_kind,
+    _is_dotted_title_at,
     _is_live_possessor,
     _is_mixed_sibling_reporting_tag,
     _is_pronoun_for_source,
@@ -358,7 +361,7 @@ _FACADE_NAMES = (
     _SIBLING_TAG_VERB_RE, _SOURCE_ARGUMENT, _SOURCE_CONTRAST_RE, _SOURCE_PREP_STOPS,
     _SOURCE_TAG_VERBS, _SPEAKING_STEP, _SPEECH_WITHDRAWAL_RE, _STRICT_PLAYBACK_PARTICIPLE_PAT,
     _STRICT_PLAYBACK_VERB_PAT, _SUBJECT_MODAL_RE, _SUBJECT_NEGATION_RE, _SUBJECT_PRONOUNS,
-    _TAG_ADVERBIAL_PHRASE, _TAG_OBJECT_PRONOUNS, _TO_GAP, _TRAILING_CONCESSION_RE,
+    _TAG_ABBREVIATIONS, _TAG_ADVERBIAL_PHRASE, _TAG_OBJECT_PRONOUNS, _TO_GAP, _TRAILING_CONCESSION_RE,
     _TRAILING_COORD_RE, _UNIQUE_PERSON_RE, _UNRESOLVED_SOURCE_HEADS, _UNRESOLVED_SOURCE_MODS,
     _UPCOMING_QUOTE_HEAD,
     _UPCOMING_QUOTE_HEAD_RE, _WITHDRAWAL_SUBJECT_SPLIT_RE, _WORDS_TO_GAP, _WRITTEN_SOURCE_NOUNS,
@@ -380,8 +383,8 @@ _FACADE_NAMES = (
     _get_pronoun_links, _get_quantified_subject_words, _get_role_report_fronted_clause,
     _get_sibling_source_kind, _has_asserted_cancel_action, _has_epistemic_uncertainty,
     _has_explicit_clause_subject, _has_named_inanimate_evidence, _has_role_identity,
-    _has_role_identity_pairs, _is_bare_coordinated_source_np, _is_bare_demonstrative,
-    _is_context_attested_human_role, _is_dream_framed_delivery, _is_evidence_lower_word,
+    _has_role_identity_pairs, _is_auto_sentence_dot, _is_bare_coordinated_source_np, _is_bare_demonstrative,
+    _is_context_attested_human_role, _is_dotted_title_at, _is_dream_framed_delivery, _is_evidence_lower_word,
     _is_evidence_upper_initial, _is_inanimate_clause_subject, _is_inanimate_governing_np,
     _is_live_possessor, _is_mixed_sibling_reporting_tag, _is_non_human_role_word,
     _is_observer_negated_inaction_clause, _is_only_other_participant,

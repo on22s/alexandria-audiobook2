@@ -56,12 +56,14 @@ class BookMarks(NamedTuple):
     """A piece of the book, its `copy` in the American style, and the `doubts` that only the reply can settle.
 
     `single` is the text as the reader of single marks saw it, with `‘` or `'` for each opener.
+    `joined_breaks` holds offsets of paragraph breaks inside proven multi-paragraph joined speeches (#4776).
     """
 
     text: str
     copy: str
     doubts: tuple = ()
     single: str = ""
+    joined_breaks: tuple = ()
 
     def get_part(self, start, stop):
         """-> the `BookMarks` of `text[start:stop]`."""
@@ -69,7 +71,8 @@ class BookMarks(NamedTuple):
             doubt._replace(start=doubt.start - start, stop=min(doubt.stop, stop) - start,
                            ends=tuple(at - start for at in doubt.ends if at < stop), runs_on=doubt.runs_on or doubt.stop > stop,
                            inner=tuple((first - start, last - start) for first, last in doubt.inner if last < stop))
-            for doubt in self.doubts if start <= doubt.start < stop), self.single[start:stop])
+            for doubt in self.doubts if start <= doubt.start < stop), self.single[start:stop],
+            tuple(at - start for at in self.joined_breaks if start < at < stop))
 
 
 def _is_opener_shaped(text, at):
@@ -346,14 +349,10 @@ def _drop_added_closer(row, number, places, starts):
     return row
 
 
-def get_reply_reading(marks, rows):
-    """-> (copy, rows, wrong): `marks.copy` with the ends that the reply gives the doubtful speeches, and the reply in its marks.
-
-    A speech row of the result has no outer marks. `wrong` is the first row that ends such a speech where the marks of the
-    book do not allow it, or None.
-    """
+def _get_reply_reading_with_breaks(marks, rows):
+    """-> (copy, rows, wrong, joined_breaks) with `marks.joined_breaks` remapped across any inserted closers."""
     if not isinstance(rows, list) or not all(isinstance(row, dict) and isinstance(row.get("text"), str) for row in rows):
-        return marks.copy, rows, None
+        return marks.copy, rows, None, marks.joined_breaks
     copy, wrong = list(marks.copy), None
     letters = _get_letter_places(rows, marks.text)
     places = _get_mark_places(rows, marks.text, letters)
@@ -375,7 +374,21 @@ def get_reply_reading(marks, rows):
         # The chunk ends behind an opener. The words of that speech are in the next chunk, so a reply needs no mark for it.
         copy[last] = " "
         rows = [*rows[:-1], {**rows[-1], "text": rows[-1]["text"].rstrip().removesuffix("“")}]
-    return "".join(copy), rows if wrong is not None else [_strip_outer_marks(row) for row in rows], wrong
+    if marks.joined_breaks and marks.doubts:
+        offsets = list(itertools.accumulate(map(len, copy), initial=0))
+        joined_breaks = tuple(offsets[at] for at in marks.joined_breaks if at < len(copy))
+    else:
+        joined_breaks = marks.joined_breaks
+    return "".join(copy), rows if wrong is not None else [_strip_outer_marks(row) for row in rows], wrong, joined_breaks
+
+
+def get_reply_reading(marks, rows):
+    """-> (copy, rows, wrong): `marks.copy` with the ends that the reply gives the doubtful speeches, and the reply in its marks.
+
+    A speech row of the result has no outer marks. `wrong` is the first row that ends such a speech where the marks of the
+    book do not allow it, or None.
+    """
+    return _get_reply_reading_with_breaks(marks, rows)[:3]
 
 
 def get_saved_reading(chunks, marks, rows, counts=None):
@@ -398,10 +411,11 @@ def get_saved_reading(chunks, marks, rows, counts=None):
             stop = bisect.bisect_left(letters, goal, start)
             if stop > len(rows) or stop > start and goal - letters[stop - 1] < letters[stop] - goal:
                 stop -= 1
-        copy, read, wrong = get_reply_reading(found, rows[start:stop]) if found else (None, rows[start:stop], None)
+        copy, read, wrong, joined_breaks = (
+            _get_reply_reading_with_breaks(found, rows[start:stop]) if found else (None, rows[start:stop], None, ()))
         if wrong is not None:
             return None
-        copies.append(copy and BookMarks(copy, copy))
+        copies.append(copy and BookMarks(copy, copy, joined_breaks=joined_breaks))
         result += read
         start = stop
     return copies, result

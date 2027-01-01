@@ -80,6 +80,7 @@ from roxy_single_quote_spans import (
     DashSpeech,
     OpenSpeech,
     _agrees_with_open_turn,
+    _ends_on_speech_punctuation,
     _follows_sentence_end,
     _get_adopted_single_quote_spans,
     _get_auto_quote_gate_spans,
@@ -180,10 +181,10 @@ def _get_text_without_marks(text, marks):
 
 
 def _get_joined_paragraphs(text, spans):
-    """-> {opener: the ranges of its paragraphs} for each of `spans` that goes on behind a blank line (#3191)."""
+    """-> {opener: the ranges of its paragraphs} for each of `spans` that goes on behind a blank line (#3191, #4776)."""
     joined = {}
     for opener, start, end, _ in spans:
-        gaps = [gap.span() for gap in _iter_single_quote_paragraph_ends(text, start, end)]
+        gaps = [gap.span() for gap in _BLANK_LINE.finditer(text, start, end)]
         if gaps and not _SCENE_BREAK_RE.search(text, start, end):
             joined[opener] = list(zip([start, *(stop for _, stop in gaps)], [*(first for first, _ in gaps), end], strict=True))
     return joined
@@ -218,7 +219,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                                 earlier_reading=_UNSET_READING, is_copy=False, before_post_carry=False,
                                 before_asked_her=False, before_label_doubts=False, straight_close_ahead=False,
                                 lexical_dash_singles=None, line_width=None, before_paragraph_join=False,
-                                joins_paragraphs=False, follows_pair=False, reading_policy=None):
+                                joins_paragraphs=False, follows_pair=False, reading_policy=None,
+                                joined_breaks=()):
     """Split source into narrator/spoken regions using outer quote boundaries.
 
     Curly quotes may be nested. Some source dialogue also uses an inner opening
@@ -263,6 +265,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         context["before_asked_her"] = True
     if before_label_doubts:
         context["before_label_doubts"] = True
+    if joined_breaks:
+        context["joined_breaks"] = tuple(joined_breaks)
     is_current = joins_paragraphs or not (before_paragraph_join
                                           or earlier_reading or before_post_carry or before_asked_her)
     if not is_current:
@@ -1330,6 +1334,10 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         # separator (#2568). Its known closer still bounds the speech.
         if (depth and open_single_close is None and char.isspace()
                 and (blank := _BLANK_LINE.match(text, index))):
+            if joined_breaks and index in joined_breaks:
+                current.append(blank.group())
+                skip_until = blank.end()
+                continue
             flush()
             following = blank.end()
             while following < len(text) and text[following].isspace():
@@ -1800,6 +1808,13 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         # A row can put a space between these paragraphs and still keep the marks inside them. Skip saves this split too.
         result.update(joined_single_quote_paragraphs=True,
                       quoted_term_ranges=[part for parts in joined.values() for part in parts], tagged_single_speech=True)
+    elif joined_breaks and is_copy:
+        copy_joined = _get_joined_paragraphs(
+            text, [(start, start + 1, end, end) for start, end, _ in outer_pairs
+                   if any(start < at < end for at in joined_breaks)])
+        if copy_joined:
+            result.update(joined_single_quote_paragraphs=True,
+                          quoted_term_ranges=[part for parts in copy_joined.values() for part in parts])
     if exact_siblings:
         result["exact_sibling_regions"] = True
     reply_decides = {start for start, *_ in open_ranges}
@@ -1963,6 +1978,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             if later_reading:
                 hint_options.update(speeches=single_speeches, open_ranges=open_ranges, adopted=opened_single_spans,
                                     is_copy=is_copy, before_asked_her="before_asked_her" in context)
+            if joined_breaks:
+                hint_options["joined_breaks"] = joined_breaks
             pairing_text = text
             if later_reading:
                 # Without these marks the others pair, so each quotation keeps its role (#4541, #3091, #4597).
@@ -2053,7 +2070,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             result["reads_post_carry"] = True
         if (single_outer and not (uncertain_single or result.get("exact_sibling_regions"))
                 and not (nested_single and older_marks == BEFORE_LATER_MARKS)):
-            reading = _get_tagged_single_reading(text, result, single_outer)
+            reading = _get_tagged_single_reading(text, result, single_outer, joins_paragraphs=is_current)
             if before_post_carry and nested_single:
                 # Before #4536 a turn that holds a quotation took the tag from the other turns. Quotes mode saved that split.
                 # A reply of the model cannot narrate a tagged turn.
@@ -2064,6 +2081,15 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                 result["older_tagged_single_regions"] = reading["regions"]
             elif not before_post_carry:
                 result.update(reading)
+                if (is_current and not result.get("joined_single_quote_paragraphs")
+                        and (reading.get("tagged_single_speech") or reading.get("tagged_single_regions"))):
+                    joined_all = _get_joined_paragraphs(text, _all_single_spans)
+                    if joined_all:
+                        result["joined_single_quote_paragraphs"] = True
+                        result["quoted_term_ranges"] = [
+                            *result.get("quoted_term_ranges", ()),
+                            *(part for parts in joined_all.values() for part in parts),
+                        ]
     if auto_quote_roles is True:
         if later_reading:
             result["later_quote_reading"] = True
@@ -2092,15 +2118,20 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     return result
 
 
-def _get_tagged_single_reading(text, analysis, single_outer):
+def _get_tagged_single_reading(text, analysis, single_outer, *, joins_paragraphs=False):
     """-> the fields for single quotes outside Auto that a reporting tag makes speech, or a phrase makes a term (#3215).
 
     Where other marks split the chunk, single quotes are a second convention: a tagged one is speech and any other one
     stays narration. Where they are the chunk's only marks, they can be the book's own marks for speech, and most of its
     speeches have no tag. Then only a tag or a narrated term settles a quotation, and the model decides the others.
     """
+    def iter_regions(regions):
+        if _iter_single_quote_regions is _default_iter_single_quote_regions:
+            return _iter_single_quote_regions_impl(text, regions, joins_paragraphs=joins_paragraphs)
+        return _iter_single_quote_regions(text, regions)
+
     if analysis["regions"]:
-        parts = [part for _, part in _iter_single_quote_regions(text, analysis["regions"])]
+        parts = [part for _, part in iter_regions(analysis["regions"])]
         if parts == analysis["regions"]:
             return {}
         # The unmarked sentence before a verified restart may be
@@ -2109,6 +2140,13 @@ def _get_tagged_single_reading(text, analysis, single_outer):
         if restart and restart[1] == 0 and parts[0]["text"] == text[:restart[0]].strip():
             parts[0] = dict(parts[0], type="NARRATOR")
         reading = {"tagged_single_speech": True, "reads_post_carry": True, "regions": parts}
+        if any(
+            part["type"] == "SPOKEN" and part not in analysis["regions"]
+            and _BLANK_LINE.search(part["text"])
+            and not _ends_on_speech_punctuation(part["text"], 0, len(part["text"]))
+            for part in parts
+        ):
+            reading["uncertain_single_quoted_speech"] = True
         if len(analysis["regions"]) == 1 and not (analysis["initial_depth"] or analysis["final_depth"]) and any(
                 repair["code"] == "ignored_unmatched_close_quote" for repair in analysis["repairs"]):
             # Only the tags split this chunk. Its stray closer can still have left speech in narration (#2700).
@@ -2117,7 +2155,7 @@ def _get_tagged_single_reading(text, analysis, single_outer):
     if analysis["initial_depth"] or analysis["final_depth"]:
         return {}
     source = [{"type": "NARRATOR", "text": text.strip()}]
-    parts = [part for _, part in _iter_single_quote_regions(text, source)]
+    parts = [part for _, part in iter_regions(source)]
     roles, at = [], 0
     for part in parts:
         at = text.index(part["text"], at)
@@ -2521,14 +2559,16 @@ def _get_single_quote_context(raw, opener, closer, *, cursor=0, has_next=False, 
     return prefix, suffix, has_neighbor, suffix_truncated
 
 
-def _iter_tagged_single_regions(region, in_speech, *, has_next, next_continues=False):
+def _iter_tagged_single_regions(region, in_speech, *, has_next, next_continues=False,
+                                joins_paragraphs=False, has_paired_outside=False):
     """Assign independently tagged single quotes their own speech spans."""
     raw = region["text"]
     if not any(mark in raw for mark in _SINGLE_QUOTE_OPEN_CLOSE):
         yield region
         return
     cursor = 0
-    for opener, start, end, closer in get_unambiguous_single_quoted_speech_spans(raw):
+    for opener, start, end, closer in get_unambiguous_single_quoted_speech_spans(
+            raw, joins_paragraphs=joins_paragraphs, follows_pair=joins_paragraphs and has_paired_outside):
         body = raw[start:end]
         prefix, suffix, has_neighbor, suffix_truncated = _get_single_quote_context(
             raw, opener, closer, cursor=cursor, has_next=has_next, next_continues=next_continues, body=body)
@@ -2562,10 +2602,11 @@ def _iter_tagged_single_regions(region, in_speech, *, has_next, next_continues=F
         yield {"type": "NARRATOR", "text": tail}
 
 
-def _iter_single_quote_regions(source_text, source_regions, in_speech=None):
+def _iter_single_quote_regions_impl(source_text, source_regions, in_speech=None, *, joins_paragraphs=False):
     """Yield the original region index and each part split at a tagged single quotation."""
     source_cursor = 0
     has_single_openers = any(mark in source_text for mark in _SINGLE_QUOTE_OPEN_CLOSE)
+    has_paired_outside = any(region["type"] == "SPOKEN" for region in source_regions)
     for idx, region in enumerate(source_regions):
         raw = region["text"]
         source_at = source_text.find(raw, source_cursor) if has_single_openers else -1
@@ -2583,9 +2624,20 @@ def _iter_single_quote_regions(source_text, source_regions, in_speech=None):
                                   and source_text[after:after + 1] in _PAIR_OPENERS
                                   and source_text.startswith(next_body, after + 1)
                                   and not _BLANK_LINE.search(source_text, source_cursor, after))
-            parts = _iter_tagged_single_regions(region, in_speech, has_next=next_is_spoken,
-                                                next_continues=next_continues)
+            parts = _iter_tagged_single_regions(
+                region, in_speech, has_next=next_is_spoken,
+                next_continues=next_continues,
+                joins_paragraphs=joins_paragraphs,
+                has_paired_outside=has_paired_outside)
             for part in parts:
                 yield idx, part
         else:
             yield idx, region
+
+
+def _iter_single_quote_regions(source_text, source_regions, in_speech=None):
+    """Yield the original region index and each part split at a tagged single quotation."""
+    return _iter_single_quote_regions_impl(source_text, source_regions, in_speech)
+
+
+_default_iter_single_quote_regions = _iter_single_quote_regions

@@ -16689,6 +16689,26 @@
     , "tests.test_lane_ul_cast_prov.Issue4788PerformanceAndParityTests.test_skip_redundant_preview_when_joined_equals_rows_and_when_prior_empty"
     , "tests.test_lane_ul_cast_prov.Issue4788PerformanceAndParityTests.test_titled_unowned_leads_stay_linear_and_pass_order_matches_base"
   ]
+  , "test_lane_ul_q_parity": [
+    "tests.test_lane_ul_q_parity.CompactGuillemetParityTests.test_compact_system_row_with_guillemets_still_passes"
+    , "tests.test_lane_ul_q_parity.CompactGuillemetParityTests.test_property_compact_guillemet_live_resume_and_recovery_agree"
+    , "tests.test_lane_ul_q_parity.CompactGuillemetParityTests.test_uses_shared_hypothesis_profile"
+    , "tests.test_lane_ul_q_parity.SingleQuoteFollowUpTests.test_case1_system_cannot_claim_tagged_joined_single_quoted_speech"
+    , "tests.test_lane_ul_q_parity.SingleQuoteFollowUpTests.test_case2_single_quote_style_book_joins_multi_paragraph_speech_in_auto"
+    , "tests.test_lane_ul_q_parity.SingleQuoteFollowUpTests.test_case3_digit_before_closing_inner_double_quote_joins_while_real_inches_stay_inches"
+    , "tests.test_lane_ul_q_parity.SingleQuoteFollowUpTests.test_case4_two_paragraph_single_quote_speech_without_inner_double_quotes"
+    , "tests.test_lane_ul_q_parity.SingleQuoteFollowUpTests.test_case5_u2029_without_comma_and_titled_subject_without_comma"
+    , "tests.test_lane_ul_q_parity.SingleQuoteFollowUpTests.test_property_joined_single_quote_titles_years_and_gaps"
+    , "tests.test_lane_ul_q_parity.SkipChunkAnalysisPreservationTests.test_get_settled_marks_regions_handles_marks_none_safely"
+    , "tests.test_lane_ul_q_parity.SkipChunkAnalysisPreservationTests.test_skip_preserves_chunk_analysis_without_four_narrow_flags"
+    , "tests.test_lane_ul_q_parity.SkipChunkAnalysisPreservationTests.test_skip_uses_passed_chunk_analysis_for_reads_settled_marks_without_marks_hack"
+    , "tests.test_lane_ul_q_parity.Step1CheckpointResumeParityTests.test_case1_quotes_accepts_own_unclosed_quote_save_on_exact_and_live_checks"
+    , "tests.test_lane_ul_q_parity.Step1CheckpointResumeParityTests.test_case2_quotes_refuses_narrated_speaker_cue_flipped_to_spoken"
+    , "tests.test_lane_ul_q_parity.Step1CheckpointResumeParityTests.test_case3_resume_refuses_narrated_pause_behind_system_pause_keeping_quotes"
+    , "tests.test_lane_ul_q_parity.Step1CheckpointResumeParityTests.test_case4_lexical_plain_said_live_and_marked_resume_agree"
+    , "tests.test_lane_ul_q_parity.Step1CheckpointResumeParityTests.test_case5_counted_resume_covers_older_quotes_and_lexical_readings_only_when_unmarked"
+    , "tests.test_lane_ul_q_parity.Step1CheckpointResumeParityTests.test_marked_cut_crossing_resume_refuses_merged_narration_and_speech"
+  ]
   , "test_lane_ul_q_version": [
     "tests.test_lane_ul_q_version.ExplicitReadingPolicyOptionsTests.test_explicit_reading_policy_threads_through_readers_and_gate"
     , "tests.test_lane_ul_q_version.ExplicitReadingPolicyOptionsTests.test_narrated_term_dash_index_cache_isolates_different_reading_policies"

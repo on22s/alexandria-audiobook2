@@ -117,7 +117,7 @@ class SingleQuoteBoundaryTests(unittest.TestCase):
             chunk = f"‘He said “run” and ran.\n\n{tail} “Fine,” Ma said."
             with self.subTest(tail=tail):
                 self.assertFalse(any(start == 0 for start, *_ in pq.get_single_quoted_speech_spans(chunk, joins_paragraphs=True)))
-        for chunk in ("‘Hello.\n\nWe left,’ she said. “Fine.”", "He read ‘Say “go”.\n\nWe left,’ twice. “Fine.”",
+        for chunk in ("‘Hello.\n\nWe left.’ “Fine.”", "He read ‘Say “go”.\n\nWe left,’ twice. “Fine.”",
                       "‘He said “go”.\n\n* * *\n\nWe left,’ she said. “Fine.”"):
             self.assertEqual([], pq.get_single_quoted_speech_spans(chunk, joins_paragraphs=True))
         chunk = "‘He said “go”.\n\nWe left,’ she said. “Fine.”"
