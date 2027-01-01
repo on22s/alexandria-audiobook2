@@ -46,6 +46,7 @@ NOT_INSTALLED = {
     "argostranslate": "the user adds it for translated editions",
     "bs4": "requirements-preparer.txt",
     "ebooklib": "requirements-preparer.txt",
+    "gliner": "only for cast_list.py --gliner-audit",
     "intervaltree": "requirements-preparer.txt",
     "llama_cpp": "llama_cpp.js builds it for the GPU",
     "lxml": "requirements-preparer.txt, through EbookLib",

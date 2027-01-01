@@ -186,7 +186,7 @@ class DeptryConfigTests(unittest.TestCase):
         platform = {'torch', 'torchaudio', 'triton', 'qwen_tts', 'qwen_asr', 'llama_cpp'}
         self.assertEqual(platform | {'pyloudnorm'}, set(ignored['DEP003']))
         self.assertEqual({'triton', 'qwen_tts', 'qwen_asr', 'llama_cpp', 'argostranslate',
-                          'pyloudnorm', 'mlx', 'mlx_audio', 'booknlp'},
+                          'pyloudnorm', 'mlx', 'mlx_audio', 'booknlp', 'gliner'},
                          set(ignored['DEP001']))
         # The #3425 packages stay live.
         for package in ('safetensors', 'huggingface_hub', 'tokenizers', 'psutil'):

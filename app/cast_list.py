@@ -172,6 +172,8 @@ def main(argv=None):
                         help="Maximum source characters per paragraph-aligned window, including separators; "
                              "paragraphs longer than this limit are split into bounded chunks. "
                              "Excludes roster/instructions")
+    parser.add_argument("--gliner-audit", action="store_true",
+                        help="Check candidates with optional GLiNER small-v2.1 (downloads weights on first use)")
     parser.add_argument("--source-name", help="Original upload basename for discovery provenance")
     parser.add_argument("--source-sha256", help="Refuse if the selected source identity changed")
     parser.add_argument("--batch-config-sha256", help=argparse.SUPPRESS)
@@ -361,6 +363,22 @@ def main(argv=None):
             failures = ", ".join(f"{w['window']} ({w['reason']})" for w in refused)
             _print_safe(f"Partial cast saved to {os.path.basename(partial)}. Refused windows: {failures}.")
             return 1
+        if args.gliner_audit:
+            from therese_gliner_audit import MODEL_ID, audit_candidates
+            try:
+                audit = audit_candidates(text, cast)
+            except ValueError:
+                provenance["gliner_audit"] = {
+                    "model": MODEL_ID,
+                    "status": "skipped (invalid or oversized input)",
+                    "excluded": [],
+                }
+                _print_safe("GLiNER audit skipped: invalid or oversized input.")
+            else:
+                excluded = audit.excluded
+                provenance["gliner_audit"] = {"model": MODEL_ID, "status": audit.status, "excluded": list(excluded)}
+                cast = [row for row in cast if row["name"] not in excluded]
+                _print_safe(f"GLiNER audit: {audit.status}. Excluded {len(excluded)} candidate(s).")
         save_cast_list(args.out, cast, provenance, source_guard=require_current_source)
     except _CastAdmissionError as exc:
         if not cast:

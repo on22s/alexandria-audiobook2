@@ -510,6 +510,7 @@ include = [
     "app/talhand_retained_source.py",
     "app/task_ownership.py",
     "app/text_diff.py",
+    "app/therese_gliner_audit.py",
     "app/three_pass_run_spec.py",
     "app/tight_selection.py",
     "app/time_unit_suite.py",
