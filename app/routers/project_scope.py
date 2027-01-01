@@ -2,6 +2,7 @@
 from json_depth import SCRIPT_MAX_JSON_DEPTH, loads_bounded
 import asyncio
 from pathlib import Path
+from typing import Any
 from core import ScriptJSONRoute
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -47,12 +48,16 @@ def _get_public_preview(plan):
         'notice':'Exact wording and retained UIDs stay. Cast, audio, history and older exports stay on disk; timelines shift with retained rows. Older exports require rebuilding. One exact undo is retained until later edits invalidate it or you discard it.'}
 
 
-def _run_scope_operation(operation, request=None):
+def _run_scope_operation(operation, request: Any = None):
     try:
         with translate_voice_storage_errors(book=True), ensure_scope_admission(DATA_DIR):
+            if operation=='undo_status':return get_source_scope_undo_status(DATA_DIR)
+            if operation not in ('preview','apply','undo','discard','entries'):
+                raise ValueError('Unknown source-scope operation.')
+            if request is None:
+                raise TypeError('Source-scope operation requires a request.')
             if operation=='preview':return _get_public_preview(get_scope_preview(DATA_DIR,request.start_entry))
             if operation=='apply':return apply_source_scope(DATA_DIR,request.start_entry,request.expected_revision)
-            if operation=='undo_status':return get_source_scope_undo_status(DATA_DIR)
             if operation=='undo':return apply_source_scope_undo(DATA_DIR,request.expected_revision)
             if operation=='discard':return discard_source_scope_undo(DATA_DIR,request.expected_revision)
             if operation=='entries':
@@ -69,7 +74,6 @@ def _run_scope_operation(operation, request=None):
                         next_offset=index;break
                     result.append({'start_entry':index,'label':f"{index+1}. {row.get('speaker','')}: {text[:180]}"})
                 return {'entries':result,'next_offset':next_offset,'total_entries':len(rows)}
-            raise ValueError('Unknown source-scope operation.')
     except (ValueError,OSError,RecursionError) as error:
         raise HTTPException(status_code=409,detail=str(error)[:500]) from error
 

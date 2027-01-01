@@ -53,6 +53,7 @@ from collections import Counter
 from functools import cache, partial
 from itertools import chain, groupby, islice, takewhile
 from pathlib import PurePosixPath
+from typing import Any
 from urllib.parse import unquote
 
 import source_normalization
@@ -553,7 +554,8 @@ def _build_matching_book(script_entries, **inputs):
     from speech_text import SAVED_SPEECH_READINGS, SPEECH_BEFORE_4343, get_speech_normalization
     texts = {}
     inputs["get_source_texts"] = cache(partial(_get_source_texts, inputs["retained_epub_bytes"]))
-    today = _matched_book.set((True, texts))
+    matched_book: Any = _matched_book
+    today = matched_book.set((True, texts))
     try:
         return _build_from_either_html(script_entries=script_entries, **inputs), script_entries
     except _ExportCancelledError:
@@ -562,7 +564,7 @@ def _build_matching_book(script_entries, **inputs):
         has_redundant_copyright = any(_REDUNDANT_COPYRIGHT_RE.search(text) for text in texts)
         if has_redundant_copyright:
             verbalized = _VerbalizedCopyrightTexts(True)
-            _matched_book.set((True, verbalized))
+            matched_book.set((True, verbalized))
             try:
                 return _build_from_either_html(script_entries=script_entries, **inputs), script_entries
             except _ExportCancelledError:
@@ -578,7 +580,7 @@ def _build_matching_book(script_entries, **inputs):
             former_texts = {text: get_speech_normalization(text, reading)["text"] for text in texts}
             if (former, former_texts) == (script_entries, texts):
                 continue
-            _matched_book.set((reading, former_texts))
+            matched_book.set((reading, former_texts))
             try:
                 return _build_from_either_html(script_entries=former, **inputs), former
             except _ExportCancelledError:
@@ -586,7 +588,7 @@ def _build_matching_book(script_entries, **inputs):
             except ValueError:
                 if (has_redundant_copyright
                         or any(_REDUNDANT_COPYRIGHT_RE.search(text) for text in former_texts)):
-                    _matched_book.set((reading, _VerbalizedCopyrightTexts(reading)))
+                    matched_book.set((reading, _VerbalizedCopyrightTexts(reading)))
                     try:
                         return _build_from_either_html(script_entries=former, **inputs), former
                     except _ExportCancelledError:
@@ -596,7 +598,7 @@ def _build_matching_book(script_entries, **inputs):
                 continue
         raise
     finally:
-        _matched_book.reset(today)
+        matched_book.reset(today)
 
 
 def _build_from_either_html(*, retained_epub_bytes, cancel_check=None, **options):
@@ -713,7 +715,7 @@ def _has_changed_ruby_words(ruby, policy, visible_readings, *, skip_titles, in_s
 def _has_decomposed_segment_reading(segment, excluded, inherited):
     """Join visible text inside each rt, including tails of omitted children."""
     skip_titles = bool(segment.get("skip_titles"))
-    reading = None
+    reading: list[str] | None = None
     candidates = set()
 
     def check(node, policy, in_svg, in_ruby, parent_visible):
@@ -741,7 +743,7 @@ def _has_decomposed_segment_reading(segment, excluded, inherited):
             if visible and reading is not None and child.tail:
                 reading.append(child.tail)
         if starts_reading:
-            if _is_new_kana_reading("".join(reading)):
+            if reading is not None and _is_new_kana_reading("".join(reading)):
                 candidates.add(node)
             reading = None
         if outer_ruby and candidates:

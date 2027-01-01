@@ -16,6 +16,7 @@ import sys
 import tempfile
 import time
 from types import SimpleNamespace
+from typing import Any
 import uuid
 
 from check_shard_reports import get_report_seconds, get_shard_report_errors
@@ -209,6 +210,8 @@ def get_source_paths(repo):
 
 
 def capture_source_files(repo, names, algorithm, *, overlay=None, entries=None):
+    if overlay is not None and entries is None:
+        raise ValueError('Snapshot overlay capture requires git index entries')
     manifest = {}
     for name in names:
         path = repo / name
@@ -229,7 +232,7 @@ def capture_source_files(repo, names, algorithm, *, overlay=None, entries=None):
             hasher = hashlib.new(algorithm, f'blob {size}\0'.encode())
             target = None
             try:
-                if overlay is not None and entries[name][1] != entries[name][2]:
+                if overlay is not None and entries is not None and entries[name][1] != entries[name][2]:
                     destination = overlay / name
                     destination.parent.mkdir(parents=True, exist_ok=True)
                     target = destination.open('wb')
@@ -891,7 +894,7 @@ def run_local_unit_tests(repo, *, workers, shard_count=LOCAL_SHARDS, report_dir=
         raise ValueError('Clean CI workers require a matrix shard')
     if census is not None and (not clean_ci or census not in ('full', 'sparse')):
         raise ValueError('The census requires a clean full or sparse checkout')
-    sparse = clean_ci and (census == 'sparse' if census else ci_shard[0] != 1)
+    sparse = clean_ci and (census == 'sparse' if census else (ci_shard is not None and ci_shard[0] != 1))
     if type(workers) is not int or workers < 0 or type(shard_count) is not int or shard_count < 1:
         raise ValueError('Worker count must be nonnegative and shard count positive')
     if timeout is not None and (not isinstance(timeout, (int, float)) or isinstance(timeout, bool)
@@ -982,7 +985,7 @@ def run_local_unit_tests(repo, *, workers, shard_count=LOCAL_SHARDS, report_dir=
             print(f'Local unit execution: workers={workers}, partitions={count}, GPU devices hidden', flush=True)
             protected_common = os.fsdecode(run_git(
                 repo, 'rev-parse', '--path-format=absolute', '--git-common-dir')).strip()
-            if workers:
+            if workers and snapshot is not None:
                 manifest = register_run(repo, artifacts, expected_ids, count, snapshot_commit=snapshot['commit'])
                 ownerships = {entry['path']: entry for entry in
                               json.loads(manifest.read_text(encoding='utf-8'))['ownership']}
@@ -1005,7 +1008,7 @@ def run_local_unit_tests(repo, *, workers, shard_count=LOCAL_SHARDS, report_dir=
                         command.extend(['--shard', parent_spec, '--worker', spec])
                     elif workers:
                         command.extend(['--shard', spec])
-                    job = dict(process=None, directory=directory, receipt=receipt_path,
+                    job: dict[str, Any] = dict(process=None, directory=directory, receipt=receipt_path,
                                spec=spec, ci_shard=parent_spec, worktree=path, log_path=log_path, log=None,
                                notice=notice, started=time.monotonic(), closed=False,
                                ownership=ownerships.get(str(path)))
@@ -1150,7 +1153,8 @@ def run_local_unit_tests(repo, *, workers, shard_count=LOCAL_SHARDS, report_dir=
           f"unexpected_successes={result['unexpected_successes']}; "
           f"counts_complete={result['counts_complete']}; {result['status']}; report: {artifacts / 'aggregate.json'}", flush=True)
     if interrupted is not None:
-        interrupted.result = result
+        interrupted_error: Any = interrupted
+        interrupted_error.result = result
         raise interrupted
     return result
 

@@ -6,7 +6,7 @@ import json
 import os
 from json_depth import SCRIPT_MAX_JSON_DEPTH
 from book_state_transaction import ensure_book_state, get_book_snapshot, get_book_snapshot_token
-from typing import Dict, Optional
+from typing import Any, Dict, Optional
 from fastapi import HTTPException
 from config_settings import load_app_config
 from voice_config_store import ensure_voice_config_storable, get_voice_config_write_options
@@ -133,9 +133,10 @@ def _suggest_voices_impl(request: SuggestVoicesRequest):
         book_id = get_active_book_id()
         line_counts = _get_suggestion_line_counts()
         if request.state_version:
-            if len(request.characters or []) != 1:
+            state_characters = request.characters or []
+            if len(state_characters) != 1:
                 raise HTTPException(status_code=409, detail="State suggestions require the current book and one character")
-            speaker = request.characters[0]
+            speaker = state_characters[0]
             target = require_current_state_target(speaker, request.state_version, request.book_token,
                                                   script=script, snapshot_token=book_token)
             _, speaker_entry = get_voice_card_entry(voice_config, speaker, same_person_only=True)
@@ -194,7 +195,7 @@ def _suggest_voices_impl(request: SuggestVoicesRequest):
     selection_provided = bool(entries)
     requested = {name.strip() for name in entries
                  if get_normalized_speaker_label(name)}
-    characters = {}
+    characters: dict[str, dict[str, Any]] = {}
     ordered_names = get_cast_importance_order(
         [name for name in samples if not selection_provided or name in requested],
         {name: len(lines) for name, lines in samples.items()})
@@ -609,7 +610,7 @@ def _apply_voice_suggestions(suggestions: Dict[str, dict], cast_name: Optional[s
                     }
                     voice_config[character] = cfg
 
-                    if cast_name:
+                    if cast_name and pools is not None:
                         try:
                             key = get_cast_member_key(character, book_id)
                         except ValueError as e:

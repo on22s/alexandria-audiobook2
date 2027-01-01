@@ -13,6 +13,7 @@ import zipfile
 import xml.etree.ElementTree as ET
 from functools import partial
 from html import unescape
+from typing import Any
 
 import utils  # inserts the repo root on sys.path for alexandria_alignment users
 from alexandria_alignment import (
@@ -747,9 +748,10 @@ def get_serialized_xml(root):
     ElementTree calls itself for each level, so a page with 1,000 nested
     elements raised ``RecursionError``.
     """
-    qnames, namespaces = ET._namespaces(root)
+    et_internal: Any = ET
+    qnames, namespaces = et_internal._namespaces(root)
     declarations = ''.join(
-        f' xmlns{":" + prefix if prefix else ""}="{ET._escape_attrib(uri)}"'
+        f' xmlns{":" + prefix if prefix else ""}="{et_internal._escape_attrib(uri)}"'
         for uri, prefix in sorted(namespaces.items(), key=lambda item: item[1]))
     parts = []
     pending = [root]
@@ -758,7 +760,7 @@ def get_serialized_xml(root):
         if isinstance(node, str):
             parts.append(node)
             continue
-        tail = ET._escape_cdata(node.tail) if node.tail else ''
+        tail = et_internal._escape_cdata(node.tail) if node.tail else ''
         raw_tag = node.tag
         if raw_tag is ET.Comment:
             parts.append(f'<!--{node.text}-->{tail}')
@@ -769,7 +771,7 @@ def get_serialized_xml(root):
         tag = qnames[raw_tag.text if isinstance(raw_tag, ET.QName) else raw_tag]
         if tag is None:
             if node.text:
-                parts.append(ET._escape_cdata(node.text))
+                parts.append(et_internal._escape_cdata(node.text))
             if tail:
                 pending.append(tail)
             pending.extend(reversed(node))
@@ -778,10 +780,10 @@ def get_serialized_xml(root):
         for key, value in node.items():
             if isinstance(key, ET.QName):
                 key = key.text
-            escaped = qnames[value.text] if isinstance(value, ET.QName) else ET._escape_attrib(value)
+            escaped = qnames[value.text] if isinstance(value, ET.QName) else et_internal._escape_attrib(value)
             parts.append(f' {qnames[key]}="{escaped}"')
         if node.text or len(node):
-            parts.append('>' + ET._escape_cdata(node.text or ''))
+            parts.append('>' + et_internal._escape_cdata(node.text or ''))
             pending.append(f'</{tag}>{tail}')
             pending.extend(reversed(node))
         else:

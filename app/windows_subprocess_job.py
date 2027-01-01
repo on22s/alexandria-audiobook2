@@ -4,6 +4,7 @@ import functools
 import subprocess
 import threading
 import time
+from typing import Any
 
 
 class _BasicLimits(ctypes.Structure):
@@ -44,7 +45,8 @@ class _Accounting(ctypes.Structure):
 
 def get_windows_job_api():
     """Load typed native operations only when running on Windows."""
-    api = ctypes.WinDLL('kernel32', use_last_error=True)
+    ctypes_api: Any = ctypes
+    api = ctypes_api.WinDLL('kernel32', use_last_error=True)
     signatures = {
         'CreateJobObjectW': ([ctypes.c_void_p, ctypes.c_wchar_p], ctypes.c_void_p),
         'SetInformationJobObject': ([ctypes.c_void_p, ctypes.c_int,
@@ -66,8 +68,9 @@ def get_windows_job_api():
 
 
 def raise_windows_job_error(operation):
-    error = ctypes.get_last_error()
-    raise OSError(error, f'{operation} failed: {ctypes.FormatError(error)}')
+    ctypes_api: Any = ctypes
+    error = ctypes_api.get_last_error()
+    raise OSError(error, f'{operation} failed: {ctypes_api.FormatError(error)}')
 
 
 def get_windows_job_active_process_count(api, handle=None):
@@ -149,7 +152,8 @@ class WindowsSubprocessJob:
             information = ProcessIds()
             success = self.api.QueryInformationJobObject(
                 self.handle, 3, ctypes.byref(information), ctypes.sizeof(information), None)
-            if not success and ctypes.get_last_error() != 234:  # ERROR_MORE_DATA
+            ctypes_api: Any = ctypes
+            if not success and ctypes_api.get_last_error() != 234:  # ERROR_MORE_DATA
                 raise_windows_job_error('QueryInformationJobObject')
             if success and information.returned == information.assigned:
                 if information.returned > capacity:
@@ -170,7 +174,8 @@ class WindowsSubprocessJob:
                 continue  # Keep the supervisor alive until all members stop.
             process_handle = self.api.OpenProcess(0x1000, False, pid)
             if not process_handle:
-                if ctypes.get_last_error() == 87:  # Process already exited.
+                ctypes_api: Any = ctypes
+                if ctypes_api.get_last_error() == 87:  # Process already exited.
                     continue
                 raise_windows_job_error('OpenProcess')
             try:

@@ -425,7 +425,10 @@ async def get_eta_status():
         state = process_state.get(key)
         lifecycle = get_task_lifecycle(key, states=process_state)
         if state and (lifecycle['running'] or lifecycle['ownership_unconfirmed']):
-            eta = _compute_eta(state) if lifecycle['running'] else {'logs': list(state.get('logs', []))}
+            raw_logs = state.get('logs')
+            eta: dict[str, Any] = _compute_eta(state) if lifecycle['running'] else {
+                'logs': list(raw_logs) if isinstance(raw_logs, (list, tuple)) else []
+            }
             eta.update({**lifecycle, "task": key, "label": label})
             return eta
     return get_task_lifecycle('', states={})
@@ -746,7 +749,7 @@ async def read_favicon():
 
 @router.get("/api/config")
 async def get_config():
-    default_config = {
+    default_config: dict[str, Any] = {
         "llm": {
             "base_url": "http://localhost:11434/v1",
             "api_key": "local",
