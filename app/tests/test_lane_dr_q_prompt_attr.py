@@ -217,17 +217,17 @@ class Issue4260NonBreakingDialogueSpansTests(unittest.TestCase):
         import time
         tail_500 = " " * 500 + "she said softly in French" + " " * 500 + "X"
         tail_2000 = " " * 2000 + "she said softly in French" + " " * 2000 + "X"
-        t0 = time.perf_counter()
+        t0 = time.process_time()
         self.assertIsNone(ds._FOREIGN_TAIL_RE.search(tail_500))
-        t_500 = time.perf_counter() - t0
-        t1 = time.perf_counter()
+        t_500 = time.process_time() - t0
+        t1 = time.process_time()
         self.assertIsNone(ds._FOREIGN_TAIL_RE.search(tail_2000))
-        t_2000 = time.perf_counter() - t1
+        t_2000 = time.process_time() - t1
         self.assertLess(t_2000, max(t_500 * 10.0, 0.1))
         lead_2000 = "He murmured in Latin" + " " * 2000 + "X"
-        t2 = time.perf_counter()
+        t2 = time.process_time()
         self.assertIsNone(ds._FOREIGN_LEAD_RE.search(lead_2000))
-        self.assertLess(time.perf_counter() - t2, 0.1)
+        self.assertLess(time.process_time() - t2, 0.1)
 
         # An unclosed diary quote (single-line, blank-line, or multi-paragraph) must not swallow standalone dialogue.
         for unclosed_diary in (
@@ -607,11 +607,83 @@ class Issue2622SharedAttributionStateTests(unittest.TestCase):
         for alias_sever_ctx in (
             "The porter was named Finch. Vera was named Lark. Finch is Lark. That is not true. "
             "Lark was renamed Sable. The next question comes from the porter.",
+            "The porter was named Finch. Vera was named Lark. Finch is Lark. That is not true. "
+            "Vera was renamed Sable. The next question comes from the porter.",
             "The porter was named Finch. Vera was named Lark. Finch is Lark. Finch is not Lark. "
+            "Vera was renamed Sable. The next question comes from the porter.",
+            "The porter was named Finch. Vera was named Lark. The porter is Lark. The porter is not Lark. "
+            "Vera was renamed Sable. The next question comes from the porter.",
+            "The porter was named Finch. Vera was named Lark. Lark is the porter. Lark is not the porter. "
+            "Vera was renamed Sable. The next question comes from the porter.",
+            "The porter was named Finch. Vera was named Lark. Vera is Finch. Vera is not Finch. "
+            "Vera was renamed Sable. The next question comes from the porter.",
+            "The porter was named Finch. Vera was named Lark. Finch is Lark. The porter is not Lark. "
+            "Vera was renamed Sable. The next question comes from the porter.",
+            "The porter was named Finch. Vera was named Lark. The porter is Lark. The porter is Lark's sister. "
+            "Vera was renamed Sable. The next question comes from the porter.",
+            "The clerk is the porter. The porter was named Finch. The guard is Vera. Vera was named Lark. "
+            "The clerk is Lark. The porter is not Lark. The guard was renamed Sable. The next question comes from the porter.",
+            "The porter was named Finch. Vera was named Lark. Vera is the porter. That is not true. "
+            "The porter is Lark. The porter is not Lark. Vera was renamed Sable. The next question comes from the porter.",
+            "The clerk is the porter. The clerk was also called Finch. The porter was also called Finch. "
+            "The guard is Vera. The guard was also called Lark. Vera was also called Lark. "
+            "Finch is Lark. Finch is not Lark. Vera was renamed Sable. The next question comes from the porter.",
+            "The porter was named Finch. The guard is Vera. The guard was also called Lark. "
+            "Vera was also called Lark. Finch is Lark. That is not true. "
             "Vera was renamed Sable. The next question comes from the porter.",
         ):
             self._assert_sibling_reading(alias_sever_ctx, "Sable asked.", "conflict")
             self._assert_sibling_reading(alias_sever_ctx, "Finch asked.", "live")
+        # Plural denial after core-to-assigned merge, immediate post-sever without rename, same-owner alias denial,
+        # 3-way assigned-alias chain split, and assigned-to-core proper-name denials preserve exact ownership.
+        core_assigned_plural = (
+            "The porter was named Finch. Vera was named Lark. The porter is Lark. "
+            "They are two different people. Vera was renamed Sable. The next question comes from the porter."
+        )
+        assigned_no_rename = (
+            "The porter was named Finch. Vera was named Lark. Finch is Lark. Finch is not Lark. "
+            "The next question comes from the porter."
+        )
+        same_owner_two_aliases = (
+            "The porter was named Finch. The porter was also called Lark. Finch is not Lark. "
+            "The next question comes from the porter."
+        )
+        three_way_assigned_chain = (
+            "The porter was named Finch. The warden was named Lark. The clerk was named Wren. "
+            "Finch is Lark. Lark is Wren. Finch is not Lark. The clerk was renamed Sable. "
+            "The next question comes from the warden."
+        )
+        direct_preexisting_alias_deny = (
+            "Vera was named Lark. The porter was named Finch. Vera is the porter. Vera is not Finch. "
+            "The next question comes from the porter."
+        )
+        direct_core_merge_two_aliases = (
+            "The porter was named Finch. Vera is the porter. Vera was also called Lark. Finch is not Lark. "
+            "Vera was renamed Sable. The next question comes from the porter."
+        )
+        self._assert_sibling_reading(core_assigned_plural, "Sable asked.", "conflict")
+        self._assert_sibling_reading(assigned_no_rename, "Lark asked.", "conflict")
+        self._assert_sibling_reading(assigned_no_rename, "Finch asked.", "live")
+        self._assert_sibling_reading(same_owner_two_aliases, "Lark asked.", "conflict")
+        self._assert_sibling_reading(same_owner_two_aliases, "Finch asked.", "live")
+        self._assert_sibling_reading(three_way_assigned_chain, "Sable asked.", "live")
+        self._assert_sibling_reading(direct_preexisting_alias_deny, "Finch asked.", "conflict")
+        self._assert_sibling_reading(direct_core_merge_two_aliases, "Sable asked.", "conflict")
+        self._assert_sibling_reading(direct_core_merge_two_aliases, "Finch asked.", "live")
+        self.assertFalse(
+            rsp._has_role_identity_pairs(
+                ["Vera was named Lark", "Clara was named Finch", "Lark is Clara", "Lark is not Clara",
+                 "Clara was renamed Sable"],
+                [("vera", "sable")],
+            )
+        )
+        self.assertTrue(
+            rsp._has_role_identity_pairs(
+                ["Vera was named Lark", "Clara was named Finch", "Lark is Clara", "Lark is not Clara",
+                 "Clara was renamed Sable"],
+                [("vera", "lark")],
+            )
+        )
         retract_appositive_rename = (
             "The porter Vera was named Finch. The clerk is Vera. That is not true. "
             "Vera was renamed Wren. The next question comes from the porter Vera."
