@@ -773,7 +773,7 @@ def _is_only_family_name_of(name, full):
     return _is_part_of(name, full) and not _is_first_name_of(name, full)
 
 
-def _get_rows_with_known_names(rows, prior, text, *, is_refused=False, contested=()):
+def _get_rows_with_known_names(rows, prior, text, *, is_refused=False, contested=(), _blocked_owners=frozenset()):
     """``rows`` with the known name of a person in place of a new short or titled name, if a row says whose name it is (#4679).
 
     The merge takes the label that leads a row for a person of its own. But CLARA [CLARA HART] says the same as CLARA HART [CLARA].
@@ -786,6 +786,8 @@ def _get_rows_with_known_names(rows, prior, text, *, is_refused=False, contested
         return rows
     keys = [[*dict.fromkeys(map(get_speaker_identity_key, (row["name"], *row["aliases"])))] for row in rows]
     before = [[*own] for own in keys]
+    bare = {own[0] for own in before if len(own) == 1}
+    original_keys = {k for own in before for k in own}
     spelled = [label for _, _, spellings in {*prior.values()} for label in ([spellings] if isinstance(spellings, str) else sorted(spellings))]
     spelled += [label for row in rows for label in (row["name"], *row["aliases"])]
     labels = {}
@@ -797,19 +799,23 @@ def _get_rows_with_known_names(rows, prior, text, *, is_refused=False, contested
         labels[key] = label
     home = {key: owner for key, (owner, _, _) in prior.items()}
     ours = {owner: {owner, *aliases} & labels.keys() for owner, aliases, _ in prior.values()}
+    prior_ours = {owner: set(members) for owner, members in ours.items()}
 
     rows_with = collections.defaultdict(set)
     lead_rows = collections.defaultdict(set)
+    changed_by_owner = collections.defaultdict(set)
     for idx, own in enumerate(keys):
         if own:
             lead_rows[own[0]].add(idx)
             for key in own:
                 rows_with[key].add(idx)
 
-    def set_row(idx, new_own):
+    def set_row(idx, new_own, owner=None):
         old_own = keys[idx]
         if new_own == old_own:
             return
+        if owner is not None:
+            changed_by_owner[owner].add(idx)
         if old_own:
             lead_rows[old_own[0]].discard(idx)
             for k in old_own:
@@ -929,12 +935,16 @@ def _get_rows_with_known_names(rows, prior, text, *, is_refused=False, contested
         owners = {home[key] for key in said & home.keys()}
         if len(owners) != 1:
             return []
-        hers = ours[owners.pop()] - {short}
+        owner = owners.pop()
+        if owner in _blocked_owners:
+            return []
+        hers = ours[owner] - {short}
         all_hers = hers | said
         names = {key: labels[key] for key in sorted(all_hers) if is_name(key) or key == short}
         # A longer new full name (CLARA -> CLARA [CLARA HART]; CLARA HART [THE GUARD], or PABLO ORTEGA -> DON PABLO ORTEGA)
         # can name an established person when every known name of hers fits it and no known linking name is shared (#4762, #4801).
-        if short not in prior and _is_full_name(labels[short]) and any(own[0] == short for own in its):
+        # A bare row for a new full name (ANNE [ANNE STONE]; ANNE STONE []) stays separate so it cannot poison other merges (#4812).
+        if short not in prior and short not in bare and _is_full_name(labels[short]) and any(own[0] == short for own in its):
             hers_names = [key for key in sorted(hers) if key in names]
             is_strictly_longer = hers_names and not any(_is_name_of(labels[short], labels[key], names.values()) for key in hers_names)
             other_full = tuple(sorted({labels[k] for k in all_hers if k in names}))
@@ -1061,7 +1071,7 @@ def _get_rows_with_known_names(rows, prior, text, *, is_refused=False, contested
                         own = keys[idx]
                         # ANNE HART [MISS HART] next to MARY [MISS HART] is about her sister.
                         replaced = linked if own[0] in hers or not is_name(own[0]) else {short}
-                        set_row(idx, [*dict.fromkeys(name if key in replaced else key for key in own)])
+                        set_row(idx, [*dict.fromkeys(name if key in replaced else key for key in own)], owner=owner)
                     new.setdefault(owner, set()).update(linked - {name})
                     for k in hers:
                         touched_idxs |= rows_with[k]
@@ -1088,13 +1098,68 @@ def _get_rows_with_known_names(rows, prior, text, *, is_refused=False, contested
             own = keys[idx]
             if own and idx != host_idx and not hers.isdisjoint(own) and claimed.isdisjoint(own) and all(is_hers(key, hers, full) for key in own):
                 merged_host = [*host, *(key for key in own if key not in host)]
-                set_row(host_idx, merged_host)
-                set_row(idx, [])
+                set_row(host_idx, merged_host, owner=owner)
+                set_row(idx, [], owner=owner)
         extra = sorted((key for key in new[owner] if key in replied_pos and key not in host), key=replied_pos.__getitem__)
         if extra:
-            set_row(host_idx, [*host, *extra])
-    if any(own != old and not collisions.isdisjoint((*own, *old)) for own, old in zip(keys, before, strict=True)):
-        return rows
+            set_row(host_idx, [*host, *extra], owner=owner)
+    active_changed = {
+        owner: idxs for owner, idxs in changed_by_owner.items()
+        if any(keys[idx] != before[idx] for idx in idxs)
+    }
+    if active_changed:
+        counts = collections.Counter(k for own in keys for k in own)
+        lead_counts = collections.Counter(own[0] for own in keys if own)
+        contested_keys = frozenset(contested)
+        collision_owners, bad_owners = set(), set()
+        for owner, idxs in active_changed.items():
+            if any(keys[idx] != before[idx] and not collisions.isdisjoint((*keys[idx], *before[idx])) for idx in idxs):
+                collision_owners.add(owner)
+                continue
+            if any(keys[idx] != before[idx] and not contested_keys.isdisjoint((*keys[idx], *before[idx])) for idx in idxs):
+                bad_owners.add(owner)
+                continue
+            if any(k not in prior and k in bare for idx in idxs if keys[idx] != before[idx] for k in (*keys[idx], *before[idx])):
+                bad_owners.add(owner)
+                continue
+            owner_rows = sorted({idx for k in prior_ours[owner] for idx in rows_with[k]} | {idx for idx in idxs if keys[idx]})
+            seen_owner, owner_valid = False, True
+            for idx in owner_rows:
+                own = keys[idx]
+                if not own:
+                    continue
+                touched = {prior[k][0] for k in own if k in prior}
+                if len(touched) != 1 or any(counts[k] > 1 for k in own if k not in prior):
+                    owner_valid = False
+                    break
+                lead = own[0]
+                prior_names = {k for k in own if k in prior and is_name(k)}
+                if lead in prior and lead not in prior_names and lead_counts[lead] == 1 and len(own) > 1:
+                    if counts[lead] > 1 and len(set(own) & prior.keys()) == 1:
+                        continue
+                    if (counts[lead] == 1 and (prior_names & lead_counts.keys())
+                            and all(get_kind(k) == "words" for k in own if k not in prior)):
+                        continue
+                if not prior_names or seen_owner and (not is_refused or owner in lead_counts):
+                    owner_valid = False
+                    break
+                if lead not in prior_names and (
+                        not bare.isdisjoint(own)
+                        or not prior_names.isdisjoint(original_keys) and not prior.keys() >= set(own)):
+                    owner_valid = False
+                    break
+                seen_owner = True
+            if not owner_valid:
+                bad_owners.add(owner)
+        good_owners = active_changed.keys() - collision_owners - bad_owners
+        if collision_owners and not good_owners:
+            return rows
+        if (collision_owners or bad_owners) and good_owners:
+            # Drop only unmergeable or colliding owners so independent valid restatements survive (#4812).
+            return _get_rows_with_known_names(
+                rows, prior, text, is_refused=is_refused, contested=contested,
+                _blocked_owners=_blocked_owners | collision_owners | bad_owners,
+            )
     return [row if own == old else {"name": labels[own[0]], "aliases": [labels[key] for key in own[1:]]}
             for row, own, old in zip(rows, keys, before, strict=True) if own]
 

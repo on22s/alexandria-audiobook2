@@ -166,7 +166,7 @@ class SetupIncrementalHelpWordingTests(unittest.TestCase):
         "en": (r"(?i)conflicting ownership stops the build", r"(?i)disputed aliases.*dropped|drops? disputed aliases", r"On by default"),
         "es-419": (r"detienen la creación", r"descartan.*continúa", r"Activado por defecto"),
         "ja": (r"作成を停止します", r"除外し、作成を続けます", r"オンです"),
-        "zh-CN": (r"冲突会停止构建", r"丢弃并继续构建", r"默认开启"),
+        "zh-CN": (r"冲突会停止构建", r"丢弃，构建会继续", r"默认开启"),
     }
 
     def test_help_text_in_html_and_all_four_locales_explains_dropped_disputed_aliases(self):

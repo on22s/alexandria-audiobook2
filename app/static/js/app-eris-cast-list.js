@@ -42,6 +42,7 @@
         let castListEditorSha256 = null;
         let castListConflictSha256 = null;
         let castListOpenRequested = false;
+        let castListForceReloadSnapshot = null;
         let castListRequestBook = null;
 
         function applyCastListMutationState(pending, message = '') {
@@ -71,6 +72,7 @@
             castListEditorSha256 = null;
             castListConflictSha256 = null;
             castListOpenRequested = false;
+            castListForceReloadSnapshot = null;
             document.getElementById('cast-list-panel').innerHTML = '';
         }
 
@@ -87,6 +89,14 @@
                 // Read the saved cast after both the roster and cast writes finish.
                 castListRefreshAfterMutation = true;
                 return;
+            }
+            if (castListForceReloadSnapshot !== null) {
+                if (castListForceReloadSnapshot === getCastListEditorSnapshot()) {
+                    void readCastList(true, { force: true });
+                    return;
+                }
+                castListForceReloadSnapshot = null;
+                castListOpenRequested = false;
             }
             void loadCastList((isCastListEditorOpen() || castListOpenRequested) && !hasUnsavedCastListEdits());
         }
@@ -234,7 +244,7 @@
             return `
                 <div class="input-group input-group-sm mb-1 cast-list-row">
                     <input type="text" class="form-control cast-list-name" aria-label="${escapeHtml(t('script.cast_list.name-aria', 'Cast name'))}" placeholder="${escapeHtml(t('script.cast_list.name-placeholder', 'NAME or THE DESCRIPTION'))}" value="${escapeHtml(entry.name || '')}">
-                    <input type="text" class="form-control cast-list-aliases" aria-label="${escapeHtml(t('script.cast_list.aliases-aria', 'Aliases for {name}', {name: entry.name || t('script.cast_list.new-member', 'new cast member')}))}" placeholder="${escapeHtml(t('script.cast_list.aliases-placeholder', 'other names, comma-separated; quote commas'))}" value="${escapeHtml(aliases)}">
+                    <input type="text" class="form-control cast-list-aliases" aria-label="${escapeHtml(t('script.cast_list.aliases-aria', 'Aliases for {name}', {name: entry.name || t('script.cast_list.new-member', 'new cast member')}))}" placeholder="${escapeHtml(t('script.cast_list.aliases-placeholder', 'other names, comma-separated; quote commas ("Smith, Jr.")'))}" value="${escapeHtml(aliases)}">
                     <button class="btn btn-outline-danger" type="button" aria-label="${escapeHtml(t('script.cast_list.remove-aria', 'Remove {name} from cast', {name: entry.name || t('script.cast_list.new-member-short', 'new member')}))}" onclick="this.closest('.cast-list-row').remove()"><i class="fas fa-times"></i></button>
                 </div>`;
         }
@@ -262,6 +272,7 @@
             if (refreshEditor) {
                 castListOpenRequested = true;
             }
+            castListForceReloadSnapshot = (refreshEditor && force) ? editorSnapshot : null;
             const book = currentBookFilename;
             const request = ++castListRequest;
             castListRequestBook = book;
@@ -273,6 +284,7 @@
                 if (request !== castListRequest || book !== currentBookFilename) { return; }
                 if (refreshEditor) {
                     castListOpenRequested = false;
+                    castListForceReloadSnapshot = null;
                 }
                 if (!book && !window._selectedUploadIdentity && editorSnapshot === '[]'
                         && e.status === 400 && e.messageKey === 'error.generation.no_input') {
@@ -296,6 +308,7 @@
             }
             if (castListMutationPending || editorSnapshot !== getCastListEditorSnapshot()) {
                 castListOpenRequested = false;
+                castListForceReloadSnapshot = null;
                 showToast(t('safety.script.cast_list.edits_changed', 'Your cast-list edits changed while loading. They have been kept.'), 'warning');
                 return;
             }
@@ -327,6 +340,7 @@
                 : (result && result.cast === null ? '' : null);
             castListConflictSha256 = null;
             castListOpenRequested = false;
+            castListForceReloadSnapshot = null;
         }
 
         window.addCastListRow = () => {
@@ -498,6 +512,7 @@
                 castListConflictSha256 = null;
                 castListRefreshAfterMutation = false;
                 castListOpenRequested = false;
+                castListForceReloadSnapshot = null;
                 await loadCastList(false);
                 showToast(t('script.cast_list.deleted', 'Cast list deleted.'), 'success');
             } catch (e) {

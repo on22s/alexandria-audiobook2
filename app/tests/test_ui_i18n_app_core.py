@@ -315,7 +315,7 @@ class CastListRenderTests(LocaleTestCase):
             for key in keys:
                 with self.subTest(locale=locale, key=key):
                     value = self.catalogs[locale][key].replace('{name}', 'ALICE')
-                    self.assertIn(value, seen[locale])
+                    self.assertIn(value.replace('"', '&quot;'), seen[locale])
         self.assertIn('NAME or THE DESCRIPTION', seen['en'])
 
     def test_the_cast_list_delete_confirm_keeps_english_beneath_the_translation(self):

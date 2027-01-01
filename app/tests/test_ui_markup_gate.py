@@ -89,6 +89,8 @@ KEEP_ENGLISH = frozenset({
     'Space', 'ArrowDown', 'ArrowUp', 'KeyR', 'KeyE', 'editor-tab',
     # A server message key compared in app-project-scope.js (#1919), not copy.
     'safety.book.switch_unconfirmed',
+    # #4816 server message key compared in app-casting.js, not copy.
+    'safety.voice.cast_changed_apply',
     # #2884 compares these message keys to select the Start over view.
     'safety.generation.recovery_setup_changed', 'safety.generation.recovery_source_cut',
     'script.recovery.cast-changed-detail',

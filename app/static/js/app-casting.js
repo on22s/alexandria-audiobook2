@@ -640,9 +640,9 @@
                     }
                     if (current() && typeof loadVoices === 'function') { await loadVoices(); }
                 } catch (error) {
-                    if (/\.cast_changed_apply$/.test(error?.messageKey) && current()) {
+                    if (error?.messageKey === 'safety.voice.cast_changed_apply' && current()) {
                         // This review can never be applied again, so only a new one is possible.
-                        panel.replaceChildren(getNote(t('safety.voice.cast_changed_apply', 'The cast or book changed. Reopen Apply cast before submitting these matches.')));
+                        panel.replaceChildren(getNote(t('safety.casting.cast_changed_apply', 'The cast or book changed. Select Review saved cast for active book again before submitting these matches.')));
                     }
                     showActionError(t('casting.saved.apply-action', 'Apply collection'), error);
                 }

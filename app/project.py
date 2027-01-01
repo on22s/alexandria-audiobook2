@@ -1105,13 +1105,15 @@ class ProjectManager:
         if voices == saved_voices:
             self._save_chunks_locked(chunks, uids_backfilled=uids_backfilled)
             return
+        voice_store = sys.modules["voice_config_store"]
+        write_options = voice_store.get_voice_config_write_options(voices, self.voice_config_path)
         published = False
 
         def publish_voices():
             nonlocal published
             if published:
                 return
-            atomic_json_write(voices, self.voice_config_path, allow_nonatomic_fallback=False)
+            atomic_json_write(voices, self.voice_config_path, allow_nonatomic_fallback=False, **write_options)
             published = True
 
         try:
@@ -1119,7 +1121,13 @@ class ProjectManager:
             self._save_chunks_locked(chunks, uids_backfilled=uids_backfilled, before_replace=publish_voices)
         except BaseException:
             if published:
-                atomic_json_write(saved_voices, self.voice_config_path, allow_nonatomic_fallback=False)
+                try:
+                    rollback_options = voice_store.get_voice_config_write_options(
+                        saved_voices, self.voice_config_path)
+                except voice_store.VoiceConfigTooLargeError:
+                    rollback_options = {"encoder": voice_store._CompactJSONEncoder}
+                atomic_json_write(
+                    saved_voices, self.voice_config_path, allow_nonatomic_fallback=False, **rollback_options)
             raise
 
     def get_voice_config_for_update(self):

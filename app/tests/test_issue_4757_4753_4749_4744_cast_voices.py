@@ -333,13 +333,14 @@ assert.deepEqual(names(await open()).slice(1), [['abel', 'ABEL']]);
     def test_a_changed_library_closes_the_review_and_a_new_one_works(self):
         self.run_casting(r"""
 const message = 'The cast or book changed. Reopen Apply cast before submitting these matches.';
+const panelMessage = 'The cast or book changed. Select Review saved cast for active book again before submitting these matches.';
 const [old, fresh] = ['b'.repeat(64), 'c'.repeat(64)];
 const env = await open([{library_token: old}, {library_token: fresh}], async (page, sent) => {
     if (sent.library_token === old) { await refuse(message, 'safety.voice.cast_changed_apply')(); }
     return {count: 1, warnings: []};
 });
 await env.apply();
-assert.equal(env.panel.textContent, message);
+assert.equal(env.panel.textContent, panelMessage);
 assert.deepEqual([env.panel.querySelectorAll('button').length, env.panel.querySelectorAll('select').length], [0, 0]);
 assert.deepEqual(env.errors, [['Apply collection', message]]);
 await env.review(); await env.apply();
