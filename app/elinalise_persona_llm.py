@@ -340,9 +340,11 @@ def request_basic_persona(client, model_name, system_prompt, persona_user, speak
             prompt = builder()
         return prompt
 
-    build_prompt.ref_candidates = shown
-    build_prompt.ensure_prompt = ensure_shorter_list
-    build_prompt.build_minimal_source_prompt = partial(build_prompt, show_candidates=False)
+    vars(build_prompt).update(
+        ref_candidates=shown,
+        ensure_prompt=ensure_shorter_list,
+        build_minimal_source_prompt=partial(build_prompt, show_candidates=False),
+    )
     return request_persona_with_evidence(
         client, model_name, system_prompt, build_prompt, evidence, params, f"PERSONA {speaker}")
 
@@ -511,7 +513,8 @@ def resolve_persona_system_prompt(prompts_cfg, *, source_text=None, cli_language
     custom = prompts_cfg.get("persona_system_prompt")
     mode = validate_prompt_language_mode(
         cli_language if cli_language is not None else prompts_cfg.get(PROMPT_LANGUAGE_KEY) or "off")
-    if mode == "off" or not is_default(custom, (PERSONA_SYSTEM_PROMPT,)):
+    shipped_defaults = (PERSONA_SYSTEM_PROMPT,) if isinstance(PERSONA_SYSTEM_PROMPT, str) else ()
+    if mode == "off" or not is_default(custom, shipped_defaults):
         return custom or PERSONA_SYSTEM_PROMPT, None
     sys_prompt = PERSONA_SYSTEM_PROMPT
     if not sys_prompt:

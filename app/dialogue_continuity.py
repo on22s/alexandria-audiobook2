@@ -82,7 +82,7 @@ def _get_proposal(rows, index, narrators):
     narrator = row['speaker'] in narrators
     ending = _get_ending(row['text'])
     prior = rows[index - 2] if index >= 2 else None
-    resuming = (not narrator and prior is not None and before['speaker'] in narrators
+    resuming = (not narrator and prior is not None and before is not None and before['speaker'] in narrators
                 and prior['speaker'] == row['speaker'] and _is_attached_tag(before['text'], row['speaker'])
                 and _get_ending(before['text']) == 'open' and _get_ending(prior['text']) in ('open', 'trailing'))
     if not narrator and after and after['speaker'] in narrators and _is_attached_tag(after['text'], row['speaker']):

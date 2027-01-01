@@ -505,10 +505,11 @@ def _get_delivery_server_identity(value):
         request.prepare_url(f'{_validate_base_url(value)}/api/upload', None)
         parsed = urlparse(request.url)
         hostname = parsed.hostname
-        try:
-            hostname = ipaddress.ip_address(hostname).compressed
-        except ValueError:
-            pass
+        if hostname is not None:
+            try:
+                hostname = ipaddress.ip_address(hostname).compressed
+            except ValueError:
+                pass
         port = parsed.port
         if port is None:
             port = 443 if parsed.scheme == 'https' else 80
@@ -1209,8 +1210,10 @@ def reconcile_delivery(data_dir, delivery_id, base_url, token, *, timeout=30):
         item_library = item.get('libraryId')
         if item_library is not None and str(item_library) != str(entry['library_id']):
             continue
-        media = item.get('media') if isinstance(item.get('media'), dict) else {}
-        metadata = media.get('metadata') if isinstance(media.get('metadata'), dict) else {}
+        raw_media = item.get('media')
+        media = raw_media if isinstance(raw_media, dict) else {}
+        raw_metadata = media.get('metadata')
+        metadata = raw_metadata if isinstance(raw_metadata, dict) else {}
         if (metadata.get('title') == entry.get('title')
                 and item.get('folderId') == entry.get('folder_id')
                 and media.get('size') == entry.get('output_bytes')):
@@ -1245,8 +1248,10 @@ def reconcile_delivery(data_dir, delivery_id, base_url, token, *, timeout=30):
             f'{prefix} Candidate {item_id} failed full item identity '
             '(id, library, folder, or book type mismatch). The status REMAINS '
             'unknown and resend stays blocked.', candidates, pages_checked)
-    media = detail.get('media') if isinstance(detail.get('media'), dict) else {}
-    metadata = media.get('metadata') if isinstance(media.get('metadata'), dict) else {}
+    raw_media = detail.get('media')
+    media = raw_media if isinstance(raw_media, dict) else {}
+    raw_metadata = media.get('metadata')
+    metadata = raw_metadata if isinstance(raw_metadata, dict) else {}
     if metadata.get('title') != entry.get('title'):
         return _record_unknown(
             f'{prefix} Candidate {item_id} failed title identity. The status '

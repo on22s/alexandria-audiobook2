@@ -40,7 +40,9 @@ class CPUASRScratch:
     def __init__(self, parent=None):
         self.parent = get_cpu_asr_scratch_parent() if parent is None else Path(parent)
         self.path = self.parent / DIRECTORY
-        self.parent_fd = self.fd = self.lease_fd = None
+        self.parent_fd: int | None = None
+        self.fd: int | None = None
+        self.lease_fd: int | None = None
         self.admitted = False
 
     def __enter__(self):
@@ -83,6 +85,8 @@ class CPUASRScratch:
             raise
 
     def _check_root(self):
+        if self.fd is None:
+            raise CPUASRUnavailable('CPU ASR scratch directory is not open.')
         current = os.stat(DIRECTORY, dir_fd=self.parent_fd, follow_symlinks=False)
         if (not stat.S_ISDIR(current.st_mode) or current.st_uid != os.geteuid()
                 or current.st_mode & 0o077 or _identity(current) != _identity(os.fstat(self.fd))
@@ -115,6 +119,8 @@ class CPUASRScratch:
 
     def _validate_layout(self):
         self._check_root()
+        if self.fd is None or self.lease_fd is None:
+            raise CPUASRUnavailable('CPU ASR scratch lease is not open.')
         if set(os.listdir(self.fd)) - {'lease', 'authority', *OUTPUTS}:
             raise CPUASRUnavailable('CPU ASR scratch contains unknown files; preserve it for inspection.')
         for name in os.listdir(self.fd):
@@ -127,6 +133,8 @@ class CPUASRScratch:
 
     def _cleanup(self):
         self._validate_layout()  # Validate all names before deleting any of them.
+        if self.fd is None:
+            raise CPUASRUnavailable('CPU ASR scratch directory is not open.')
         for name in OUTPUTS:
             try:
                 os.unlink(name, dir_fd=self.fd)

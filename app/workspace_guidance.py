@@ -1,5 +1,6 @@
 """Shared, English-preserving message contract for read-only book guidance."""
 from functools import wraps
+from typing import Any
 
 
 WORKSPACE_MESSAGES = {
@@ -122,6 +123,10 @@ for message_key, (_, singular) in WORKSPACE_PLURALS.items():
 
 
 class _WorkspaceMessage(str):
+    key: str
+    template: str
+    values: dict[str, Any]
+
     def __new__(cls, key, values):
         template = WORKSPACE_MESSAGES[key]
         instance = super().__new__(cls, template.format(**values))

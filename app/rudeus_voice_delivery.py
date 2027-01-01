@@ -7,6 +7,7 @@ import shutil
 from book_state_transaction import ensure_book_state
 from dataclasses import dataclass
 from types import SimpleNamespace
+from typing import NoReturn
 from fastapi import HTTPException
 from voice_config_store import read_voice_config
 from core import (
@@ -56,7 +57,7 @@ def _get_stored_delivery_lines(entry):
                        key="error.voice.delivery_lines_malformed") from exc
 
 
-def _refuse_delivery_clip_record(exc):
+def _refuse_delivery_clip_record(exc) -> NoReturn:
     """One keyed error per reason get_delivery_clip_record refuses a clip file."""
     if exc.reason == "audio_invalid":
         raise AppError(400, "Choose a delivery clip with valid, non-empty audio.",
@@ -90,7 +91,7 @@ def _get_delivery_clip_target(speaker, entry, version_id):
     return target, get_voice_config_for_version(entry, version_id)
 
 
-def _refuse_changed_design(cause=None):
+def _refuse_changed_design(cause=None) -> NoReturn:
     raise AppError(409, "The designed voice changed since the preview. Generate a new preview.",
                    key="error.voice.delivery_clip_design_changed") from cause
 

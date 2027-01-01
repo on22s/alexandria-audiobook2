@@ -111,6 +111,8 @@ def get_gpu_progress_estimate(document, expected_identity):
                 raise ValueError('GPU progress observations must advance time and work')
             rates.append(elapsed / delta)
         previous = sample
+    if previous is None:
+        raise ValueError('Not enough current-run unit measurements')
     remaining = total - previous['completed']
     average = ((samples[-1]['monotonic'] - samples[0]['monotonic'])
                / (samples[-1]['completed'] - samples[0]['completed']))

@@ -30,16 +30,23 @@ def _preview_not_found():
 class LoraStaticFiles(StaticFiles):
     """Built-in and user adapters share the same preview publication protocol."""
 
+    def _require_directory(self) -> str | os.PathLike[str]:
+        directory = self.directory
+        if directory is None:
+            raise RuntimeError('Adapter static files require a configured directory.')
+        return directory
+
     def _get_preview_response(self, path, scope):
         from pursena_lora_serving import get_current_lora_preview_signature
 
         # A swap can start after alias resolution. Admit and open one file
         # under the publication lock, then stream it without holding the lock.
-        with file_lock(os.path.join(self.directory, 'manifest.json')), ExitStack() as files:
-            preview = os.path.join(self.directory, path)
+        directory = self._require_directory()
+        with file_lock(os.path.join(directory, 'manifest.json')), ExitStack() as files:
+            preview = os.path.join(directory, path)
             adapter = os.path.dirname(preview)
             _, info = self.lookup_path(path)
-            if (info is None or get_adapter_publication_recovery_command(self.directory)
+            if (info is None or get_adapter_publication_recovery_command(directory)
                     or is_link_or_junction(adapter) or is_adapter_checkpoint_recovery_pending(adapter)):
                 raise _preview_not_found()
             signature = get_current_lora_preview_signature(preview)
@@ -77,8 +84,9 @@ class AdapterStaticFiles(LoraStaticFiles):
         except ValueError as error:
             raise HTTPException(status_code=404) from error
         try:
+            directory = self._require_directory()
             resolved = await asyncio.to_thread(
-                get_resolved_adapter_path, os.path.join(self.directory, parts[0]))
+                get_resolved_adapter_path, os.path.join(directory, parts[0]))
         except ValueError as error:
             if _is_preview(parts):
                 raise _preview_not_found() from error

@@ -222,7 +222,10 @@ def ensure_chapter_timing_facts(root, chunks, resolve, decode, save_segment,
             if not record['available']:
                 skipped += 1
                 continue
-            layout, frames = record['shape']['layout'], record['shape']['frames']
+            shape = record['shape']
+            if not isinstance(shape, dict):
+                raise ValueError('Chapter timing shape is missing.')
+            layout, frames = shape['layout'], shape['frames']
             # This range is metadata only. No reader is ever given its absent store.
             fact = PCMSourceRange(None, 0, frames * layout[0] * layout[2],
                                   *layout, round(1000 * frames / layout[1]))

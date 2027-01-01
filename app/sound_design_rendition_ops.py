@@ -243,6 +243,8 @@ def run_sound_rendition_operation(root, operation, *, payload=None, offset=0, li
         snapshot = capture_sound_design_context(root, check_active=check_active)
         if operation == 'metadata':
             return get_sound_rendition_view(snapshot, offset=offset, limit=limit, cue_id=cue_id)
+        if payload is None:
+            raise RenditionRequestError('Invalid or oversized rendition request')
         require_sound_rendition_context(snapshot, payload)
         if operation == 'record':
             return _record(root, snapshot, payload, check_active)

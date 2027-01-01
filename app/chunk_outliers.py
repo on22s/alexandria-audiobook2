@@ -10,6 +10,7 @@ import math
 from pathlib import Path
 import shutil
 import subprocess
+from typing import Any, TYPE_CHECKING
 
 import numpy as np
 
@@ -41,7 +42,10 @@ def _unavailable(error):
 
 def _measure_loudness(signal, rate, active, block_size, rms_db):
     try:
-        import pyloudnorm as loudness
+        if TYPE_CHECKING:
+            loudness: Any = None
+        else:
+            import pyloudnorm as loudness
 
         # Align the gating grid to the active span where possible.
         # Keep a full gate and any partial final block at odd rates.
@@ -179,7 +183,7 @@ def get_outlier_scores(measurements, sigma=OUTLIER_SIGMA):
                              loudness_method='active_rms') for item in measurements]
     groups = {}
     for metric, floor in SPREAD_FLOORS.items():
-        values = [item.get(metric) for item in measurements if finite(item.get(metric))]
+        values = [float(item[metric]) for item in measurements if finite(item.get(metric))]
         if len(values) >= MIN_GROUP_SIZE:
             median = float(np.median(values))
             spread = max(floor, 1.4826 * float(np.median(np.abs(np.asarray(values) - median))))
@@ -190,10 +194,16 @@ def get_outlier_scores(measurements, sigma=OUTLIER_SIGMA):
         for metric in SPREAD_FLOORS:
             value = float(item[metric]) if finite(item.get(metric)) else None
             median, spread = groups.get(metric, (None, None))
-            measured = value is not None and spread is not None
-            z = (value - median) / spread if measured else None
+            if value is not None and median is not None and spread is not None:
+                z: float | None = (value - median) / spread
+                flagged: bool | None = abs(z) > sigma
+                measured = True
+            else:
+                z = None
+                flagged = None
+                measured = False
             metrics[metric] = dict(value=value, median=median, spread=spread, z=z,
-                                   flagged=abs(z) > sigma if measured else None)
+                                   flagged=flagged)
             if metric == 'loudness_db':
                 metrics[metric]['method'] = item.get('loudness_method', 'active_rms') if value is not None else None
             elif metric == 'median_pitch_hz':

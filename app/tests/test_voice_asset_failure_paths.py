@@ -107,3 +107,16 @@ class VoiceAssetFailurePathTests(unittest.TestCase):
                     self.assertEqual(b'two', (root / 'two.wav').read_bytes())
                     self.assertEqual(['two'], [row['id'] for row in json.loads(manifest.read_text())])
                     self.assertEqual(404, client.delete(route).status_code)
+
+    def test_clone_upload_with_missing_filename_returns_400_instead_of_type_error(self):
+        async def upload():
+            return await voice_design.clone_voices_upload(
+                UploadFile(filename=None, file=io.BytesIO(b'')),
+                ref_text='Hello there.',
+                rights_confirmed=True,
+            )
+
+        with self.assertRaises(HTTPException) as ctx:
+            asyncio.run(upload())
+        self.assertEqual(400, ctx.exception.status_code)
+        self.assertIn('Unsupported format', str(ctx.exception.detail))
