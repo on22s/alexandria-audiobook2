@@ -969,6 +969,41 @@ def has_failed_segment_chunk(state):
             or "fail" in state.get("resolutions", [])[:state["chunks_done"]])
 
 
+def _restore_attribution_memory(provider, saved, batches, segmented, named, deterministic, cast):
+    """Replay only accepted rows before the first pending target, in call order."""
+    previous = []
+    indices = saved.get("indices") if isinstance(saved, dict) else None
+    if indices == []:
+        return {"indices": [], "summary": ""}
+    if not isinstance(indices, list) or not all(type(i) is int for i in indices):
+        indices = None
+    summary = ""
+    for batch in batches:
+        # Source labels never enter a request. Narration and System rows
+        # occupy positions in one, but cannot start a window on their own.
+        prefix = []
+        for index, row in batch:
+            if named[index] is None:
+                break
+            if index in deterministic or get_deterministic_named_entry(row, cast) is None:
+                prefix.append(index)
+        # A budget split, partial-batch resume, or unchecked-line retry can
+        # save a contiguous or non-contiguous ordered subsequence of a batch.
+        prefix_iter = iter(prefix)
+        if indices and all(index in prefix_iter for index in indices):
+            previous = indices
+            summary = saved.get("summary")
+            break
+        # Older checkpoints have rows but no subdivision boundary or summary.
+        if any(i not in deterministic for i in prefix):
+            previous = prefix
+        if any(named[i] is None for i, _ in batch):
+            break
+    if previous:
+        provider.restore_memory([segmented[i] for i in previous], [named[i] for i in previous], summary)
+    return {"indices": previous, "summary": provider.get_summary()}
+
+
 @record_judge_run()
 def run_three_pass(client, model_name, source_text, params, chunk_size,
                    on_exhaustion="fail", output_path=None,
@@ -1374,6 +1409,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                                          diagnostic_segment_resume=diagnostic_segment_resume,
                                          checkpoint_writer=checkpoint_writer,
                                          pass2_keep_scope=keep_scope,
+                                         pass2_memory=pass2_memory,
                                          checkpoint_spec_digest=checkpoint_spec_digest,
                                          segment_chunk_counts=segment_chunk_counts,
                                          step1_reading=step1_reading,
@@ -1382,6 +1418,8 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                                                               if reasoning_allowance.has_observations
                                                               else None))
     passes = {}
+    rolling = hasattr(entries_provider, "restore_memory")
+    pass2_memory = state.get("pass2_memory") if rolling and state and named else None
     # What the second look asked and changed so far (#4627, lilia_turn_slip.build_saved_record).
     turn_slip = state.get("turn_slip") if state else None
     if state and (pasted := get_pasted_entries(resumed_manifest, state["fingerprint"])):
@@ -1682,6 +1720,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
     # Pass 2 — deterministic duplicate-free batches, restored to source order.
     # Maintain a running roster (set for O(1) membership + list for order) updated
     # per batch, instead of rescanning the whole `named` prefix every batch.
+    restore_memory = rolling and bool(named)
     named.extend([None] * (len(segmented) - len(named)))
     deterministic = {}
     for index, entry in enumerate(segmented):
@@ -1703,6 +1742,12 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
             deterministic[index] = resolved
         if named[index] is None:
             named[index] = resolved
+
+    if restore_memory:
+        pass2_memory = _restore_attribution_memory(
+            entries_provider, pass2_memory,
+            iter_unique_entry_batches(segmented, attribute_batch_size, attribute_target_chars),
+            segmented, named, deterministic, cast)
 
     eligible = set(build_roster(
         (entry for entry in named if isinstance(entry, dict)), source_text))
@@ -1900,6 +1945,14 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                         roster_positions[speaker] = min(index, roster_positions.get(speaker, index))
                 roster = get_attribution_roster()
                 elapsed_s["attribute"] = attr_base + time.time() - attr_start
+                if rolling and not exhausted and entries_provider.advances_memory(batch):
+                    if any(index in deterministic and row["type"] == "SPOKEN" for index, row in current):
+                        entries_provider.restore_memory(
+                            batch, [named[index] for index, _ in current], entries_provider.get_summary())
+                    pass2_memory = {"indices": [index for index, _ in current],
+                                    "summary": entries_provider.get_summary()}
+                elif rolling and pass2_memory is None:
+                    pass2_memory = {"indices": []}
                 # Each accepted subdivision is durable; a later single-entry
                 # failure resumes after this work instead of replaying the batch.
                 save("attribute")

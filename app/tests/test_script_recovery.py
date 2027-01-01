@@ -561,6 +561,20 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(["NARRATOR", "UNKNOWN", "NARRATOR", "UNKNOWN"],
                          [e["speaker"] for e in checkpoint["named"]])
 
+        def write_rolling_failure(tmp):
+            script_path = _write_failed_attribute_run(tmp)
+            path = three_pass_checkpoint_path(script_path)
+            with open(path, encoding="utf-8") as handle:
+                saved = json.load(handle)
+            atomic_json_write({**saved, "pass2_memory": {"indices": [0], "summary": "Prior summary."}}, path)
+            return script_path
+
+        _, checkpoint = self._run(script_module.generate_script_inject, good, writer=write_rolling_failure)
+        self.assertEqual({"indices": [1, 2, 3], "summary": "Prior summary."}, checkpoint["pass2_memory"])
+        _, checkpoint = self._run(script_module.generate_script_skip, script_module.SkipChunkRequest(),
+                                  writer=write_rolling_failure)
+        self.assertEqual({"indices": [0], "summary": "Prior summary."}, checkpoint["pass2_memory"])
+
     def _inject_http(self, entries, writer=_write_failed_attribute_run, setup=None,
                      route='inject', payload=None, method='post'):
         with tempfile.TemporaryDirectory() as tmp:

@@ -56,6 +56,7 @@ three-step instruction, and the previous chunk's predictions as context.
 import json
 from contextlib import contextmanager
 from copy import deepcopy
+from functools import partial
 from typing import Any
 
 from generate_script import call_llm_for_entries, ensure_run_request_params
@@ -268,6 +269,10 @@ SUMMARY_MAX_TOKENS = 400
 TAIL_LINES = 10
 
 
+def _is_valid_summary(text):
+    return isinstance(text, str) and bool(text.strip()) and len(text) <= SUMMARY_MAX_TOKENS * 3 and len(text.split()) <= 150
+
+
 def rolling_summary(client, model_name, params, previous_summary, passage):
     """-> the summary rewritten to include `passage`; the old one on failure.
 
@@ -287,9 +292,7 @@ def rolling_summary(client, model_name, params, previous_summary, passage):
             extra_body={"reasoning_effort": "none"}, messages=messages)
         choice = response.choices[0]
         text = (choice.message.content or "").strip()
-        if (not text or len(text.split()) > 150 or
-                len(text) > SUMMARY_MAX_TOKENS * 3 or
-                getattr(choice, "finish_reason", None) == "length"):
+        if not _is_valid_summary(text) or getattr(choice, "finish_reason", None) == "length":
             print("WARNING: continuity summary rejected: empty, oversized or truncated response; "
                   "retaining the previous summary", flush=True)
             return previous_summary
@@ -620,12 +623,24 @@ def make_provider(variant, alias_groups=None, texts=None):
             memory["summary"] = snapshot["summary"]
             memory["tail"] = snapshot["tail"]
 
+    def restore_memory(frozen_batch, ordered, summary):
+        remember_speakers(frozen_batch, ordered)
+        if variant == "continuity" and _is_valid_summary(summary):
+            memory["summary"] = summary
+
+    def advances_memory(frozen_batch):
+        return not is_spoken_only_variant(variant) or any(row["type"] == "SPOKEN" for row in frozen_batch)
+
     def commit_memory(frozen_batch, ordered, *, client=None, model_name=None,
                       params=None, neighbor_contexts=None):
         """Advance rolling memory once from an accepted window result."""
-        if not (is_spoken_only_variant(variant)
-                and not any(row["type"] == "SPOKEN" for row in frozen_batch)):
-            getattr(provider, "remember_speakers", remember_speakers)(frozen_batch, ordered)
+        if not advances_memory(frozen_batch):
+            return
+        if hold_depth:
+            # Only siblings of this ballot or split may see provisional answers.
+            remember_speakers(frozen_batch, ordered)
+            return
+        summary = memory["summary"]
         if variant == "continuity" and client is not None and params is not None:
             from dataclasses import is_dataclass, replace
             summary_params = params
@@ -634,14 +649,21 @@ def make_provider(variant, alias_groups=None, texts=None):
                     and getattr(summary_params, "request_params_resolver", None) is not None):
                 summary_params = replace(summary_params, request_params_resolver=None)
             summary_params = ensure_run_request_params(client, summary_params)
-            memory["summary"] = rolling_summary(
-                client, model_name, summary_params, memory["summary"],
-                passage_text(frozen_batch, neighbor_contexts))
+            summary = rolling_summary(client, model_name, summary_params, summary,
+                                      passage_text(frozen_batch, neighbor_contexts))
+        getattr(provider, "remember_speakers", remember_speakers)(frozen_batch, ordered)
+        memory["summary"] = summary
+
+    def record_rejected_window(frozen_batch, *, client=None, model_name=None,
+                               params=None, neighbor_contexts=None):
+        if not hold_depth and variant == "continuity" and client is not None and params is not None:
+            rolling_summary(client, model_name, params, memory["summary"],
+                            passage_text(frozen_batch, neighbor_contexts))
 
     def provider(client, model_name, sys_prompt, user_prompt, params, log_name, label,
                  max_retries, validate_entries, attempt_observer, frozen_batch,
                  roster=None, neighbor_contexts=None, surround=None, roster_traits=None,
-                 retry_decider=None, transform_entries=None, **_ignored):
+                 retry_decider=None, transform_entries=None, defer_memory=False, **_ignored):
         from dataclasses import replace
         from three_pass_generate import get_exact_index_schema
         sys_prompt, body = build_request(
@@ -685,13 +707,14 @@ def make_provider(variant, alias_groups=None, texts=None):
         from pass_quality import index_head_check
         aligned, _reason, ordered = index_head_check(frozen_batch, named)
         if named and aligned:
-            # Also inside hold_memory: a ballot split at runtime needs its own first half.
-            remember_speakers(frozen_batch, ordered)
-        if (not hold_depth and variant == "continuity"
-                and (not transform_entries or (named and aligned))):
-            memory["summary"] = rolling_summary(
-                client, model_name, params, memory["summary"],
-                passage_text(frozen_batch, neighbor_contexts))
+            if not defer_memory:
+                commit_memory(frozen_batch, ordered, client=client, model_name=model_name,
+                              params=params, neighbor_contexts=neighbor_contexts)
+        elif not defer_memory and not hold_depth and variant == "continuity" and not transform_entries:
+            # Preserve the original source-summary call on rejection, but never
+            # carry a rejected passage into the next request.
+            rolling_summary(client, model_name, params, memory["summary"],
+                            passage_text(frozen_batch, neighbor_contexts))
         if variant == "judge":
             record_judge_reasons(frozen_batch, named, run_id)
         return named
@@ -701,6 +724,13 @@ def make_provider(variant, alias_groups=None, texts=None):
     entries_provider.fills_immutable_narration = is_spoken_only_variant(variant)
     if variant not in ("judge", "continuity"):
         entries_provider.remember_speakers = remember_speakers
+    if variant in ("incremental", "michel", "continuity") or variant.startswith("michel2"):
+        entries_provider.request_without_memory = partial(provider, defer_memory=True)
+        entries_provider.restore_memory = restore_memory
+        entries_provider.get_summary = lambda: memory["summary"]
+        entries_provider.advances_memory = advances_memory
+    if variant == "continuity":
+        entries_provider.record_rejected_window = record_rejected_window
     entries_provider.hold_memory = hold_memory
     entries_provider.commit_memory = commit_memory
     entries_provider.variant = variant

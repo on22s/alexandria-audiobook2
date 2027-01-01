@@ -2286,6 +2286,13 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
             checkpoint["named"] = named
             if not pass_fallback:
                 checkpoint["turn_slip"] = get_record_with_hand_rows(checkpoint.get("turn_slip"), destinations)
+                saved_memory = checkpoint.get("pass2_memory")
+                if (isinstance(saved_memory, dict) and destinations
+                        and any(row.get("type") == "SPOKEN" for row in frozen)):
+                    checkpoint["pass2_memory"] = {
+                        "indices": list(destinations),
+                        "summary": saved_memory.get("summary") if isinstance(saved_memory.get("summary"), str) else "",
+                    }
             checkpoint["stage"] = "attribute"
             ensure_recovered_checkpoint_shape(checkpoint, fingerprint, chunk_count)
             unit = {"batch_indices": destinations}
