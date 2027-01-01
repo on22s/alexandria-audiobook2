@@ -11,6 +11,7 @@ import logging
 import re
 import stat
 import struct
+from typing import Any
 import unicodedata
 import xml.parsers.expat as expat
 import zipfile
@@ -254,7 +255,7 @@ class _HTMLTextExtractor(HtmlFlowParser):
         super().__init__(html_rcdata=html_rcdata)
         # Only fresh imports supply a reader. Keep the older read-along
         # projection for previously saved text and its title decisions.
-        self._image_text = image_text
+        self._image_text: Any = image_text
         self._pending_gaps = []
         self._line_has_text = self._paragraph_start = False
         self._initial_tag = None
@@ -847,7 +848,7 @@ _HIDDEN_MARKUP_HINT = 'hidden'
 _XML_VOID_TAGS = HTML_VOID_TAGS
 
 
-def _omit_xml_ignored_subtrees(html_content: str, *, anchor_ids=None, stats=None,
+def _omit_xml_ignored_subtrees(html_content: str, *, anchor_ids: Any = None, stats: Any = None,
                               omit_hidden: bool = True, omit_head: bool = False,
                               keep_subtree_at=None, html_cdata_comments=False) -> str:
     """Omit true XML ignored subtrees, preserving everything outside them.
@@ -1282,7 +1283,7 @@ def get_epub_resource_text_with_anchors(html_bytes, href, media_type, anchor_ids
     # Rebind so the original string is released before the
     # HTML parser accumulates its parts; html_bytes (used for
     # report hashes) is unchanged by this.
-    source = None
+    source: Any = None
     omit_hidden = False
     xml_semantics = False
     if media_type == 'application/xhtml+xml':
@@ -1417,7 +1418,7 @@ def _get_control_character_warning(text, chapters, navigation_file):
                   for number, line in enumerate(chapter.split('\n')) if normalize_extracted_text(line)])
     places, count, lines = [], 0, 0
     for number, (source, line) in enumerate(zip(text.split('\n'), repaired.split('\n'), strict=True), 1):
-        file = next(files) if source else None
+        file = next(files) if source else ''
         found = control.search(line)
         if found is None:
             continue
@@ -1948,9 +1949,10 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                                                        hidden_anchors=hidden_anchors)
                          if include_report or include_navigation_only else None)
             insertion_options = {'decisions': decisions} if decisions is not None else {}
+            decisions = decisions or []
             body = text
             text = _insert_epub_toc_titles(body, anchor_positions, targets, **insertion_options)
-            title_lines = _get_added_title_lines(body, text, decisions or ())
+            title_lines = _get_added_title_lines(body, text, decisions)
             text = text.strip()
             if report is not None:
                 for reason, count in xml_stats['encoding_warnings']:
@@ -2057,7 +2059,7 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                                          else 'target_not_in_manifest' if path not in manifest_paths else 'target_outside_spine_not_extracted'))
     text = normalize_extracted_text('\n\n'.join(chapters))
     navigation_only = bool(navigation_documents) and not text_documents
-    extracted = report.get_report(text) if report is not None else None
+    extracted: dict[str, Any] | None = report.get_report(text) if report is not None else None
     if text and not has_body_text and (report is not None or include_navigation_only):
         # The upload refuses a book that has only its contents labels (#4650).
         extracted = {**(extracted or {}), 'navigation_labels_only': True}

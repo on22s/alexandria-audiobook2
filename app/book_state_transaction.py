@@ -11,6 +11,7 @@ import os
 import re
 import stat
 import tempfile
+from typing import Any
 import uuid
 from json_depth import JSONDepthError, is_json_depth_exceeded, loads_bounded
 from contextvars import ContextVar
@@ -135,7 +136,7 @@ __all__ = [
     'save_script_restart_launch',
 ]
 
-_held_books = ContextVar('held_book_state_scopes', default=())
+_held_books: ContextVar[tuple[_BookScope, ...]] = ContextVar('held_book_state_scopes', default=())
 
 # True while a request only reads: a damaged export record stops changes, not readers.
 _book_reader = ContextVar('book_reader', default=False)
@@ -647,7 +648,8 @@ def _quarantine_book_transaction(root, root_identity, *, refusal=None, cancel_ch
         _write_quarantine_receipt(quarantine, receipt)
     # The receipt names this quarantine now: finish without cancellation.
     quarantine_identity = _get_entry_identity(quarantine)
-    recorded = receipt['workspace']['identity']
+    recorded_workspace: Any = receipt['workspace']
+    recorded = recorded_workspace['identity']
     moved_workspace = quarantine / QUARANTINE_WORKSPACE
     moved_identity = _get_entry_identity(moved_workspace)
     anchored = dict(exclusive=True, anchor=root, anchor_identity=tuple(root_identity))
@@ -901,7 +903,7 @@ def _get_leftover_staging_entries(root, names, entry_limit):
     Read-only: only plain directories are walked, to depth 2 and at most
     entry_limit entries, and a link or reparse point is never followed or
     reported (it may be a live switch or something foreign)."""
-    found = []
+    found: list[dict[str, Any]] = []
     for name in names:
         path = root / name
         try:
@@ -1093,15 +1095,16 @@ def inspect_book_recovery_state(root, *, entry_limit=MAX_LEGACY_CLEANUP_ENTRIES,
             report['entries'].append({'error': 'Entry is not an object'})
             continue
         path = row.get('path')
-        entry = {'path': path, 'expected': {key: row.get(key) for key in (
+        entry: dict[str, Any] = {'path': path, 'expected': {key: row.get(key) for key in (
             'existed', 'old_sha256', 'new_sha256', 'old_file_identity', 'new_file_identity',
             'placeholder', 'target_placeholder')}}
         try:
             current = _get_path(root, path)
-            entry['current'] = observe(current)
+            observed: dict[str, Any] = observe(current)
         except (OSError, ValueError, TypeError) as error:
-            entry['current'] = {'exists': None, 'error': f'{type(error).__name__}: {error}'}
+            observed = {'exists': None, 'error': f'{type(error).__name__}: {error}'}
             current = None
+        entry['current'] = observed
         if (current is not None and entry['current'].get('exists')
                 and _get_book_row_placeholder(row) is not None):
             # A switch's own 64-byte placeholder is not content and is never
@@ -1301,7 +1304,7 @@ def apply_book_state_locked(data_dir, replacements, removals, *, stream_byte_lim
             existed = os.path.lexists(target)
             with _refuse_book_io(_STAGING_READ_ERROR):
                 before_version = _book_target_version(target) if existed else None
-            if existed:
+            if before_version is not None:
                 if stat.S_ISDIR(before_version[5]):
                     # Retirability preflight; the rows are not needed, the
                     # refusals are (#1660). The digest below accepts hard links
@@ -1311,13 +1314,14 @@ def apply_book_state_locked(data_dir, replacements, removals, *, stream_byte_lim
                     _cleanup_tree_inventory(target, cancel_check=cancel_check)
                 elif not stat.S_ISREG(before_version[5]) or before_version[6] != 1:
                     raise ValueError('Book artifact cannot be safely retired')
-            row = {'path':name, 'existed':existed,
+            new_sha256: Any = (value.sha256 if isinstance(value, BookStateStream) else
+                               hashlib.sha256(value).hexdigest() if value is not None else None)
+            row: dict[str, Any] = {'path':name, 'existed':existed,
                    'old_sha256':(_bounded_book_digest(target, initial_budget) if streams else
                                  _get_digest(target, cancel_check=cancel_check))
                                 if existed else None,
-                   'new_sha256':(value.sha256 if isinstance(value, BookStateStream) else
-                                 hashlib.sha256(value).hexdigest() if value is not None else None)}
-            if existed:
+                   'new_sha256':new_sha256}
+            if before_version is not None:
                 row['old_file_identity'] = [before_version[item] for item in (0, 1, 2, 3, 5, 6)]
                 with _refuse_book_io(_STAGING_READ_ERROR):
                     generation = get_book_file_generation(target)
@@ -1349,7 +1353,7 @@ def apply_book_state_locked(data_dir, replacements, removals, *, stream_byte_lim
                     if generation is not None:
                         evidence['generation'] = generation
                 row['target_placeholder'] = evidence
-            if existed and value is None and exchange_supported:
+            if before_version is not None and value is None and exchange_supported:
                 # A removal stages a same-type placeholder in our workspace
                 # before the journal: the exchange needs a second object, and
                 # recovery deletes it only by this nonce/identity. Register it

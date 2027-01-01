@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import time
+from typing import TYPE_CHECKING, Any
 import weakref
 
 from windows_file_identity import ensure_windows_file_identity
@@ -97,10 +98,10 @@ class OwnedSourceUploadStage:
         if type(byte_limit) is not int or byte_limit < 0:
             raise ValueError('Invalid upload stage byte limit')
         self.byte_limit = byte_limit
-        self._stream = None
-        self._directory_fd = None
+        self._stream: Any = None
+        self._directory_fd: Any = None
         self._guard = None
-        self._api = None
+        self._api: Any = None
         self._sealed = None
         self._sealed_digest = None
         self._size = 0
@@ -155,8 +156,12 @@ class OwnedSourceUploadStage:
             raise
 
     def _open_windows(self):
-        import msvcrt
+        if TYPE_CHECKING:
+            msvcrt: Any = None
+        else:
+            import msvcrt
         from windows_export_staging_directory import WindowsBookRoot, _api
+        native: Any = ctypes  # the stubs give these names to Windows only
         self._api = _api()
         self._guard = WindowsBookRoot(self.directory, self._root_identity)
         self._guard.__enter__()
@@ -166,20 +171,20 @@ class OwnedSourceUploadStage:
             if handle != ctypes.c_void_p(-1).value:
                 self._accounting_name = path.name
                 break
-            error = ctypes.get_last_error()
+            error = native.get_last_error()
             if error not in (80, 183):
-                raise ctypes.WinError(error)
+                raise native.WinError(error)
         else:
             raise FileExistsError('Could not reserve an upload stage')
         descriptor = None
         try:
-            descriptor = msvcrt.open_osfhandle(handle, os.O_RDWR | os.O_BINARY)
+            descriptor = msvcrt.open_osfhandle(handle, os.O_RDWR | getattr(os, 'O_BINARY', 0))
             self._stream = os.fdopen(descriptor, 'w+b')
         except BaseException:
             try:
                 delete = ctypes.c_ubyte(1)
                 if not self._api.SetFileInformationByHandle(handle, 4, ctypes.byref(delete), 1):
-                    raise ctypes.WinError(ctypes.get_last_error())
+                    raise native.WinError(native.get_last_error())
             finally:
                 if descriptor is not None:
                     os.close(descriptor)
@@ -324,7 +329,11 @@ class OwnedSourceUploadStage:
         self._sealed_digest = self._written_hash.hexdigest()
 
     def _rename_windows(self, destination):
-        import msvcrt
+        if TYPE_CHECKING:
+            msvcrt: Any = None
+        else:
+            import msvcrt
+        native: Any = ctypes
         name = str(destination).encode('utf-16-le')
         buffer = ctypes.create_string_buffer(_RenameInfo.name.offset + len(name) + 2)
         info = ctypes.cast(buffer, ctypes.POINTER(_RenameInfo)).contents
@@ -332,10 +341,10 @@ class OwnedSourceUploadStage:
         ctypes.memmove(ctypes.addressof(buffer) + _RenameInfo.name.offset, name, len(name))
         handle = msvcrt.get_osfhandle(self._stream.fileno())
         if not self._api.SetFileInformationByHandle(handle, 3, buffer, len(buffer)):
-            error = ctypes.get_last_error()
+            error = native.get_last_error()
             if error in (80, 183):
                 raise FileExistsError(error, 'Upload destination exists')
-            raise ctypes.WinError(error)
+            raise native.WinError(error)
 
     def _rename_windows_with_retry(self, destination):
         """Rename natively, retrying only ERROR_SHARING_VIOLATION (32).
@@ -376,11 +385,15 @@ class OwnedSourceUploadStage:
         raise held from last_error
 
     def _delete_windows_link(self):
-        import msvcrt
+        if TYPE_CHECKING:
+            msvcrt: Any = None
+        else:
+            import msvcrt
+        native: Any = ctypes
         delete = ctypes.c_ubyte(1)
         handle = msvcrt.get_osfhandle(self._stream.fileno())
         if not self._api.SetFileInformationByHandle(handle, 4, ctypes.byref(delete), 1):
-            raise ctypes.WinError(ctypes.get_last_error())
+            raise native.WinError(native.get_last_error())
 
     def publish(self, name):
         name = _destination_name(name)

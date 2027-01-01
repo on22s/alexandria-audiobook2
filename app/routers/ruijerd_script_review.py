@@ -348,7 +348,7 @@ def _run_published_script_process(command, task_name):
     try:
         _require_published_script()
     except HTTPException as error:
-        state = process_state[task_name]
+        state: dict[str, Any] = process_state[task_name]
         if task_name == 'nicknames':
             state.pop('discovered_aliases', None)
         state['status'] = 'failed'
@@ -848,7 +848,7 @@ def _start_batch_review(request, background_tasks):
 
     names = get_unique_batch_script_names(request.script_names)
     total = len(names)
-    pending = {
+    pending: dict[str, Any] = {
         "tasks": [{"name": name, "status": "pending"} for name in names],
         "current_task_idx": -1, "current_pass": None,
         "totals_fwd": _new_review_totals(), "totals_bwd": _new_review_totals(),
@@ -857,7 +857,7 @@ def _start_batch_review(request, background_tasks):
     }
 
     def _run():
-        state = process_state["batch_review"]
+        state: dict[str, Any] = process_state["batch_review"]
         state.setdefault("tasks", pending["tasks"])
         with ensure_queued_books_end_with_batch(state):
             _run_queued_books(state)
@@ -963,7 +963,7 @@ def _start_batch_review(request, background_tasks):
             if window > 0:
                 cmd += ["--context-window", str(window)]
             cmd += get_review_force_args(request.force_review or request.start_over, backward=tag == " [bwd]")
-            if dedupe:
+            if registry_path is not None:
                 cmd += ["--dedupe-speakers", "--alias-registry", registry_path]
                 companion = os.path.join(SCRIPTS_DIR, f"{safe_name}.voice_config.json")
                 if os.path.exists(companion):
@@ -1100,7 +1100,7 @@ def _start_batch_review(request, background_tasks):
 
     destinations = [os.path.join(SCRIPTS_DIR, f"{secure_filename(name)}.json")
                     for name in names if secure_filename(name)]
-    trace = REVIEW_STARTUP.get()
+    trace: Any = REVIEW_STARTUP.get()
     def traced_run():
         return trace.call('worker', _run) if trace else _run()
     claim_id = reserve_background_task('batch_review', saved_destinations=destinations)
@@ -1116,7 +1116,8 @@ def _start_batch_review(request, background_tasks):
         raise
     # BackgroundTasks starts after the response. Publish one coherent new-run
     # view here so polling cannot pair new options with the previous tasks.
-    process_state["batch_review"].update(pending, **effective_options)
+    batch_state: dict[str, Any] = process_state["batch_review"]
+    batch_state.update(pending, **effective_options)
     return {"status": "started", "task_count": total, **effective_options}
 
 

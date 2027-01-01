@@ -6,6 +6,7 @@ import re
 import stat
 import uuid
 from pathlib import Path
+from typing import Any
 from adapter_publication import sync_adapter_directory
 from ghislaine_book_path_identity import (BookJournalMigrationRequired, BookJournalPublicationUncertain,
     COMMIT_INTENT, DISPATCH_INTENT, DISPATCH_PROOF, JOURNAL, MIGRATION_PREFIX, QUARANTINE_JOURNAL, QUARANTINE_PREFIX,
@@ -631,7 +632,7 @@ def _recover_book_exchange_journal(root, root_identity, journal, data, journal_v
     # prove a target: an in-place edit keeps the inode. A target counts as
     # ours only after its digest (and generation) are proven too, or -- for a
     # placeholder -- after its exact nonce is read back.
-    plans = []
+    plans: list[dict[str, Any]] = []
     proof_budget = _get_exchange_recovery_budget(limits, cancel_check)
     for index, (row, target) in enumerate(zip(rows, targets)):
         _check_stream_cancellation(cancel_check)

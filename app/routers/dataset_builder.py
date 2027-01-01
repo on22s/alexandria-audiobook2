@@ -12,7 +12,7 @@ import stat
 import tempfile
 import threading
 import time
-from typing import Annotated, Dict, List, Optional
+from typing import Annotated, Any, Dict, List, Optional
 
 from core import BoundedJSONRoute
 from fastapi import APIRouter, HTTPException
@@ -28,7 +28,7 @@ from core import (
     check_global_gpu_lock,
     claim_gpu_task, reserve_background_task, start_claimed_task_thread,
     release_gpu_task_claim,
-    process_state, is_task_running, get_task_lifecycle, set_running_task_flag,
+    is_task_running, get_task_lifecycle, set_running_task_flag,
     project_manager,
 )
 from dataset_metadata import get_sample_log_summary
@@ -43,6 +43,8 @@ from task_ownership import (ensure_task_resources_available, TaskAdmissionBusy, 
 
 logger = logging.getLogger("AlexandriaUI")
 router = APIRouter(route_class=BoundedJSONRoute)
+# core infers each task record from its first values, which is narrower than what a task stores.
+process_state: dict[str, Any] = core.process_state
 _builder_state_locks = {}
 _builder_state_locks_guard = threading.Lock()
 _builder_task_lock = threading.RLock()
@@ -844,8 +846,8 @@ def _generate_dataset_sample_sync(request: DatasetSampleGenRequest):
                 state["samples"] = samples
                 _save_builder_state(safe_name, state)
                 committed, revision = samples[index], get_dataset_row_revision(samples[index])
-        detail = {"message": "Sample generation failed — see server logs for details."}
-        if revision is not None:
+        detail: dict[str, Any] = {"message": "Sample generation failed — see server logs for details."}
+        if committed is not None:
             detail["row_revision"] = revision
             detail["row"] = {key: value for key, value in committed.items() if key != "error"}
         raise HTTPException(status_code=500, detail=detail) from e
@@ -940,7 +942,7 @@ def _dataset_builder_generate_batch(request: DatasetBatchGenRequest):
                 state = {"description": "", "global_seed": "", "samples": []}
             if not state.get("samples"):
                 state.update(_effective_project_metadata(state, creation_metadata))
-            samples_state = state.get("samples", [])
+            samples_state: Any = state.get("samples", [])
             if len(samples_state) < sample_count:
                 if len(samples_state) > 0:
                     raise ValueError("Dataset rows changed during generation")

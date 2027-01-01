@@ -2,6 +2,7 @@
 import hashlib
 from json_depth import loads_bounded
 import re
+from typing import Any
 
 from book_state_transaction import apply_book_state_locked
 from audio_pcm_producer import get_promoted_pcm_shape
@@ -103,7 +104,7 @@ def run_sound_design_cue_operation(root, operation, *, raw=None, chunk_uid=None,
                                    expected_context=None, offset=0, limit=100,
                                    check_active=lambda: None, audio_owned=False):
     """Enter/retain thread-local task/book ownership in the worker itself."""
-    payload = parse_sound_design_cue_request(operation,raw) if operation in ('edit','select') else None
+    payload: Any = parse_sound_design_cue_request(operation,raw) if operation in ('edit','select') else None
     if operation == 'anchor':
         _require_text(chunk_uid,128,'Stable dialogue identity')
         _require_digest(expected_context,'Cue context revision')
