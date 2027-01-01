@@ -97,7 +97,7 @@ app/calibre_catalog.py	BLE001	304a8b969f7a3154	_resolve_keyring - Credential err
 app/calibre_catalog.py	BLE001	d28acf907c04cdda 74ad67b720c175c2 fa6bacf0eaf800e2	save_config - Credential errors refuse the operation or flag a failed rollback.
 app/calibre_import.py	B007	662639b711e2a113 13cff660cac918bd	Retain the existing loop unpacking.
 app/calibre_import.py	BLE001	aa853fe32f7c5bd5	_run_capture - Best-effort cleanup preserves the primary outcome.
-app/calibre_import.py	BLE001	768d75deebc01e92	_run_capture - Boundary reports failure or records an unavailable result.
+app/calibre_import.py	BLE001	7023fb7fd23f77a9	_run_capture - Boundary reports failure or records an unavailable result.
 app/calibre_import.py	S110	7c4a99582b096ae4	_run_capture - Best-effort cleanup preserves the primary outcome.
 app/calibre_opds.py	BLE001	6fdf71537e0c0dbd	_close_quietly - Best-effort cleanup preserves the primary outcome.
 app/calibre_opds.py	BLE001	4e9a02f89949d73d	_read_capped - Best-effort cleanup preserves the primary outcome.

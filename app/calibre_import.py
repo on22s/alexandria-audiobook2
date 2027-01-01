@@ -158,8 +158,9 @@ class CalibreImportService:
         base_limit = limit or calibre_opds.Limits()
         import dataclasses
         self._limit = dataclasses.replace(base_limit, max_download_bytes=self._cap)
-        # RLock: purge values are read under the lock, file deletes happen
-        # outside it; workers never hold it across network/import.
+        # RLock: a staged file is deleted before its slot or record is seen to
+        # be free, so a new capture never meets it as residue. Workers never
+        # hold the lock across network/import.
         self._lock = threading.RLock()
         self._live_job = None          # job_token owning the single live slot
         self._jobs = {}                # job_token -> job record
@@ -319,8 +320,8 @@ class CalibreImportService:
         """
         with self._lock:
             dead = self._purge_locked(self._clock())
-        for path in dead:
-            self._delete_owned(path)
+            for path in dead:
+                self._delete_owned(path)
 
     def _disk_staging_files(self):
         """[(path, size)] for owned staged captures (opds-*.epub) on disk."""
@@ -436,6 +437,7 @@ class CalibreImportService:
             return
         captured = None
         handed_off = False
+        ending = None  # (status, error), published only after the cleanup below
         try:
             if job["cancel"].is_set():
                 raise CancelledError("cancelled")
@@ -477,15 +479,13 @@ class CalibreImportService:
                         live["review_destination_url"] = review_url
                         live["review_operation"] = review_operation
                         live["updated_at"] = self._clock()
-                self._release_live(job_token)
+                    self._release_live(job_token)
                 return
             except CancelledError:
-                self._set_status(job_token, "cancelled", error="Capture cancelled.")
-                self._release_live(job_token)
+                self._end_capture(job_token, "cancelled", "Capture cancelled.")
                 return
             except (OpdsError, OSError) as exc:
-                self._set_status(job_token, "failed", error=get_task_failure_text(exc))
-                self._release_live(job_token)
+                self._end_capture(job_token, "failed", get_task_failure_text(exc))
                 return
             # Verify, validate, then re-check cancellation/revision before
             # minting any confirmation so a stale or cancelled worker can
@@ -543,32 +543,29 @@ class CalibreImportService:
                 live["updated_at"] = self._clock()
             handed_off = True
         except CancelledError:
-            if not handed_off:
-                self._set_status(job_token, "cancelled", error="Capture cancelled.")
-                self._release_live(job_token)
+            ending = ("cancelled", "Capture cancelled.")
         except ImportRefused as exc:
-            if not handed_off:
-                self._set_status(job_token, "failed", error=str(exc))
-                self._release_live(job_token)
+            ending = ("failed", str(exc))
         except Exception as exc:  # never leak an orphan or unhandled worker failure
-            if not handed_off:
-                self._set_status(job_token, "failed",
-                                 error=f"Capture failed: {type(exc).__name__}")
-                self._release_live(job_token)
+            ending = ("failed", f"Capture failed: {type(exc).__name__}")
         finally:
             if captured is not None and not handed_off:
                 try:
                     calibre_opds.discard_capture(captured)
                 except Exception:
                     pass
+            if ending is not None and not handed_off:
+                self._end_capture(job_token, *ending)
 
-    def _set_status(self, job_token, status, error=""):
+    def _end_capture(self, job_token, status, error):
+        """Show the final status and free the live slot in one step."""
         with self._lock:
             job = self._jobs.get(job_token)
             if job is not None:
                 job["status"] = status
                 job["error"] = error
                 job["updated_at"] = self._clock()
+            self._release_live(job_token)
 
     def _release_live(self, job_token):
         with self._lock:
@@ -639,7 +636,7 @@ class CalibreImportService:
                 job["path"] = None
                 job["updated_at"] = self._clock()
             self._release_live(conf["job_token"])
-        self._delete_owned(path)
+            self._delete_owned(path)
         return {"discarded": True, "confirmation_token": confirmation_token}
 
     # --- confirmed import -------------------------------------------------------
@@ -718,7 +715,7 @@ class CalibreImportService:
                     job["updated_at"] = self._clock()
                 if self._live_job == payload["job_token"]:
                     self._live_job = None
-            self._delete_owned(path)
+                self._delete_owned(path)
 
     # --- config-change hook (route calls after a successful save) -------------
 
@@ -761,5 +758,5 @@ class CalibreImportService:
             live_status = live["status"] if live else None
             if live_status not in ("capturing", "pending", "importing"):
                 self._live_job = None
-        for path in dead:
-            self._delete_owned(path)
+            for path in dead:
+                self._delete_owned(path)
