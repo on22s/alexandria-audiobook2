@@ -835,29 +835,38 @@ def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, un
         not starts_after_text and has_audible_ornament((text for _, _, text in by_word.get(0, ())), False)
     )
     pos0_end = gap(typed, 0, len(reply))[1]
-    pos0_line = get_line_number(pos0_end) if pos0_end < len(reply) else len(line_starts) - 1
 
     def has_pos0_heard_pause():
-        """Tell whether pos 0 already produces an audible ornament or inline pause before the first word."""
+        """Tell whether pos 0 already produces an audible ornament, nonverbal row, or inline pause before the first word."""
         if starts_after_text:
             return False
         has_text = False
-        for line in range(pos0_line + 1):
-            row = reply[line_starts[line]:get_line_end(line)]
-            whole_pos0_line = line < pos0_line or pos0_end == len(reply)
-            if whole_pos0_line and is_scene_break_ornament(row):
+        for index, entry in enumerate(entries):
+            if starts[index] > pos0_end:
+                break
+            text = entry["text"]
+            whole_pos0_entry = starts[index] + len(text) <= pos0_end
+            if whole_pos0_entry and is_nonverbal_text(text):
                 if has_text:
                     return True
                 continue
-            parts = _DIVIDER_PAUSES.split(get_scene_break_text(row))
-            if len(parts) > 1:
-                for part in parts[:-1]:
-                    if _get_divider_words(part):
-                        return False
-                    if has_text or not is_nonverbal_text(part):
+            for line in text.splitlines():
+                line_has_words = bool(_get_divider_words(line))
+                if not line_has_words and is_scene_break_ornament(line):
+                    if has_text:
                         return True
-            if whole_pos0_line and not is_nonverbal_text(row):
-                has_text = True
+                    continue
+                parts = _DIVIDER_PAUSES.split(get_scene_break_text(line))
+                if len(parts) > 1:
+                    for part in parts[:-1]:
+                        if _get_divider_words(part):
+                            return False
+                        if has_text or not is_nonverbal_text(part):
+                            return True
+                if line_has_words:
+                    return False
+                if not is_nonverbal_text(line):
+                    has_text = True
         return False
 
     pos0_heard_pause = has_pos0_heard_pause()
@@ -911,10 +920,18 @@ def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, un
     if marks:
         # Line edits can silence a printed pause on an edited frame just as they can silence a moved one.
         lost_pauses = get_pauses_lost_to_rewrites()
+        pos0_restores_pause = False
+        if 0 in repairs and heard is not None and heard[0] > 0:
+            replacements0, drops0, _, src_pos0, slots0 = repairs[0]
+            if drops0:
+                missing0 = (get_gap_tokens(source_text, book, src_pos0)
+                            - get_gap_tokens(reply, typed, 0) - moved_tokens)
+                own_replacements0, _ = get_edits(slots0, at_own_places=True)
+                pos0_restores_pause = is_ornament_lost(replacements0, own_replacements0, missing0)
         lacking = {
             pos for pos in printed_pauses
             if ((pos > 0 or starts_after_text) and heard[pos] <= lost_pauses[pos])
-            or (pos == 0 and pos0_printed_pause and not pos0_heard_pause)
+            or (pos == 0 and pos0_printed_pause and not pos0_heard_pause and not pos0_restores_pause)
         }
         # `〇 〇 〇 ◆` on one line makes a pause too, but `heard` does not count it.
         lacking -= {pos for pos, (replacements, *_) in repairs.items()

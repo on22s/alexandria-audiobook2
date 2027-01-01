@@ -26,6 +26,11 @@ QUOTATION_STYLE_KEY = "quotation_style"  # In the params of a run, in its receip
 _APOSTROPHES = "’'"
 _ALSO_CLOSERS = "’'\"＂”″›»"  # An opener that is also a closer somewhere counts only where an opener stands.
 _MARKS = frozenset("".join(STYLE_CLOSERS) + "".join(STYLE_CLOSERS.values()))
+_MIDDLE_MARK_DOTS = r"(?:[.⋯‥]*[…⋯‥][.…⋯‥]*|\.(?:[ \t]*\.)+)"
+_MIDDLE_MARK_DASH = r"[—–―‒-]+"
+_MIDDLE_MARK_TOKEN = lazy_compile(
+    rf"([{re.escape(''.join(sorted(_MARKS)))}])|({_MIDDLE_MARK_DOTS})|({_MIDDLE_MARK_DASH})|(\S)"
+)
 # What can stand right before an opener: a space, a dash, a bracket, italics or another opener.
 _BEFORE_OPENER = frozenset(" \t\r\n\u00a0\u202f\u2009([—–-/_*“‘\"„«‹「")
 _CJK = lazy_compile(r"[\u3001-\u30ff\u3400-\u9fff\uac00-\ud7a3\uff01-\uff1f]")
@@ -235,12 +240,47 @@ def _get_mark_places(rows, text, letters):
                 by_row = {}
                 for spot in middle:
                     by_row.setdefault(spot[0], []).append(spot)
-                for r_idx, row_spots in by_row.items():
+                def get_middle_parts(row_text):
+                    return [
+                        any_mark if tok.group(1) else (
+                            _MIDDLE_MARK_DOTS if tok.group(2) else (
+                                _MIDDLE_MARK_DASH if tok.group(3) else re.escape(tok.group(4))
+                            )
+                        )
+                        for tok in _MIDDLE_MARK_TOKEN.finditer(row_text)
+                    ]
+
+                first_mid = (prev_row + 1) if prev_row is not None else 0
+                last_mid = max(by_row)
+                remaining_by_row = {}
+                needed = 0
+                for r_idx in range(last_mid, first_mid - 1, -1):
+                    remaining_by_row[r_idx] = needed
+                    needed += len(by_row.get(r_idx, ()))
+                for r_idx in range(first_mid, last_mid + 1):
                     if not marks:
                         break
-                    parts = [any_mark if char in _MARKS else re.escape(char)
-                             for char in rows[r_idx]["text"] if not char.isspace()]
-                    matched = re.compile(r"\s*".join(parts)).search(text, gap_cursor, gap_end) if parts else None
+                    row_spots = by_row.get(r_idx)
+                    remaining_needed = remaining_by_row[r_idx]
+                    if not row_spots:
+                        if len(marks) < remaining_needed:
+                            continue
+                        parts = get_middle_parts(rows[r_idx]["text"])
+                        if parts:
+                            body = r"\s*".join(parts)
+                            skipped = re.compile(rf"(?:{any_mark}\s*{body}\s*{any_mark}|{body})").search(
+                                text, gap_cursor, marks[-remaining_needed],
+                            )
+                            if skipped is not None:
+                                gap_cursor = skipped.end()
+                                marks = [at for at in marks if at >= gap_cursor]
+                        continue
+                    matched = None
+                    if len(marks) >= len(row_spots) + remaining_needed:
+                        search_end = marks[-remaining_needed] if remaining_needed else gap_end
+                        parts = get_middle_parts(rows[r_idx]["text"])
+                        if parts:
+                            matched = re.compile(r"\s*".join(parts)).search(text, gap_cursor, search_end)
                     if matched is not None:
                         found = [at for at in range(matched.start(), matched.end()) if text[at] in _MARKS]
                         if len(found) == len(row_spots):

@@ -336,6 +336,47 @@ class Issue4777PauseBodyAndSystemShapesTests(unittest.TestCase):
         )
         mixed_analysis = next(tp.iter_chunk_quote_analyses([mixed_qs_src], auto_quote_roles=True))
         self.assertTrue(tp.validate_segment_for_params(mixed_qs_src, mixed_respelled, mixed_params, mixed_analysis)["passed"])
+        # Spelling-folded middle matching and suffix reservation keep earlier pauses from stealing later marks.
+        dots_mixed_src = "Wait. “...” 「…」 “Go.”"
+        dots_mixed_rows = [
+            {"type": "NARRATOR", "text": "Wait."},
+            {"type": "SYSTEM", "text": '"…"'},
+            {"type": "SYSTEM", "text": '"…"'},
+            {"type": "SPOKEN", "text": "Go."},
+        ]
+        dots_mixed_respelled = qs.respell_marks(dots_mixed_rows, dots_mixed_src)
+        self.assertEqual(["Wait.", "“…”", "「…」", "Go."], [row["text"] for row in dots_mixed_respelled])
+        dots_mixed_analysis = next(tp.iter_chunk_quote_analyses([dots_mixed_src], auto_quote_roles=True))
+        self.assertTrue(tp.validate_segment_for_params(dots_mixed_src, dots_mixed_respelled, mixed_params, dots_mixed_analysis)["passed"])
+        for resp_label, resp_src, resp_rows, expected_resp in (
+            ("ellipsis fold with trailing dropped mark", "Wait. “……” 「…」 “!” “Go.”",
+             [{"type": "NARRATOR", "text": "Wait."}, {"type": "SYSTEM", "text": '"…"'},
+              {"type": "SYSTEM", "text": '"…"'}, {"type": "SPOKEN", "text": "!"}, {"type": "SPOKEN", "text": "Go."}],
+             ["Wait.", "“…”", "「…」", "!", "Go."]),
+            ("dash spelling fold with trailing dropped mark", "Wait. “--” 「—」 “!” “Go.”",
+             [{"type": "NARRATOR", "text": "Wait."}, {"type": "SYSTEM", "text": '"—"'},
+              {"type": "SYSTEM", "text": '"—"'}, {"type": "SPOKEN", "text": "!"}, {"type": "SPOKEN", "text": "Go."}],
+             ["Wait.", "“—”", "「—」", "!", "Go."]),
+            ("unmarked middle row advances cursor past duplicate punctuation", "Wait. “...” “!” 「!」 “Go.”",
+             [{"type": "NARRATOR", "text": "Wait."}, {"type": "SYSTEM", "text": '"..."'},
+              {"type": "SPOKEN", "text": "!"}, {"type": "SYSTEM", "text": '"!"'}, {"type": "SPOKEN", "text": "Go."}],
+             ["Wait.", "“...”", "!", "「!」", "Go."]),
+            ("fallback reserves suffix marks when body does not match", "Wait. “。。” 「…」 “Go.”",
+             [{"type": "NARRATOR", "text": "Wait."}, {"type": "SYSTEM", "text": '"…"'},
+              {"type": "SYSTEM", "text": '"…"'}, {"type": "SPOKEN", "text": "Go."}],
+             ["Wait.", "“…”", "「…」", "Go."]),
+        ):
+            with self.subTest(resp_label=resp_label):
+                self.assertEqual(expected_resp, [row["text"] for row in qs.respell_marks(resp_rows, resp_src)])
+        adj_fb_src = "Wait. “。。?”「…」 “Go.”"
+        adj_fb_rows = [
+            {"type": "NARRATOR", "text": "Wait."},
+            {"type": "SYSTEM", "text": '"...?"'},
+            {"type": "SYSTEM", "text": '"'},
+            {"type": "SPOKEN", "text": "Go."},
+        ]
+        adj_fb_places = qs._get_mark_places(adj_fb_rows, adj_fb_src, qs._get_letter_places(adj_fb_rows, adj_fb_src))
+        self.assertEqual({(1, 0): 6, (1, 5): 10, (2, 0): 11}, adj_fb_places)
         for style, chunk, reply, expected_texts in (
             (
                 "‚‘",
@@ -347,6 +388,61 @@ class Issue4777PauseBodyAndSystemShapesTests(unittest.TestCase):
                     {"type": "SPOKEN", "text": "Go."},
                 ],
                 ["Wait.", "‚...‘", "“…”", "Go."],
+            ),
+            (
+                "‚‘",
+                "Wait. ‚...‘ ‚…‘ ‚Go.‘",
+                [
+                    {"type": "NARRATOR", "text": "Wait."},
+                    {"type": "SYSTEM", "text": "“…”"},
+                    {"type": "SYSTEM", "text": "“…”"},
+                    {"type": "SPOKEN", "text": "Go."},
+                ],
+                ["Wait.", "‚…‘", "‚…‘", "Go."],
+            ),
+            (
+                "‚‘",
+                "Wait. ‚!‘ “…” ‚Go.‘",
+                [
+                    {"type": "NARRATOR", "text": "Wait."},
+                    {"type": "SPOKEN", "text": "!"},
+                    {"type": "SYSTEM", "text": '"..."'},
+                    {"type": "SPOKEN", "text": "Go."},
+                ],
+                ["Wait.", "!", "“...”", "Go."],
+            ),
+            (
+                "„“",
+                "Wait. „...“ „…“ „Go.“",
+                [
+                    {"type": "NARRATOR", "text": "Wait."},
+                    {"type": "SYSTEM", "text": "“…”"},
+                    {"type": "SYSTEM", "text": "“…”"},
+                    {"type": "SPOKEN", "text": "Go."},
+                ],
+                ["Wait.", "„…“", "„…“", "Go."],
+            ),
+            (
+                "«»",
+                "Wait. «...» «…» «Go.»",
+                [
+                    {"type": "NARRATOR", "text": "Wait."},
+                    {"type": "SYSTEM", "text": "“…”"},
+                    {"type": "SYSTEM", "text": "“…”"},
+                    {"type": "SPOKEN", "text": "Go."},
+                ],
+                ["Wait.", "«…»", "«…»", "Go."],
+            ),
+            (
+                "｢｣",
+                "Wait. ｢...｣ ｢…｣ ｢Go.｣",
+                [
+                    {"type": "NARRATOR", "text": "Wait."},
+                    {"type": "SYSTEM", "text": "“…”"},
+                    {"type": "SYSTEM", "text": "“…”"},
+                    {"type": "SPOKEN", "text": "Go."},
+                ],
+                ["Wait.", "｢…｣", "｢…｣", "Go."],
             ),
             (
                 "｢｣",
@@ -361,7 +457,7 @@ class Issue4777PauseBodyAndSystemShapesTests(unittest.TestCase):
                 ["Wait.", "｢...｣", "!", "“…”", "Go."],
             ),
         ):
-            with self.subTest(style=style):
+            with self.subTest(style=style, chunk=chunk):
                 style_params = LLMGenParams(
                     segmentation="auto", model_system=True, quoted_must_be_spoken=True, unquoted_must_be_narrator=True,
                 )
@@ -779,6 +875,8 @@ class Issue4779DashRepairAndDividerEdgeCasesTests(unittest.TestCase):
         for label, silent_pos0_rows in (
             ("same-line nonverbal prefix", [{"type": "NARRATOR", "text": "— [◆] ◆"}, {"type": "NARRATOR", "text": "Hello world."}]),
             ("prior-line nonverbal prefix", [{"type": "NARRATOR", "text": "—"}, {"type": "NARRATOR", "text": "[◆] [◆] ◆ Hello world."}]),
+            ("same-entry multiline nonverbal prefix", [{"type": "NARRATOR", "text": "—\n[◆] [◆] ◆ Hello world."}]),
+            ("leading ornament before zeros without trailing pause", [{"type": "NARRATOR", "text": "◆ [◆] 〇 〇 〇"}, {"type": "NARRATOR", "text": "Hello world."}]),
         ):
             with self.subTest(silent_pos0=label):
                 rows_nv = [
@@ -791,6 +889,59 @@ class Issue4779DashRepairAndDividerEdgeCasesTests(unittest.TestCase):
                 reconciled_nv = rdr.get_divider_reconciled_rows(src_two, rows_nv)
                 self.assertEqual("〇 〇 〇\n\n[◆]", reconciled_nv[-4]["text"])
                 self.assertEqual([(2, 1000), (3, 500)], _get_pauses(reconciled_nv))
+        # Inline divider after the first word belongs to pos 1 rather than pos 0, so pos 0 stays lacking.
+        rows_after_word = [
+            {"type": "NARRATOR", "text": "◆ [◆] 〇 〇 〇 Hello ◆ world."},
+            {"type": "NARRATOR", "text": "〇 〇 〇 [◆]"},
+            {"type": "NARRATOR", "text": "Next line."},
+        ]
+        reconciled_after_word = rdr.get_divider_reconciled_rows(src_two, rows_after_word)
+        self.assertEqual("〇 〇 〇\n\n[◆]", reconciled_after_word[1]["text"])
+        self.assertEqual([(1, 1000), (2, 1000)], _get_pauses(reconciled_after_word))
+        # Prior-line audible `〇 〇 〇` turns a leading ornament on the unrepaired first-word line into a pos-0 pause.
+        rows_unrepaired_multi = [
+            {"type": "NARRATOR", "text": "〇 〇 〇"},
+            {"type": "NARRATOR", "text": "◆ [◆] ◆ Hello world."},
+            {"type": "NARRATOR", "text": "〇 〇 〇 [◆]"},
+            {"type": "NARRATOR", "text": "Next"},
+            {"type": "NARRATOR", "text": "***"},
+            {"type": "NARRATOR", "text": "line."},
+        ]
+        reconciled_unrepaired_multi = rdr.get_divider_reconciled_rows(src_two, rows_unrepaired_multi)
+        self.assertEqual("〇 〇 〇 [◆]", reconciled_unrepaired_multi[2]["text"])
+        self.assertEqual([(0, 1000), (3, 500)], _get_pauses(reconciled_unrepaired_multi))
+        # Separate nonverbal rows after audible `〇 〇 〇` already emit a pos-0 pause, and displaced pos-0
+        # dash dividers that restore `〇 〇 〇` ahead of `[◆]` do not also consume the moved divider for pos 2.
+        for label, div_src, div_pos0_rows, expected_pauses, expected_first_repair in (
+            ("nonverbal dash row after zeros", src_two,
+             [{"type": "NARRATOR", "text": "〇 〇 〇"}, {"type": "NARRATOR", "text": "—"}, {"type": "NARRATOR", "text": "Hello world."}],
+             [(0, 500), (3, 500)], "[◆]"),
+            ("nonverbal ellipsis row after zeros", src_two,
+             [{"type": "NARRATOR", "text": "〇 〇 〇"}, {"type": "NARRATOR", "text": "…"}, {"type": "NARRATOR", "text": "Hello world."}],
+             [(0, 500), (3, 500)], "…"),
+            ("displaced single dash restoring zeros", src_two,
+             [{"type": "NARRATOR", "text": "—"}, {"type": "NARRATOR", "text": "Hello world."}],
+             [(0, 500), (3, 500)], "[◆]"),
+            ("displaced double dash restoring zeros", src_two,
+             [{"type": "NARRATOR", "text": "— —"}, {"type": "NARRATOR", "text": "Hello world."}],
+             [(0, 500), (3, 500)], "[◆]"),
+            ("displaced leading dash with glued ornament restoring zeros",
+             "***\n\n〇 〇 〇\n\n[◆]\n\nHello world.\n\n〇 〇 〇\n\n[◆]\n\nNext line.",
+             [{"type": "NARRATOR", "text": "—"}, {"type": "NARRATOR", "text": "[◆] Hello world."}],
+             [(0, 1000), (3, 500)], "〇 〇 〇"),
+        ):
+            with self.subTest(pos0_pause=label):
+                rows_p = [
+                    *div_pos0_rows,
+                    {"type": "NARRATOR", "text": "〇 〇 〇 [◆]"},
+                    {"type": "NARRATOR", "text": "Next"},
+                    {"type": "NARRATOR", "text": "***"},
+                    {"type": "NARRATOR", "text": "line."},
+                ]
+                reconciled_p = rdr.get_divider_reconciled_rows(div_src, rows_p)
+                self.assertEqual("〇 〇 〇 [◆]", reconciled_p[-4]["text"])
+                self.assertEqual(expected_first_repair, reconciled_p[1]["text"])
+                self.assertEqual(expected_pauses, _get_pauses(reconciled_p))
         # Nonverbal non-ornament text before a pos-0 ornament stays silent and does not count as audible text.
         src_silent_dash = "—\n\n[◆]\n\nHello world.\n\nNext line."
         rows_silent_dash = [
