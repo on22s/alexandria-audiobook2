@@ -437,7 +437,8 @@ _PERMISSION_REQUEST = (
     rf"|(?:reprinted|used)\s+(?:by|with)\s+permission){_WORD_END}")
 _PERMISSION_THANKS = r"thank\s+you\s+for\s+your\s+support\s+of\s+the\s+author['’]s\s+rights"
 _ADDRESS_WORD = (
-    r"(?:\w[\w.+-]*@[\w.-]*\w|(?:https?://|www\.)[^\s,]*\w/?|[\w.-]+\.(?:com|net|org)(?:/[^\s,]*\w)?|"
+    r"(?:\w[\w.+-]*@[\w.-]*\w|(?:https?://|www\.(?![\w.+-]*@))[^\s,:]*\w/?|"
+    r"(?!www\.)[\w.-]+\.(?:com|net|org)(?:/[^\s,:]*\w)?|"
     # The period of "Inc." or "J." ends the sentence only when a new request follows it.
     r"(?:(?:[A-Z]\.)*[A-Z]|(?-i:St|Ave|Blvd|Rd|Inc|Ltd|Co|Corp|Dept|No))"
     rf"(?:\.(?!\s+(?:{_PERMISSION_REQUEST}|{_PERMISSION_THANKS}))|(?=\.\s))|"
@@ -496,7 +497,7 @@ _PUBLISHER_SIGNATURES = re.compile(
     rf"{_ALL_RIGHTS_RESERVED}(?!\s*[.,;:!?…—–])|first published in|"
     rf"{_ALL_RIGHTS_RESERVED}\.\s+(?:printed in the united states|"
     r"(?:(?:first|originally|original \w+ edition) )?published (?:in \d{4} )?(?:in|by) (?:the )?(?-i:[A-Z]))|"
-    r"this book is a work of fiction|"
+    r"this book is a work of fiction|this (?:e-?book |novel )?is a work of fiction(?:\.|[ \t]*$)|"
     r"scanning,? uploading,? and distribution|"
     r"ebook edition|"
     r"printed in the united states|"
@@ -596,7 +597,9 @@ _CONTENTS_PAGE_NUMBER = re.compile(r"[\s.·…_]+(?:\d{1,4}|(?-i:[ivxl]+))\W*$",
 # The one label that many publishers list last and print nowhere else.
 _CONTENTS_LAST_LABEL = re.compile(r"(?:\w+\s+)?newsletters?", re.IGNORECASE)
 _CONTENTS_NUMBER = re.compile(r"\d{1,3}|[ivxlc]+")
-_CONTENTS_NUMBERED_TITLE = re.compile(r"(?:\d{1,3}|[IVXLC]+)[.:)]\s")
+_CONTENTS_NUMBERED_TITLE = re.compile(r"(?:\d{1,3}|[IVXLC]+)(?:[.:)](?:\s|[\u2013\u2014-])|\s+[\u2013\u2014-]\s+)")
+_CONTENTS_NUMBERED_LINE = re.compile(r"(?:\d{1,3}|[IVXLC]{2,})\s+\S")
+_CONTENTS_HEADING_PREFIXES = ("chapter", "chap", "part", "book", "act", "section")
 # A file can hold any number of contents headings. A book has one or two near its front.
 _MAX_CONTENTS_HEADINGS = 3
 _MIN_CONTENTS_ENTRIES = 2
@@ -689,14 +692,86 @@ def _get_contents_list(lines):
     def get_readings(index):
         """(line count, key) for each way to read the entry that starts here."""
         readings = []
+        seen_readings = set()
         for stop in range(index + 1, min(index + _MAX_CONTENTS_ENTRY_LINES, len(lines)) + 1):
-            readings.append((stop - index, "".join(keys[index:stop])))
-            bare = _get_contents_key(_CONTENTS_PAGE_NUMBER.sub("", lines[stop - 1]))
-            readings.append((stop - index, "".join([*keys[index:stop - 1], bare])))
+            for candidate in (
+                (stop - index, "".join(keys[index:stop])),
+                (stop - index, "".join([*keys[index:stop - 1],
+                                        _get_contents_key(_CONTENTS_PAGE_NUMBER.sub("", lines[stop - 1]))])),
+            ):
+                if candidate not in seen_readings:
+                    seen_readings.add(candidate)
+                    readings.append(candidate)
+        if (_CONTENTS_NUMBERED_TITLE.match(lines[index])
+                or _CONTENTS_NUMBER.fullmatch(keys[index])
+                or _CONTENTS_NUMBERED_LINE.match(lines[index])):
+            for count, base_key in list(readings):
+                if not base_key or _CONTENTS_NUMBER.fullmatch(base_key):
+                    continue
+                for prefix in _CONTENTS_HEADING_PREFIXES:
+                    candidate = (count, f"{prefix}{base_key}")
+                    if candidate not in seen_readings:
+                        seen_readings.add(candidate)
+                        readings.append(candidate)
         return readings
 
     def returns_later(key, index):
         return key in places and places[key][-1] > index
+
+    def select_reading(index, readings):
+        found = next((reading for reading in readings if returns_later(reading[1], index)), None)
+        if found is None:
+            return 0, ""
+        count, key = found
+        # If an exact numbered TOC entry only repeats inside the TOC while a
+        # heading-prefixed body form (e.g. "CHAPTER I.\nTHE GATE") appears
+        # strictly after it, match the body form so all TOC occurrences align.
+        if places[key][-1] > index:
+            for alt_count, alt_key in readings:
+                if (alt_key != key and alt_key.endswith(key) and returns_later(alt_key, index)
+                        and places[alt_key][0] > places[key][-1]):
+                    return alt_count, alt_key
+        return count, key
+
+    def is_immediately_below(previous, key, after_index):
+        """True when a later occurrence of `previous` is immediately followed by `key`."""
+        later_prev = places[previous][bisect_right(places[previous], after_index):]
+        if not later_prev:
+            return False
+        key_places = places[key]
+        for pos in later_prev:
+            at = bisect_right(key_places, pos)
+            if at < len(key_places) and key_places[at] - pos <= _MAX_CONTENTS_ENTRY_LINES:
+                if any("".join(keys[pos:end]) == previous for end in range(pos + 1, key_places[at] + 1)):
+                    return True
+        return False
+
+    def can_repeat_first(index, readings):
+        """Allow repeating the first TOC title (e.g. Part Two restarting at Chapter 1)
+        only when enough later copies exist for all listed copies and the next line
+        continues the list rather than opening chapter prose or a repeated subheading."""
+        first_key = entries[0][2]
+        match = next(((count, key) for count, key in readings if key == first_key), None)
+        if match is None:
+            return False
+        count, key = match
+        if len(places[key]) - bisect_right(places[key], index) <= seen[key]:
+            return False
+        stop = index + count
+        if stop >= len(lines) or _is_sentence_line(lines[stop]):
+            return False
+        next_readings = get_readings(stop)
+        if any(next_key in seen for _c, next_key in next_readings):
+            return True
+        if _CONTENTS_LAST_LABEL.fullmatch(lines[stop]):
+            return True
+        if not (_is_numbered_title(lines[stop]) or is_weak_chapter_heading(lines[stop])):
+            return False
+        return any(
+            returns_later(next_key, stop)
+            and not any(is_immediately_below(prev_key, next_key, stop) for prev_key in seen)
+            for _c, next_key in next_readings
+        )
 
     entries, seen = [], Counter()
     index = unmatched = sentences = 0
@@ -708,8 +783,9 @@ def _get_contents_list(lines):
             continue
         readings = get_readings(index)
         if entries and any(key == entries[0][2] for _count, key in readings):
-            break
-        count, key = next((reading for reading in readings if returns_later(reading[1], index)), (0, ""))
+            if not can_repeat_first(index, readings):
+                break
+        count, key = select_reading(index, readings)
         if not count and any(seen[key] for _count, key in readings):
             break                      # listed above and printed here for the last time: the book itself
         sentences = sentences + 1 if _is_sentence_line(lines[index]) else 0
@@ -721,8 +797,10 @@ def _get_contents_list(lines):
             continue
         stop = index + count
         # A part that numbers its chapters from 1 again repeats an entry, and another entry follows.
-        if seen[key] and not any(next_key in seen or returns_later(next_key, stop)
-                                 for _count, next_key in get_readings(stop)):
+        if seen[key] and not (
+                (stop < len(lines) and _CONTENTS_LAST_LABEL.fullmatch(lines[stop]))
+                or any(next_key in seen or returns_later(next_key, stop)
+                       for _count, next_key in get_readings(stop))):
             break
         if after_sentence and not _is_numbered_title(lines[index]):
             break
@@ -843,13 +921,16 @@ def _strip_rights_lines_before_contents(paragraph):
 # the page or move its boundary into a letter at the start or end of the story.
 _DOMAIN = r"(?:[\w-]{1,63}\.){1,10}[a-z]{2,24}"
 _WEB_ADDRESS = rf"(?:https?://)?{_DOMAIN}(?:/[^\s\"“”]{{0,240}})?\.?"
-_STREET_TYPE = r"(?:street|st|avenue|ave|road|rd|lane|ln|boulevard|blvd|drive|dr|way|place|pl)"
+_STREET_TYPE = (
+    r"(?:street|st|avenue|ave|road|rd|lane|ln|boulevard|blvd|drive|dr|way|place|pl|"
+    r"parkway|pkwy|plaza|square|sq|court|ct|circle|cir|terrace|ter)")
 _CITY_LINE = r"[a-z][a-z .’'-]{0,60},? [a-z]{2},? \d{5}(?:-\d{4})?"
 _CONTACT_LINE = re.compile(
-    rf"(?:visit us (?:at|online:?) )?{_WEB_ADDRESS}|"
+    rf"(?:(?:visit|find) (?:us|our website) (?:at|on the web at|online:?) )?{_WEB_ADDRESS}|"
     rf"[\w.%+-]{{1,64}}@{_DOMAIN}|"
     rf"{_CITY_LINE}|"
-    rf"\d{{1,6}} (?:[\w .’'-]{{1,70}} {_STREET_TYPE}\.?|{_STREET_TYPE} of [\w ’'-]{{1,60}})"
+    rf"p\.?o\.? box \d{{1,8}}(?:, {_CITY_LINE})?|"
+    rf"\d{{1,6}} (?:[\w .’'-]{{1,70}} {_STREET_TYPE}\.?|broadway|{_STREET_TYPE} of [\w ’'-]{{1,60}})"
     r"(?:,? (?:(?:suite|ste\.?|unit|floor|#) ?[\w-]{1,10}|\d{1,3}(?:st|nd|rd|th) floor))?"
     rf"(?:, {_CITY_LINE})?", re.IGNORECASE)
 
@@ -952,8 +1033,9 @@ def _get_newsletter_suffix(paragraphs):
             elif _NEWSLETTER_INTRO.fullmatch(line):
                 has_intro = True
             elif title := _get_newsletter_title(lines[:index + 1], has_intro):
-                # The advert's own introduction shows that the title is complete. The line above can be a signature.
-                return step, True, "" if has_intro else title
+                # A multi-word title above the advert's own introduction is complete, so a preceding
+                # signature is not joined to it; a single-word title may wrap from the line above (#4797).
+                return step, True, "" if has_intro and " " in title else title
             else:
                 return run, has_kept_intro, ""
         if invited:
@@ -987,18 +1069,33 @@ def _continues_closing_text(paragraphs):
 
 
 _PUBLICATION_LINE = re.compile(
-    r"(?:published|printed|distributed) (?:in|as) (?:the )?(?-i:[A-Z])[\w &’'-]{0,79}\.?", re.IGNORECASE)
+    r"(?:first |originally )?(?:published|printed|distributed) (?:simultaneously )?"
+    r"(?:in|as) (?:the )?(?-i:[A-Z])[\w &’'-]{0,79}"
+    r"(?:,? (?:in \d{4}(?: by (?-i:[A-Z])[\w &’'-]{0,59}(?:, (?:Inc|LLC|Ltd|Corp))?)?|"
+    r"by (?-i:[A-Z])[\w &’'-]{0,59}(?:, (?:Inc|LLC|Ltd|Corp))?))?\.?", re.IGNORECASE)
 _PUBLISHER_CREDIT = re.compile(
-    r"(?:(?:published|printed|distributed) by|(?:(?-i:[A-Z])[\w &’'-]{0,59} is )?an imprint of) (?:the )?(.{1,240})",
+    r"(?:(?:first |originally )?(?:published|printed|distributed) by|"
+    r"(?:(?-i:[A-Z])[\w &’'-]{0,59} is )?(?:an imprint|a (?:division|subsidiary|member)) of) "
+    r"(?:the )?(.{1,240})",
     re.IGNORECASE)
 _IMPRINT_NAME = re.compile(r"[A-Z][\w’&-]{0,30}(?: [A-Z][\w’&-]{0,30}){0,2}")
-_CREDIT_NAME = r"(?-i:[A-Z])[\w’'-]{0,30}\.?(?:(?: &)? (?-i:[A-Z])[\w’'-]{0,30}\.?){0,5}"
+_CREDIT_NAME = r"(?-i:[A-Z])[\w’'-]{0,30}\.?(?:(?: &| and)? (?-i:[A-Z])[\w’'-]{0,30}\.?){0,5}"
 _COLOPHON_CREDIT = re.compile(
     rf"(?:printed on [\w -]{{0,60}}paper|"
-    rf"(?:edited|designed|illustrated|translated|cover art|translation|illustration) by {_CREDIT_NAME}|"
-    r"(?:the )?publisher is not responsible for [^.!?\n]{1,160}|"
-    rf"the {_CREDIT_NAME} names? and logos? are (?:registered )?trademarks of {_CREDIT_NAME}(?:, (?:Inc|LLC|Ltd))?|"
-    r"(?:[\w-]{1,24} ){0,5}(?:edition|printing|version|e-?book): [\w ,-]{0,50}\d{4}|"
+    rf"(?:(?:cover |book |interior |jacket |text )?(?:design|art|illustration|photograph|image|lettering|typesetting)|"
+    rf"art direction|maps?|edited|designed|illustrated|translated|typeset|translation|editing)"
+    rf"(?: by|:) {_CREDIT_NAME}|"
+    r"(?:the )?publisher (?:is not responsible for|does not "
+    r"(?:have any control over|assume any responsibility for|endorse)) [^.!?\n]{1,200}|"
+    r"if you purchased this (?:e-?)?book without a cover, [^.!?\n]{1,200}|"
+    r"(?:names, )?characters, places,? and (?:events|incidents) [^.!?\n]{1,160}"
+    r"\b(?:fictitious(?:ly)?|imagination)\b[^.!?\n]{0,80}"
+    r"(?:\. any resemblance to actual (?:persons|people|events)[^.!?\n]{1,180})?|"
+    r"any resemblance to actual (?:persons|people|events) [^.!?\n]{1,180}\bcoincidental|"
+    rf"(?:the )?{_CREDIT_NAME} (?:names? and logos?|colophon|logo) (?:is a|are) "
+    rf"(?:registered )?trademarks? of {_CREDIT_NAME}(?:, (?:Inc|LLC|Ltd|Corp))?(?:,? or its affiliates)?|"
+    r"(?:[\w.'’-]{1,24} ){0,5}(?:edition|printing|version|e-?book)"
+    r"(?:: [\w ,-]{0,50}\d{4}|,? (?:(?-i:[A-Z][a-z]{2,8} )?\d{4}))|"
     r"[\w'-]{1,24} (?:map|drawings|artist|edition)|"
     r"(?:the )?(?:author|artist|illustrator|translator) "
     r"(?:drew|designed|edited|illustrated|translated|wrote|prepared) the "
@@ -1009,18 +1106,22 @@ def _is_credit_gap(gap):
     """Allow a separate imprint name only alongside a publication line."""
     has_name = has_publication = False
     for paragraph in gap:
-        if credit := _PUBLISHER_CREDIT.fullmatch(paragraph):
-            if not _is_copyright_owner(credit[1]):
+        sublines = [line.strip() for line in paragraph.splitlines() if line.strip()]
+        for line in sublines:
+            if len(sublines) > 1 and _CONTACT_LINE.fullmatch(line):
+                continue
+            if credit := _PUBLISHER_CREDIT.fullmatch(line):
+                if not _is_copyright_owner(credit[1]):
+                    return False
+                has_publication = True
+            elif _PUBLICATION_LINE.fullmatch(line):
+                has_publication = True
+            elif _COLOPHON_CREDIT.fullmatch(line):
+                continue
+            elif not has_name and _IMPRINT_NAME.fullmatch(line) and not _is_newsletter_author_section(line):
+                has_name = True
+            else:
                 return False
-            has_publication = True
-        elif _PUBLICATION_LINE.fullmatch(paragraph):
-            has_publication = True
-        elif _COLOPHON_CREDIT.fullmatch(paragraph):
-            continue
-        elif not has_name and _IMPRINT_NAME.fullmatch(paragraph) and not _is_newsletter_author_section(paragraph):
-            has_name = True
-        else:
-            return False
     return not has_name or has_publication
 
 
@@ -1036,7 +1137,9 @@ _OWNER_WORD = re.compile(r"[^\W\d_][\w’'-]{0,30}|(?:[^\W\d_]\.){1,6}[^\W\d_]?|
 def _is_copyright_owner(owner):
     # Check each name independently. A sentence after a year or comma is not an owner.
     # Allow a final company suffix after a period, as in "Co. Ltd.", but no sentence.
-    names = re.split(r", (?:an imprint of |(?:and|&) )?| (?:and|&) |(?<=\.) (?=(?i:Co|Corp|Inc|Ltd)\.?$)", owner)
+    names = re.split(
+        r", (?:an imprint of |a (?:division|subsidiary|member) of |(?:and|&) )?|"
+        r" (?:and|&) |(?<=\.) (?=(?i:Co|Corp|Inc|Ltd)\.?$)", owner)
     return all(_OWNER_WORD.fullmatch(word) and not word[0].islower()
                for name in names for word in name.removesuffix(".").split(" "))
 
