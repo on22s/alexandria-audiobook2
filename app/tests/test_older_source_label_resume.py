@@ -729,6 +729,101 @@ class OlderSourceLabelResumeTests(unittest.TestCase):
             with self.subTest(lead=lead, rest=rest):
                 self.assertFalse(any(row.get("source_label") for row in pq.split_outer_quote_regions(chunk)))
 
+    def test_an_older_styled_book_save_with_an_unclosed_doubted_cut_resumes(self):
+        # In a styled book (`marks` is not None), an older run settled unclosed #4693/#4696 cues without a source_label.
+        import quotation_style as qs
+
+        long_prose = ("The watch walked slowly along the northern wall and counted every lantern beside the gate. " * 6).strip()
+        long_prose_1drop = long_prose.replace("every lantern", "lantern", 1)
+        for style, o, c, lead_closed in (("‘’", "‘", "’", True), ("‹›", "‹", "›", False)):
+            intro = "\n\n".join(f"{o}Line {i} of dialogue,{c} said Mara. {o}Another reply {i},{c} Tomas answered." for i in range(12))
+            for cue in ("Huh? ", "But… ", "Moreover— "):
+                prefix_line = f"{o}Go home,{c} she said.\n\n" if lead_closed else ""
+                chunks = [intro, long_prose, f"{prefix_line}{cue}{o}The Lantern Room", f"was still dark.{c}"]
+                self.assertEqual(style, qs.get_book_style("\n\n".join(chunks)))
+                params = replace(_get_params("auto"), quotation_style=style)
+                old_analyses = list(tp.iter_chunk_quote_analyses(
+                    chunks, auto_quote_roles=True, style=style, before_label_doubts=True))
+                old_decs = tp.get_step1_quote_decisions(chunks, params, quote_analyses=old_analyses)
+                self.assertEqual(CARRIED, old_decs[2][1])
+                now = [label for _, label, _ in tp.get_step1_quote_decisions(chunks, params)]
+                self.assertIsNone(now[2])
+                rows = [*old_decs[0][0], _narration(long_prose_1drop), *old_decs[2][0]]
+                counts = [len(old_decs[0][0]), 1, len(old_decs[2][0])]
+                labels = [old_decs[0][1], "clean", CARRIED]
+                gate = dict(auto_quote_roles=True, segment_controls=params, quote_resolutions=now)
+                with self.subTest(style=style, cue=cue):
+                    for opts in (dict(resolutions=labels, segment_chunk_counts=counts),
+                                 dict(resolutions=labels),
+                                 dict(resolutions=tp.get_missing_resolutions(now)[:3], segment_chunk_counts=counts),
+                                 dict(resolutions=tp.get_missing_resolutions(now)[:3])):
+                        self.assertTrue(pq.is_completed_prefix_matching(rows, chunks, 3, **gate, **opts))
+                    # Tampering with the cut chunk's roles, label, or resolution still refuses.
+                    for bad_rows, bad_labels in (
+                            ([*rows[:-2], dict(rows[-2], type="SPOKEN"), rows[-1]], labels),
+                            ([*rows[:-1], dict(rows[-1], type="NARRATOR")], labels),
+                            ([*rows[:-1], dict(rows[-1], source_label="Rin")], labels),
+                            (rows, [*labels[:-1], MARKS])):
+                        self.assertFalse(pq.is_completed_prefix_matching(
+                            bad_rows, chunks, 3, **gate, resolutions=bad_labels, segment_chunk_counts=counts))
+                        self.assertFalse(pq.is_completed_prefix_matching(
+                            bad_rows, chunks, 3, **gate, resolutions=bad_labels))
+        # A mixed-build styled save with an older continuation cut and a later model-decided cut resumes too.
+        intro = "\n\n".join(f"‘Line {i} of dialogue,’ said Mara. ‘Another reply {i},’ Tomas answered." for i in range(12))
+        mixed_chunks = [
+            intro, long_prose, "‘Go home,’ she said.\n\nHuh? ‘The Lantern Room", "was still dark.’",
+            "‘Wait,’ she said.\n\nMoreover— ‘The Lantern Room", "burned low.’",
+        ]
+        params = replace(_get_params("auto"), quotation_style="‘’")
+        now_decs = tp.get_step1_quote_decisions(mixed_chunks, params)
+        now = [label for _, label, _ in now_decs]
+        c2_rows = [_speech("Go home,"), _narration("she said.\n\nHuh?"), _speech("The Lantern Room")]
+        c4_rows = [_speech("Wait,"), _narration("she said.\n\nMoreover— ‘The Lantern Room")]
+        mixed_rows = [*now_decs[0][0], _narration(long_prose_1drop), *c2_rows, _speech("was still dark."), *c4_rows]
+        mixed_counts = [len(now_decs[0][0]), 1, len(c2_rows), 1, len(c4_rows)]
+        mixed_labels = [MARKS, "clean", CARRIED, "clean", "clean"]
+        gate = dict(auto_quote_roles=True, segment_controls=params, quote_resolutions=now)
+        self.assertTrue(pq.is_completed_prefix_matching(
+            mixed_rows, mixed_chunks, 5, **gate, resolutions=mixed_labels, segment_chunk_counts=mixed_counts))
+        self.assertTrue(pq.is_completed_prefix_matching(
+            mixed_rows, mixed_chunks, 5, **gate, resolutions=mixed_labels))
+        bad_c4 = [*mixed_rows[:-2], dict(c4_rows[0], type="NARRATOR"), c4_rows[1]]
+        self.assertFalse(pq.is_completed_prefix_matching(
+            bad_c4, mixed_chunks, 5, **gate, resolutions=mixed_labels, segment_chunk_counts=mixed_counts))
+
+    def test_an_older_save_after_a_mended_speech_and_an_unclosed_doubted_cut_resumes(self):
+        # A #3073 damaged speech closes only under the current reading, so neither earlier_reading nor pre-settled
+        # analyses can stand in for before_label_doubts on the following unclosed #4693/#4696 cut.
+        long_prose = ("The watch walked slowly along the northern wall and counted every lantern beside the gate. " * 6).strip()
+        long_prose_1drop = long_prose.replace("every lantern", "lantern", 1)
+        mended = "“He said «wait,” she replied."
+        mended_rows = [_speech("He said «wait,"), _narration("she replied.")]
+        for mode in ("auto", "lexical"):
+            params = _get_params(mode)
+            policy = tp.get_segment_auto_quote_policy(params)
+            for cue in ("Huh?", "Moreover—"):
+                chunks = [long_prose, mended, f"{cue} “The Lantern Room", "was still dark.”"]
+                now = [label for _, label, _ in tp.get_step1_quote_decisions(chunks, params)]
+                self.assertIsNone(now[2])
+                rows = [_narration(long_prose_1drop), *mended_rows, _narration(cue), _speech("The Lantern Room")]
+                counts = [1, 2, 2]
+                labels = ["clean", "clean", CARRIED]
+                gate = dict(auto_quote_roles=policy, segment_controls=params, quote_resolutions=now)
+                with self.subTest(mode=mode, cue=cue):
+                    self.assertTrue(pq.is_completed_prefix_matching(
+                        rows, chunks, 3, **gate, resolutions=labels, segment_chunk_counts=counts))
+                    self.assertTrue(pq.is_completed_prefix_matching(
+                        rows, chunks, 3, **gate, resolutions=labels))
+                    for bad_rows, bad_labels in (
+                            ([*rows[:-2], dict(rows[-2], type="SPOKEN"), rows[-1]], labels),
+                            ([*rows[:-1], dict(rows[-1], type="NARRATOR")], labels),
+                            ([*rows[:-1], dict(rows[-1], source_label="Rin")], labels),
+                            (rows, ["clean", "clean", MARKS])):
+                        self.assertFalse(pq.is_completed_prefix_matching(
+                            bad_rows, chunks, 3, **gate, resolutions=bad_labels, segment_chunk_counts=counts))
+                        self.assertFalse(pq.is_completed_prefix_matching(
+                            bad_rows, chunks, 3, **gate, resolutions=bad_labels))
+
 
 if __name__ == "__main__":
     unittest.main()

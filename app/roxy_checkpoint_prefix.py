@@ -22,6 +22,7 @@ from dialogue_spans import _NESTED_MARK_RE, has_strong_dash_line as _has_strong_
 
 from roxy_quote_vocabulary import (
     QUOTE_PRESEGMENTED,
+    QUOTE_PRESEGMENTED_CONTINUATION,
     STEP1_QUOTE_MARK_RESOLUTIONS,
     _CHECKPOINT_QUOTE_MARK,
     _CHUNK_EDGE,
@@ -1677,11 +1678,14 @@ def _get_live_gate_end(rows, cursor, chunk, analysis, *, pause_marks, controls):
         chunk, rows[cursor:end], analysis, controls)["passed"]]
 
 
-def _iter_older_name_choices(rows, chunks, chunks_done, counts, *, marks=None, read_analyses=None, **options):
+def _iter_older_name_choices(rows, chunks, chunks_done, counts, *, marks=None, read_analyses=None,
+                             segmentation=None, resolutions=None, **options):
     """Yield the chunks that a version from before #4693 and #4696 can have saved, as {index: do its rows leave a name out?}.
 
     It took some words for a speaker that name nobody now, and its rows leave them out. A run that goes on in this version
-    has rows of both. Without `counts` no row belongs to a known chunk, so then the words can stand in any row.
+    has rows of both. An unclosed cut cue doubted by #4693 or #4696 also kept its words in narration before, while today's
+    Auto and Lexical readings ask the model. Without `counts` no row belongs to a known chunk, so then the words can stand
+    in any row.
     """
     def read(text):
         return "".join(filter(str.isalnum, text))
@@ -1691,6 +1695,17 @@ def _iter_older_name_choices(rows, chunks, chunks_done, counts, *, marks=None, r
         return [Counter((region["source_label"], region["text"]) for region in reading.get(key) or () if region.get("source_label"))
                 for reading in (analysis, analysis.get(UNSETTLED_READING_KEY) or {}, analysis.get("older_quote_analysis") or {})
                 for key in ("regions", UNCLOSED_REGIONS_KEY)]
+
+    def has_open_doubt(index, now, old):
+        if (not now or not now.get("final_depth")
+                or (isinstance(resolutions, list) and index < len(resolutions)
+                    and resolutions[index] != QUOTE_PRESEGMENTED_CONTINUATION)):
+            return False
+        if segmentation == "auto" and options.get("auto_quote_roles") is True:
+            return bool(set(now.get("source_label_hints") or ()) - set((old or {}).get("source_label_hints") or ()))
+        return bool(segmentation == "lexical" and UNCLOSED_REGIONS_KEY in now
+                    and get_lexical_question(chunks[index], now)
+                    and not (old and get_lexical_question(chunks[index], old)))
 
     ends = [0, *itertools.accumulate(counts or ())]
     saved = [(read("".join(row["text"] for row in own)),
@@ -1711,6 +1726,11 @@ def _iter_older_name_choices(rows, chunks, chunks_done, counts, *, marks=None, r
                     is_lost = all((labels & older_names) - known for known in known_names) or any(
                         not labels[name, text] and read(name + text) not in words for name, text in names)
                     found[index] = found.get(index, False) or is_lost
+            if index not in found and any(
+                    has_open_doubt(index, now, old) for now, old in (
+                        (current, before),
+                        (current.get(UNSETTLED_READING_KEY), before.get(UNSETTLED_READING_KEY) or before))):
+                found[index] = False
     lost = {index: True for index, is_lost in found.items() if is_lost}
     if lost:
         yield lost
@@ -3151,7 +3171,7 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
 
     return matches() or any(map(matches, _iter_older_name_choices(
         segmented, admitted_chunks, chunks_done, counts, auto_quote_roles=auto_quote_roles, bracket_roles=bracket_roles, style="",
-        marks=marks, read_analyses=read_analyses)))
+        marks=marks, read_analyses=read_analyses, segmentation=segmentation, resolutions=resolutions)))
 
 
 def _matches_saved_names(segmented, admitted_chunks, chunks_done, older_names, *, auto_quote_roles, bracket_roles, model_system,
