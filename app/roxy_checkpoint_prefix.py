@@ -1144,7 +1144,7 @@ def _are_legacy_region_roles_matching(rows, source, regions, model_system, *, sk
 
 
 def _are_exact_system_rows_matching(rows, chunk, analysis, auto_quote_roles, *, check_roles=None, segmentation="auto",
-                                    free_speech=False):
+                                    free_speech=False, strict_reading=False):
     """Apply the live model_system contract to one chunk's exact rows (Rule 15).
 
     Exact words do not prove a SYSTEM row kept the source's punctuation and
@@ -1181,7 +1181,8 @@ def _are_exact_system_rows_matching(rows, chunk, analysis, auto_quote_roles, *, 
         elif check_roles:
             skip_rows = ()
             if segmentation == "lexical":
-                view = _get_lexical_checkpoint_analysis(chunk, view, "regions")
+                view = (classify_lexical_quote_regions(chunk, view) if strict_reading
+                        else _get_lexical_checkpoint_analysis(chunk, view, "regions"))
         else:
             continue
         regions = _get_cut_word_regions(chunk, view)
@@ -1325,7 +1326,8 @@ def _get_exact_chunk_end(rows, cursor, chunk, analysis, *, auto_quote_roles=Fals
             region_matched = True
             if not analysis.get("auto_quote_original"):
                 return end if _get_source_label_mismatch(rows[cursor:end], regions)[0] is None else None
-    end = _get_legacy_exact_chunk_end(rows, cursor, chunk, analysis, auto_quote_roles, model_system)
+    end = _get_legacy_exact_chunk_end(
+        rows, cursor, chunk, analysis, auto_quote_roles, model_system, strict_reading=strict_reading)
     if (end is not None and regions is not None and not region_matched
             and not _are_legacy_region_roles_matching(rows[cursor:end], chunk, regions, model_system)):
         return None
@@ -1340,8 +1342,9 @@ def _lost_system_cut_mark(rows, chunk, pauses):
     return any(row["type"] == SYSTEM_SPEAKER and mark not in row["text"] for row, mark in edges)
 
 
-def _get_legacy_exact_chunk_end(rows, cursor, chunk, analysis, auto_quote_roles, model_system):
-    options = dict(auto_quote_roles=auto_quote_roles, model_system=model_system)
+def _get_legacy_exact_chunk_end(rows, cursor, chunk, analysis, auto_quote_roles, model_system, *,
+                                strict_reading=False):
+    options = dict(auto_quote_roles=auto_quote_roles, model_system=model_system, strict_reading=strict_reading)
     if model_system and auto_quote_roles is True:
         analysis = get_system_quote_analysis(chunk, rows, analysis, auto_quote_roles=True, first=cursor)
     original = _get_original_analysis(analysis) if auto_quote_roles is True else analysis
@@ -1364,7 +1367,8 @@ def _get_legacy_exact_chunk_end(rows, cursor, chunk, analysis, auto_quote_roles,
     return end
 
 
-def _get_original_chunk_end(rows, cursor, chunk, analysis, *, auto_quote_roles=False, model_system=False):
+def _get_original_chunk_end(rows, cursor, chunk, analysis, *, auto_quote_roles=False, model_system=False,
+                            strict_reading=False):
     """Locate the exact end row index for one deterministically matched chunk."""
     if model_system:
         analysis = get_system_quote_analysis(
@@ -1378,7 +1382,7 @@ def _get_original_chunk_end(rows, cursor, chunk, analysis, *, auto_quote_roles=F
             hidden=_get_system_hidden_marks(chunk, analysis.get("system_masked_source", chunk)))
         if end is not None:
             return end
-        if not analysis.get("auto_quote_strict_unbalanced"):
+        if strict_reading or not analysis.get("auto_quote_strict_unbalanced"):
             return None
     return _get_ordinary_checkpoint_end(
         rows, cursor, chunk, system_analysis=analysis if model_system else None)
@@ -1792,7 +1796,8 @@ def _matches_exact_completed_prefix(segmented, admitted_chunks, chunks_done, *, 
                 changed_model_reading = True
                 break
     if (auto_quote_roles or model_system or expected is None or any(expected)
-            or changed_model_reading or check_llm_roles or asked_chunks):
+            or changed_model_reading or check_llm_roles or asked_chunks
+            or (marked_chunks and (controls is None or _has_quote_controls(controls)))):
         reader_options = dict(auto_quote_roles=auto_quote_roles, bracket_roles=bracket_roles, style="", marks=marks,
                               older_names=older_names, read_analyses=read_analyses)
         analyses = iter_saved_quote_analyses(admitted_chunks, older_chunks, earlier_reading=earlier_reading, **reader_options)
@@ -1966,7 +1971,7 @@ def _match_completed_rows(segmented, admitted_chunks, chunks_done, ordinary_star
                     chunk, segmented, spans, start, analysis.get("auto_quote_continuations", ()), model_system=model_system,
                     freed_speech=freed,
                     hidden=_get_system_hidden_marks(chunk, analysis.get("system_masked_source", chunk)))
-                if end is None and not analysis.get("auto_quote_strict_unbalanced"):
+                if end is None and (index in marked_chunks or not analysis.get("auto_quote_strict_unbalanced")):
                     return False
             if end is None:
                 # Before #2735 this chunk had no spans and was compared as text.
@@ -1987,7 +1992,7 @@ def _match_completed_rows(segmented, admitted_chunks, chunks_done, ordinary_star
             # narrate a speech beside a pause.
             if model_system and mixed_roles and expected is not None and not settled and not _are_exact_system_rows_matching(
                     segmented[start:end], chunk, analysis, auto_quote_roles, check_roles=True, segmentation=segmentation,
-                    free_speech=pause_reading):
+                    free_speech=pause_reading, strict_reading=index in marked_chunks):
                 return False
             cursor = end
             ordinary_start = index + 1
@@ -2000,7 +2005,7 @@ def _match_completed_rows(segmented, admitted_chunks, chunks_done, ordinary_star
 _FIRST_SPEECH_OPENERS = frozenset('“"「『')
 
 
-def _has_misplaced_speech(rows, chunk, analysis, counted):
+def _has_misplaced_speech(rows, chunk, analysis, counted, *, strict_reading=False):
     """Does a row narrate a speech with both its quote marks, or join it with other words?
 
     The exact words do not show such a row. A speech that a chunk edge cuts, a row without words and the SYSTEM row of a
@@ -2009,7 +2014,7 @@ def _has_misplaced_speech(rows, chunk, analysis, counted):
     save has row counts.
     """
     pairs = [(left, right) for left, right, _ in analysis.get("outer_quote_pairs", ())]
-    openers = _PAIR_OPENERS if counted else _FIRST_SPEECH_OPENERS
+    openers = _PAIR_OPENERS if counted or strict_reading else _FIRST_SPEECH_OPENERS
     if any(chunk[left] not in openers and any(map(str.isalnum, chunk[left:right])) for left, right in pairs):
         return False
     # Where one closer follows two openers, only the words behind the last opener are surely a speech.
@@ -2055,7 +2060,7 @@ def _has_misplaced_speech(rows, chunk, analysis, counted):
             excused.update(left for left, title in titles.items() if has_narration or title in row["text"])
         if found - excused and (row["type"] == "NARRATOR" or len(found) > 1) and not is_bracket_system_row(row):
             # Before #3938 the live gate took a row whose words any region of its type holds, wherever that region stood.
-            if not _region_contains_entry(
+            if strict_reading or not _region_contains_entry(
                     [region["text"] for region in analysis["regions"] if region["type"] == row["type"]], row["text"]):
                 return True
     return False
@@ -2068,7 +2073,7 @@ def _is_speech_refused(rows, chunk, analysis, controls, counted, *, strict_readi
     unless the chunk carries an explicit reading-policy marker (`strict_reading=True`, #4781).
     """
     def is_refused(reading, **options):
-        return (_has_misplaced_speech(rows, chunk, reading, counted)
+        return (_has_misplaced_speech(rows, chunk, reading, counted, strict_reading=strict_reading)
                 and not get_segment_chunk_quality(chunk, rows, reading, controls, **options)["passed"])
 
     if strict_reading:
@@ -2114,13 +2119,9 @@ def _are_exact_rows_plausible(rows, chunks, row_counts, controls, marks, counted
             before = _get_pre_carry_analysis(chunk, analysis, policy)
             if not before or _get_region_checkpoint_match(own, 0, before["regions"]) != (len(own), True):
                 return False
-        check_live = is_live or (
-            index in marked_chunks
-            and not (controls["segmentation"] == "quotes" and own == analysis.get(UNCLOSED_REGIONS_KEY))
-        )
         if (older_names and own and _lost_printed_label(own, chunk, analysis["regions"])
                 or has_unsplit_system_paragraph(chunk, own, analysis, roles, auto_quote_roles=policy)
-                or (not get_segment_chunk_quality(chunk, own, analysis, controls)["passed"] if check_live
+                or (not get_segment_chunk_quality(chunk, own, analysis, controls)["passed"] if is_live
                     else _is_speech_refused(own, chunk, analysis, controls, counted,
                                             strict_reading=index in marked_chunks))):
             return False
@@ -3496,13 +3497,14 @@ def _matches_completed_prefix(segmented, admitted_chunks, chunks_done, quote_res
                 for i, (chunk, analysis) in enumerate(zip(admitted_chunks[:chunks_done], analyses, strict=False)) if i in disputed
                 for reading in (analysis, _get_analysis_before("before_paragraph_join", chunk, analysis, True)))
     check_llm_roles = expected is not None and _requires_llm_quote_roles(segment_controls)
-    prior, lexical_prior = (), None
+    asked_prior = prior = ()
+    lexical_prior = None
     decisions = [(expected, older_chunks)]
     if expected is not None and segmentation == "lexical":
-        prior = _get_unasked_analyses(admitted_chunks, itertools.islice(iter_saved_quote_analyses(
+        asked_prior = _get_unasked_analyses(admitted_chunks, itertools.islice(iter_saved_quote_analyses(
             admitted_chunks, older_chunks, **reader), chunks_done), segment_controls)
-        if marked_chunks:
-            prior = [None if index in marked_chunks else item for index, item in enumerate(prior)]
+        prior = ([None if index in marked_chunks else item for index, item in enumerate(asked_prior)]
+                 if marked_chunks else asked_prior)
         labels = _get_prior_resolutions(
             admitted_chunks, prior, segment_controls, auto_quote_roles=auto_quote_roles, model_system=model_system)
         lexical_prior = prior, labels
@@ -3529,7 +3531,7 @@ def _matches_completed_prefix(segmented, admitted_chunks, chunks_done, quote_res
                 segmented, admitted_chunks, chunks_done, expected=labels, segmentation=segmentation,
                 check_llm_roles=check_llm_roles, controls=controls, older_chunks=older,
                 marked_chunks=marked_chunks, **names, **gated, **options, **reading)
-                for labels, older in decisions if _are_asked_chunks_settled(prior, labels)
+                for labels, older in decisions if _are_asked_chunks_settled(asked_prior, labels)
                 for reading in (({},) if all_marked_here else _iter_resume_readings(
                     admitted_chunks, chunks_done, auto_quote_roles=auto_quote_roles,
                     bracket_roles=bracket_roles, segmentation=segmentation, marks=marks,

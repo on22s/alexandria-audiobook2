@@ -10398,8 +10398,14 @@ class CjkKoreanStraightCloserTests(unittest.TestCase):
                      '"你把钥匙放在哪里了？"林芳轻声问道，一边把旧地图折好放进口袋。'
                      '"在地窖门旁边。"王明回答她，然后提起灯笼沿着港口旁边的小路往前走。')
         text = "\n\n".join([paragraph] * 12)
+        import contextlib
+        import three_pass_generate as tp
+
+        @contextlib.contextmanager
         def before():
-            return patch_family(PASS_QUALITY_FAMILY, "_is_glued_cjk_closer", return_value=False)
+            with (patch_family(PASS_QUALITY_FAMILY, "_is_glued_cjk_closer", return_value=False),
+                  patch.object(tp, "get_step1_reading_version", return_value=None)):
+                yield
         saved = _Step1CancelHarness(text, chunk_size=500)
         self.addCleanup(saved.close)
         with before():

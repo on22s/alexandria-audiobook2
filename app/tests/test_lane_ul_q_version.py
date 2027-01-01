@@ -266,6 +266,56 @@ class Step1ReadingPolicyMarkerTests(unittest.TestCase):
             old_rows, [chunk], 1, auto_quote_roles=False, expected=expected,
             segmentation="lexical", marked_chunks=frozenset({0}),
         ))
+        # When an open cut asks the model in lexical mode (expected=[None]), marked chunks must
+        # stay on the live gate (_are_asked_chunks_settled) and refuse inverted roles just like legacy.
+        open_chunks = ["She asked her “Ready?” and smiled. “Wait", "here,” Mara said."]
+        open_expected = tp.get_step1_quote_resolutions(open_chunks, params)
+        self.assertEqual([None, None], open_expected)
+        open_cur = [*current_rows, {"type": "SPOKEN", "text": "Wait"}]
+        open_old = [*old_rows, {"type": "SPOKEN", "text": "Wait"}]
+        open_cut_narrated = [*current_rows, {"type": "NARRATOR", "text": "Wait"}]
+        open_all_spoken = [{**row, "type": "SPOKEN"} for row in open_cur]
+        self.assertTrue(prefix.is_completed_prefix_matching(
+            open_cur, open_chunks, 1, auto_quote_roles=False, segment_controls=params,
+            quote_resolutions=open_expected, resolutions=["clean"],
+            segment_chunk_counts=[len(open_cur)], step1_reading=[vocab.STEP1_READING_CURRENT],
+        ))
+        for bad_open in (open_old, open_cut_narrated, open_all_spoken):
+            self.assertFalse(prefix.is_completed_prefix_matching(
+                bad_open, open_chunks, 1, auto_quote_roles=False, segment_controls=params,
+                quote_resolutions=open_expected, resolutions=["clean"],
+                segment_chunk_counts=[len(bad_open)], step1_reading=[vocab.STEP1_READING_CURRENT],
+            ))
+        # Direct model_system=True lexical exact-row check must also refuse pre-#4305 roles under v1.
+        params_sys = LLMGenParams(max_tokens=2000, segmentation="lexical", model_system=True)
+        sys_chunk = "[Quest Updated]\n\nReady? She asked her “Ready?” and smiled."
+        sys_expected = tp.get_step1_quote_resolutions([sys_chunk], params_sys)
+        sys_old = [
+            {"type": "SYSTEM", "text": "[Quest Updated]"},
+            {"type": "NARRATOR", "text": "Ready? She asked her"},
+            {"type": "NARRATOR", "text": "Ready?"},
+            {"type": "NARRATOR", "text": "and smiled."},
+        ]
+        sys_cur = [
+            {"type": "SYSTEM", "text": "[Quest Updated]"},
+            {"type": "NARRATOR", "text": "Ready? She asked her"},
+            {"type": "SPOKEN", "text": "Ready?"},
+            {"type": "NARRATOR", "text": "and smiled."},
+        ]
+        self.assertTrue(prefix.is_completed_prefix_matching(
+            sys_cur, [sys_chunk], 1, auto_quote_roles=False, model_system=True, segment_controls=params_sys,
+            quote_resolutions=sys_expected, resolutions=["clean"],
+            segment_chunk_counts=[len(sys_cur)], step1_reading=vocab.STEP1_READING_CURRENT,
+        ))
+        self.assertFalse(prefix.is_completed_prefix_matching(
+            sys_old, [sys_chunk], 1, auto_quote_roles=False, model_system=True, segment_controls=params_sys,
+            quote_resolutions=sys_expected, resolutions=["clean"],
+            segment_chunk_counts=[len(sys_old)], step1_reading=vocab.STEP1_READING_CURRENT,
+        ))
+        self.assertFalse(prefix._matches_exact_completed_prefix(
+            sys_old, [sys_chunk], 1, auto_quote_roles=False, model_system=True, expected=sys_expected,
+            segmentation="lexical", marked_chunks=frozenset({0}),
+        ))
         # Non-exact model-resolved lexical edit also fails closed under strict_reading.
         non_exact_old_rows = [
             {"type": "NARRATOR", "text": "She asked her"},
@@ -575,6 +625,159 @@ class Step1ReadingPolicyMarkerTests(unittest.TestCase):
             tp.validate_three_pass_checkpoint(saved, len(admitted))
             follow_up = script.ensure_script_recovery_response(include_detail=True)
             self.assertTrue(follow_up["recoverable"])
+
+    def test_marked_auto_checkpoint_accepts_retained_cut_crossing_quotes_and_refuses_tampered_pause(self):
+        chunks = [
+            "Mira waited by the harbor wall. «...",
+            "—»‘?…’ Dana crossed the wet cobbles. Then “Wait",
+            "here!” he said. The lantern swung above the pier.",
+            "The tide turned toward the outer rocks.",
+        ]
+        good = [
+            [{"type": "NARRATOR", "text": "Mira waited by the harbor wall."}, {"type": "SPOKEN", "text": "«..."}],
+            [
+                {"type": "SPOKEN", "text": "—»"},
+                {"type": "SPOKEN", "text": "‘?…’"},
+                {"type": "NARRATOR", "text": "Dana crossed the wet cobbles."},
+                {"type": "NARRATOR", "text": "Then"},
+                {"type": "SPOKEN", "text": "“Wait"},
+            ],
+            [
+                {"type": "SPOKEN", "text": "here!”"},
+                {"type": "NARRATOR", "text": "he said. The lantern swung above the pier."},
+            ],
+        ]
+        bad = [
+            good[0],
+            [
+                {"type": "SPOKEN", "text": "—»"},
+                {"type": "NARRATOR", "text": "‘?…’"},
+                {"type": "NARRATOR", "text": "Dana crossed the wet cobbles."},
+                {"type": "NARRATOR", "text": "Then"},
+                {"type": "SPOKEN", "text": "“Wait"},
+            ],
+            good[2],
+        ]
+        params = _get_params("auto")
+        expected = tp.get_step1_quote_resolutions(chunks, params)
+        resolutions = ["clean", "clean", "clean"]
+        for model_system in (False, True):
+            for counts in ([len(batch) for batch in good], None):
+                with self.subTest(model_system=model_system, counted=counts is not None):
+                    self.assertTrue(prefix.is_completed_prefix_matching(
+                        sum(good, []), chunks, 3, auto_quote_roles=True, model_system=model_system,
+                        segment_controls=params, quote_resolutions=expected, resolutions=resolutions,
+                        segment_chunk_counts=counts, step1_reading=vocab.STEP1_READING_CURRENT,
+                    ))
+                    self.assertFalse(prefix.is_completed_prefix_matching(
+                        sum(bad, []), chunks, 3, auto_quote_roles=True, model_system=model_system,
+                        segment_controls=params, quote_resolutions=expected, resolutions=resolutions,
+                        segment_chunk_counts=counts, step1_reading=vocab.STEP1_READING_CURRENT,
+                    ))
+
+    def test_marked_auto_checkpoint_refuses_pre_2735_unbalanced_edit_while_legacy_resumes(self):
+        chunk = (
+            '“We walked for days.\n\n“Then we stopped,” Tom said.\n\n'
+            'He was known as “the Butcher” in the north. “Run,” Mara said.'
+        )
+        analysis = pq.analyze_outer_quote_regions(chunk, auto_quote_roles=True)
+        self.assertTrue(analysis.get("auto_quote_strict_unbalanced"))
+        old_rows = [
+            {"type": "SPOKEN", "text": "We walked for days."},
+            {"type": "SPOKEN", "text": "Then we stopped,"},
+            {"type": "NARRATOR", "text": "Tom said.\n\nHe was known as"},
+            {"type": "SPOKEN", "text": "the Butcher"},
+            {"type": "NARRATOR", "text": "in the north."},
+            {"type": "SPOKEN", "text": "Run,"},
+            {"type": "NARRATOR", "text": "Mara said."},
+        ]
+        current_rows = [
+            {"type": "SPOKEN", "text": "We walked for days.\n\nThen we stopped,"},
+            {"type": "NARRATOR", "text": "Tom said.\n\nHe was known as “the Butcher” in the north."},
+            {"type": "SPOKEN", "text": "Run,"},
+            {"type": "NARRATOR", "text": "Mara said."},
+        ]
+        params = _get_params("auto")
+        expected = tp.get_step1_quote_resolutions([chunk], params)
+        # Pre-marker legacy checkpoint still accepts the pre-#2735 split.
+        self.assertTrue(prefix.is_completed_prefix_matching(
+            old_rows, [chunk], 1, auto_quote_roles=True, segment_controls=params,
+            quote_resolutions=expected, resolutions=["quote_presegmented"],
+            segment_chunk_counts=[len(old_rows)],
+        ))
+        # Marked v1 checkpoint accepts current rows and strictly refuses pre-#2735 rows.
+        for marker in (vocab.STEP1_READING_CURRENT, [vocab.STEP1_READING_CURRENT]):
+            with self.subTest(marker=marker):
+                self.assertTrue(prefix.is_completed_prefix_matching(
+                    current_rows, [chunk], 1, auto_quote_roles=True, segment_controls=params,
+                    quote_resolutions=expected, resolutions=["clean"],
+                    segment_chunk_counts=[len(current_rows)], step1_reading=marker,
+                ))
+                self.assertFalse(prefix.is_completed_prefix_matching(
+                    old_rows, [chunk], 1, auto_quote_roles=True, segment_controls=params,
+                    quote_resolutions=expected, resolutions=["quote_presegmented"],
+                    segment_chunk_counts=[len(old_rows)], step1_reading=marker,
+                ))
+        # Unbalanced chunk with a single-quoted pause enters _get_exact_chunk_end -> _get_original_chunk_end;
+        # marked v1 must still refuse pre-#2735 spanless rows while pre-marker legacy resumes.
+        pause_chunk = f"{chunk} ‘...’"
+        pause_expected = tp.get_step1_quote_resolutions([pause_chunk], params)
+        pause_old = [*old_rows, {"type": "SPOKEN", "text": "‘...’"}]
+        pause_cur = [*current_rows, {"type": "SPOKEN", "text": "‘...’"}]
+        self.assertTrue(prefix.is_completed_prefix_matching(
+            pause_old, [pause_chunk], 1, auto_quote_roles=True, segment_controls=params,
+            quote_resolutions=pause_expected, resolutions=["clean"],
+            segment_chunk_counts=[len(pause_old)],
+        ))
+        for marker in (vocab.STEP1_READING_CURRENT, [vocab.STEP1_READING_CURRENT]):
+            with self.subTest(pause_marker=marker):
+                self.assertTrue(prefix.is_completed_prefix_matching(
+                    pause_cur, [pause_chunk], 1, auto_quote_roles=True, segment_controls=params,
+                    quote_resolutions=pause_expected, resolutions=["clean"],
+                    segment_chunk_counts=[len(pause_cur)], step1_reading=marker,
+                ))
+                self.assertFalse(prefix.is_completed_prefix_matching(
+                    pause_old, [pause_chunk], 1, auto_quote_roles=True, segment_controls=params,
+                    quote_resolutions=pause_expected, resolutions=["clean"],
+                    segment_chunk_counts=[len(pause_old)], step1_reading=marker,
+                ))
+        # Exact-row plausibility under marked v1 drops pre-#3273 uncounted opener exemptions
+        # and pre-#3938 repeated-text exemptions while keeping legacy checkpoints resumable.
+        guil_chunks = ["She asked her «Ready?» and smiled. «Wait", "here,» Mara said."]
+        guil_expected = tp.get_step1_quote_resolutions(guil_chunks, params)
+        guil_bad = [
+            {"type": "NARRATOR", "text": "She asked her"},
+            {"type": "NARRATOR", "text": "Ready?"},
+            {"type": "NARRATOR", "text": "and smiled."},
+            {"type": "SPOKEN", "text": "Wait"},
+        ]
+        self.assertTrue(prefix.is_completed_prefix_matching(
+            guil_bad, guil_chunks, 1, auto_quote_roles=True, segment_controls=params,
+            quote_resolutions=guil_expected, resolutions=["clean"],
+        ))
+        self.assertFalse(prefix.is_completed_prefix_matching(
+            guil_bad, guil_chunks, 1, auto_quote_roles=True, segment_controls=params,
+            quote_resolutions=guil_expected, resolutions=["clean"],
+            step1_reading=vocab.STEP1_READING_CURRENT,
+        ))
+        repeat_chunks = ["Ready? She asked her “Ready?” and smiled. “Wait", "here,” Mara said."]
+        repeat_expected = tp.get_step1_quote_resolutions(repeat_chunks, params)
+        repeat_bad = [
+            {"type": "NARRATOR", "text": "Ready? She asked her"},
+            {"type": "NARRATOR", "text": "Ready?"},
+            {"type": "NARRATOR", "text": "and smiled."},
+            {"type": "SPOKEN", "text": "Wait"},
+        ]
+        self.assertTrue(prefix.is_completed_prefix_matching(
+            repeat_bad, repeat_chunks, 1, auto_quote_roles=True, segment_controls=params,
+            quote_resolutions=repeat_expected, resolutions=["clean"],
+            segment_chunk_counts=[len(repeat_bad)],
+        ))
+        self.assertFalse(prefix.is_completed_prefix_matching(
+            repeat_bad, repeat_chunks, 1, auto_quote_roles=True, segment_controls=params,
+            quote_resolutions=repeat_expected, resolutions=["clean"],
+            segment_chunk_counts=[len(repeat_bad)], step1_reading=vocab.STEP1_READING_CURRENT,
+        ))
 
 
 class MemoizationAndRecoveryLockTests(unittest.TestCase):

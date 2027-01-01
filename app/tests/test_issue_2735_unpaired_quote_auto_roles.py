@@ -627,7 +627,8 @@ class CheckpointBeforeUpgradeTests(unittest.TestCase):
         harness = _Harness({}, config=_config(custom_prompts=True), source_text=source)
         self.addCleanup(harness.close)
         calls = []
-        with patch_family(PASS_QUALITY_FAMILY, "_get_auto_quote_reading", side_effect=get_main_reading):
+        with (patch_family(PASS_QUALITY_FAMILY, "_get_auto_quote_reading", side_effect=get_main_reading),
+              patch.object(tp, "get_step1_reading_version", return_value=None)):
             command, _, _, receipt = harness.admit()
             self.assertEqual(1, harness.worker(command, _factory(_payloads(), fail=("attribute",), calls=calls),
                                                policy="fail"))
