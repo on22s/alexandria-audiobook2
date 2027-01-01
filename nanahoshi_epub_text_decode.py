@@ -1294,8 +1294,23 @@ def _preserve_c0_controls_for_xml(roots, raw):
             break
     if not has_control:
         return None
+    def _has_marker(candidate):
+        if candidate.encode('ascii') in raw:
+            return True
+        for root in roots:
+            for node in root.iter():
+                if isinstance(node.tag, str) and candidate in node.tag:
+                    return True
+                if node.text and candidate in node.text:
+                    return True
+                if node.tail and candidate in node.tail:
+                    return True
+                if any(candidate in val for val in node.attrib.values()):
+                    return True
+        return False
+
     marker = '__AA2C0_'
-    while marker.encode('ascii') in raw:
+    while _has_marker(marker):
         marker += '_'
     replace = lambda match: f'{marker}{ord(match.group(0)):02X}__'
     for root in roots:

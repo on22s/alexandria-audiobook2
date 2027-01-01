@@ -1,5 +1,6 @@
 """Fail-first regression and property tests for DR-ReadAlong-1 (#4643, #4672, #4717, #4725)."""
 import codecs
+import hashlib
 from html.parser import HTMLParser
 import io
 import json
@@ -16,14 +17,21 @@ import zipfile
 from hypothesis import example, given, strategies as st
 
 import alexandria_alignment as alignment
-from book_state_transaction import ensure_book_state
+from book_state_transaction import ensure_book_state, get_snapshot_digest
 import epub_package
 import epub_readaloud
+from literal_policy import bind_literal_policy, get_literal_policy
 import nanahoshi_epub_markup_cleanup as markup_cleanup
-from project import group_into_chunks
-from project_scope_apply import apply_source_scope
+from project import ProjectManager, group_into_chunks
+from project_scope_apply import (
+    apply_source_scope,
+    discard_source_scope_undo,
+    get_source_scope_undo_preview,
+)
 import project_scope_plan as scope_plan
+from readalong_export import build_epub_export
 from ruijerd_epub_text_import import extract_epub_text
+from script_selection_binding import BINDING_NAME, _serialize_binding, make_script_selection_binding
 from source_encoding import get_decoded_source_text, get_legacy_source_text
 from speech_text import get_speech_preparation
 from tests import hypothesis_profile  # noqa: F401
@@ -169,6 +177,12 @@ class Issue4643EpubWarningAndCdataTests(unittest.TestCase):
         self.assertEqual(_words(extract_epub_text('', archive_bytes=real_fffd)),
                          _words(alignment.load_epub(io.BytesIO(real_fffd))))
         self.assertIn('\ufffd', alignment.load_epub(io.BytesIO(real_fffd)))
+        # Entity-encoded sentinel text in the DOM must never collide with C0 masking.
+        marker_doc = make_epub('', toc_links=[], raw_document=(
+            '<html><body><p>&#95;_AA2C0_0C__ Before &copy; <![CDATA[x > <b>y</b> &#12]]> after.</p></body></html>'))
+        self.assertEqual(_words(extract_epub_text('', archive_bytes=marker_doc)),
+                         _words(alignment.load_epub(io.BytesIO(marker_doc))))
+        self.assertIn('__AA2C0_0C__', alignment.load_epub(io.BytesIO(marker_doc)))
 
     @example(has_ns=True, body='<p>Hello<br>world.</p>')
     @example(has_ns=True, body='<p>Tom & Ann.</p>')
@@ -445,6 +459,16 @@ vm.runInContext(
         response = await _upload(raw_bad)
         self.assertEqual(200, response.status_code, response.text)
         self.assertIn('OEBPS/extra.xhtml', response.json().get('readaloud_warning', ''))
+        # Case-recovered linear="no" spine XHTML must warn on upload too.
+        nl_item = b'<item id="notes" href="Notes.xhtml" media-type="application/xhtml+xml"/></manifest>'
+        nl_ref = b'<itemref idref="notes" linear="no"/></spine>'
+        raw_nl = _rewrite(_rewrite(make_epub3(), OPF, b'</manifest>', nl_item), OPF, b'</spine>', nl_ref)
+        raw_nl = _put_member(raw_nl, 'OEBPS/notes.xhtml', bad_xhtml)
+        with self.assertRaisesRegex(ValueError, 'Built EPUB XHTML is malformed'):
+            _ra_build(raw_nl, _ra_lines(raw_nl), qwen=False)
+        _, notice_nl = _epub_import(raw_nl)
+        self.assertEqual('script.upload.readaloud-warning', notice_nl.get('readaloud_warning_key'))
+        self.assertIn('OEBPS/notes.xhtml', notice_nl.get('readaloud_warning', ''))
 
     def test_norn_epub_structure_comment_matches_safe_space_handling(self):
         source = (Path(__file__).resolve().parent.parent / 'norn_epub_structure.py').read_text(encoding='utf-8')
@@ -532,6 +556,71 @@ class Issue4717Windows1250ScopePreviewTests(unittest.TestCase):
             with ensure_book_state(root, recover=False), self.assertRaisesRegex(ValueError, 'ordered words differ'):
                 scope_plan.get_scope_preview(root, 1)
 
+    def test_literal_bound_pre_fix_windows_1250_recut_succeeds(self):
+        text = '\n\n'.join([
+            _CENTRAL_EUROPEAN['Polish'],
+            _CENTRAL_EUROPEAN['Polish'],
+            'Second retained chapter line.',
+            'Third retained chapter line.',
+            'Fourth retained chapter line.',
+        ])
+        raw = text.encode('cp1250')
+        legacy_text, legacy_enc = get_legacy_source_text(raw)
+        self.assertEqual('cp1252', legacy_enc)
+        raw_sha = hashlib.sha256(raw).hexdigest()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            source = root / 'book.txt'
+            source.write_bytes(raw)
+            lines = [line.strip() for line in legacy_text.splitlines() if line.strip()]
+            script, pos = [], 0
+            for idx, line in enumerate(lines):
+                start = legacy_text.index(line, pos)
+                end = start + len(line)
+                pos = end
+                script.append({
+                    'speaker': ('ALICE', 'BOB')[idx % 2],
+                    'text': line,
+                    'instruct': '',
+                    'source_span': [start, end],
+                })
+            bound_script = bind_literal_policy(
+                legacy_text, script, input_sha256=raw_sha, strip_front_matter=False)
+            chunks = [dict(row, id=index, uid=f'uid-{index}', status='pending', audio_path=None)
+                      for index, row in enumerate(group_into_chunks(bound_script))]
+            state = {
+                'active_book_id': 'win1250-lit',
+                'book_generation': 'gen-1',
+                'input_file_path': str(source),
+                'script_generation_input_file': str(source),
+                'script_generation_options': {'strip_front_matter': False},
+            }
+            for name, data in (
+                ('state.json', state),
+                ('annotated_script.json', bound_script),
+                ('chunks.json', chunks),
+                ('voice_config.json', {}),
+            ):
+                (root / name).write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
+            token = get_snapshot_digest([str(root), 'win1250-lit', 'gen-1'])
+            binding = make_script_selection_binding(
+                token, raw_sha, (root / 'annotated_script.json').read_bytes(), source_path=str(source))
+            (root / BINDING_NAME).write_bytes(_serialize_binding(binding))
+            with patch('project_scope_apply.is_scope_admitted', return_value=True), \
+                    ensure_book_state(root, recover=False):
+                plan1 = scope_plan.get_scope_preview(root, 1)
+                self.assertEqual('cp1252', plan1['source_file']['encoding'])
+                apply_source_scope(root, 1, plan1['revision'])
+                scoped_script = json.loads((root / 'annotated_script.json').read_text(encoding='utf-8'))
+                pol = get_literal_policy(scoped_script)
+                proofs = scope_plan._get_explicit_scope_proofs(root, {}, scoped_script, raw_sha)
+                self.assertIn((raw_sha, pol['scope_source']['prepared_source_sha256']), proofs)
+                undo_rev = get_source_scope_undo_preview(root)['revision']
+                discard_source_scope_undo(root, undo_rev)
+                plan2 = scope_plan.get_scope_preview(root, 1)
+                self.assertEqual('cp1252', plan2['source_file']['encoding'])
+                apply_source_scope(root, 1, plan2['revision'])
+
 
 class Issue4725ReadaloudFollowupsTests(unittest.TestCase):
     """#4725: © alignment, Imprint label, Cover+Gutenberg, partial ruby retry, and UI skipped pages."""
@@ -559,6 +648,23 @@ class Issue4725ReadaloudFollowupsTests(unittest.TestCase):
         broken = [line.replace('Mara', 'Nora') for line in narrated]
         with self.assertRaisesRegex(ValueError, 'No unambiguous synchronization'):
             _ra_build(raw, broken, qwen=False)
+        # Saved pre-#4441 reading in chapter 1 with Copyright © deep in chapter 2 also exports.
+        saved_chapters = {
+            'ch1.xhtml': '<h1>The Lantern</h1><p>Price is 3~5 dollars at the quay.</p><p>She walked to the harbor.</p>',
+            'ch2.xhtml': (
+                '<h1>The Harbour</h1>'
+                + ''.join(f'<p>Paragraph {i} tells a quiet story about boats and rain.</p>' for i in range(1, 15))
+                + '<p>The sign read Copyright © 2019 North Star Shipping Company.</p>'
+                + ''.join(f'<p>Closing paragraph {i} ends the long journey home.</p>' for i in range(1, 15))
+            ),
+        }
+        raw_saved = _ra_book(chapters=saved_chapters)
+        saved_chunks = group_into_chunks(
+            [{'speaker': 'NARRATOR', 'text': line, 'instruct': ''} for line in _ra_lines(raw_saved, prepare=False)])
+        saved_narrated = [get_speech_preparation(chunk['text'])['text'].replace('3-5', '35') for chunk in saved_chunks]
+        built_saved, report_saved = _ra_build(raw_saved, saved_narrated, qwen=False)
+        self.assertEqual(2, report_saved['spine_documents'])
+        self.assertTrue(any('Copyright © 2019' in item for item in _get_highlights(built_saved)['ch2.xhtml']))
 
     def test_image_only_page_label_imprint_exports_in_both_modes(self):
         raw = _ra_book(
@@ -723,6 +829,31 @@ for (const locale of ['en', 'es-419', 'ja', 'zh-CN']) {
         )
         plain = ariel_readalong._get_epub_export_task_result(True, 'readaloud.epub (2 spine documents, 100 bytes)')
         self.assertNotIn('skipped_spine_items', plain)
+        # End-to-end build_epub_export must wrap skipped_spine_items on the returned message.
+        from tests import test_readalong_r4 as fixtures
+        source = fixtures._make_source_epub_nested()
+        nl_item = b'<item id="extra_nl" href="extra_nl.xhtml" media-type="application/xhtml+xml"/></manifest>'
+        nl_ref = b'<itemref idref="extra_nl" linear="no"/></spine>'
+        nl_doc = f'<html {NS}><body><p>Extra note.</p></body></html>'.encode('utf-8')
+        raw_nl = _rewrite(_rewrite(source, 'OEBPS/content.opf', b'</manifest>', nl_item),
+                          'OEBPS/content.opf', b'</spine>', nl_ref)
+        raw_nl = _put_member(raw_nl, 'OEBPS/extra_nl.xhtml', nl_doc)
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(fixtures, '_make_source_epub_nested', return_value=raw_nl):
+                fixtures._setup_epub_book(tmp, ['Chapter One', 'Hello synthetic world.',
+                                                'Second paragraph here.', 'Quoted line here.',
+                                                'First list item.'])
+            messages = []
+            ok, exported = build_epub_export(ProjectManager(tmp), lambda: False, messages.append)
+            self.assertTrue(ok, exported)
+            self.assertIsInstance(exported, builders._EpubExportMessage)
+            task_result = ariel_readalong._get_epub_export_task_result(ok, exported)
+            self.assertEqual(
+                [{'resource': 'OEBPS/extra_nl.xhtml', 'reason': 'non_linear_spine_item',
+                  'message': 'Chapter is outside the primary reading order.'}],
+                task_result.get('skipped_spine_items'),
+            )
+            self.assertTrue(any('OEBPS/extra_nl.xhtml' in line for line in messages), messages)
 
 
 if __name__ == '__main__':

@@ -581,7 +581,8 @@ def _build_matching_book(script_entries, **inputs):
             except _ExportCancelledError:
                 raise
             except ValueError:
-                if has_redundant_copyright:
+                if (has_redundant_copyright
+                        or any(_REDUNDANT_COPYRIGHT_RE.search(text) for text in former_texts)):
                     _matched_book.set((reading, _VerbalizedCopyrightTexts(reading)))
                     try:
                         return _build_from_either_html(script_entries=former, **inputs), former

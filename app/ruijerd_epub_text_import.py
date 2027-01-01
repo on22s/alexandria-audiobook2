@@ -2022,13 +2022,13 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                     continue
                 if is_navigation_document(item.get('properties')):
                     continue
-                if item_id in spine_id_set:
-                    if not (has_body_text and skipped_paths.get(item['path']) == 'non_linear_spine_item'):
-                        continue
                 try:
                     member, _ = resolver.resolve(item['path'])
                 except EpubAmbiguousResourceError:
                     continue
+                if item_id in spine_id_set:
+                    if not (has_body_text and skipped_paths.get(member) == 'non_linear_spine_item'):
+                        continue
                 if (member is None or member in processed_paths or member in omitted_names
                         or member not in archive_paths):
                     continue

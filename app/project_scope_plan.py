@@ -48,12 +48,12 @@ def _get_explicit_scope_proofs(root, state, script, expected_raw):
             and isinstance(previous_scope.get('source_text_sha256'), str)):
         proofs.append((expected_raw, previous_scope['source_text_sha256']))
     policy = get_literal_policy(script)
-    if isinstance(policy, dict):
-        if policy.get('input_sha256') == expected_raw and isinstance(policy.get('source_sha256'), str):
+    if isinstance(policy, dict) and policy.get('input_sha256') in (None, expected_raw):
+        if isinstance(policy.get('source_sha256'), str):
             proofs.append((expected_raw, policy['source_sha256']))
-        prior = policy.get('prior_scope')
-        if isinstance(prior, dict) and isinstance(prior.get('prepared_source_sha256'), str):
-            proofs.append((expected_raw, prior['prepared_source_sha256']))
+        scope_source = policy.get('scope_source')
+        if isinstance(scope_source, dict) and isinstance(scope_source.get('prepared_source_sha256'), str):
+            proofs.append((expected_raw, scope_source['prepared_source_sha256']))
     selection = state.get('script_generation_selection')
     if isinstance(selection, dict) and selection.get('source_sha256') == expected_raw:
         from generation_checkpoint_deltas import get_generation_checkpoint_snapshot

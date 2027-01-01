@@ -102,7 +102,10 @@ def apply_source_scope(root, start_entry, expected_revision):
     if prior_scope_cut is not None:
         from project_scope_literal import verify_parent_scope_evidence
         from project_scope_source import get_scope_source_snapshot
-        _source_file, prepared = get_scope_source_snapshot(loads_bounded(before['state.json']))
+        _source_file, prepared = get_scope_source_snapshot(
+            loads_bounded(before['state.json']),
+            recovery_proof=(plan['source_file']['sha256'], plan['source_file']['prepared_text_sha256']),
+        )
         verify_parent_scope_evidence(prepared, decode_script_json(before['annotated_script.json']),
                                      prior_scope_cut,
                                      prepared_sha256=plan['source_file']['prepared_text_sha256'])
