@@ -1708,6 +1708,48 @@ class PauseAndProcessGroupTest(unittest.TestCase):
                     process.wait(timeout=5)
         self.assertNotIn("START", self._log())
 
+    def test_hup_stops_a_paused_waiter_cleanly_with_status_129_and_clears_pending_marker(self):
+        """#4664: pin the waiting-job HUP trap (gpu_job.sh:497) before lock acquisition."""
+        import signal
+        with open(self.flag, "w") as handle:
+            handle.write("paused")
+        root = Path(self.tmp.name)
+        ticks, blocked, release = root / 'ticks', root / 'blocked', root / 'release'
+        pending_dir = root / 'pending'
+        binaries = root / 'bin'
+        binaries.mkdir()
+        sleeper = binaries / 'sleep'
+        real_sleep = shlex.quote(shutil.which('sleep'))
+        sleeper.write_text('#!/bin/bash\n'
+            'if [ "$1" != 1 ]; then exec ' + real_sleep + ' "$@"; fi\n'
+            'echo tick >> ' + shlex.quote(str(ticks)) + '\n'
+            'if [ "$(wc -l < ' + shlex.quote(str(ticks)) + ')" -lt 2 ]; then exit 0; fi\n'
+            'touch ' + shlex.quote(str(blocked)) + '\n'
+            'while [ ! -e ' + shlex.quote(str(release)) + ' ]; do ' + real_sleep + ' .01; done\n')
+        sleeper.chmod(0o755)
+        env = self._env(GPU_PENDING_DIR=str(pending_dir),
+                        PATH=str(binaries) + os.pathsep + os.environ['PATH'])
+        # Reset SIGHUP to SIG_DFL because bash cannot trap a signal ignored on entry (#2669).
+        process = subprocess.Popen([get_bash_executable(), get_bash_path(GPU_JOB), "hup-waiter", "true"],
+                                   env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                   preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_DFL))
+        try:
+            self._wait_for(blocked.exists, process)
+            self.assertEqual(2, len(ticks.read_text().splitlines()))
+            self.assertTrue(list(pending_dir.iterdir()), "pending marker must exist while paused")
+            process.send_signal(signal.SIGHUP)
+            release.touch()
+            process.wait(timeout=10)
+        finally:
+            release.touch()
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=5)
+        self.assertEqual(129, process.returncode)
+        self.assertEqual(2, len(ticks.read_text().splitlines()))
+        self.assertEqual([], list(pending_dir.iterdir()))
+        self.assertNotIn("START", self._log())
+
     def test_releasing_the_flag_lets_the_job_run(self):
         r = subprocess.run([get_bash_executable(), get_bash_path(GPU_JOB), "probe", "true"],
                            env=self._env(), capture_output=True, timeout=60)

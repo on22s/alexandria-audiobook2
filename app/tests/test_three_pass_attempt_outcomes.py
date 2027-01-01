@@ -16,6 +16,7 @@ import three_pass_generate as tp
 from generate_script import LLMGenParams, get_effective_max_tokens
 from llm_provider import OpenAI
 from tests.llm_provider_family import LLM_PROVIDER_FAMILY
+from tests import test_bracket_roles as brackets
 from tests.test_three_pass_generate import _load_orchestration_fixture_cast
 from tests.refactor_patch_helpers import patch_family
 from tests.three_pass_family import THREE_PASS_FAMILY
@@ -24,6 +25,15 @@ import badigadi_artifacts
 import badigadi_json_repair
 import badigadi_llm
 import generate_script
+
+
+def setUpModule():
+    """Log every pipeline run into a temporary folder, as test_bracket_roles does (#4664)."""
+    brackets.setUpModule()
+
+
+class ResponseLogTests(brackets.ResponseLogTests):
+    """Verify this module writes no response logs into the checkout (#4664)."""
 
 if os.environ.get('THREE_PASS_ATTEMPT_SOURCE'):
     spec = importlib.util.spec_from_file_location('tp_attempt_saved', os.environ['THREE_PASS_ATTEMPT_SOURCE'])

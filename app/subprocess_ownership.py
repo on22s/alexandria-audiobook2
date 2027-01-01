@@ -358,12 +358,20 @@ def get_owned_exit_result(path):
     return notice['exit_code']
 
 
+_STOP_RECEIPT_TEMP_PREFIX = '.stop-receipt-'
+_EXCLUSIVE_MOVE_FALLBACK_ERRNOS = frozenset((
+    errno.EINVAL, errno.ENOSYS, errno.ENOTSUP, errno.EOPNOTSUPP,
+    errno.EPERM, errno.EACCES, errno.EXDEV,
+))
+
+
 def save_subprocess_stop_receipt(path):
     """Publish a complete stop receipt once. Readers poll for its existence."""
     path = os.fsdecode(path)
     if os.path.lexists(path):
         raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), path)
-    receipt = tempfile.NamedTemporaryFile(dir=Path(path).parent, delete=False)
+    receipt = tempfile.NamedTemporaryFile(
+        dir=Path(path).parent, prefix=_STOP_RECEIPT_TEMP_PREFIX, delete=False)
     try:
         with receipt:
             receipt.write(b'stopped\n')
@@ -373,17 +381,21 @@ def save_subprocess_stop_receipt(path):
             # Only Windows guarantees that rename refuses an existing file.
             os.rename(receipt.name, path)
             return
+        # Prefer an atomic no-overwrite move so the staging entry disappears in
+        # the same operation that publishes path, closing the post-link ENOTEMPTY
+        # race when a reader removes the receipt directory right away (#4642).
         try:
-            os.link(receipt.name, path)
-        except OSError as error:
-            if error.errno not in (errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.EXDEV):
-                raise
-            # A standalone owner may lack the native no-overwrite move helper.
+            from source_upload_publication import move_source_upload_exclusively
+        except ImportError:
+            move_source_upload_exclusively = None
+        if move_source_upload_exclusively is not None:
             try:
-                from source_upload_publication import move_source_upload_exclusively
-            except ImportError as missing:
-                raise error from missing
-            move_source_upload_exclusively(receipt.name, path)
+                move_source_upload_exclusively(receipt.name, path)
+                return
+            except OSError as error:
+                if error.errno not in _EXCLUSIVE_MOVE_FALLBACK_ERRNOS:
+                    raise
+        os.link(receipt.name, path)
     finally:
         Path(receipt.name).unlink(missing_ok=True)
 

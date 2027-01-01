@@ -1520,7 +1520,7 @@ ghislaine_book_journal._save_journal(root, {'version':3,'phase':'publishing'}, c
 
             def read_generation(fd, request, buffer):
                 self.assertEqual(inode, os.fstat(fd).st_ino)
-                self.assertEqual(ghislaine_book_path_identity._FS_IOC_GETVERSION, request)
+                self.assertEqual(0x80087601, request)
                 buffer[:4] = generation.to_bytes(4, sys.byteorder)
                 return 0
 
