@@ -2,6 +2,9 @@
 
 Thanks for your interest in contributing! Here are a few guidelines to help PRs get reviewed and merged smoothly.
 
+> [!NOTE]
+> **Scope (this repository only):** Every guideline in this file, `CLAUDE.md`, and `.github/pull_request_template.md` applies only to `on22s/alexandria-audiobook2`. Do not copy these rules into global agent configs or apply them to other repositories.
+
 If you are an AI agent, or you use one, also follow the [directions for AI agents](#directions-for-ai-agents).
 
 ## Branch Workflow

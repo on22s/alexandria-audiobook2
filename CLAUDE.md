@@ -577,11 +577,11 @@ the full set of stage scripts.
 Since 2026-09-11, Voice Lab's `rocm_python` defaults to the running interpreter.
 Use this repo's `app/env` for every stage.
 
-- `app/env` includes `torch`, `librosa`, `peft`, `transformers`, `pandas`,
-  `scipy`, `soundfile`, `speechbrain`, `umap`, `matplotlib`, and `seaborn`
-  (`requirements.txt`), so the ECAPA worker and the dedup stage run in-repo;
-  `voice_reference.get_speaker_model_python` is the one resolver and prefers
-  the running interpreter.
+- `app/env` includes `torch` (installed via `torch.js`), `librosa`, `peft`,
+  `transformers`, `pandas`, `scipy`, `soundfile`, plus `speechbrain`, `umap`,
+  `matplotlib`, and `seaborn` (`requirements.txt`), so the ECAPA worker and the
+  dedup stage run in-repo; `voice_reference.get_speaker_model_python` is the
+  one resolver and prefers the running interpreter.
 - `batch_train_lora.py` imports no third-party module at top level (it drives
   `app/train_lora.py` via `--python`); all stages run under `app/env`.
 - Profiling needs a GPU-accelerated `llama_cpp` build (`llama-cpp-python` built
