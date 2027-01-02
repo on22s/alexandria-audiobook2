@@ -439,8 +439,8 @@ for entry points and their helpers.
   a run used, not whether it worked (a 5e-6 runaway was copied from one on
   2026-09-13). `app/tests/test_recipes.py` refuses chains that train with an
   unlisted learning rate.
-- `app/app.py` creates the FastAPI app and registers 19 routers. The 368
-  route decorators span 30 modules in `app/routers/`. Add endpoints there.
+- `app/app.py` creates the FastAPI app and registers 19 routers. The 369
+  route decorators span 29 modules in `app/routers/`. Add endpoints there.
   `script.py` includes six `ruijerd_script_*.py` routers. `editor.py` defines
   chunk routes and includes five `ariel_*.py` routers.
 - `app/core.py` owns `process_state`, task claims, and the GPU lock.
@@ -603,7 +603,7 @@ environment is no longer required.
 
 The Thunder host was retired on 2026-12-18. These checks still apply to
 remote LLM endpoints. For launcher scripts such as `install.js` and
-`start.js`, see [Troubleshooting with logs](#troubleshooting-with-logs).
+`start.js`, see [Troubleshooting with logs](docs/pinokio-launchers.md#troubleshooting-with-logs).
 
 - For a background task, check `logs/api/<task>-latest.log` first.
   `app/core.py` creates task logs such as `batch_review-latest.log`.
@@ -711,7 +711,7 @@ or `PINOKIO_HOME/plugin/<project>/`.
 - Read code, fix bugs, add features, and run tests as in any other codebase.
   Use `code-review-20` for code reviews and `aa2-independent-review` for
   independent Alexandria reviews when installed; otherwise follow the review
-  brief and `GUIDE.md`.
+  checklist in `.github/CONTRIBUTING.md`.
 - Apply the Pinokio launcher rules only when editing launcher files at the
   project root (`install.js`, `start.js`, `update.js`, `reset.js`,
   `pinokio.js`, or `pinokio.json`). Don't mix `app/` tasks with launcher edits

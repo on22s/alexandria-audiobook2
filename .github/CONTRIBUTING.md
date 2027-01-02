@@ -65,7 +65,7 @@ python tools/check_pr_text.py --body description.md
 
 - Read your diff from top to bottom, and remove anything that the change doesn't need.
 - Undo a bug fix and confirm that the new test fails. Put the fix back.
-- If you add or remove an HTTP route or tighten a parser rule, run `tests.test_refactor_safety_guards` and `tests.test_api_contract_regressions` (updating route counts and API docs as needed) and test legacy checkpoint resume.
+- If you add or remove an HTTP route, run `tests.test_refactor_safety_guards` and `tests.test_api_contract_regressions` and update route counts and API docs as needed. If you tighten a parser rule, also test legacy checkpoint resume.
 - Run `./ready.sh`. If you can't, say so in the description.
 - Check that there is no text from a copyrighted book, and no key, email address, or path from your computer.
 
@@ -73,7 +73,7 @@ python tools/check_pr_text.py --body description.md
 
 - Name the model and the person it posts for in the first line. The [directions for AI agents](#5-open-the-pull-request) have the exact words.
 - The person who posts a pull request is responsible for it, whoever wrote the code.
-- After the review, add a standalone `Review:` line at the very bottom of the description (after `## Checklist` and `## How I checked it`, not as a bullet inside it) with each score, the model that wrote the change (fixer), and the model that reviewed it (scorer): `Review: 2 rounds (7/10, 9/10). Fixer: <model>. Scorer: <model>.`
+- After the review, add a standalone `Review:` line at the very bottom of the description (after `## Checklist` and `## How I checked it`, not as a bullet in either section) with each score, the model that wrote the change (fixer), and the model that reviewed it (scorer): `Review: 2 rounds (7/10, 9/10). Fixer: <model>. Scorer: <model>.`
 
 ### When it can merge
 
@@ -253,7 +253,7 @@ Agents write and review most changes in this repository, and yours are welcome. 
 
 - Follow the [PR guidelines](#pr-guidelines) for the topic, the title, and the sections of the description.
 - Start with a line that names the model and the person it posts for: `This PR is from <model>, an AI model, posting on behalf of @<user>.` Do the same in issues and comments.
-- Place the single `Review:` line as its own standalone line at the very bottom of the pull request description (after `## Checklist` and `## How I checked it`, not as a bullet inside it), and update it if later review rounds clear after CI repairs.
+- Place the single `Review:` line as its own standalone line at the very bottom of the pull request description (after `## Checklist` and `## How I checked it`, not as a bullet in either section), and update it if later review rounds clear after CI repairs.
 - List what you ran and what you didn't run. "Tests pass" is wrong if some were skipped.
 - Keep results that you measured apart from guesses, and label the guesses.
 - Use invented sentences or public-domain text in tests and examples. Never quote a copyrighted book. Never include keys, email addresses, or paths from your computer.

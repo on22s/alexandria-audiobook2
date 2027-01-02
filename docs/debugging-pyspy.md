@@ -32,7 +32,7 @@ out_dir="$(umask 077 && mktemp -d)" &&
 
 On Linux, check `cat /proc/sys/kernel/yama/ptrace_scope` before attaching. Verified on Linux with `py-spy 0.4.4` and `ptrace_scope=1`: attaching with `py-spy dump --pid "$pid"` or `py-spy record --pid "$pid"` from another terminal, from a sibling command in the same shell, or against a detached `systemd-run --user` process fails with exit 1 (`Permission Denied`), because `ptrace_scope=1` restricts tracing to ancestor processes unless the target calls `prctl(PR_SET_PTRACER, ...)`.
 
-For an existing Linux job outside the profiler's process tree with `ptrace_scope=1`, keep the host's Yama `ptrace` policy. Never lower `kernel.yama.ptrace_scope`.
+For an existing Linux job outside the profiler's process tree with `ptrace_scope=1`, keep the host's Yama `ptrace` policy. Never lower `kernel.yama.ptrace_scope`. We did not run the elevated commands below during verification.
 
 1. Use only authorized elevation via `sudo` or `CAP_SYS_PTRACE`. Use a trusted absolute path to an administrator-verified `py-spy` binary, such as `/usr/local/bin/py-spy`.
 2. Never forward a user-writable `PATH` into `sudo`.

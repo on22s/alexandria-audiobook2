@@ -2,7 +2,9 @@
 
 Apply these rules only when editing launcher files at the project root (`install.js`, `start.js`, `update.js`, `reset.js`, `pinokio.js`, or `pinokio.json`).
 
-- **Check examples first.** Check your local Pinokio prototype examples (`prototype/system/examples`) and syntax references (`prototype/PINOKIO.md`, `prototype/PTERM.md`) before writing launcher syntax instead of guessing.
+- Before editing launcher files, check `pinokio.js` to see which scripts are actually wired into the UI. Don't create a redundant one for something an existing script already does.
+- No separate "stop" script is ever needed. Pinokio can natively stop anything it started.
+- **Check examples first.** Check the working examples in `PINOKIO_HOME/prototype/system/examples`, the API and syntax reference in `PINOKIO_HOME/prototype/PINOKIO.md`, and the CLI reference in `PINOKIO_HOME/prototype/PTERM.md` before writing launcher syntax instead of guessing.
 - **Standard server `start.js`:**
   ```javascript
   module.exports = {
@@ -20,7 +22,7 @@ Apply these rules only when editing launcher files at the project root (`install
     }]
   }
   ```
-  Always copy this capture-block shape and use the most generic regex that matches the server's printed URL.
+  Always copy this capture-block shape (see `system/examples/mochi/start.js`) and use the most generic regex that matches the server's printed URL.
 - **Creating a brand-new launcher project:** Resolve `PINOKIO_HOME` first from `~/.pinokio/config.json` (`home`), else `GET http://127.0.0.1:42000/pinokio/home` (`path`), else `$PINOKIO_HOME`. App launchers live at `PINOKIO_HOME/api/<name>`, plugins at `PINOKIO_HOME/plugin/<name>`. Ask before picking a folder name; never default to the current workspace without confirming the destination.
 
 ## Best practices for launcher edits
