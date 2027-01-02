@@ -429,7 +429,7 @@ Voices, Editor, and Result, plus Designer/Dataset/Training/Preparer/Voice Lab
 tabs.
 
 ### Key files
-The script, router, and test counts describe `8e27d8690`. Search by symbol for current locations.
+The script, router, and test counts describe `2bd0cbe3a`. Search by symbol for current locations.
 See the [module map](codebase-analysis-docs/CODEBASE_KNOWLEDGE.md#split-modules)
 for entry points and their helpers.
 
@@ -439,8 +439,8 @@ for entry points and their helpers.
   a run used, not whether it worked (a 5e-6 runaway was copied from one on
   2026-09-13). `app/tests/test_recipes.py` refuses chains that train with an
   unlisted learning rate.
-- `app/app.py` creates the FastAPI app and registers 19 routers. The 366
-  route decorators span 29 modules in `app/routers/`. Add endpoints there.
+- `app/app.py` creates the FastAPI app and registers 19 routers. The 368
+  route decorators span 30 modules in `app/routers/`. Add endpoints there.
   `script.py` includes six `ruijerd_script_*.py` routers. `editor.py` defines
   chunk routes and includes five `ariel_*.py` routers.
 - `app/core.py` owns `process_state`, task claims, and the GPU lock.
@@ -647,105 +647,14 @@ What to check before assuming something's a bug:
 
 ### Inspecting live slow or stuck jobs with py-spy
 
-When logs and `/api/status/eta` don't show where a job spends its time, use
-`py-spy`. Install the version pinned in `app/requirements-debug.txt` outside
-`app/env`. It attaches without restarting the job or changing its code.
+When logs and `/api/status/eta` don't show where a job spends its time, use `py-spy` (installed outside `app/env` from `app/requirements-debug.txt`). See [docs/debugging-pyspy.md](docs/debugging-pyspy.md) for safe PID selection, private `umask 077` output folders, and unprivileged Linux `ptrace_scope=1` recipes.
 
-- By default, `py-spy` pauses the job briefly for each sample. The job
-  resumes after each pause and can run to completion.
-- If the job must run without pauses, add `--nonblocking` to `dump` or
-  `record`. This can miss a sample or return a partial stack.
+### Key engineering invariants
 
-Find the target PID safely by reading the process list (never match a command
-line with `pgrep -f` or `pkill -f`, per Rule 22):
-
-```bash
-pgrep -a python
-```
-
-Set `pid` to the numeric PID of the AA2 process you want to inspect.
-
-- For each recording, run `umask 077 && mktemp -d` in a subshell. You get
-  a new private directory with mode `0700` and keep your shell's umask.
-- Avoid bare `mktemp -d`. With an outer umask of `0177`, the directory has
-  mode `0600`. Without execute permission, you can't access the capture.
-- The unique directory prevents overwrites and keeps stack traces private
-  even if the SVG has mode `0644` in shared `/tmp`.
-
-```bash
-pid=12345
-
-# Quick snapshot of every thread's current stack ("stuck or slow?")
-py-spy dump --pid "$pid"
-
-# Flame graph over 60 seconds without restarting the job (3 seconds works for a smoke check)
-out_dir="$(umask 077 && mktemp -d)" &&
-  py-spy record --pid "$pid" --duration 60 -o "$out_dir/profile.svg"
-```
-
-On Linux, check `cat /proc/sys/kernel/yama/ptrace_scope` before attaching.
-Verified on Linux with `py-spy 0.4.4` and `ptrace_scope=1`: attaching with
-`py-spy dump --pid "$pid"` or `py-spy record --pid "$pid"` from another
-terminal, from a sibling command in the same shell, or against a detached
-`systemd-run --user` process fails with exit 1 (`Permission Denied`), because
-`ptrace_scope=1` restricts tracing to ancestor processes unless the target calls
-`prctl(PR_SET_PTRACER, ...)`.
-
-For an existing Linux job outside the profiler's process tree with
-`ptrace_scope=1`, keep the host's Yama `ptrace` policy. Never lower
-`kernel.yama.ptrace_scope`. We did not run the elevated commands below
-during verification.
-
-1. Use only authorized elevation via `sudo` or `CAP_SYS_PTRACE`. Use a
-   trusted absolute path to an administrator-verified `py-spy` binary,
-   for example, `/usr/local/bin/py-spy`.
-2. Never forward a user-writable `PATH` into `sudo`.
-3. Create the private recording directory as the operator before running
-   the profiler with `sudo`.
-
-```bash
-pid=12345
-sudo /usr/local/bin/py-spy dump --pid "$pid"
-out_dir="$(umask 077 && mktemp -d)" &&
-  sudo /usr/local/bin/py-spy record --pid "$pid" --duration 60 -o "$out_dir/profile.svg"
-```
-
-Two unprivileged methods returned exit 0 on Linux with `ptrace_scope=1`.
-
-**Method 1.** Launch the command as a child of `py-spy record`.
-
-- When launching a child, use `--duration` only for a disposable smoke test
-  or reproduction. When the timer expires, `py-spy` terminates that child.
-- Omit `--duration` to let the child run to completion.
-- For an existing job, attach with `--pid`. When the timer expires,
-  `py-spy` detaches and leaves the job running.
-
-For unit tests, run from the repository root with `PYTHONPATH=.:app` so root
-packages such as `alexandria_alignment` resolve (in a git worktree without a
-local `app/env`, set `PY` to the main checkout's `app/env/bin/python`):
-
-```bash
-PY=app/env/bin/python
-
-# Disposable duration-limited smoke run (terminates the child if still running at 3 s)
-out_dir="$(umask 077 && mktemp -d)" &&
-  PYTHONPATH=.:app py-spy record --duration 3 -o "$out_dir/profile.svg" -- \
-    "$PY" -m unittest tests.test_script_preflight
-
-# Omit --duration to let a spawned command run to completion
-out_dir="$(umask 077 && mktemp -d)" &&
-  PYTHONPATH=.:app py-spy record -o "$out_dir/profile.svg" -- \
-    "$PY" -m unittest tests.test_script_preflight
-```
-
-**Method 2.** In the subshell or script that launched a direct child, replace the
-parent shell process with `exec` so `py-spy` inherits the parent PID and
-captures the child's stack.
-
-```bash
-pid=12345  # or pid="$!" right after launching the direct child with &
-exec py-spy dump --pid "$pid"
-```
+- **Route changes:** Whenever an HTTP route is added or removed, run `tests.test_refactor_safety_guards` (check hardcoded route counts), `tests.test_api_contract_regressions`, `update_api_contract_snapshots.py --check`, and `tests.test_api_detail_golden`.
+- **Parser and checkpoint resume:** When tightening any Step 1 quote, pause, silent-character, or label rule, check `_can_read_anew` in `app/roxy_checkpoint_legacy.py` so pre-upgrade unversioned saves and mixed `[None, "v1"]` saves still resume cleanly.
+- **Python 3.10 and 3.14 parity:** Test frozen dataclasses, empty-tuple identity, and XML/EPUB edge cases on both Python 3.10 and Python 3.14 (`-W error::DeprecationWarning`).
+- **Linear scans and regex safety:** Check any new regex, alignment loop, or slice cache against repeated punctuation and long unmatched-row inputs to rule out exponential backtracking, quadratic scans, or memory spikes.
 
 ### Report an ETA without being asked
 
@@ -780,7 +689,7 @@ the GPU lock:
 | ASR arm, 10 clips, whisper base | **~36 s** | |
 | ASR arm, 50 clips, whisper base | **~4 min** | |
 | ASR arm, 50 clips, large-v3 | **~5 min** | 3.1 GB model |
-| full unit suite, unsharded (CPU) | **~1 hr** | `app/tests/unit_test_inventory.json` lists 28,899 tests across 2,077 modules at `8e27d8690`. The timing comes from an unsharded `ready.sh` run in December 2026, separate from the August measurements. For standalone work, run one shard. Delegate lanes follow Rule 25. |
+| full unit suite, unsharded (CPU) | **~1 hr** | `app/tests/unit_test_inventory.json` lists 32,082 tests across 2,196 modules at `2bd0cbe3a`. The timing comes from an unsharded `ready.sh` run in December 2026, separate from the August measurements. For standalone work, run one shard. Delegate lanes follow Rule 25. |
 | release verifier, quick (CPU) | **~2 min** | |
 | `voice_compare_view`, 4 lines (CPU) | **~1–2 min** | matplotlib, no GPU |
 
@@ -801,94 +710,10 @@ or `PINOKIO_HOME/plugin/<project>/`.
 
 - Read code, fix bugs, add features, and run tests as in any other codebase.
   Use `code-review-20` for code reviews and `aa2-independent-review` for
-  independent Alexandria reviews.
-- Apply the Pinokio-specific rules below only when editing launcher files at
-  the project root (`install.js`, `start.js`, `update.js`, `reset.js`,
-  `pinokio.js`, or `pinokio.json`).
-- Don't mix the two: launcher-only tasks shouldn't touch `app/` logic, and
-  `app/` development shouldn't touch launcher files, unless the user asks for
-  both.
-- Before editing launcher files, check `pinokio.js` to see which scripts are
-  actually wired into the UI. Don't create a redundant one for something an
-  existing script already does.
-- No separate "stop" script is ever needed. Pinokio can natively stop
-  anything it started.
-
-## Launcher work (install.js / start.js / update.js / reset.js / pinokio.js)
-
-- **Check examples first.** `/home/fakemitch/pinokio/prototype/system/examples`
-  has working scripts for nearly every pattern. Imitate the closest match
-  instead of guessing syntax. Full API/syntax reference:
-  `/home/fakemitch/pinokio/prototype/PINOKIO.md`; CLI reference:
-  `/home/fakemitch/pinokio/prototype/PTERM.md`. Don't assume API syntax;
-  check these before writing it.
-- **Standard server `start.js`:**
-  ```javascript
-  module.exports = {
-    daemon: true,  // required so the shell survives after run[] finishes
-    run: [{
-      method: "shell.run",
-      params: {
-        venv: "env", path: "app", message: ["python app.py"],
-        on: [{ event: "/(http:\\/\\/\\S+)/", done: true }]
-      }
-    }, {
-      // input.event is the regex match from the previous step;
-      // [1] is the first capture group. Sets the URL pinokio.js opens.
-      method: "local.set", params: { url: "{{input.event[1]}}" }
-    }]
-  }
-  ```
-  Always copy this capture-block shape (see `system/examples/mochi/start.js`)
-  and use the most generic regex that matches the server's printed URL.
-- **Creating a brand-new launcher project** (not the usual case here): resolve
-  `PINOKIO_HOME` first: `~/.pinokio/config.json` (`home`), else
-  `GET http://127.0.0.1:42000/pinokio/home` (`path`), else `$PINOKIO_HOME`.
-  App launchers live at `PINOKIO_HOME/api/<name>`, plugins at
-  `PINOKIO_HOME/plugin/<name>`. Ask before picking a folder name; never default
-  to the current workspace without confirming the destination.
-
-### Best practices for launcher edits
-- **Ports/IP:** never hardcode a port. Use `{{port}}` (save with `local.set`
-  if reused across steps). Bind servers to `127.0.0.1`/`localhost`, not `0.0.0.0`.
-  If an app picks its own free port (for example, Gradio), don't pass `--port`.
-- **Flags:** minimize them. Use `python app.py`, not `python app.py --port 8610`,
-  unless a flag is the only way to get the desired behavior.
-- **Python deps:** install via the `venv` attribute using
-  `uv pip install -r requirements.txt`, even if the project's own docs say
-  pip/poetry. For global binaries prefer `conda`, then `brew` (Mac-only).
-- **Commands:** resolve with `{{which('cmd')}}` / `shell: "{{which('bash')}}"`
-  rather than assuming `PATH`. `pterm which <cmd>` is for *debugging* only;
-  never hardcode its output into a script.
-- `path` in `shell.run` is always relative to the script file's own directory.
-- AI/local-model launchers: `install.js` needs `requires: { bundle: "ai" }`
-  even when also using `torch.js` (for xformers/triton/sageattention/etc).
-- `.gitignore` anything generated at install/run time (cloned repos,
-  downloads, databases, env files, benchmark output).
-- Don't change `pinokio.json`'s `version` field. For an icon, ask before
-  pulling one from the project's GitHub `avatar_url`.
-- Stay cross-platform: avoid OS-specific commands; use the `platform`/`arch`/
-  `gpu`/`exists()`/`running()`/`which()` template helpers, or declare
-  platform/arch/gpu limits in `pinokio.json` if a limitation is unavoidable.
-  Avoid Docker; prefer native per-platform install/launch steps.
-
-## Retrofitting an already-working ad-hoc setup
-
-If the user wants a launcher for a setup that already works, preserve it.
-
-1. Record the exact clones, package commands, environment variables, model
-   downloads, ports, working directories, and fixes that worked.
-2. Convert those steps into `install.js`, `start.js`, and any other required
-   launcher files. Don't start over or silently change the approach.
-3. Replace machine-specific paths, ports, and cache locations with `{{...}}`
-   template expressions so other machines can reproduce the result.
-4. Verify the launcher from as clean a state as practical.
-
-## Troubleshooting with logs
-For app runtime logs, see [Debugging LLM calls, concurrency, and remote runs](#debugging-llm-calls-concurrency-and-remote-runs).
-
-Check `logs/api/` (launcher script runs), `logs/dev/` (AI coding tool
-sessions), `logs/shell/` (direct terminal use) before debugging a launcher
-issue (`latest` for the current problem, timestamped files for history).
-(Path is `pinokio/logs/` if a `pinokio/` subfolder exists, else `logs/` at
-project root.)
+  independent Alexandria reviews when installed; otherwise follow the review
+  brief and `GUIDE.md`.
+- Apply the Pinokio launcher rules only when editing launcher files at the
+  project root (`install.js`, `start.js`, `update.js`, `reset.js`,
+  `pinokio.js`, or `pinokio.json`). Don't mix `app/` tasks with launcher edits
+  unless asked. See [docs/pinokio-launchers.md](docs/pinokio-launchers.md) for
+  launcher syntax, best practices, retrofitting, and log paths.
