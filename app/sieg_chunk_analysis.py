@@ -24,6 +24,9 @@ _REQUIRED = frozenset({
     "nested_single_quoted_speech", "uncertain_single_quoted_speech",
     "adopted_single_quote_spans", "unadopted_single_quote_spans", "outer_quote_pairs",
 })
+_NESTED_ANALYSES = (
+    "unmasked_analysis", "older_quote_analysis", "unsettled_quote_analysis", "last_quote_analysis",
+)
 _EMPTY_CONTEXT = MappingProxyType({})
 
 
@@ -37,12 +40,14 @@ class ListSnapshot(tuple):
 
 
 def _freeze(value):
-    if isinstance(value, (dict, MappingProxyType)):
+    if isinstance(value, ChunkAnalysis):
+        return value
+    if isinstance(value, Mapping):
         return MappingProxyType({key: _freeze(part) for key, part in value.items()})
     if isinstance(value, list):
         return ListSnapshot(value)
     if type(value) is tuple:
-        return tuple(map(_freeze, value))
+        return () if not value else tuple(map(_freeze, value))
     if isinstance(value, set):
         return frozenset(value)
     return value
@@ -175,9 +180,18 @@ class ChunkAnalysis(Mapping[str, Any]):
     _explicit: frozenset[str] = field(default=_REQUIRED, repr=False)
 
     def __post_init__(self):
+        for name in _NESTED_ANALYSES:
+            value = getattr(self, name)
+            if value is not None and not isinstance(value, ChunkAnalysis):
+                object.__setattr__(self, name, as_chunk_analysis(value))
+        alternatives = self.system_mask_alternatives
+        if alternatives and any(not isinstance(item, ChunkAnalysis) for item in alternatives):
+            object.__setattr__(self, "system_mask_alternatives", tuple(map(as_chunk_analysis, alternatives)))
         for name, default in _DEFAULTS.items():
             value = getattr(self, name)
-            if value is not default and isinstance(value, (list, dict, tuple, set, MappingProxyType)):
+            if value is not default and (
+                    isinstance(value, (list, tuple, set))
+                    or (isinstance(value, Mapping) and not isinstance(value, ChunkAnalysis))):
                 object.__setattr__(self, name, _freeze(value))
 
     def __bool__(self) -> bool:
@@ -206,8 +220,13 @@ class ChunkAnalysis(Mapping[str, Any]):
         if not original:
             return self
         values = {k: v if v is not None else _DEFAULTS[k] for k, v in original.items()}
+        restored_explicit = {
+            k for k, v in original.items()
+            if v is not None and (k in _REQUIRED or _is_default_value(k, v))
+        }
+        dropped = (frozenset(original) - restored_explicit) | {"auto_quote_original"}
         return replace(self, **values, auto_quote_original=None,
-                       _explicit=self._explicit.difference(original, {"auto_quote_original"}))
+                       _explicit=(self._explicit - dropped) | restored_explicit)
 
     def __getitem__(self, key: str) -> Any:
         if key not in self:
@@ -230,15 +249,20 @@ _DEFAULTS = {f.name: f.default for f in fields(ChunkAnalysis) if not f.name.star
 _DEFAULTS["chunk_quote_context"] = _EMPTY_CONTEXT
 
 
+def _is_default_value(key: str, value: object) -> bool:
+    default = _DEFAULTS.get(key)
+    return value is default or (type(value) is tuple and default == () and not value)
+
+
 def as_chunk_analysis(value) -> ChunkAnalysis:
     """Accept legacy partial analyses at the facade and callback boundaries."""
     if isinstance(value, ChunkAnalysis):
         return value
     data = dict(value)
-    for key in ("unmasked_analysis", "older_quote_analysis", "unsettled_quote_analysis", "last_quote_analysis"):
+    for key in _NESTED_ANALYSES:
         if data.get(key) is not None:
             data[key] = as_chunk_analysis(data[key])
     if "system_mask_alternatives" in data:
         data["system_mask_alternatives"] = tuple(map(as_chunk_analysis, data["system_mask_alternatives"]))
-    explicit = frozenset(k for k, v in data.items() if k in _REQUIRED or v is _DEFAULTS.get(k))
+    explicit = frozenset(k for k, v in data.items() if k in _REQUIRED or _is_default_value(k, v))
     return ChunkAnalysis(**data, _explicit=explicit)

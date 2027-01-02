@@ -642,7 +642,8 @@ def _get_single_turns(chunks, *, before="", opener=None, complete=True, scanned=
 
 def is_turn_after_pause(analysis):
     """True when the chunk holds a single-quoted turn that a cut pause leads into. A split of the chunk needs to know."""
-    return bool((analysis.chunk_quote_context or {}).get("single_turns"))
+    from sieg_chunk_analysis import as_chunk_analysis
+    return bool((as_chunk_analysis(analysis).chunk_quote_context or {}).get("single_turns"))
 
 
 def _get_chunk_turns(turns, offset, size):
@@ -754,6 +755,8 @@ def _get_cut_word_regions(text, analysis):
 
     Those are the words of `unsettled_regions`, and beside a single-quoted turn also the unverified stretches.
     """
+    from sieg_chunk_analysis import as_chunk_analysis
+    analysis = as_chunk_analysis(analysis)
     unsettled = analysis.unsettled_regions
     ranges = (sorted(analysis.unverified_carried_ranges)
               if analysis.check_cut_word_roles and _has_cut_single_turn(analysis) else ())

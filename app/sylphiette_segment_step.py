@@ -679,6 +679,7 @@ def is_single_quote_split_unvouched(analysis):
     adopt, or a single-quote range it could not resolve. Its regions may then
     call real speech narration, so "quotes" mode keeps them `quote_forced`
     (#2331 review 2/3) and Skip refuses to save them (#2700)."""
+    analysis = as_chunk_analysis(analysis)
     return bool(analysis.unadopted_single_quote_spans
                 or analysis.uncertain_single_quoted_speech)
 
@@ -687,6 +688,7 @@ def has_quote_boundaries(analysis):
     """True when the marks split the chunk at a boundary the segment gate can
     check: more than one region, or a quote open at either edge. Without one
     "quotes" mode keeps the marks' split `quote_forced`."""
+    analysis = as_chunk_analysis(analysis)
     return bool(not analysis.unverified_dash and not analysis.unverified_quote_split
                 and (len(analysis.regions) > 1 or analysis.initial_depth
                      or analysis.final_depth))
@@ -694,12 +696,13 @@ def has_quote_boundaries(analysis):
 
 def is_speech_end_doubtful(analysis):
     """True when the book's marks allow more than one end for a speech of the chunk. Only a reply can settle that."""
-    marks = analysis.marks
+    marks = as_chunk_analysis(analysis).marks
     return marks is not None and any(doubt.ends or doubt.is_lost for doubt in marks.doubts)
 
 
 def has_voiced_label(analysis):
     """True when the split of a chunk in the book's marks has a quotation as speech that a rule calls narration (a motto)."""
+    analysis = as_chunk_analysis(analysis)
     marks = analysis.marks
     return marks is not None and any(role == "NARRATOR" and marks.copy[start] == "“"
                                      for start, _, role in analysis.auto_quote_defaults)
@@ -711,6 +714,7 @@ def is_marks_split_unvouched(analysis):
     `quote_forced` because the split is ambiguous or a stray closer has
     left speech in narration. The gate pins an exact displayed object to
     its own partition."""
+    analysis = as_chunk_analysis(analysis)
     if analysis.unverified_quote_split:
         return True
     if is_single_quote_split_unvouched(analysis):
@@ -1031,8 +1035,9 @@ def _does_segment_request_fit(chunk, analysis, params):
 
 def get_split_part_analyses(chunk, parts, quote_analysis, params):
     """Compute child quote analyses for a runtime or preflight chunk split (Rule 15)."""
+    quote_analysis = as_chunk_analysis(quote_analysis)
     starts = (len(chunk) - len(chunk.lstrip()), len(chunk.rstrip()) - len(parts[1]))
-    marks = quote_analysis.marks if quote_analysis else None
+    marks = quote_analysis.marks
     parts_marks = marks and [
         marks.get_part(start, start + len(part)) for part, start in zip(parts, starts, strict=True)
     ]

@@ -28604,9 +28604,11 @@
   ]
   , "test_sieg_chunk_analysis": [
     "tests.test_sieg_chunk_analysis.ChunkAnalysisTests.test_cache_retains_the_original_carry"
+    , "tests.test_sieg_chunk_analysis.ChunkAnalysisTests.test_empty_generator_tuples_and_before_pause_keep_consistent_keys"
     , "tests.test_sieg_chunk_analysis.ChunkAnalysisTests.test_every_field_has_a_typed_default_and_round_trips"
     , "tests.test_sieg_chunk_analysis.ChunkAnalysisTests.test_frozen_rows_and_detached_legacy_reads"
     , "tests.test_sieg_chunk_analysis.ChunkAnalysisTests.test_nested_inputs_and_legacy_copies_cannot_change_a_reading"
+    , "tests.test_sieg_chunk_analysis.ChunkAnalysisTests.test_nested_unpacking_carried_regions_system_rows_and_facade_dicts"
     , "tests.test_sieg_chunk_analysis.ChunkAnalysisTests.test_older_readings_and_pause_overrides"
     , "tests.test_sieg_chunk_analysis.ChunkAnalysisTests.test_typos_fail_at_attribute_constructor_and_mapping_boundaries"
     , "tests.test_sieg_chunk_analysis.ChunkAnalysisTests.test_uses_shared_hypothesis_profile"

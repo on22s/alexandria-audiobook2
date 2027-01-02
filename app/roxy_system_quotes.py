@@ -171,7 +171,7 @@ def _get_carried_paragraph_reading(text, analysis, *, model_system=False):
             ranges = [(a, min(b, mark)) for a, b in analysis.unverified_carried_ranges if a < mark]
             ranges.extend((mark + a, mark + b) for a, b in local.unverified_carried_ranges)
             analysis = replace(analysis, unverified_carried_ranges=ranges)
-        return replace(analysis, regions=analysis.regions[:keep] + local.regions,
+        return replace(analysis, regions=[*analysis.regions[:keep], *local.regions],
                 auto_quote_unpaired_ranges=earlier,
                 outer_quote_pairs=earlier_pairs + local_pairs,
                 outer_quote_closers=earlier_closers + local_closers)
@@ -1214,6 +1214,7 @@ def is_same_quote_reading(chunk, earlier, now):
 
 def get_earlier_quote_analysis(chunk, analysis):
     """-> the Auto reading from before #2928, #3784 and #3803 of one chunk, in the context of its current `analysis`."""
+    analysis = as_chunk_analysis(analysis)
     return _analyze_chunk_quotes(chunk, {**analysis.chunk_quote_context, "earlier_reading": True}, True,
                                  analysis.html_lines, analysis.html_roles)
 
@@ -1223,6 +1224,7 @@ def get_auto_role_question(chunk, analysis, policy):
 
     `reason` is None where the marks and these roles agree.
     """
+    analysis = as_chunk_analysis(analysis)
     if analysis.auto_quote_unverified:
         # #2735: Auto could not pair this chunk's quote marks, or could pair them
         # only by a reading it cannot confirm. Ask the model rather than certify
@@ -1323,6 +1325,7 @@ def is_narrated_term(quote, role):
 
 def is_before_settled_marks(analysis):
     """Is this a reading without the rules since `BEFORE_SETTLED_MARKS`: a saved one, or one of an older Auto policy?"""
+    analysis = as_chunk_analysis(analysis)
     is_auto = "auto_quote_spans" in analysis or "auto_quote_unverified" in analysis
     return bool((analysis.chunk_quote_context or {}).get(BEFORE_SETTLED_MARKS)
                 or is_auto and "later_quote_reading" not in analysis)
@@ -1371,6 +1374,7 @@ def _get_pre_carry_analysis(chunk, analysis, auto_quote_roles):
     Where that one settles the chunk as today and the last reading does not, that is the last one. A chunk that
     `BEFORE_SETTLED_MARKS` reads otherwise has that reading, which most of the saved books have.
     """
+    analysis = as_chunk_analysis(analysis)
     if unsettled := analysis.unsettled_quote_analysis:
         return unsettled
     if analysis.joined_single_quote_paragraphs:
@@ -1528,7 +1532,7 @@ def _get_model_system_mismatch(source, source_tokens, entries, analysis, outer_r
             context = dict(analysis.chunk_quote_context) or dict(
                 initial_depth=analysis.initial_depth,
                 initial_outer_opener=analysis.initial_outer_opener)
-            reading = replace(as_chunk_analysis(analysis), **_analyze_chunk_quotes(raw_gate, context, False, None, None))
+            reading = as_chunk_analysis({**analysis, **_analyze_chunk_quotes(raw_gate, context, False, None, None)})
         # The same local reading the region gate takes after a restart.
         reading = _get_carried_paragraph_reading(raw_gate, reading, model_system=True)
         def fold(pos):
@@ -2136,7 +2140,8 @@ def _get_system_masked_analysis(source, positions, analysis, context, auto_quote
             continue
         cursor = left + len(text)
         region["text"] = source[left:cursor]
-    return replace(result, regions=regions, system_masked_source=masked, system_unverified_rows=tuple(unverified))
+    return replace(result, regions=regions, system_masked_source=masked,
+                   system_unverified_rows=unverified if unverified else ())
 
 
 def get_system_mask_views(analysis):

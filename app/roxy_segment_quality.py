@@ -111,6 +111,8 @@ def _introduced_character_findings(source_text, output_text, entries, quote_anal
     # compatible whole-source / whole-output counts instead.
     role_specific = quoted_must_be_spoken and unquoted_must_be_narrator
     source_narration_text = None
+    if quote_analysis:
+        quote_analysis = as_chunk_analysis(quote_analysis)
     if role_specific:
         if quote_analysis and quote_analysis.unverified_dash:
             quote_regions = []

@@ -1579,7 +1579,9 @@ def _get_typed_quote_region_findings(source_text, entries, quote_analysis, *, qu
             if isinstance(entry, dict) and _ROW_PLACEMENT_WORDS.search(str(entry.get("text") or "")):
                 unverified_numbers.add(number)
     german_inches = {_number_mark_token(source_text, at)
-                     for at in (source_analysis.carried_german_inches or _classify_german_high_marks(source_text)[2])}
+                     for at in (source_analysis.carried_german_inches
+                                if "carried_german_inches" in source_analysis
+                                else _classify_german_high_marks(source_text)[2])}
     content_ranges = [(start, end) for _, start, end, _ in adopted_spans]
     content_ranges.extend(source_analysis.quoted_term_ranges)
     for start in source_analysis.html_lines or ():

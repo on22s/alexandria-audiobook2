@@ -1,5 +1,6 @@
 """Contracts for the shared Step 1 reading and its legacy mapping view (#4873)."""
 
+from collections import UserDict
 from dataclasses import FrozenInstanceError, fields, replace
 import operator
 import sys
@@ -8,10 +9,13 @@ import unittest
 
 from hypothesis import given, strategies as st
 
+import pass_quality as pq
 from quotation_style import BookMarks
 from roxy_quote_regions import analyze_outer_quote_regions
+import roxy_system_quotes as rsq_sys
 from roxy_system_quotes import iter_chunk_quote_analyses
-from sieg_chunk_analysis import ChunkAnalysis, as_chunk_analysis
+from sieg_chunk_analysis import ChunkAnalysis, ListSnapshot, as_chunk_analysis
+import sylphiette_segment_step as sss
 from tests import hypothesis_profile
 
 
@@ -131,7 +135,81 @@ class ChunkAnalysisTests(unittest.TestCase):
         paused = reading.with_pause({"auto_quote_pauses": [(1, 3, "SPOKEN")]})
         self.assertEqual(paused.auto_quote_pauses, ((1, 3, "SPOKEN"),))
         self.assertNotIn("auto_quote_pauses", reading)
+        with self.assertRaises(KeyError):
+            _ = reading["auto_quote_pauses"]
+        self.assertIs(reading.with_pause({}), reading)
         self.assertEqual(paused.before_pause(), reading)
+        explicit_none = as_chunk_analysis({"unclosed_quote_regions": None})
+        self.assertIn("unclosed_quote_regions", explicit_none)
+        self.assertIsNone(explicit_none["unclosed_quote_regions"])
+
+    def test_empty_generator_tuples_and_before_pause_keep_consistent_keys(self):
+        # CPython 3.10 allocates a fresh empty tuple for tuple(gen); normalize it identically to 3.14.
+        generated = ChunkAnalysis(auto_quote_spans=tuple(x for x in ()))
+        self.assertNotIn("auto_quote_spans", generated)
+        self.assertFalse(rsq_sys.is_before_settled_marks(generated))
+
+        base = ChunkAnalysis()
+        restored = base.with_pause({"regions": [{"type": "SPOKEN", "text": "Hi"}]}).before_pause()
+        self.assertIn("regions", restored)
+        self.assertEqual(restored["regions"], ())
+        self.assertEqual(restored, base)
+
+        reading = analyze_outer_quote_regions("Hello.")
+        depth_restored = reading.with_pause({"final_depth": 1}).before_pause()
+        self.assertIn("final_depth", depth_restored)
+        self.assertEqual(depth_restored, reading)
+
+        quoted = analyze_outer_quote_regions("“Wait,” she said. “...”")
+        paused = quoted.with_pause({"auto_quote_defaults": (), "auto_quote_pauses": [(18, 22, "SPOKEN")]})
+        settled = replace(paused, auto_quote_original=dict(paused.auto_quote_original or {}, auto_quote_defaults=()))
+        self.assertIn("auto_quote_defaults", settled.before_pause())
+
+    def test_nested_unpacking_carried_regions_system_rows_and_facade_dicts(self):
+        nested = ChunkAnalysis(
+            older_quote_analysis=ChunkAnalysis(initial_depth=2),
+            unmasked_analysis=ChunkAnalysis(initial_depth=1),
+            system_mask_alternatives=(ChunkAnalysis(initial_depth=3),),
+        )
+        for rebuilt in (ChunkAnalysis(**nested), replace(ChunkAnalysis(), **nested)):
+            self.assertIsInstance(rebuilt.older_quote_analysis, ChunkAnalysis)
+            self.assertIsInstance(rebuilt.unmasked_analysis, ChunkAnalysis)
+            self.assertIsInstance(rebuilt.system_mask_alternatives[0], ChunkAnalysis)
+            assert rebuilt.older_quote_analysis is not None
+            self.assertEqual(rebuilt.older_quote_analysis.initial_depth, 2)
+
+        backing = UserDict({"k": [1, 2]})
+        frozen = ChunkAnalysis(chunk_quote_context=backing)
+        backing["k"].append(3)
+        self.assertEqual(frozen.chunk_quote_context["k"], (1, 2))
+
+        carried_in = ChunkAnalysis(
+            regions=ListSnapshot([{"type": "SPOKEN", "text": "still speaking"},
+                                  {"type": "NARRATOR", "text": 'He said "go."'}]),
+            initial_depth=1, initial_outer_opener="“",
+            carried_speech_restart=(15, 1), unverified_carried_ranges=ListSnapshot([(0, 15)]),
+        )
+        carried_out = rsq_sys._get_carried_paragraph_reading('still speaking He said "go."', carried_in)
+        self.assertIsInstance(carried_out["regions"], list)
+        self.assertIs(replace(carried_out, unsettled_regions=()).regions, carried_out.regions)
+
+        masked_out = rsq_sys._get_system_masked_analysis(
+            '“Hello” [HP: 10]', {0}, analyze_outer_quote_regions('“Hello” [HP: 10]'),
+            {"initial_depth": 0, "initial_outer_opener": None}, False, [1],
+        )
+        self.assertIsInstance(masked_out["system_unverified_rows"], list)
+
+        legacy = dict(analyze_outer_quote_regions("“Wait,” she said."))
+        self.assertFalse(pq.is_turn_after_pause(legacy))
+        self.assertIsInstance(pq.get_earlier_quote_analysis("“Wait,” she said.", legacy), ChunkAnalysis)
+        self.assertIsNotNone(pq.get_auto_role_question("“Wait,” she said.", legacy, True))
+        self.assertIsInstance(pq._get_cut_word_regions("“Wait,” she said.", legacy), list)
+        self.assertFalse(rsq_sys.is_before_settled_marks(legacy))
+        self.assertFalse(sss.is_marks_split_unvouched(legacy))
+        self.assertTrue(sss.has_quote_boundaries(legacy))
+        self.assertFalse(sss.is_single_quote_split_unvouched(legacy))
+        self.assertFalse(sss.is_speech_end_doubtful(legacy))
+        self.assertFalse(sss.has_voiced_label(legacy))
 
     def test_typos_fail_at_attribute_constructor_and_mapping_boundaries(self):
         reading = ChunkAnalysis()
