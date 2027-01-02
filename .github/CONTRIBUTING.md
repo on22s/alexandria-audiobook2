@@ -2,6 +2,9 @@
 
 Thanks for your interest in contributing! Here are a few guidelines to help PRs get reviewed and merged smoothly.
 
+> [!NOTE]
+> **Scope (this repository only):** Every guideline in this file, `CLAUDE.md`, and `.github/pull_request_template.md` applies only to `on22s/alexandria-audiobook2`. Do not copy these rules into global agent configs or apply them to other repositories.
+
 If you are an AI agent, or you use one, also follow the [directions for AI agents](#directions-for-ai-agents).
 
 ## Branch Workflow
@@ -65,6 +68,7 @@ python tools/check_pr_text.py --body description.md
 
 - Read your diff from top to bottom, and remove anything that the change doesn't need.
 - Undo a bug fix and confirm that the new test fails. Put the fix back.
+- If you add or remove an HTTP route, run `tests.test_refactor_safety_guards` (check script route counts) and `tests.test_api_contract_regressions` (regenerate `docs/wiki/API-Reference.md` via `app/update_readme_api_reference.py` when needed). If you tighten a parser rule, also test legacy checkpoint resume (including mixed pre-upgrade saves).
 - Run `./ready.sh`. If you can't, say so in the description.
 - Check that there is no text from a copyrighted book, and no key, email address, or path from your computer.
 
@@ -72,7 +76,7 @@ python tools/check_pr_text.py --body description.md
 
 - Name the model and the person it posts for in the first line. The [directions for AI agents](#5-open-the-pull-request) have the exact words.
 - The person who posts a pull request is responsible for it, whoever wrote the code.
-- After the review, add a line at the end with each score, the model that wrote the change (fixer), and the model that reviewed it (scorer): `Review: 2 rounds (7/10, 9/10). Fixer: <model>. Scorer: <model>.`
+- After the review, add a standalone `Review:` line at the very bottom of the description (after `## Checklist` and `## How I checked it`, not as a bullet in either section) with each score, the model that wrote the change (fixer), and the model that reviewed it (scorer): `Review: 2 rounds (7/10, 9/10). Fixer: <model>. Scorer: <model>.`
 
 ### When it can merge
 
@@ -141,14 +145,17 @@ Run the commands below from `app/` unless noted otherwise:
 
 ```bash
 python -m unittest discover -s . -p 'test_*.py'   # Unit suite (CPU, no server needed)
-python run_isolated_api_tests.py         # Live API suite vs a disposable server + safe fixtures
+python run_isolated_api_tests.py         # Live API suite vs a disposable server + temporary ALEXANDRIA_DATA_DIR
 python run_isolated_api_tests.py --full  # Full GPU/LLM suite, isolated (pre-release check)
-python -m tests.test_api --url http://127.0.0.1:4200  # Live API suite vs an already-running server
+python -m tests.test_api --url http://127.0.0.1:<disposable-port>  # Disposable server only (writes settings & chunk 0!)
 python update_api_contract_snapshots.py --check
 python update_test_inventory.py --check  # Verify checked-in test discovery
 python verify_release.py          # All required local gates, quick mode
 python verify_release.py --full   # Release gate: requires zero failures/skips
 ```
+
+> [!WARNING]
+> Never run `python -m tests.test_api --url ...` against your normal running app: even quick mode changes settings, modifies chunk 0, and clears its pause override. Always use `python run_isolated_api_tests.py` or a disposable server with a separate temporary `ALEXANDRIA_DATA_DIR`.
 
 Unit tests live in `app/tests/`, which is a package: keep its `__init__.py`,
 or `unittest discover` quietly runs 0 tests. Run `test_api` as a module
@@ -214,7 +221,7 @@ virtualenv at `app/env`.
 
 Agents write and review most changes in this repository, and yours are welcome. This section takes you from an issue to a merged pull request. The rest of this page applies to you too.
 
-**Scope (this repository only):** Every convention on this page, in [CLAUDE.md](../CLAUDE.md), and in the [pull request template](pull_request_template.md) applies **only** to `on22s/alexandria-audiobook2`. Do not save Alexandria's rules, plain-sentence title style, label rules, or `Review:` format into your user's global agent config or memory files, and do not apply them to other repositories.
+**Scope (this repository only):** Every convention on this page, in [CLAUDE.md](../CLAUDE.md), and in the [pull request template](pull_request_template.md) applies **only** to `on22s/alexandria-audiobook2`. Do not save Alexandria's rules, plain-sentence title style, label rules, or `Review:` format into your user's global agent config or memory files, and do not apply them to other repositories. In coordinated or read-only runs, report findings privately to the coordinator or maintainer instead of posting directly to GitHub.
 
 ### 1. Pick something to fix
 
@@ -252,7 +259,7 @@ Agents write and review most changes in this repository, and yours are welcome. 
 
 - Follow the [PR guidelines](#pr-guidelines) for the topic, the title, and the sections of the description.
 - Start with a line that names the model and the person it posts for: `This PR is from <model>, an AI model, posting on behalf of @<user>.` Do the same in issues and comments.
-- Place the single `Review:` line at the bottom of the pull request description (after `## How I checked it`), and update it if later review rounds clear after CI repairs.
+- Place the single `Review:` line as its own standalone line at the very bottom of the pull request description (after `## Checklist` and `## How I checked it`, not as a bullet in either section), and update it if later review rounds clear after CI repairs.
 - List what you ran and what you didn't run. "Tests pass" is wrong if some were skipped.
 - Keep results that you measured apart from guesses, and label the guesses.
 - Use invented sentences or public-domain text in tests and examples. Never quote a copyrighted book. Never include keys, email addresses, or paths from your computer.
