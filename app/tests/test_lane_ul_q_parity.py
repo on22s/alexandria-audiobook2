@@ -30,6 +30,7 @@ import lara_sibling_sources as sibling_sources
 import pass_quality as pq
 import quotation_style as qs
 from routers import script
+import roxy_checkpoint_legacy as legacy
 import roxy_checkpoint_prefix as prefix
 import roxy_quote_marks as quote_marks
 import roxy_quote_vocabulary as vocab
@@ -164,7 +165,7 @@ class Step1CheckpointResumeParityTests(unittest.TestCase):
                     ))
         # Even when is_live=True in _are_exact_rows_plausible, Quotes' own unclosed split is valid.
         controls = prefix._get_gate_controls(params, auto_quote_roles=False, bracket_roles=None, model_system=False)
-        self.assertTrue(prefix._are_exact_rows_plausible(
+        self.assertTrue(legacy._are_exact_rows_plausible(
             rows, [chunk], [len(rows)], controls, None, True, True,
             frozenset(), frozenset(), None, marked_chunks=frozenset({0}),
         ))

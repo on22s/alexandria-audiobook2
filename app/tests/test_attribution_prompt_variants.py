@@ -1002,7 +1002,10 @@ class RollingMemoryRecoveryTests(unittest.TestCase):
         if split:
             rows = [{"type": "SPOKEN", "text": f"Open door {i}."} for i in range(6)]
             windows = ((0, 1), (2, 3), (4, 5))
-        source = "\n".join(row["text"] for row in rows)
+        # A resume checks the saved rows against the source, so it prints their marks and labels (#4872).
+        source = "\n\n".join(
+            row["text"] if row["type"] == "NARRATOR" else f"{row.get('source_label', '')} “{row['text']}”".strip()
+            for row in rows)
         cast = _load_orchestration_fixture_cast(ROSTER)
         replies = []
         for indices in windows:

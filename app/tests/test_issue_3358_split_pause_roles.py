@@ -9,7 +9,7 @@ from hypothesis import example, given, strategies as st
 
 import lara_pause_readings
 import pass_quality as pq
-import roxy_checkpoint_prefix
+import roxy_checkpoint_legacy
 import roxy_system_quotes
 import three_pass_generate as worker
 from generate_script import LLMGenParams
@@ -334,8 +334,8 @@ class SplitPauseNeighbourTests(unittest.TestCase):
             [*rows, *narrated("She left.")], chunks, len(chunks), auto_quote_roles=True))
         # A word that is wrong at the end refuses all of them. No reading is tried twice.
         chunks, rows = get_book(12)
-        with mock.patch("roxy_checkpoint_prefix._match_completed_rows",
-                        wraps=roxy_checkpoint_prefix._match_completed_rows) as match:
+        with mock.patch("roxy_checkpoint_legacy._match_completed_rows",
+                        wraps=roxy_checkpoint_legacy._match_completed_rows) as match:
             self.assertFalse(pq.is_completed_prefix_matching(
                 [*rows, *narrated("She stayed.")], chunks, len(chunks), auto_quote_roles=True))
         self.assertGreater(match.call_count, 12)
@@ -343,8 +343,8 @@ class SplitPauseNeighbourTests(unittest.TestCase):
         # Two places are the same one only with the same chunk, the same number of rows left and the same first row.
         rows, split = narrated("One.", "Two.", "Two."), narrated("One.", "Three.", "Two.")
         places = [(rows, 1, 1, None), (rows, 2, 1, None), (rows, 1, 2, None), (split, 1, 1, None), (rows, 1, 1, None)]
-        with mock.patch("roxy_checkpoint_prefix._match_completed_rows", side_effect=[places, *[False] * 5]) as match:
-            self.assertFalse(roxy_checkpoint_prefix._matches_exact_completed_prefix(rows, ["One.", "Two.", "Two."], 3))
+        with mock.patch("roxy_checkpoint_legacy._match_completed_rows", side_effect=[places, *[False] * 5]) as match:
+            self.assertFalse(roxy_checkpoint_legacy._matches_exact_completed_prefix(rows, ["One.", "Two.", "Two."], 3))
         self.assertEqual(5, match.call_count)
 
     def test_a_run_that_resumed_without_the_live_gate_still_does(self):
@@ -363,7 +363,7 @@ class SplitPauseNeighbourTests(unittest.TestCase):
                 (["Mara sat. '...", "?' Mara sat."], [whole, [spoken("?"), *narrated("Mara sat.")]],
                  {"segmentation": "quotes"}, True)):
             with self.subTest(chunks=chunks, auto=auto), mock.patch(
-                    "roxy_checkpoint_prefix._get_live_gate_end", return_value=None) as gate:
+                    "roxy_checkpoint_legacy._get_live_gate_end", return_value=None) as gate:
                 pq.is_completed_prefix_matching(sum(batches, []), chunks, 2, auto_quote_roles=auto, segment_controls=controls)
                 gate.assert_not_called()
 

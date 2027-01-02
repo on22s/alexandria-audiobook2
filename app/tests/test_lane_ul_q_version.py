@@ -41,6 +41,7 @@ from generation_checkpoint_deltas import (
 import lara_auto_quote_spans
 import pass_quality as pq
 from routers import script
+import roxy_checkpoint_legacy as legacy
 import roxy_checkpoint_prefix as prefix
 import roxy_quote_region_match as region_match
 import roxy_quote_regions as quote_regions
@@ -208,10 +209,10 @@ class Step1ReadingPolicyMarkerTests(unittest.TestCase):
                 # Hand-edited marked save disguised as an older reading is strictly refused in 1 pass.
                 with (mock.patch.object(prefix, "iter_chunk_quote_analyses",
                                         wraps=prefix.iter_chunk_quote_analyses) as read_bad,
-                      mock.patch.object(prefix, "_iter_older_saves",
-                                        wraps=prefix._iter_older_saves) as older_saves,
-                      mock.patch.object(prefix, "_iter_older_name_choices",
-                                        wraps=prefix._iter_older_name_choices) as older_names):
+                      mock.patch.object(legacy, "_iter_older_saves",
+                                        wraps=legacy._iter_older_saves) as older_saves,
+                      mock.patch.object(legacy, "_iter_older_name_choices",
+                                        wraps=legacy._iter_older_name_choices) as older_names):
                     self.assertFalse(prefix.is_completed_prefix_matching(
                         edited_rows, chunks, 1, auto_quote_roles=policy, segment_controls=params,
                         quote_resolutions=expected, resolutions=labels, segment_chunk_counts=edited_counts,
@@ -262,7 +263,7 @@ class Step1ReadingPolicyMarkerTests(unittest.TestCase):
             step1_reading=[vocab.STEP1_READING_CURRENT],
         ))
         # Exact matcher itself enforces strict_reading on marked lexical chunks (#4781).
-        self.assertFalse(prefix._matches_exact_completed_prefix(
+        self.assertFalse(legacy._matches_exact_completed_prefix(
             old_rows, [chunk], 1, auto_quote_roles=False, expected=expected,
             segmentation="lexical", marked_chunks=frozenset({0}),
         ))
@@ -312,7 +313,7 @@ class Step1ReadingPolicyMarkerTests(unittest.TestCase):
             quote_resolutions=sys_expected, resolutions=["clean"],
             segment_chunk_counts=[len(sys_old)], step1_reading=vocab.STEP1_READING_CURRENT,
         ))
-        self.assertFalse(prefix._matches_exact_completed_prefix(
+        self.assertFalse(legacy._matches_exact_completed_prefix(
             sys_old, [sys_chunk], 1, auto_quote_roles=False, model_system=True, expected=sys_expected,
             segmentation="lexical", marked_chunks=frozenset({0}),
         ))
@@ -322,11 +323,11 @@ class Step1ReadingPolicyMarkerTests(unittest.TestCase):
             {"type": "NARRATOR", "text": "Ready"},
             {"type": "NARRATOR", "text": "and smiled."},
         ]
-        self.assertTrue(prefix._matches_accepted_segment_chunk(
+        self.assertTrue(legacy._matches_accepted_segment_chunk(
             non_exact_old_rows, chunk, next(system_quotes.iter_chunk_quote_analyses([chunk], auto_quote_roles=False, style="", marks=None)),
             quote_settled=False, segmentation="lexical", strict_reading=False,
         ))
-        self.assertFalse(prefix._matches_accepted_segment_chunk(
+        self.assertFalse(legacy._matches_accepted_segment_chunk(
             non_exact_old_rows, chunk, next(system_quotes.iter_chunk_quote_analyses([chunk], auto_quote_roles=False, style="", marks=None)),
             quote_settled=False, segmentation="lexical", strict_reading=True,
         ))
@@ -406,7 +407,7 @@ class Step1ReadingPolicyMarkerTests(unittest.TestCase):
             quote_resolutions=both_expected, resolutions=both_labels, segment_chunk_counts=None,
             step1_reading=[None, vocab.STEP1_READING_CURRENT],
         ))
-        self.assertIsNone(prefix._get_rows_with_spoken_glued_pauses(
+        self.assertIsNone(legacy._get_rows_with_spoken_glued_pauses(
             c1_tampered_nonexact_c0, both_glued, marked_chunks=frozenset({1}), counts=None,
         ))
         # Exact-mark counts also keep unmarked chunk 1 rewritable when marked chunk 0 precedes it (["v1", None]).
@@ -467,10 +468,10 @@ class Step1ReadingPolicyMarkerTests(unittest.TestCase):
             {"type": "NARRATOR", "text": "— I"},
             {"type": "NARRATOR", "text": "saw the colour."},
         ]
-        self.assertIsNone(prefix._get_rows_with_spoken_glued_pauses(
+        self.assertIsNone(legacy._get_rows_with_spoken_glued_pauses(
             alnum_drift_rows, alnum_drift_chunks, marked_chunks=frozenset({1}), counts=None,
         ))
-        explicit_rewritten = prefix._get_rows_with_spoken_glued_pauses(
+        explicit_rewritten = legacy._get_rows_with_spoken_glued_pauses(
             alnum_drift_rows, alnum_drift_chunks, marked_chunks=frozenset({1}), counts=[2, 3],
         )
         self.assertIsNotNone(explicit_rewritten)
@@ -478,7 +479,7 @@ class Step1ReadingPolicyMarkerTests(unittest.TestCase):
         self.assertEqual("NARRATOR", explicit_rewritten[2]["type"])
         # Invalid explicit counts fail closed as None without raising TypeError.
         for bad_counts in ("2,2", [1, 1], [0, 4], [-1, 5], [True, True], ["2", "2"]):
-            self.assertIsNone(prefix._get_rows_with_spoken_glued_pauses(
+            self.assertIsNone(legacy._get_rows_with_spoken_glued_pauses(
                 c0_tampered, both_glued, marked_chunks=frozenset({1}), counts=bad_counts,
             ))
         # Malformed rows in mixed [None, "v1"] saves fail closed as False instead of raising AttributeError/TypeError.
@@ -802,8 +803,8 @@ class MemoizationAndRecoveryLockTests(unittest.TestCase):
         resolutions = ["compact", "compact", "compact"]
         expected = tp.get_step1_quote_resolutions(chunks, params)
 
-        with mock.patch.object(prefix, "iter_chunk_quote_analyses",
-                               wraps=prefix.iter_chunk_quote_analyses) as read_calls:
+        with mock.patch.object(legacy, "iter_chunk_quote_analyses",
+                               wraps=legacy.iter_chunk_quote_analyses) as read_calls:
             self.assertTrue(prefix.is_completed_prefix_matching(
                 rows, chunks, 3, auto_quote_roles=False, segment_controls=params,
                 quote_resolutions=expected, resolutions=resolutions,
@@ -856,7 +857,7 @@ class MemoizationAndRecoveryLockTests(unittest.TestCase):
             ))
             return real_iter(*args, **kwargs)
 
-        with (mock.patch.object(prefix, "iter_chunk_quote_analyses", side_effect=spy),
+        with (mock.patch.object(legacy, "iter_chunk_quote_analyses", side_effect=spy),
               mock.patch.object(system_quotes, "iter_chunk_quote_analyses", side_effect=spy)):
             self.assertTrue(prefix.is_completed_prefix_matching(
                 rows, chunks, 2, auto_quote_roles=False, segment_controls=params,

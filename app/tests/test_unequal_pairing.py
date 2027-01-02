@@ -81,7 +81,8 @@ class GeneratedScriptTests(unittest.TestCase):
         def delivery(_client, _model, batch, _params, **_kwargs):
             return answer('delivery', batch, 'instruct', lambda _row: 'Calm.', lose_delivery)
 
-        source = ' '.join(row['text'] for row in self.ROWS)
+        # The next run checks these rows against the marks, so the speech is quoted in the source (#4872).
+        source = ' '.join(f"“{row['text']}”" if row['type'] == 'SPOKEN' else row['text'] for row in self.ROWS)
         params = LLMGenParams(max_tokens=500, segmentation='quotes', structured_output='off')
         with patch_family(THREE_PASS_FAMILY, 'segment_chunk_adaptively', return_value=self.ROWS), \
              patch.object(three_pass, 'attribute_batch_voted', side_effect=speakers), \

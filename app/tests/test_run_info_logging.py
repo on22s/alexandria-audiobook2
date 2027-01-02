@@ -83,6 +83,10 @@ def run_generation(root, *, fail_attribution=False, exhaust_attribution=False, c
     argv = ['three_pass_generate', str(source), '--output', str(output), *extra]
 
     def segment(_client, _model, chunk, *_a, **_kw):
+        if chunk == PAIRED:
+            # The resumed worker checks this model reply. Only the command is speech.
+            return [{'type': 'NARRATOR', 'text': 'He was known as “the Butcher” in the north.'},
+                    {'type': 'SPOKEN', 'text': 'Run,'}, {'type': 'NARRATOR', 'text': 'Mara said.'}]
         return [{'type': 'SPOKEN', 'text': chunk}]
 
     def attribute(_client, _model, batch, *_a, **_kw):

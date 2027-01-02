@@ -244,14 +244,42 @@ def get_compact_gate_analysis(analysis, params):
                         or analysis.initial_depth or analysis.unverified_carried_ranges) else None
 
 
+def validate_compact_entries(chunk, entries, params, quote_analysis):
+    """Check a compact reply with the same readings at save and resume."""
+    from pass_quality import classify_lexical_quote_regions, get_system_mask_views, get_system_quote_analysis
+    import three_pass_generate as TPG
+
+    tagged_analysis = (classify_lexical_quote_regions(chunk, quote_analysis)
+                       if params.segmentation == "lexical" else quote_analysis)
+    gate_analysis = get_compact_gate_analysis(tagged_analysis, params)
+
+    quality = TPG.validate_segment_for_params(chunk, entries, params, quote_analysis=gate_analysis)
+    # Keep the compact check first. Some mixed-quote splits pass the
+    # full-text gate but cannot resume as compact replies (#4419).
+    if quality["passed"] and gate_analysis is None:
+        allow_system = is_model_system_allowed(params)
+        check_analysis = (
+            get_system_quote_analysis(chunk, entries, tagged_analysis, auto_quote_roles=False)
+            if allow_system and any(is_model_system_row(row, True) for row in entries)
+            else tagged_analysis
+        )
+        if any(
+            (allow_system and (view.tagged_single_regions or view.tagged_single_speech))
+            or (params.segmentation == "lexical" and view.lexical_dash_singles)
+            or any(mark in (view.system_masked_source or chunk) for mark in ("«", "»"))
+            for view in get_system_mask_views(check_analysis)
+        ):
+            return TPG.validate_segment_for_params(chunk, entries, params, quote_analysis=check_analysis)
+    return quality
+
+
 def segment_chunk_compact(client, model_name, chunk, params, attempt_sink=None, *, quote_analysis=None):
     """One compact attempt over a chunk the quote parser did not settle.
 
     Returns accepted [{type, text}] entries, or [] so the caller falls back to
     the ordinary path. Single attempt (max_retries=0), as evaluated."""
     from generate_script import call_llm_for_entries
-    from pass_quality import (analyze_outer_quote_regions, classify_lexical_quote_regions,
-                              get_system_mask_views, get_system_quote_analysis)
+    from pass_quality import analyze_outer_quote_regions
     from sylphiette_segment_step import get_question_params
     import three_pass_generate as TPG
 
@@ -281,33 +309,9 @@ def segment_chunk_compact(client, model_name, chunk, params, attempt_sink=None, 
             return {"regions": []}
         return analyze_outer_quote_regions(unit)
 
-    tagged_analysis = (classify_lexical_quote_regions(chunk, quote_analysis)
-                       if params.segmentation == "lexical" else quote_analysis)
-    gate_analysis = get_compact_gate_analysis(tagged_analysis, params)
-
-    def validate(entries):
-        quality = TPG.validate_segment_for_params(chunk, entries, params, quote_analysis=gate_analysis)
-        # Keep the compact check first. Some mixed-quote splits pass the
-        # full-text gate but cannot resume as compact replies (#4419).
-        if quality["passed"] and gate_analysis is None:
-            allow_system = is_model_system_allowed(params)
-            check_analysis = (
-                get_system_quote_analysis(chunk, entries, tagged_analysis, auto_quote_roles=False)
-                if allow_system and any(is_model_system_row(row, True) for row in entries)
-                else tagged_analysis
-            )
-            if any(
-                (allow_system and (view.tagged_single_regions or view.tagged_single_speech))
-                or (params.segmentation == "lexical" and view.lexical_dash_singles)
-                or any(mark in (view.system_masked_source or chunk) for mark in ("«", "»"))
-                for view in get_system_mask_views(check_analysis)
-            ):
-                return TPG.validate_segment_for_params(chunk, entries, params, quote_analysis=check_analysis)
-        return quality
-
     return call_llm_for_entries(
         client, model_name, sys_prompt, TPG.get_segment_user_prompt(user_prompt, quote_analysis), bounded,
         log_name="llm_responses.log", label="SEGMENT_COMPACT", max_retries=0,
         transform_entries=lambda rows: get_compact_entries(rows, units, analyze_unit, params=params),
-        validate_entries=validate,
+        validate_entries=lambda entries: validate_compact_entries(chunk, entries, params, quote_analysis),
         attempt_observer=observe, segment_piece=(0, len(chunk))) or []

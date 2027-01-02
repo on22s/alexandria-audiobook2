@@ -107,7 +107,7 @@ def _get_three_pass_quote_plan(source_text, settings, params, *, interrupted_che
                 source_text, chunk_size, params, records, interrupted_checkpoint,
                 count_unspaced_scripts=settings.get("count_unspaced_scripts", True),
                 context_windows=context_windows)
-        cut = get_interrupted_checkpoint_cut(records, interrupted_checkpoint, vars(params))
+        cut = get_interrupted_checkpoint_cut(records, interrupted_checkpoint, vars(params), sizing_only=True)
         if cut:
             raise SourceCutError(cut['message'])
     chunks = [record["text"] for record in records]

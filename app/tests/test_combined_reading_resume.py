@@ -11,6 +11,7 @@ from unittest import mock
 from tests import hypothesis_profile  # noqa: F401
 from hypothesis import given, strategies as st
 
+import roxy_checkpoint_legacy as legacy
 import roxy_checkpoint_prefix as prefix
 import roxy_quote_regions as regions
 import roxy_system_quotes as system
@@ -167,7 +168,7 @@ class CombinedReadingResumeTests(unittest.TestCase):
             if damaged:
                 rows[0]["text"] = "Lost."
             read = mock.Mock(wraps=system.iter_chunk_quote_analyses)
-            with (self.subTest(mode=mode, damaged=damaged), mock.patch.object(prefix, "iter_chunk_quote_analyses", read),
+            with (self.subTest(mode=mode, damaged=damaged), mock.patch.object(legacy, "iter_chunk_quote_analyses", read),
                   mock.patch.object(system, "iter_chunk_quote_analyses", read)):
                 params = _get_params(mode)
                 self.assertEqual(not damaged, prefix.is_completed_prefix_matching(

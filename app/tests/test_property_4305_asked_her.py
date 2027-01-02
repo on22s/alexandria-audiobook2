@@ -8,7 +8,7 @@ from lara_written_quote_roles import _is_quote_addressed_to_her
 import pass_quality as pq
 import three_pass_generate as worker
 from generate_script import LLMGenParams
-from roxy_checkpoint_prefix import _row_matches_slice_role
+from roxy_checkpoint_legacy import _row_matches_slice_role
 from tests import hypothesis_profile  # noqa: F401 - install the shared test profile
 from tests.pass_quality_family import PASS_QUALITY_FAMILY
 from tests.test_issue_2928_comma_quotes import get_client

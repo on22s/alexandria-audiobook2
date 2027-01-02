@@ -3,6 +3,7 @@
 import pass_quality
 import roxy_alias_identity
 import roxy_auto_quote_roles
+import roxy_checkpoint_legacy
 import roxy_checkpoint_prefix
 import roxy_divider_rows
 import roxy_quote_marks
@@ -29,5 +30,6 @@ PASS_QUALITY_FAMILY = (
     roxy_quote_region_match,
     roxy_divider_rows,
     roxy_segment_quality,
+    roxy_checkpoint_legacy,
     roxy_checkpoint_prefix,
 )
