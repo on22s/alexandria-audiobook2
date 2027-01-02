@@ -107,7 +107,13 @@ def get_state_voice_sources(state, speaker, entry, candidates, users, limit=6):
                     version = {**version, "reference_age_group": source_age}
         version_age = get_normalized_age_group(version.get("age_group"))
         version_gender = version.get("gender") or "unknown"
-        if (get_state_candidate_age_distance(state["age_group"], {**version, "age_group": version_age}) <= 1 and version_age != "unknown"
+        # A channel can be explicit even when its age is unknown. The route
+        # verifies the exact version ID and evidence before offering it.
+        persona = version.get("persona_state")
+        same_channel = (age == "unknown" and "voice_channel" in state and isinstance(persona, dict)
+                        and persona.get("voice_channel") == state["voice_channel"])
+        if (get_state_candidate_age_distance(state["age_group"], {**version, "age_group": version_age}) <= 1
+                and (version_age != "unknown" or same_channel)
                 and version_gender in ("unknown", gender)):
             versions.append({"version_id": version_id, "age_group": version.get("age_group")})
     ranked = _rank_heuristic_candidates("", [{**c, "age_group": get_library_age_group(c.get("age_group", "unknown"))} for c in candidates],

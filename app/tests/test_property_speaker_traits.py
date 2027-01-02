@@ -75,6 +75,29 @@ def _malformed_script_entries():
 
 
 class SpeakerTraitsPropertyTests(unittest.TestCase):
+    @given(st.integers(0, 8), st.integers(0, 8), st.integers(1, 15))
+    @example(3, 5, 10)
+    def test_seeded_voice_drift_requires_sustained_distance_from_cast(self, anchor, now, count):
+        previous = anchor + (now > anchor) - (now < anchor)
+        lines = [_line("male", KNOWN_AGES[now]) for _ in range(count)]
+        lines[0]["speaker_trait_seed"] = {"gender": "male", "age_group": KNOWN_AGES[previous],
+                                          "voice_anchor_age": KNOWN_AGES[anchor]}
+        self.assertEqual(count >= 10 and abs(now - anchor) >= 2, bool(traits.get_state_timeline(lines)))
+
+    @given(st.lists(st.sampled_from(["outward", "inner_monologue", "alt_timeline", "telepathy", "dream_void"]),
+                    min_size=1, max_size=35))
+    @example(["outward", "inner_monologue", "outward"])
+    def test_channel_evidence_partitions_exact_speaker_lines(self, channels):
+        lines = [dict(_line("male", "adult"), voice_channel=c, text=str(i)) for i, c in enumerate(channels)]
+        if set(channels) == {"outward"}:
+            self.assertEqual({}, traits.get_persona_state_targets(lines))
+            return
+        targets = traits.get_persona_state_targets(lines)["KAI"]
+        self.assertEqual(len(set(channels)), len(targets))
+        for target in targets:
+            expected = [str(i) for i, c in enumerate(channels) if c == target["voice_channel"]]
+            self.assertEqual(expected, traits.get_state_spoken_lines(lines, target))
+
     def test_property_tests_use_the_shared_profile(self):
         import sys
         configured = hypothesis_profile.given_test_settings(sys.modules[__name__])

@@ -137,6 +137,7 @@ from rudeus_voice_common import (
     _get_book_voice_manager,
     _get_lora_adapter_id,
     _get_saved_candidates,
+    _get_validated_persona_state_targets,
     _get_voice_json_or_default,
     _get_voice_with_checked_archive,
     _read_voice_json,
@@ -266,6 +267,7 @@ __all__ = [
     "get_library_voice_config",
     "get_masking_override_changes",
     "get_masking_voice_overrides",
+    "get_persona_state_targets",
     "get_voice_allocation",
     "get_voice_config_revision",
     "get_voice_matching_profile",
@@ -626,13 +628,13 @@ async def get_voice_state_timeline(speaker: str):
     def build_suggestions(script, chunks, voice_config, name, entry, applied):
         # One pass, exact speaker identity: the same targets every state route
         # and the validator use (C14: "Lee" and "LEE" are different people).
-        state_targets = get_persona_state_targets(script)
+        state_targets = _get_validated_persona_state_targets(script)
         targets = state_targets.get(name.strip(), [])
-        states = [{key: target[key] for key in ("from_entry", "gender", "age_group")} for target in targets]
-        if not states:
+        targets_by_entry = {index: target for target in targets
+                            for index in target.get("from_entries", [target["from_entry"]])}
+        if not targets_by_entry:
             return {"speaker": speaker, "states": [], "applied": applied}
         strict_mapping = get_persona_state_chunk_indices(script, chunks, name, state_targets=state_targets)
-        targets_by_entry = {target["from_entry"]: target for target in targets}
         try:
             candidates = get_state_voice_candidates()
         except (OSError, ValueError) as exc:
@@ -641,9 +643,10 @@ async def get_voice_state_timeline(speaker: str):
         # Positional mapping applies to every source, including manual/library
         # versions; repeated text cannot identify a state boundary safely.
         out = []
-        for state in states:
-            line = script[state["from_entry"]]
-            target = targets_by_entry.get(state["from_entry"])
+        for index, target in sorted(targets_by_entry.items()):
+            state = {key: target[key] for key in ("gender", "age_group", "voice_channel") if key in target}
+            state["from_entry"] = index
+            line = script[index]
             has_generated = target and target["version_id"] in (entry.get("versions") or {})
             chunk_index = strict_mapping.get(state["from_entry"])
             sources = get_state_voice_sources(state, name, entry, candidates, users)
@@ -654,7 +657,9 @@ async def get_voice_state_timeline(speaker: str):
             sources["offer_generate"] = not any(sources[key] for key in ("versions", "library_unused", "library_used"))
             if has_generated:
                 sources["versions"].sort(key=lambda version: version["version_id"] != target["version_id"])
-            out.append({**state, "possible_gender_reveal": bool(out and is_possible_gender_reveal(out[-1], state)),
+            reveal = (index == target["from_entry"] and target["possible_gender_reveal"]
+                      if "voice_channel" in target else bool(out and is_possible_gender_reveal(out[-1], state)))
+            out.append({**state, "possible_gender_reveal": reveal,
                         "from_index": chunk_index,
                         "uid": get_anchor_uid(chunks, chunk_index) if chunk_index is not None else None,
                         "chapter": get_chapter_label(script, state["from_entry"]),

@@ -82,13 +82,22 @@ def _get_voice_json_or_default(path, default):
         return default
 
 
+def _get_validated_persona_state_targets(script):
+    """Map invalid script voice channels or continuity snapshots to HTTP 409."""
+    try:
+        return get_persona_state_targets(script)
+    except ValueError as exc:
+        from rudeus_voice_timeline import _refuse_unverified_timeline_chunks
+        _refuse_unverified_timeline_chunks(exc)
+
+
 def get_current_persona_state(speaker, version_id, script=None):
     """-> the current target, or 409. Pass `script` when it is already parsed (C32)."""
     if speaker == "NARRATOR":
         speaker = get_script_narrator_speaker()
     if script is None:
         script = _get_voice_json_or_default(SCRIPT_PATH, [])
-    target = find_state_target(get_persona_state_targets(script), speaker, version_id)
+    target = find_state_target(_get_validated_persona_state_targets(script), speaker, version_id)
     if target is None:
         raise HTTPException(status_code=409, detail="Character state changed; reload voices")
     return target
@@ -345,7 +354,7 @@ def _refuse_split_persona_run(request, *, is_resume=False):
         with ensure_book_state(data_dir):
             snapshot = get_book_snapshot(data_dir)
         script = loads_bounded(snapshot["script_bytes"], max_depth=SCRIPT_MAX_JSON_DEPTH)
-        state_targets = get_persona_state_targets(script) if request.advanced or request.state_version else {}
+        state_targets = _get_validated_persona_state_targets(script) if request.advanced or request.state_version else {}
         saved = snapshot["voices"] if is_resume else get_run_voices(snapshot["voices"], data_dir, snapshot["book_id"], request)
         selected = get_selected_speakers(script, saved, request, state_targets)
         voices = get_timed_voices(saved, data_dir)
@@ -381,7 +390,7 @@ def get_persona_steps_view():
         snapshot = get_book_snapshot(data_dir, allow_missing_script=True, include_voices=False)
         script = _get_voice_json_or_default(SCRIPT_PATH, [])
         everyone = GeneratePersonasRequest(advanced=True)
-        state_targets = get_persona_state_targets(script)
+        state_targets = _get_validated_persona_state_targets(script)
         targets = get_run_targets(script, get_selected_speakers(script, {}, everyone, state_targets), {}, everyone, state_targets)
         steps = _get_persona_steps(data_dir, snapshot)
         characters = [
