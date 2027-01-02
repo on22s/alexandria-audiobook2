@@ -45,7 +45,7 @@ _IDENTITY_KEYS = frozenset({field.name for field in dataclasses.fields(LLMGenPar
     'chunks_attempted', 'chunks_total', 'digest', 'failover_model', 'failover_used', 'fingerprint',
     'first_person_narrator', 'instruct_context_chars', 'instruct_system', 'instruct_target_chars',
     'instruct_user', 'keep_scope', 'literal_source_preserving', 'llm_profile', 'model_binding',
-    'model_name', 'model_profile', 'native_cut_plan', 'options', 'overrides', 'params', 'pipeline',
+    'model_name', 'model_profile', 'native_cut_plan', 'options', 'overrides', 'params', 'pipeline', 'pov_map',
     'prepared_text_sha256', 'primary_model', 'profile_context_length', 'profile_output_ceiling',
     'prompts', 'relocate_source_cuts', 'run_id', 'schema', 'secondary_endpoint', 'secondary_model',
     'segment_system', 'segment_user', 'settings', 'settings_sha256', 'sha256', 'source_path',

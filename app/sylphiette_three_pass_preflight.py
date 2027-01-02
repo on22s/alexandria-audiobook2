@@ -9,6 +9,9 @@ from dataclasses import replace
 from generate_script import LLMGenParams, split_failed_chunk
 from bracket_roles import is_model_system_allowed
 from narrator_prompt import normalize_narrator_name
+from sara_pov_context import (
+    get_pov_cuts, get_pov_sections, get_row_narrators, iter_pov_batches, split_rows_at_pov_cuts,
+)
 from language_prompt_packs import PROMPT_LANGUAGE_KEY
 from quotation_style import QUOTATION_STYLE_KEY
 from lmstudio_settings import TokenBudgetError
@@ -122,6 +125,10 @@ def _get_three_pass_quote_plan(source_text, settings, params, *, interrupted_che
         predicted_entries, unresolved_analyses, chunks_without_quote_marks = _forecast_quote_plan_entries(
             chunks, params, analyses=cached_analyses, records=records,
             check_source_cuts=check_source_cuts, segmentation=segmentation)
+    if settings.get("pov_map"):
+        sections = get_pov_sections(settings["pov_map"], source_text)
+        cuts = get_pov_cuts(sections, settings.get("first_person_narrator"), len(source_text))
+        predicted_entries = split_rows_at_pov_cuts(predicted_entries, source_text, cuts)
     return chunks, predicted_entries, unresolved_analyses, chunks_without_quote_marks
 
 
@@ -150,9 +157,13 @@ def get_three_pass_planned_calls(source_text, settings, params, *, check_source_
         source_text, settings, params, check_source_cuts=check_source_cuts,
         context_windows=resolved_windows)
     batch_size = int(settings.get("attribute_batch_size") or BATCH_SIZE)
+    sections = get_pov_sections(settings.get("pov_map"), source_text)
+    row_narrators = (get_row_narrators(predicted, source_text, sections, settings.get("first_person_narrator"))
+                     if sections else None)
     attribute_calls = sum(
         any(get_deterministic_named_entry(entry, settings.get("cast")) is None for _, entry in batch)
-        for batch in iter_unique_entry_batches(predicted, batch_size, settings.get("attribute_target_chars", 0)))
+        for batch in iter_pov_batches(
+            iter_unique_entry_batches(predicted, batch_size, settings.get("attribute_target_chars", 0)), row_narrators))
     named = [{"speaker": ("UNKNOWN" if entry.get("type") == "SPOKEN" else "NARRATOR"),
               "text": entry["text"]} for entry in predicted]
     return {1: len(unresolved),
@@ -367,7 +378,7 @@ def build_three_pass_request_preflight(source_text, settings, context_length,
             attribute_batch_size=attribute_batch_size,
             attribute_context_chars=context_chars,
             attribute_target_chars=settings.get("attribute_target_chars", 0),
-            speaker_traits=bool(settings.get("speaker_traits"))):
+            speaker_traits=bool(settings.get("speaker_traits")), pov_map=settings.get("pov_map")):
         for _ in range(votes):
             add_request("attribute", system_prompt, user_prompt, output_tokens)
 

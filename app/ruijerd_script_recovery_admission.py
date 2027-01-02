@@ -1378,7 +1378,8 @@ def resolve_authoritative_run_spec(prepared_text, input_file, options, captured,
             fingerprint = get_native_three_pass_fingerprint(
                 prepared_text, llm.get('model_name'), settings['chunk_size'], identity_params, settings,
                 **dict(fingerprint_controls, attribute_prompt_texts=identity_texts,
-                       first_person_narrator=narrator, speaker_traits=is_speaker_traits_prompt(attribute_texts)))
+                       first_person_narrator=narrator, pov_map=options.get('pov_map'),
+                       speaker_traits=is_speaker_traits_prompt(attribute_texts)))
             fingerprint.update(get_saved_plan_fields(plan, params=identity_params))
             fingerprint.update(get_output_estimate_fields(count_unspaced, prepared_text))
             fingerprint.update(get_quotation_style_fields(run_params))
@@ -1407,6 +1408,7 @@ def resolve_authoritative_run_spec(prepared_text, input_file, options, captured,
             attribute_batch_size=settings['attribute_batch_size'],
             attribute_context_chars=settings['attribute_context_chars'],
             instruct_context_chars=settings['instruct_context_chars'],
+            pov_map=options.get('pov_map'),
             **fingerprint_controls)
     secondary = get_failover_llm_config(config) or {}
     resolved = three_pass_run_spec.canonical_spec(

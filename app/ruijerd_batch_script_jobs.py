@@ -9,6 +9,7 @@ from config_settings import load_app_config
 from generate_script import fix_mojibake, validate_generation_output_path
 from lmstudio_settings import get_active_llm_config, get_planned_request_context
 from narrator_prompt import get_valid_narrator_name, is_narrator_attested
+from sara_pov_context import get_pov_sections
 from bracket_roles import MODEL_SYSTEM_KEY, get_bracket_roles, is_model_system_allowed
 from script_preflight import audit_unicode_text
 from source_normalization import normalize_known_source_corruptions
@@ -251,6 +252,10 @@ def _capture_and_validate_batch_script_source(job):
         raise ValueError(
             f"{job['filename']}: first-person narrator must appear by name "
             "at least three times in the source")
+    try:
+        get_pov_sections(job.get("pov_map"), text)
+    except ValueError as error:
+        raise ValueError(f"{job['filename']}: {error}") from error
     identity = _batch_source_identity_from_proof(proof)
     return text, normalization_count, identity
 
@@ -370,6 +375,8 @@ def get_batch_script_sizing(job, text, settings, context, context_windows, cast_
         settings = {**settings, "literal_source_preserving": True}
     if job.get("first_person_narrator"):
         settings = {**settings, "first_person_narrator": job["first_person_narrator"]}
+    if job.get("pov_map"):
+        settings = {**settings, "pov_map": job["pov_map"]}
     if is_model_system_allowed(job):
         settings = {**settings, MODEL_SYSTEM_KEY: True}
     if job.get("bracket_roles"):

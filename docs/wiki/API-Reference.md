@@ -138,6 +138,26 @@ curl http://127.0.0.1:4200/api/annotated_script
 
 `generate_script` uses the active book. Upload a book or choose an existing
 upload with `POST /api/uploads/select`. Omit the file name from the generation request.
+
+If another character tells an interlude or an extra chapter, name that section in
+`pov_map`. Every other section keeps `first_person_narrator`:
+
+```bash
+# the sections of the book, counted from 0; is_candidate marks headings such as Interlude
+curl http://127.0.0.1:4200/api/generate_script/pov_sections
+
+curl -X POST http://127.0.0.1:4200/api/generate_script \
+  -H "Content-Type: application/json" \
+  -d '{"first_person_narrator": "ALICE", "pov_map": [{"chapter_index": 4, "pov_speaker": "TOBIN"}]}'
+```
+
+- Each entry has a `chapter_index` or a `char_offset` in the prepared text, and a
+  `pov_speaker`. Use `null` for a section without a first-person narrator.
+- An entry applies to the end of its chapter, or to the next entry.
+- The book must name each `pov_speaker` at least three times.
+- A `source` of `detected` gives way to an `explicit` entry for the same text.
+- Send the same `strip_front_matter` value to both calls. It changes the count.
+
 Wait for `script` to finish and check the result before you assign voices.
 If you generate personas, wait for `persona` before rendering. Check the
 `audio` task after rendering and again after merging, before downloading the MP3.
@@ -552,7 +572,7 @@ the fields and response for that operation.
 <!-- api-reference-start -->
 ### Routes
 
-368 API operations across 29 router modules. Generated from `app/api_contract/routes.json` and the route docstrings in `app/routers/` by `app/update_readme_api_reference.py`. Run it after changing a route. The table excludes static mounts and framework routes (`/openapi.json`, `/docs`, `/redoc`).
+369 API operations across 29 router modules. Generated from `app/api_contract/routes.json` and the route docstrings in `app/routers/` by `app/update_readme_api_reference.py`. Run it after changing a route. The table excludes static mounts and framework routes (`/openapi.json`, `/docs`, `/redoc`).
 
 #### System, config and status (`app/routers/system.py`)
 
@@ -614,6 +634,7 @@ the fields and response for that operation.
 |---|---|---|
 | `GET` | `/api/generate_script/bracket_roles` | get bracket roles endpoint |
 | `POST` | `/api/generate_script/bracket_roles` | save bracket roles endpoint |
+| `GET` | `/api/generate_script/pov_sections` | List the sections of the active book that a pov_map can name. |
 | `POST` | `/api/generate_script/preflight` | book preflight |
 | `GET` | `/api/generate_script/preflight/{job_id}` | book preflight status |
 | `POST` | `/api/generate_script/preflight/{job_id}/cancel` | book preflight cancel |

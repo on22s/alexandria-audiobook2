@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+from dataclasses import asdict
 import hashlib
 import json
 import os
@@ -73,6 +74,7 @@ from generation_checkpoint_shards import (
 from config_settings import load_app_config
 from lmstudio_settings import get_active_llm_config
 from narrator_prompt import get_valid_narrator_name
+from sara_pov_context import get_pov_chapters, get_valid_pov_map
 from bracket_roles import (
     BRACKET_ROLES,
     BRACKET_ROLES_KEY,
@@ -237,10 +239,41 @@ async def save_bracket_roles_endpoint(request: BracketRolesRequest):
         raise
 
 
+def get_pov_chapters_view(strip_front_matter):
+    """List the active book's sections for a `pov_map`; headings such as Interlude are candidates."""
+    with ensure_book_state(DATA_DIR):
+        state, _ = _read_bracket_roles_state(DATA_DIR)
+    input_file = state.get("input_file_path")
+    if input_file is None or input_file == "":
+        raise AppError(400, 'No input file selected', key='error.generation.no_input')
+    try:
+        if not isinstance(input_file, str):
+            raise ValueError("Saved source path must be a string")
+        text, _ = _read_and_validate_batch_script_source({
+            "filename": os.path.basename(input_file), "input_path": input_file,
+            "strip_front_matter": strip_front_matter})
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=get_safe_load_error(exc)) from exc
+    return {"strip_front_matter": strip_front_matter, "sections": [asdict(row) for row in get_pov_chapters(text)]}
+
+
+@router.get("/api/generate_script/pov_sections")
+async def get_pov_sections_endpoint(strip_front_matter: bool = True):
+    """List the sections of the active book that a pov_map can name."""
+    try:
+        return await asyncio.to_thread(get_pov_chapters_view, strip_front_matter)
+    except (OSError, ValueError, RecursionError) as error:
+        _raise_script_book_fault(error)
+        raise
+
+
 class GenerateScriptRequest(BaseModel):
     strip_front_matter: bool = True
     literal_source_preserving: StrictBool = False
     first_person_narrator: Optional[str] = None
+    # Sections that another character tells (#4258). get_valid_pov_map checks it,
+    # so a bad map is a 400 with the entry number.
+    pov_map: Optional[Any] = None
     # Discard the saved progress for this book and begin at chunk 1. Without
     # it a run on the same text with the same settings resumes where it
     # stopped - by design (a crash or Cancel loses nothing), but there was no
@@ -352,6 +385,7 @@ def start_book_preflight(background_tasks, request):
             source_copy, output_path=output,
             strip_front_matter=request is None or request.strip_front_matter,
             first_person_narrator=request.first_person_narrator if request else None,
+            pov_map=request.pov_map if request else None,
             reasoning_effort=get_active_llm_config(config).get("reasoning_effort"),
             cast_file=get_existing_cast_list(source_path),
             bracket_roles=get_book_bracket_roles(book_state),
@@ -452,7 +486,8 @@ def build_generate_script_command(input_file: str, output_path: Optional[str] = 
                                   selection_binding: Optional[dict] = None,
                                   cast_aliases: Optional[bool] = None,
                                   bracket_roles: Optional[dict] = None,
-                                  model_system: bool = False) -> List[str]:
+                                  model_system: bool = False,
+                                  pov_map: Optional[Any] = None) -> List[str]:
     """Build the one production command used by single and batch generation.
 
     `reasoning_effort` is passed explicitly so three_pass_generate records it
@@ -469,6 +504,8 @@ def build_generate_script_command(input_file: str, output_path: Optional[str] = 
     narrator = get_valid_narrator_name(first_person_narrator)
     if narrator:
         command.extend(["--first-person-narrator", narrator])
+    if sections := get_valid_pov_map(pov_map):
+        command.extend(["--pov-map", json.dumps(sections, ensure_ascii=False, separators=(",", ":"))])
     if cast_file:
         command.extend(["--cast-file", cast_file])
     if cast_aliases is not None:
@@ -768,6 +805,8 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
             "first_person_narrator": get_valid_narrator_name(
                 request.first_person_narrator if request is not None else None),
         }
+        if pov_map := get_valid_pov_map(request.pov_map if request is not None else None):
+            options["pov_map"] = pov_map
         if not require_recovery:
             # The book's own bracket choice (#2808); Retry reads the run's below.
             book_state = safe_load_json(os.path.join(DATA_DIR, 'state.json'), {}, raise_on_recursion=True)
@@ -789,7 +828,8 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                "first_person_narrator": options["first_person_narrator"],
                **({MODEL_SYSTEM_KEY: True} if options.get(MODEL_SYSTEM_KEY) else {}),
                **({"bracket_roles": options["bracket_roles"]} if "bracket_roles" in options else {})}
-        if quotes_only:
+        if quotes_only or "pov_map" in options:
+            # A map counts places in the prepared text, so check it against that text.
             job.update(options)
 
         def check_sizing(plan_settings):
@@ -877,6 +917,7 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                     literal_source_preserving=bool(options.get("literal_source_preserving")),
                     bracket_roles=options.get("bracket_roles"),
                     model_system=is_model_system_allowed(options),
+                    pov_map=options.get("pov_map"),
                 )
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -895,11 +936,12 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                                 if resumes_checkpoint and saved_receipt is None else None)
             recovery_proof = get_saved_source_proof(
                 current_state.get('script_generation_selection'), saved_receipt, saved_checkpoint)
-            if require_recovery and options["first_person_narrator"]:
+            if require_recovery and (options["first_person_narrator"] or "pov_map" in options):
                 try:
                     _read_and_validate_batch_script_source({
                         "filename": os.path.basename(input_file), "input_path": input_file,
                         "first_person_narrator": options["first_person_narrator"],
+                        "pov_map": options.get("pov_map"),
                         "strip_front_matter": options["strip_front_matter"], "recovery_proof": recovery_proof})
                 except (OSError, ValueError) as exc:
                     raise HTTPException(status_code=400, detail=get_safe_load_error(exc)) from exc

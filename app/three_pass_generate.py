@@ -75,6 +75,17 @@ from repair_source_encoding import preflight_source
 from script_repair import build_deterministic_repair
 from compact_pass1 import segment_chunk_compact
 from narrator_prompt import get_valid_narrator_name, is_narrator_attested, normalize_narrator_name
+from json_depth import loads_bounded
+from sara_pov_context import (
+    get_pov_cuts,
+    get_pov_sections,
+    get_row_narrators,
+    get_rows_with_pov,
+    get_valid_pov_map,
+    iter_pov_batches,
+    iter_pov_chunk_cuts,
+    split_rows_at_pov_cuts,
+)
 from pass_quality import (
     get_checkpoint_segment_cut,
     is_completed_prefix_matching,
@@ -385,6 +396,7 @@ from sylphiette_three_pass_checkpoint import (
     _verify_unmarked_checkpoint_layout,
     _write_manifest,
     get_attribution_prompt_params,
+    get_section_attribution_prompt,
     get_auto_segment_prompt_fields,
     get_interrupted_checkpoint_cut,
     get_native_three_pass_fingerprint,
@@ -826,13 +838,15 @@ def try_turn_slip_step(step, *args, **kwargs):
         return None, exc
 
 
-def get_turn_slip_questions(segmented, speakers, source_text, cast, narrator, by_hand, asks):
+def get_turn_slip_questions(segmented, speakers, source_text, cast, narrator, by_hand, asks, *,
+                            teller_excluded=()):
     """-> (the recheck plan, the roster, one (system, user) request per slice, one answer key per slice)."""
     from attribution_prompt_variants import build_turn_slip_request
     aliases = (cast or {}).get("alias_groups") or ()
     settled = {index for index, entry in enumerate(segmented)
                if index in by_hand or get_deterministic_named_entry(entry, cast) is not None}
-    plan = build_recheck_plan(segmented, speakers, source_text, settled, aliases, narrator, asks=asks)
+    plan = build_recheck_plan(segmented, speakers, source_text, settled, aliases, narrator, asks=asks,
+                              teller_excluded=teller_excluded)
     roster = get_seeded_attribution_roster(build_roster(
         [{"speaker": speaker} for speaker in plan["found"]["speakers"]], source_text), cast, narrator)
     requests = [build_turn_slip_request(*build_slice_passage(plan["page"], plan["found"], piece),
@@ -843,7 +857,8 @@ def get_turn_slip_questions(segmented, speakers, source_text, cast, narrator, by
 
 
 def recheck_turn_slips(client, model_name, params, segmented, named, source_text, *, cast, narrator, asks,
-                       answers, attempts, record_attempt, save_answers, by_hand=(), progress=None):
+                       answers, attempts, record_attempt, save_answers, by_hand=(), progress=None,
+                       teller_excluded=()):
     """The focused second look between Pass 2 and Pass 3 (#4627, #4633; lilia_turn_slip has the rules).
 
     The repair of split paragraphs is free and always runs; `asks` says whether the model may be asked
@@ -871,7 +886,8 @@ def recheck_turn_slips(client, model_name, params, segmented, named, source_text
               f"{language or 'no known language'}.", flush=True)
         return get_result("not_english")
     questions, problem = try_turn_slip_step(
-        get_turn_slip_questions, segmented, speakers, source_text, cast, narrator, by_hand, asks)
+        get_turn_slip_questions, segmented, speakers, source_text, cast, narrator, by_hand, asks,
+        teller_excluded=teller_excluded)
     if questions is None:
         return get_failed_result(problem)
     plan, roster, requests, keys = questions
@@ -954,7 +970,8 @@ def _get_worker_checkpoint_fingerprint(source_text, model_name, chunk_size, para
         **{name: settings[name] for name in (
             "on_exhaustion", "context_windows", "context_rescue_retries", "endpoint",
             "collect_all_failures", "attribute_prompt_variant", "attribute_prompt_texts",
-            "attribution_votes", "vote_temperature", "first_person_narrator", "speaker_traits")})
+            "attribution_votes", "vote_temperature", "first_person_narrator", "speaker_traits")},
+        pov_map=settings.get("pov_map"))
     native.update(get_saved_plan_fields(plan, params=params))
     native.update(get_output_estimate_fields(count_unspaced_scripts, source_text))
     native.update(get_quotation_style_fields(params))
@@ -1019,10 +1036,11 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                     run_id=None, run_spec_receipt=None, source_normalizations=None,
                     attribution_attempt_sink=None, on_completed_checkpoint=None,
                     relocate_source_cuts=None, on_run_start=None, count_unspaced_scripts=True,
-                    turn_slip_recheck=False, runtime_available=None, batch_inputs=None):
+                    turn_slip_recheck=False, runtime_available=None, batch_inputs=None, pov_map=None):
     """Full flow. Returns the assembled [{speaker,text,instruct}] list, or raises
     RuntimeError if pass 1 exhausts a chunk. first_person_narrator optionally
-    seeds that exact character into the pass-2 roster. When output_path is given, saves a
+    seeds that exact character into the pass-2 roster, and pov_map names other
+    narrators for single sections (sara_pov_context). When output_path is given, saves a
     checkpoint after each pass-1 chunk and each pass-2/3 batch and resumes from
     it; when None, runs purely in memory. context_windows / context_rescue_retries
     override the context-rescue defaults (finding #12). attribute_batch_size
@@ -1038,6 +1056,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
     is no part of the run's identity, so a resumed run may change it. A finished
     script keeps its speakers whatever it says."""
     require_nonempty_source(source_text)
+    pov_sections = get_pov_sections(pov_map, source_text)
     # Rule 17: observed_calls and reasoning_allowance are run-local counters,
     # not outputs the caller asked us to write into its params. The nested
     # observers below mutate them, so work on a copy: the caller keeps its
@@ -1112,6 +1131,8 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
         relocate_source_cuts=plan, count_unspaced_scripts=count_unspaced_scripts,
         context_windows=context_windows)
     chunks = [record["text"] for record in chunk_records]
+    pov_cuts = get_pov_cuts(pov_sections, narrator, len(source_text))
+    chunk_pov_cuts = list(iter_pov_chunk_cuts(source_text, chunks, pov_cuts)) if pov_cuts else []
     if run_spec_receipt is not None and (
             len(chunks) != run_spec_receipt['chunk_count']
             or get_segment_chunk_digests(chunk_records) != run_spec_receipt['spec']['chunk_digests']):
@@ -1131,7 +1152,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
         "endpoint": endpoint, "collect_all_failures": collect_all_failures,
         "attribute_prompt_variant": attribute_prompt_variant, "attribute_prompt_texts": attribute_prompt_texts,
         "cast": cast, "attribution_votes": attribution_votes, "vote_temperature": vote_temperature,
-        "first_person_narrator": narrator, "speaker_traits": speaker_traits,
+        "first_person_narrator": narrator, "speaker_traits": speaker_traits, "pov_map": pov_map,
     }
     initial_binding = get_run_model_binding(client, model_name)
 
@@ -1456,6 +1477,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                             **({"batch_inputs": batch_inputs, "runtime_available": runtime_available}
                                if batch_inputs is not None else {}),
                             "first_person_narrator": narrator or None,
+                            **({"pov_sections": len(pov_sections)} if pov_sections else {}),
                             "thinking_mode": thinking_mode or "default",
                             "pass2_keep_scope": keep_scope,
                             "instruct_context_chars": instruct_context_chars,
@@ -1701,6 +1723,9 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                       f"the book's choice, {bracket_counts['unapplied']} left as the rows read{reason}", flush=True)
         if is_model_system_allowed(params):
             seg = get_model_system_rows(seg)
+        if chunk_pov_cuts:
+            # No row may hold two narrators (#4258).
+            seg = split_rows_at_pov_cuts(seg, chunks[i], chunk_pov_cuts[i])
         segmented.extend(seg)
         if segment_chunk_counts is not None:
             segment_chunk_counts.append(len(seg))
@@ -1720,6 +1745,21 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
     # Pass 2 — deterministic duplicate-free batches, restored to source order.
     # Maintain a running roster (set for O(1) membership + list for order) updated
     # per batch, instead of rescanning the whole `named` prefix every batch.
+    row_narrators = (get_row_narrators(segmented, source_text, pov_sections, narrator)
+                     if pov_sections else None)
+    section_systems = {section_narrator: get_section_attribution_prompt(
+        params, attribute_prompt_variant, attribute_prompt_texts, narrator, section_narrator)
+        for section_narrator in set(row_narrators or ()) if section_narrator != (narrator or None)}
+    if row_narrators is not None:
+        print(f"Section narrators: {len(pov_sections)} sections, "
+              f"{sum(name in section_systems for name in row_narrators)} rows outside the book's own narrator",
+              flush=True)
+
+    def iter_attribute_batches():
+        """Never put two narrators in one request (#4258)."""
+        return iter_pov_batches(
+            iter_unique_entry_batches(segmented, attribute_batch_size, attribute_target_chars), row_narrators)
+
     restore_memory = rolling and bool(named)
     named.extend([None] * (len(segmented) - len(named)))
     deterministic = {}
@@ -1745,8 +1785,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
 
     if restore_memory:
         pass2_memory = _restore_attribution_memory(
-            entries_provider, pass2_memory,
-            iter_unique_entry_batches(segmented, attribute_batch_size, attribute_target_chars),
+            entries_provider, pass2_memory, iter_attribute_batches(),
             segmented, named, deterministic, cast)
 
     eligible = set(build_roster(
@@ -1760,9 +1799,9 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
         if speaker in eligible:
             roster_positions.setdefault(speaker, index)
 
-    def get_attribution_roster():
+    def get_attribution_roster(section_narrator=narrator):
         current = sorted(roster_positions, key=roster_positions.get)
-        return get_seeded_attribution_roster(current, cast, narrator)
+        return get_seeded_attribution_roster(current, cast, section_narrator)
 
     roster = get_attribution_roster()
     attr_start = time.time()
@@ -1779,7 +1818,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
         return any(get_deterministic_named_entry(entry, cast) is None for _, entry in indexed_batch)
 
     window_total, window_number, model_done = 0, 0, 0
-    for indexed_batch in iter_unique_entry_batches(segmented, attribute_batch_size, attribute_target_chars):
+    for indexed_batch in iter_attribute_batches():
         if not needs_attribution_model(indexed_batch):
             continue
         window_total += 1
@@ -1791,7 +1830,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
         progress.set_total(2, window_total)
         progress.restore_done(2, model_done)
     try:
-        for indexed_batch in iter_unique_entry_batches(segmented, attribute_batch_size, attribute_target_chars):
+        for indexed_batch in iter_attribute_batches():
             window_number += needs_attribution_model(indexed_batch)
             pending = get_attribute_pending_entries(
                 indexed_batch, named, deterministic, diagnostic_failures)
@@ -1799,8 +1838,18 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
             # nothing to give it context for.
             if not any(index not in deterministic for index, _ in pending):
                 continue
+            section_narrator = row_narrators[indexed_batch[0][0]] if row_narrators else narrator
+            section_system = section_systems.get(section_narrator)
+            # The same prompt inputs as the run's own, with this section's narrator.
+            section_texts = ({**(attribute_prompt_texts or {}), "system": section_system}
+                             if section_system is not None and entries_provider is not None
+                             else attribute_prompt_texts)
+            if row_narrators:
+                roster = get_attribution_roster(section_narrator)
+                if entries_provider is not None:
+                    entries_provider.apply_section_system(section_system)
             # Each accepted subdivision rebuilds roster. Size the next request with its new speakers.
-            def get_attribute_singletons(request_params, window=tuple(pending)):
+            def get_attribute_singletons(request_params, window=tuple(pending), section_texts=section_texts):
                 traits = get_established_traits(named) if speaker_traits else None
                 for index, entry in window:
                     contexts = get_missing_attribute_contexts(
@@ -1812,7 +1861,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                     else:
                         yield get_attribute_sizing_request(
                             [entry], request_params, roster, contexts, surround,  # noqa: B023
-                            attribute_prompt_variant, attribute_prompt_texts, cast, traits)
+                            attribute_prompt_variant, section_texts, cast, traits)
 
             def get_attribute_params(request_params, profile_bound=False):
                 return get_indexed_reasoning_request_params(
@@ -1833,12 +1882,13 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                     segmented, [index for index, _ in current], attribute_context_chars)
                 request_params = ensure_run_request_params(client, replace(
                     params, request_params_resolver=get_attribute_params,
+                    **({} if section_system is None else {"attribute_system_prompt": section_system}),
                     reasoning_reservation={"entry_count": len(current),
                                            "per_entry_tokens": ATTRIBUTE_TOKENS_PER_ENTRY}))
                 # Admission considers bounded retry growth, not just the starting allowance.
                 system_prompt, user_prompt = get_attribute_sizing_request(
                     batch, request_params, roster, contexts, surround,
-                    attribute_prompt_variant, attribute_prompt_texts, cast,
+                    attribute_prompt_variant, section_texts, cast,
                     get_established_traits(named) if speaker_traits else None)
                 if hasattr(entries_provider, "build_request"):
                     system_prompt, user_prompt = entries_provider.build_request(
@@ -1943,7 +1993,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                         (named[index].get("speaker") or "").strip()).upper()
                     if speaker in admitted and not named[index].get("attribution_unchecked"):
                         roster_positions[speaker] = min(index, roster_positions.get(speaker, index))
-                roster = get_attribution_roster()
+                roster = get_attribution_roster(section_narrator)
                 elapsed_s["attribute"] = attr_base + time.time() - attr_start
                 if rolling and not exhausted and entries_provider.advances_memory(batch):
                     if any(index in deterministic and row["type"] == "SPOKEN" for index, row in current):
@@ -2007,10 +2057,14 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
         # It starts from Pass 2's own speakers each time, so the saved answers belong to the same questions.
         # Until it is over, the checkpoint keeps the rows and the delivery notes that belong together.
         step_2_rows = get_restored_rows(named, saved_look["changed"])
+        other_pov = frozenset(index for index, name in enumerate(row_narrators or ()) if name in section_systems)
         result = recheck_turn_slips(
             client, model_name, params, segmented, step_2_rows, source_text, cast=cast, narrator=narrator,
             asks=turn_slip_recheck, answers=saved_look["answers"], attempts=attempts, record_attempt=record_attempt,
-            save_answers=save_turn_slip, by_hand=saved_look["by_hand"], progress=progress)
+            save_answers=save_turn_slip, progress=progress,
+            # It knows one first-person teller, the book's. Lines of another narrator keep their Step 2 speaker
+            # and never vote for the book's own teller (#4258).
+            by_hand=saved_look["by_hand"].union(other_pov), teller_excluded=other_pov)
         checked_rows, changed_rows = get_rows_with_speakers(step_2_rows, result["speakers"])
         annotated = get_matching_annotations(annotated, named, checked_rows)
         named = checked_rows
@@ -2167,6 +2221,8 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
             annotated[index] = {**annotated[index], "html_choice": row["html_choice"]}
             if row.get("bracket_role"):
                 annotated[index]["bracket_role"] = row["bracket_role"]
+    if row_narrators is not None:
+        annotated = get_rows_with_pov(annotated, row_narrators)
     map_error = None
     try:
         dialogue = apply_dialogue_map(annotated, source_text)
@@ -2738,6 +2794,11 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
     parser.add_argument(
         "--first-person-narrator", default=None,
         help="Exact character name of this book's first-person narrator.")
+    parser.add_argument(
+        "--pov-map", type=loads_bounded, default=None,
+        help='Sections that another character tells (#4258), as a JSON list: [{"chapter_index" or '
+             '"char_offset": N, "pov_speaker": "NAME" or null, "source": "explicit" or "detected"}]. '
+             "The book's narrator applies everywhere else.")
     parser.add_argument("--collect-all-failures", action="store_true",
                         help="Diagnostic mode: record exhausted work, continue, "
                              "write only a .partial.json result, and exit nonzero.")
@@ -2842,6 +2903,14 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
         parser.error(
             "first-person narrator must appear by name at least three times "
             "in the prepared source")
+    try:
+        pov_map = get_valid_pov_map(args.pov_map)
+        get_pov_sections(pov_map, book)
+    except ValueError as exc:
+        parser.error(str(exc))
+    if admitted_receipt is not None and pov_map != admitted_receipt['spec']['options'].get('pov_map'):
+        raise RunRefusal('pov_map_changed',
+                         'The section narrators changed after this run was admitted; saved progress was preserved.')
 
     try:
         config = load_app_config(get_app_config_path(data_dir, root, app_dir))
@@ -3095,6 +3164,7 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
         "attribution_votes": args.attribution_votes,
         "vote_temperature": args.vote_temperature,
         "first_person_narrator": narrator,
+        "pov_map": pov_map,
         "attribute_batch_size": attribute_batch_size,
         "attribute_context_chars": attribute_context_chars,
         "attribute_target_chars": attribute_target_chars,
@@ -3157,14 +3227,17 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
     if args.preflight:
         summary = {"status": "complete", "model_name": model_name,
                    "planned_calls": dict(planned_calls), "samples": []}
+        # The map's places belong to the whole book, not to a sample cut from it.
+        sample_options = {**run_options, "pov_map": None}
+        sample_settings = MappingProxyType({**planning_settings, "pov_map": None})
         for label, index, sample in select_preflight_chunks(book, chunk_size):
             sample_out = f"{output_path}.preflight_{label}.json"
-            sample_plan = get_three_pass_planned_calls(sample, planning_settings, params)
+            sample_plan = get_three_pass_planned_calls(sample, sample_settings, params)
             try:
                 sample_entries = run_three_pass(
                     client, model_name, sample, params, chunk_size,
                     output_path=sample_out,
-                    planned_calls=sample_plan, **run_options)
+                    planned_calls=sample_plan, **sample_options)
                 atomic_json_write(sample_entries, sample_out, allow_nonatomic_fallback=False)
                 info = get_preflight_sample_info(label, index, sample_out,
                                                  sample_plan, entries=sample_entries)
