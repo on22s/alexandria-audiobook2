@@ -4,7 +4,7 @@ Apply these rules only when editing launcher files at the project root (`install
 
 - Before editing launcher files, check `pinokio.js` to see which scripts are actually wired into the UI. Don't create a redundant one for something an existing script already does.
 - No separate "stop" script is ever needed. Pinokio can natively stop anything it started.
-- **Check examples first.** Check the working examples in `PINOKIO_HOME/prototype/system/examples`, the API and syntax reference in `PINOKIO_HOME/prototype/PINOKIO.md`, and the CLI reference in `PINOKIO_HOME/prototype/PTERM.md` before writing launcher syntax instead of guessing.
+- **Check examples first.** Check the working examples in `PINOKIO_HOME/prototype/system/examples`, the API and syntax reference in `PINOKIO_HOME/prototype/PINOKIO.md`, and the CLI reference in `PINOKIO_HOME/prototype/PTERM.md` before writing launcher syntax; imitate the closest match instead of guessing.
 - **Standard server `start.js`:**
   ```javascript
   module.exports = {
@@ -22,7 +22,7 @@ Apply these rules only when editing launcher files at the project root (`install
     }]
   }
   ```
-  Always copy this capture-block shape (see `system/examples/mochi/start.js`) and use the most generic regex that matches the server's printed URL.
+  Always copy this capture-block shape (see `PINOKIO_HOME/prototype/system/examples/mochi/start.js`) and use the most generic regex that matches the server's printed URL.
 - **Creating a brand-new launcher project:** Resolve `PINOKIO_HOME` first from `~/.pinokio/config.json` (`home`), else `GET http://127.0.0.1:42000/pinokio/home` (`path`), else `$PINOKIO_HOME`. App launchers live at `PINOKIO_HOME/api/<name>`, plugins at `PINOKIO_HOME/plugin/<name>`. Ask before picking a folder name; never default to the current workspace without confirming the destination.
 
 ## Best practices for launcher edits
@@ -32,7 +32,7 @@ Apply these rules only when editing launcher files at the project root (`install
 - **Python dependencies:** Install via the `venv` attribute using `uv pip install -r requirements.txt`, even if the project's own docs mention pip or poetry. For global binaries prefer `conda`, then `brew` (Mac-only).
 - **Commands:** Resolve with `{{which('cmd')}}` or `shell: "{{which('bash')}}"` rather than assuming `PATH`. `pterm which <cmd>` is for debugging only; never hardcode its output into a script.
 - `path` in `shell.run` is always relative to the script file's own directory.
-- AI and local-model launchers: `install.js` needs `requires: { bundle: "ai" }` even when also using `torch.js`.
+- AI and local-model launchers: `install.js` needs `requires: { bundle: "ai" }` even when also using `torch.js` (for `xformers`, `triton`, `sageattention`, and similar packages).
 - `.gitignore` anything generated at install or run time (cloned repos, downloads, databases, env files, benchmark output).
 - Don't change `pinokio.json`'s `version` field. For an icon, ask before pulling one from the project's GitHub `avatar_url`.
 - Stay cross-platform: avoid OS-specific commands; use `platform`, `arch`, `gpu`, `exists()`, `running()`, and `which()` template helpers, or declare platform limits in `pinokio.json` if unavoidable. Avoid Docker; prefer native per-platform install and launch steps.

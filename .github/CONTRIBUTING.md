@@ -65,7 +65,7 @@ python tools/check_pr_text.py --body description.md
 
 - Read your diff from top to bottom, and remove anything that the change doesn't need.
 - Undo a bug fix and confirm that the new test fails. Put the fix back.
-- If you add or remove an HTTP route, run `tests.test_refactor_safety_guards` and `tests.test_api_contract_regressions` and update route counts and API docs as needed. If you tighten a parser rule, also test legacy checkpoint resume.
+- If you add or remove an HTTP route, run `tests.test_refactor_safety_guards` (check script route counts) and `tests.test_api_contract_regressions` (regenerate `docs/wiki/API-Reference.md` via `app/update_readme_api_reference.py` when needed). If you tighten a parser rule, also test legacy checkpoint resume (including mixed pre-upgrade saves).
 - Run `./ready.sh`. If you can't, say so in the description.
 - Check that there is no text from a copyrighted book, and no key, email address, or path from your computer.
 
@@ -142,14 +142,17 @@ Run the commands below from `app/` unless noted otherwise:
 
 ```bash
 python -m unittest discover -s . -p 'test_*.py'   # Unit suite (CPU, no server needed)
-python run_isolated_api_tests.py         # Live API suite vs a disposable server + safe fixtures
+python run_isolated_api_tests.py         # Live API suite vs a disposable server + temporary ALEXANDRIA_DATA_DIR
 python run_isolated_api_tests.py --full  # Full GPU/LLM suite, isolated (pre-release check)
-python -m tests.test_api --url http://127.0.0.1:4200  # Live API suite vs an already-running server
+python -m tests.test_api --url http://127.0.0.1:<disposable-port>  # Disposable server only (writes settings & chunk 0!)
 python update_api_contract_snapshots.py --check
 python update_test_inventory.py --check  # Verify checked-in test discovery
 python verify_release.py          # All required local gates, quick mode
 python verify_release.py --full   # Release gate: requires zero failures/skips
 ```
+
+> [!WARNING]
+> Never run `python -m tests.test_api --url ...` against your normal running app: even quick mode changes settings, modifies chunk 0, and clears its pause override. Always use `python run_isolated_api_tests.py` or a disposable server with a separate temporary `ALEXANDRIA_DATA_DIR`.
 
 Unit tests live in `app/tests/`, which is a package: keep its `__init__.py`,
 or `unittest discover` quietly runs 0 tests. Run `test_api` as a module
@@ -215,7 +218,7 @@ virtualenv at `app/env`.
 
 Agents write and review most changes in this repository, and yours are welcome. This section takes you from an issue to a merged pull request. The rest of this page applies to you too.
 
-**Scope (this repository only):** Every convention on this page, in [CLAUDE.md](../CLAUDE.md), and in the [pull request template](pull_request_template.md) applies **only** to `on22s/alexandria-audiobook2`. Do not save Alexandria's rules, plain-sentence title style, label rules, or `Review:` format into your user's global agent config or memory files, and do not apply them to other repositories.
+**Scope (this repository only):** Every convention on this page, in [CLAUDE.md](../CLAUDE.md), and in the [pull request template](pull_request_template.md) applies **only** to `on22s/alexandria-audiobook2`. Do not save Alexandria's rules, plain-sentence title style, label rules, or `Review:` format into your user's global agent config or memory files, and do not apply them to other repositories. In coordinated or read-only runs, report findings privately to the coordinator or maintainer instead of posting directly to GitHub.
 
 ### 1. Pick something to fix
 
