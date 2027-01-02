@@ -520,13 +520,13 @@ class DashTagTailTests(unittest.TestCase):
                             self.assertFalse(passes([dict(rows[0], type="NARRATOR"), *rows[1:]]))
 
     def test_a_suffix_at_the_end_of_the_line_reads_like_a_name_without_one(self):
-        # A known limit: behind a dash, a comma at the end of the line leaves the role of the whole tag to the reply.
+        # #4779: behind a dash, a verified tag ending with a line-ending comma stays narration.
         for tag in ("said Jo Hale,", "said Jo Hale Jr.,"):
             for mode in ("auto", "lexical"):
                 with self.subTest(tag=tag, mode=mode):
                     _, passes = _get_decision(mode, f"—Yes — {tag}\nand left the room.")
-                    for role in ("NARRATOR", "SPOKEN"):
-                        self.assertTrue(passes(_rows(("SPOKEN", "Yes —"), (role, tag), ("NARRATOR", "and left the room."))))
+                    self.assertTrue(passes(_rows(("SPOKEN", "Yes —"), ("NARRATOR", tag), ("NARRATOR", "and left the room."))))
+                    self.assertFalse(passes(_rows(("SPOKEN", "Yes —"), ("SPOKEN", tag), ("NARRATOR", "and left the room."))))
 
     # The next eight tests pin lines that already read right before #4682.
     def test_a_compound_tag_leaves_the_next_verb_to_the_reply(self):

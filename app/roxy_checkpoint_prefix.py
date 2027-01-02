@@ -81,7 +81,6 @@ from roxy_system_quotes import (
     _get_earlier_analyses,
     _get_expected_resolutions,
     _get_label_rewritten_source,
-    _get_model_system_mismatch,
     _get_pre_carry_analysis,
     _get_system_hidden_marks,
     _has_model_owned_marks,
@@ -106,6 +105,7 @@ from roxy_segment_quality import (
     _get_hidden_pause_mismatch,
     _get_pause_mismatch,
     _get_source_label_mismatch,
+    _get_system_text_mismatch,
     get_segment_finding_evidence,
     validate_segment_quality,
 )
@@ -785,7 +785,7 @@ def _get_system_checkpoint_end(rows, cursor, source, analysis):
         if count >= len(target):
             prefix = rows[cursor:pos + 1]
             if (count == len(target) and any(is_model_system_row(r, True) for r in prefix)
-                    and _get_model_system_mismatch(source, target, prefix, analysis) is None):
+                    and _get_system_text_mismatch(source, target, prefix, analysis, exact=True) is None):
                 return pos + 1
             break
     return None
@@ -1187,7 +1187,7 @@ def _are_exact_system_rows_matching(rows, chunk, analysis, auto_quote_roles, *, 
             chunk, rows, analysis, auto_quote_roles=auto_quote_roles)):
         if system_rows and view.get("system_unverified_rows"):
             return False
-        if system_rows and _get_model_system_mismatch(chunk, source_tokens, rows, view) is not None:
+        if system_rows and _get_system_text_mismatch(chunk, source_tokens, rows, view, exact=True) is not None:
             return False
         if check_roles is None:
             if not view.get("check_cut_word_roles"):

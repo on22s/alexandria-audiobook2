@@ -16738,6 +16738,27 @@
     , "tests.test_lane_ul_cast_prov.Issue4788PerformanceAndParityTests.test_skip_redundant_preview_when_joined_equals_rows_and_when_prior_empty"
     , "tests.test_lane_ul_cast_prov.Issue4788PerformanceAndParityTests.test_titled_unowned_leads_stay_linear_and_pass_order_matches_base"
   ]
+  , "test_lane_ul_q_edges": [
+    "tests.test_lane_ul_q_edges.Issue4777PauseBodyAndSystemShapesTests.test_invalid_system_two_dot_and_swapped_pauses_remain_refused"
+    , "tests.test_lane_ul_q_edges.Issue4777PauseBodyAndSystemShapesTests.test_property_swapping_distinct_pauses_across_words_is_refused"
+    , "tests.test_lane_ul_q_edges.Issue4777PauseBodyAndSystemShapesTests.test_property_three_sign_and_fullwidth_dot_pauses_never_narrate"
+    , "tests.test_lane_ul_q_edges.Issue4777PauseBodyAndSystemShapesTests.test_swapped_pauses_across_words_are_refused_while_valid_order_passes"
+    , "tests.test_lane_ul_q_edges.Issue4777PauseBodyAndSystemShapesTests.test_three_sign_and_fullwidth_two_dot_pauses_are_refused_as_narration_and_accepted_as_speech"
+    , "tests.test_lane_ul_q_edges.Issue4777PauseBodyAndSystemShapesTests.test_uses_shared_hypothesis_profile"
+    , "tests.test_lane_ul_q_edges.Issue4777PauseBodyAndSystemShapesTests.test_valid_system_pause_shapes_pass_live_and_recovery"
+    , "tests.test_lane_ul_q_edges.Issue4778SourceLabelEdgeCasesTests.test_chunk_end_cut_doubtful_cues_populate_source_label_hints"
+    , "tests.test_lane_ul_q_edges.Issue4778SourceLabelEdgeCasesTests.test_corner_bracket_thoughts_and_openers_stay_in_narration"
+    , "tests.test_lane_ul_q_edges.Issue4778SourceLabelEdgeCasesTests.test_own_line_determiner_time_and_scene_headers_stay_in_narration"
+    , "tests.test_lane_ul_q_edges.Issue4778SourceLabelEdgeCasesTests.test_positive_controls_preserve_genuine_japanese_and_english_speaker_labels"
+    , "tests.test_lane_ul_q_edges.Issue4778SourceLabelEdgeCasesTests.test_property_corner_bracket_thought_or_opener_never_becomes_speaker_label"
+    , "tests.test_lane_ul_q_edges.Issue4778SourceLabelEdgeCasesTests.test_property_own_line_determiner_time_header_never_becomes_speaker_label"
+    , "tests.test_lane_ul_q_edges.Issue4779DashRepairAndDividerEdgeCasesTests.test_line_ending_comma_dash_tag_is_verified_narration"
+    , "tests.test_lane_ul_q_edges.Issue4779DashRepairAndDividerEdgeCasesTests.test_llm_only_repair_typed_keeps_duplicate_inner_vs_outer_turns_distinct"
+    , "tests.test_lane_ul_q_edges.Issue4779DashRepairAndDividerEdgeCasesTests.test_llm_only_repair_typed_preserves_wrapped_inner_single_quote_marks"
+    , "tests.test_lane_ul_q_edges.Issue4779DashRepairAndDividerEdgeCasesTests.test_pos0_combined_divider_beside_moved_divider_adds_no_extra_pause"
+    , "tests.test_lane_ul_q_edges.Issue4779DashRepairAndDividerEdgeCasesTests.test_process_state_keys_remain_intact"
+    , "tests.test_lane_ul_q_edges.Issue4779DashRepairAndDividerEdgeCasesTests.test_property_wrapped_inner_quote_keeps_marks_in_llm_mode"
+  ]
   , "test_lane_ul_q_parity": [
     "tests.test_lane_ul_q_parity.CompactGuillemetParityTests.test_compact_system_row_with_guillemets_still_passes"
     , "tests.test_lane_ul_q_parity.CompactGuillemetParityTests.test_property_compact_guillemet_live_resume_and_recovery_agree"

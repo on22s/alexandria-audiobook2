@@ -1567,6 +1567,9 @@ def _get_model_system_mismatch(source, source_tokens, entries, analysis, outer_r
             source, first, opened.get(first), words, at_row_start=True))
         # Keep attached punctuation and spaced closing marks with the row.
         while cursor < len(pieces) and not tokens(pieces[cursor].group()):
+            if (not words and close is not None and cursor > start
+                    and pieces[cursor - 1].start() == close and pieces[cursor].start() in pairs):
+                break
             gap = source[pieces[cursor - 1].end():pieces[cursor].start()] if cursor > start else ""
             if gap and pieces[cursor].start() not in closers and not (outer and pieces[cursor].start() < close):
                 # A spaced trailing run of symbols or marks (HP +, Level up » ”)
@@ -1855,6 +1858,8 @@ def _get_system_mark_reading(source, entries, *, first=None, mixed_siblings=True
     # Use the same word positions as the text check. A contraction is
     # one piece, and its apostrophe cannot claim a neighbouring quote.
     held = {}
+    wordless_rows = {}
+    has_wordless_system_marks = False
     row_words = {}
     consumed = 0
     for number in range(first or 0, len(entries)):
@@ -1864,20 +1869,32 @@ def _get_system_mark_reading(source, entries, *, first=None, mixed_siblings=True
         if not isinstance(row, dict) or not isinstance(row.get("text"), str):
             return {}, (), ()
         text = row["text"]
-        if is_model_system_row(row, True) and any(c in text for c in marks):
+        is_sys = is_model_system_row(row, True)
+        if is_sys and any(c in text for c in marks):
             start = consumed
+            row_marks = []
             for piece in _AUTO_WORDS.finditer(_fold_word_text(text)):
                 char = piece.group()
                 if char in marks:
-                    held.setdefault((consumed, char), []).append((number, consumed == start))
+                    row_marks.append((consumed, char))
                 consumed += len(tokens(char))
             row_words[number] = (start, consumed)
+            if start == consumed:
+                wordless_rows.setdefault(start, []).append((number, text, True))
+                has_wordless_system_marks = True
+            else:
+                for pos, char in row_marks:
+                    held.setdefault((pos, char), []).append((number, pos == start))
         else:
-            consumed += len(tokens(text))
-    if not held:
+            count = len(tokens(text))
+            if count == 0:
+                wordless_rows.setdefault(consumed, []).append((number, text, False))
+            consumed += count
+    if not held and not has_wordless_system_marks:
         return {}, (), ()
     candidates = {}
     words = []
+    scan_words = []
     inner = []
     consumed = 0
     # Count words as tokens() does, so a soft hyphen or a decomposed
@@ -1886,20 +1903,55 @@ def _get_system_mark_reading(source, entries, *, first=None, mixed_siblings=True
     for piece in _AUTO_WORDS.finditer(scan):
         char = piece.group()
         span = (starts[piece.start()], ends[piece.end() - 1])
-        if (consumed, char) in held:
+        if (consumed, char) in held or has_wordless_system_marks and char in marks:
             candidates.setdefault((consumed, char), []).append(span[0])
         elif len(char) > 1:
             # A mark inside a word (`Rock'n'`) is still a quote mark to main's walkers.
             inner.extend((consumed, starts[piece.start() + k]) for k, mark in enumerate(char) if mark in marks)
         count = len(tokens(char))
         words.extend([span] * count)
+        scan_words.extend([(piece.start(), piece.end())] * count)
         consumed += count
+    # Locate wordless SYSTEM rows in source order within their inter-word gap
+    # so a marked SYSTEM pause never steals the opener of the next quoted turn (#4777).
+    literal = {}
+    if has_wordless_system_marks:
+        for pos, gap_rows in wordless_rows.items():
+            if not any(is_sys for _, _, is_sys in gap_rows):
+                continue
+            gap_start = scan_words[pos - 1][1] if 0 < pos <= len(scan_words) else (scan_words[-1][1] if pos and scan_words else 0)
+            gap_end = scan_words[pos][0] if pos < len(scan_words) else len(scan)
+            gap_cursor = gap_start
+            for number, txt, is_sys in gap_rows:
+                folded = _fold_word_text(txt)
+                chars = [c for c in folded if not c.isspace()]
+                if not chars:
+                    continue
+                matched = re.compile(r"\s*".join(map(re.escape, chars))).search(scan, gap_cursor, gap_end)
+                if matched is not None:
+                    if is_sys:
+                        for k in range(matched.start(), matched.end()):
+                            ch = scan[k]
+                            if ch in marks:
+                                raw_off = starts[k]
+                                literal[raw_off] = number
+                                offs = candidates.get((pos, ch))
+                                if offs and raw_off in offs:
+                                    offs.remove(raw_off)
+                    gap_cursor = matched.end()
+                    if not is_sys and gap_cursor < gap_end and scan[gap_cursor] in marks:
+                        gap_cursor += 1
+                elif is_sys:
+                    for piece in _AUTO_WORDS.finditer(folded):
+                        ch = piece.group()
+                        offs = candidates.get((pos, ch))
+                        if ch in marks and offs:
+                            literal[offs.pop(0)] = number
     # Two identical marks can share a word position across a row cut.
     # A leading mark goes with the words on its right, a trailing
     # one with the words on its left. Never claim both for one mark.
-    literal = {}
     for key, offsets in candidates.items():
-        for number, leading in held[key]:
+        for number, leading in held.get(key, ()):
             if offsets:
                 literal[offsets.pop(-1 if leading else 0)] = number
     owners = set(literal.values())

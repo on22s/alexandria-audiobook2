@@ -1674,9 +1674,9 @@ class DividerRestoreTests(unittest.TestCase):
     def test_known_limits_of_a_line_of_dividers_beside_a_moved_pause(self):
         first, second, third, _ = _LINES
         run, line, moved = ("〇 〇 〇", "[◆]"), "〇 〇 〇 [◆]", ("Snow", "***", "covered the boats.")
-        # At the start of a book, the signs get lines of their own.
+        # #4779: at the start of a book, `〇 〇 〇 [◆]` stays on one line beside a moved pause instead of adding a second pause.
         self.check_modes("\n\n".join((*run, first, second, third)), _narrate(line, first, *moved, third),
-                         _narrate("〇 〇 〇\n\n[◆]", first, *moved, third), pauses=[(0, 1000), (6, 500)])
+                         _narrate(line, first, *moved, third), pauses=[(6, 500)])
         # The book has one numeral here, so Step 1 refuses a reply that would read it twice.
         for mode in ("auto", "llm", "lexical"):
             with self.subTest(mode=mode):
