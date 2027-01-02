@@ -25,7 +25,7 @@ from generate_script import LLMGenParams
 import pass_quality as pq
 import quotation_style as qs
 from routers import script
-import roxy_checkpoint_prefix as rcp
+import roxy_checkpoint_legacy as rcp
 import roxy_divider_rows as rdr
 import roxy_quote_regions as rqr
 import roxy_system_quotes as rsq2

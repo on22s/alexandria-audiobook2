@@ -1861,6 +1861,8 @@ class LegacyPartitionTests(unittest.TestCase):
             older = json.loads(json.dumps(checkpoint))
             row = next(row for row in older["segmented"] if row["text"] == copied)
             row["text"] = copied + " watch 0."
+            self.assertEqual(["checkpoint.segmented"], _refusal_fields(harness, older))
+            older.pop("step1_reading")
             self.assertEqual([], _refusal_fields(harness, older))
 
     def test_repeated_paragraphs_are_bounded_by_the_gate_length_band(self):
@@ -1943,6 +1945,8 @@ class LegacyPartitionTests(unittest.TestCase):
         # An older release accepted all 14 words in one run. Those saved rows still resume.
         checkpoint["segmented"][:count] = [
             {"type": "NARRATOR", "text": word} for word in (*long_one.split(), *extra)]
+        self.assertEqual(["checkpoint.segmented"], _refusal_fields(harness, checkpoint))
+        checkpoint.pop("step1_reading")
         self.assertEqual([], _refusal_fields(harness, checkpoint))
 
 

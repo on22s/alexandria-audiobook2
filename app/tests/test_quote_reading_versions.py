@@ -8,7 +8,7 @@ import unittest
 from unittest import mock
 
 import pass_quality as pq
-import roxy_checkpoint_prefix as prefix
+import roxy_checkpoint_legacy as prefix
 import roxy_system_quotes as quotes
 from three_pass_generate import quote_regions_decision
 from tests.test_issue_3091_straight_quote_reading import _get_params, _resumes as _resumes_book

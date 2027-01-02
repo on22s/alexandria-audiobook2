@@ -8,7 +8,7 @@ from unittest.mock import patch
 from hypothesis import example, given, strategies as st
 
 import pass_quality as pq
-import roxy_checkpoint_prefix as prefix
+import roxy_checkpoint_legacy as prefix
 import roxy_quote_marks as marks
 import three_pass_generate as worker
 from bracket_roles import get_model_system_rows

@@ -397,6 +397,7 @@ include = [
     "app/routers/voicelab.py",
     "app/routers/voices.py",
     "app/roxy_auto_quote_roles.py",
+    "app/roxy_checkpoint_legacy.py",
     "app/roxy_checkpoint_prefix.py",
     "app/roxy_divider_rows.py",
     "app/roxy_quote_marks.py",

@@ -242,7 +242,7 @@ class RecoveryWithoutLabelsTests(FailedRunTestCase):
                     # A missing label cannot let a row join settled speech to narration (#4321).
                     ("settled rows joined", [joined, *rows[first:]], 409),
                     ("settled rows joined, marks kept", [{"type": "NARRATOR", "text": chunk}, *rows[first:]], 409),
-                    # The Step 1 gate allows this much in a chunk of 70 sentences.
+                    # Before the added-run check, a chunk of 70 sentences allowed this much.
                     ("a sentence added", [*rows, *invented], 200),
                     ("two sentences added", [*rows, *invented * 2], 200),
                     ("twenty sentences added", [*rows, *invented * 20], 409),
@@ -257,7 +257,12 @@ class RecoveryWithoutLabelsTests(FailedRunTestCase):
                 for label, dropped in (("labels", UNLABELLED[1:]), ("no labels", UNLABELLED)):
                     for route in routes:
                         with self.subTest(rows=name, damage=damage, label=label, route=route):
-                            self.put_back(_get_without(dict(saved, segmented=changed), *dropped), manifest)
+                            candidate = _get_without(dict(saved, segmented=changed), *dropped)
+                            if damage in ("a sentence added", "two sentences added"):
+                                self.put_back(candidate, manifest)
+                                self.assert_answer(route, 409)
+                                candidate = _get_without(candidate, "step1_reading")
+                            self.put_back(candidate, manifest)
                             self.assert_answer(route, status)
 
     def test_saved_labels_that_are_wrong_keep_refusing(self):

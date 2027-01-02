@@ -471,7 +471,7 @@ class LexicalDashSinglesTests(unittest.TestCase):
     def test_a_missing_or_unsettled_prior_reading_cannot_supply_a_split(self):
         nested = """—He left. 'She yelled "Go!"'—said Paul."""
         saved = _rows(("S", """He left. 'She yelled "Go!"'"""), ("N", "said Paul."))
-        with patch("roxy_checkpoint_prefix._get_pre_carry_analysis", return_value=None):
+        with patch("roxy_checkpoint_legacy._get_pre_carry_analysis", return_value=None):
             self.assertTrue(_resumes(nested, saved, "lexical", "resumed"))
         current = _rows(("N", "—He left."), ("S", 'She yelled "Go!"'), ("N", "—said Paul."))
         self.assertTrue(_resumes(nested, current, "lexical", "resumed"))

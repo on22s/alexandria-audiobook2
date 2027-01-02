@@ -481,9 +481,11 @@ class SavedWorkTests(unittest.TestCase):
                     if not counts:
                         checkpoint.pop("segment_chunk_counts")
                     with self.subTest(counts=counts):
-                        self.assertEqual([], recovery._refusal_fields(harness, checkpoint))
+                        self.assertEqual(["checkpoint.segmented"], recovery._refusal_fields(harness, checkpoint))
+                        unmarked = {k: v for k, v in checkpoint.items() if k != "step1_reading"}
+                        self.assertEqual([], recovery._refusal_fields(harness, unmarked))
                         # Every other check on saved rows still refuses.
-                        damaged = json.loads(json.dumps(checkpoint))
+                        damaged = json.loads(json.dumps(unmarked))
                         row = next(row for row in damaged["segmented"] if "In watch 1 line 5" in row["text"])
                         row["text"] = "In watch 1."
                         self.assertEqual(["checkpoint.segmented"], recovery._refusal_fields(harness, damaged))

@@ -8,7 +8,7 @@ import unittest
 from hypothesis import example, given, strategies as st
 
 import pass_quality as pq
-import roxy_checkpoint_prefix as cp
+import roxy_checkpoint_legacy as cp
 import three_pass_generate as tp
 from bracket_roles import is_model_system_allowed
 from tests import hypothesis_profile  # noqa: F401 - use the bounded CI profile

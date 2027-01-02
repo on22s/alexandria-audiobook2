@@ -9,7 +9,7 @@ from hypothesis import example, given, strategies as st
 import compact_pass1 as cp1
 import generate_script as gs
 import pass_quality as pq
-import roxy_checkpoint_prefix as cp
+import roxy_checkpoint_legacy as cp
 import three_pass_generate as tp
 from routers import script
 from tests import hypothesis_profile  # noqa: F401 - use the bounded CI profile

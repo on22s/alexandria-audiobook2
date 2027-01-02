@@ -30,7 +30,8 @@ from pass_quality import (
     QUOTE_PRESEGMENTED_CONTINUATION,
     QUOTE_FORCED,
 )
-from roxy_checkpoint_prefix import has_impossible_compact_rows, has_required_llm_single_quote_roles
+import roxy_checkpoint_legacy
+from roxy_quote_vocabulary import normalize_step1_reading
 from language_prompt_packs import (
     PROMPT_LANGUAGE_KEY,
     PROMPT_LANGUAGE_PACK_KEY,
@@ -145,13 +146,17 @@ def _verify_unmarked_checkpoint_layout(source_text, chunk_size, params, records,
         raise ValueError("Saved segmentation does not match this cut plan; saved progress was preserved.")
 
 
-def get_interrupted_checkpoint_cut(records, checkpoint, controls):
+def get_interrupted_checkpoint_cut(records, checkpoint, controls, *, sizing_only=False):
     """Check the accepted source prefix an interrupted native worker will reuse."""
     count = checkpoint['chunks_done']
     segmented = checkpoint['segmented']
     resolutions = checkpoint.get('resolutions')
     chunk_counts = checkpoint.get('segment_chunk_counts')
     step1_reading = checkpoint.get('step1_reading')
+    # Check the complete marker before slicing a diagnostic retry down to its reusable prefix.
+    valid, readings = normalize_step1_reading(step1_reading, count)
+    if not valid:
+        raise ValueError('Saved segmentation does not match the interrupted source prefix.')
     if any(failure.get('pass') == 'segment' for failure in checkpoint.get('diagnostic_failures', [])):
         resume = checkpoint.get('diagnostic_segment_resume') or {}
         count = resume.get('chunks_done', 0)
@@ -164,12 +169,21 @@ def get_interrupted_checkpoint_cut(records, checkpoint, controls):
         quoted_must_be_spoken=controls['quoted_must_be_spoken'],
         unquoted_must_be_narrator=controls['unquoted_must_be_narrator'])
     chunks = [r['text'] for r in records]
-    # The full check at a cut also refuses rows of an earlier build that this restart has always reused. At a clean cut
-    # only rows that no compact reply could give are refused (#4424).
-    if has_impossible_compact_rows(segmented, chunks[:count], resolutions, chunk_counts, controls,
-                                   step1_reading=step1_reading):
+    # Marked chunks always use the worker gate. For pre-marker chunks, preserve the clean-cut
+    # shortcut unless the compact units or settled single quotes require a check (#4424).
+    readings = (readings or ())[:count]
+    marked = isinstance(step1_reading, str) or any(readings)
+    if marked and sizing_only:
+        # Sizing forecasts every chunk, even for a different proposed layout (#3433).
+        # Only the worker knows whether the saved fingerprint matches and rows will be reused.
+        return cut
+    mixed = marked and None in readings
+    if (mixed or not marked) and roxy_checkpoint_legacy.has_impossible_compact_rows(
+            segmented, chunks[:count], resolutions, chunk_counts, controls, step1_reading=step1_reading):
         raise ValueError('Saved segmentation does not match the interrupted source prefix.')
-    if cut or has_required_llm_single_quote_roles(chunks, count, controls):
+    needs_full_check = cut or (mixed or not marked) and roxy_checkpoint_legacy.has_required_llm_single_quote_roles(
+        chunks, count, controls)
+    if marked or needs_full_check:
         quote_resolutions = get_step1_quote_resolutions(chunks, controls, count)
         if is_missing_resolutions(checkpoint):
             resolutions = get_missing_resolutions(quote_resolutions)
@@ -180,7 +194,7 @@ def get_interrupted_checkpoint_cut(records, checkpoint, controls):
                 quote_resolutions=quote_resolutions,
                 resolutions=resolutions, segment_chunk_counts=chunk_counts,
                 allow_saved_near_miss=cut is None,
-                step1_reading=step1_reading):
+                step1_reading=step1_reading, reuse_unmarked=not needs_full_check):
             raise ValueError('Saved segmentation does not match the interrupted source prefix.')
     return cut
 

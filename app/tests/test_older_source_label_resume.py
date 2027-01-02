@@ -12,7 +12,7 @@ from unittest import mock
 
 import compact_pass1
 import pass_quality as pq
-import roxy_checkpoint_prefix as prefix
+import roxy_checkpoint_legacy as prefix
 import roxy_quote_regions as regions
 import three_pass_generate as tp
 from tests.test_admitted_speech_cuts import TIGHT
