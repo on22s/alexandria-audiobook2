@@ -351,10 +351,12 @@ def _get_voice_observations(states, observed, anchor, baseline=None):
             # A gender-only transition must keep a sustained return to the
             # cast age. Ignore observations older than the last voice change.
             fresh = appearance > 0 and age_changed_at is not None and obs_index >= age_changed_at
-            if age_changed_at is None or (
-                    fresh and get_age_distance(age, obs_age) < STATE_CHANGE_BANDS
-                    and (get_age_distance(anchor, age) < STATE_CHANGE_BANDS
-                         or get_age_distance(anchor, obs_age) < STATE_CHANGE_BANDS)):
+            # Outside the cast range, keep the recast voice while its
+            # neighboring ages still fit. Only the exact snapshot age moves.
+            near_cast = (get_age_distance(anchor, age) < STATE_CHANGE_BANDS
+                         or get_age_distance(anchor, obs_age) < STATE_CHANGE_BANDS)
+            if near_cast and (age_changed_at is None or (
+                    fresh and get_age_distance(age, obs_age) < STATE_CHANGE_BANDS)):
                 emitted = obs_age
         yield gender, emitted, index
         if anchor is None:

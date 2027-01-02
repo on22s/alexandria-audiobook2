@@ -6,6 +6,7 @@ import json
 import re
 import subprocess
 import unittest
+from itertools import product
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -354,6 +355,36 @@ class SeriesVoiceTests(unittest.TestCase):
         self.assertEqual([(0, "young_adult"), (12, "elderly")],
                          [(state["from_entry"], state["age_group"]) for state in states])
         self.assertEqual("elderly", st.get_voice_snapshot(lines)["age_group"])
+
+    def test_a_recast_keeps_its_baseline_when_both_neighbors_fit(self):
+        lines = [_line("male", age) for age in ("elderly", "adult") for _ in range(12)]
+        lines[0]["speaker_trait_seed"] = {"gender": "male", "age_group": "child", "voice_anchor_age": "infant"}
+        lines[0]["speaker_trait_override"] = {"age_group": "middle_aged"}
+        self.assertEqual([(0, "middle_aged")],
+                         [(s["from_entry"], s["age_group"]) for s in st.get_state_timeline(lines)["X"]])
+        self.assertEqual("adult", st.get_voice_snapshot(lines)["age_group"])
+
+        lines = [_line(g, age) for g, age in (("female", "young_adult"), ("male", "young_adult"),
+                                              ("male", "child")) for _ in range(10)]
+        lines[0]["speaker_trait_seed"] = {"gender": "male", "age_group": "toddler", "voice_anchor_age": "elderly"}
+        lines[0]["speaker_trait_override"] = {"age_group": "teen"}
+        self.assertEqual([(0, "female", "teen"), (10, "male", "teen")],
+                         [(s["from_entry"], s["gender"], s["age_group"]) for s in st.get_state_timeline(lines)["X"]])
+        self.assertEqual("child", st.get_voice_snapshot(lines)["age_group"])
+
+    def test_a_manual_recast_wins_over_labels_one_band_away(self):
+        ages = [age for age in st.AGE_GROUP_NAMES if age != "unknown"]
+        for cast, chosen, label in product(ages, repeat=3):
+            if (st.get_age_distance(cast, chosen) < 2 or st.get_age_distance(cast, label) < 2
+                    or st.get_age_distance(chosen, label) != 1):
+                continue
+            for start in (0, 12):
+                with self.subTest(cast=cast, chosen=chosen, label=label, start=start):
+                    lines = [_line("male", cast) for _ in range(start)] + [_line("male", label) for _ in range(12)]
+                    lines[0]["speaker_trait_seed"] = {"gender": "male", "age_group": cast}
+                    lines[start]["speaker_trait_override"] = {"age_group": chosen}
+                    last = st.get_state_timeline(lines)["X"][-1]
+                    self.assertEqual((start, chosen), (last["from_entry"], last["age_group"]))
 
     def test_a_later_chapter_can_recast_an_ageless_character(self):
         lines = [_line("female", "elderly") for _ in range(24)]
