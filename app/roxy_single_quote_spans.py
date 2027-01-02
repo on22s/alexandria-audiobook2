@@ -8,7 +8,6 @@ from functools import lru_cache
 from typing import NamedTuple
 from lazy_regex import lazy_compile
 from recall_core import tokens
-from linia_sentence_boundaries import _SENTENCE_STARTERS
 from qwen_align import CLOSERS as _SENTENCE_CLOSERS, DOTTED_TITLE_PREFIXES
 from silent_word_characters import remove_silent_word_characters
 from zenith_text_normalization import _APOSTROPHE_FOLD
@@ -106,6 +105,9 @@ from roxy_quote_vocabulary import (
     _SELF_PAIRED,
     _SENTENCE_END,
     _SENTENCE_OPENING_WORDS,
+    _SENTENCE_STARTERS,
+    _CUE_OPENING_WORDS,
+    _is_sentence_opener,
     _SIBLING_TAG_VERB_RE,
     _SIGN_BEHIND_CLOSER,
     _SILENT_RANGE_SIGNS,
@@ -605,7 +607,7 @@ _FACADE_NAMES = (
     _QUOTED_PAUSE, _QUOTE_CHARS, _QUOTE_FIRST_TAG, _REPORTING_SUBJECT, _REPORTING_VERBS,
     _REPORTING_VERB_TAIL, _RUSSIAN_DIALOGUE_VERB, _SCENE_BREAK_RE, _SCRIPT_TURN_REACH, _SECOND_LABEL,
     _SELF_PAIRED, _SENTENCE_CLOSERS,
-    _SENTENCE_END, _SENTENCE_OPENING_WORDS,
+    _SENTENCE_END, _SENTENCE_OPENING_WORDS, _CUE_OPENING_WORDS, _is_sentence_opener,
     _SENTENCE_STARTERS, _SHARED_OBJECT_VERB, _SIBLING_TAG_VERB_RE,
     _SIGN_BEHIND_CLOSER, _SILENT_LEAD, _SILENT_RANGE_SIGNS, _SILENT_TAIL, _SINGLE_LINE_BREAK,
     _SINGLE_PAUSE, _SINGLE_QUOTE_MARK, _SINGLE_QUOTE_MARKS, _SINGLE_QUOTE_MAX_SPAN, _SINGLE_QUOTE_OPEN_CLOSE,

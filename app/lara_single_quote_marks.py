@@ -8,7 +8,6 @@ import itertools
 import re
 from typing import NamedTuple
 from lazy_regex import lazy_compile
-from linia_sentence_boundaries import _SENTENCE_STARTERS
 from qwen_align import CLOSERS as _SENTENCE_CLOSERS
 from silent_word_characters import remove_silent_word_characters
 from dialogue_spans import (
@@ -29,7 +28,10 @@ from roxy_quote_vocabulary import (
     _QUOTE_CHARS,
     _REPORTING_VERBS,
     _SENTENCE_END,
-    _SENTENCE_OPENING_WORDS,
+    _CUE_OPENING_WORDS,
+    _LINKING_ADVERBS,
+    _SENTENCE_STARTERS,
+    _is_sentence_opener,
     _SIBLING_TAG_VERB_RE,
     _SINGLE_LINE_BREAK,
     _SINGLE_QUOTE_MAX_SPAN,
@@ -156,7 +158,7 @@ def _get_source_label_candidate(prefix, mark):
     # Explicit cues and corner brackets also allow pronouns and groups.
     word = candidate.casefold().rstrip("—–-")
     if (mark not in "「『" and not tail.endswith((":", "："))
-            and (word.capitalize() in _SENTENCE_STARTERS or word in _SENTENCE_OPENING_WORDS
+            and (_is_sentence_opener(word)
                  or re.fullmatch(_AUTO_REPORT_DET, word) or re.fullmatch(_AUTO_CLAUSE_PREPS, word))):
         return None
     return candidate, value[:-len(tail)].strip()
@@ -165,9 +167,8 @@ def _get_source_label_candidate(prefix, mark):
 def _is_cue_name(name):
     """Can these words before a colon name a speaker? A heading, an introductory phrase or a reporting clause is prose."""
     first = name.split()[0].casefold()
-    return (first not in _SENTENCE_OPENING_WORDS
+    return (first not in _CUE_OPENING_WORDS
             and not _DASH_HEADING_SHAPE.match(name)
-            and first not in {"translation", "again", "privately", "seriously"}
             and not re.fullmatch(_AUTO_CLAUSE_PREPS, first)
             and not _SIBLING_TAG_VERB_RE.match(name))
 
@@ -183,12 +184,6 @@ def _is_lead_in_word(name):
     return word.capitalize() in _SENTENCE_STARTERS and not re.fullmatch(_PERSONAL_PRONOUN_SUBJECT, word)
 
 
-# Common English lead-ins outside the shared sentence opener lists.
-_LINKING_ADVERBS = frozenset({
-    "accordingly", "additionally", "admittedly", "basically", "besides", "consequently", "conversely", "eventually",
-    "finally", "furthermore", "hence", "incidentally", "indeed", "instead", "likewise", "moreover", "namely",
-    "similarly", "specifically", "subsequently", "ultimately",
-})
 _SECOND_LABEL = lazy_compile(r"[:：]\s+\S")
 
 
@@ -219,7 +214,7 @@ def _is_corner_bracket_thought_or_opener(name):
     is_opener = (
         stem not in _CORNER_BRACKET_SPEAKER_WORDS
         and re.fullmatch(_PERSONAL_PRONOUN_SUBJECT, stem) is None
-        and (stem.capitalize() in _SENTENCE_STARTERS or stem in _SENTENCE_OPENING_WORDS
+        and (_is_sentence_opener(stem)
              or stem in _LINKING_ADVERBS
              or re.fullmatch(_AUTO_REPORT_DET, stem) is not None
              or re.fullmatch(_AUTO_CLAUSE_PREPS, stem) is not None)

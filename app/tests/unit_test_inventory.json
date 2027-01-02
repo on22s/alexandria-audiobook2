@@ -16738,6 +16738,19 @@
     , "tests.test_lane_ul_cast_prov.Issue4788PerformanceAndParityTests.test_skip_redundant_preview_when_joined_equals_rows_and_when_prior_empty"
     , "tests.test_lane_ul_cast_prov.Issue4788PerformanceAndParityTests.test_titled_unowned_leads_stay_linear_and_pass_order_matches_base"
   ]
+  , "test_lane_ul_q_arch": [
+    "tests.test_lane_ul_q_arch.CutPlanTests.test_frozen_registry_and_legacy_receipts"
+    , "tests.test_lane_ul_q_arch.CutPlanTests.test_saved_classifier_versions_and_rank_rules"
+    , "tests.test_lane_ul_q_arch.CutPlanTests.test_speech_and_context_capabilities_keep_their_saved_boundaries"
+    , "tests.test_lane_ul_q_arch.CutPlanTests.test_unknown_names_raise_but_fresh_and_disabled_flags_keep_their_meaning"
+    , "tests.test_lane_ul_q_arch.QuoteScanTests.test_many_divider_gaps_share_one_reply_line_scan"
+    , "tests.test_lane_ul_q_arch.QuoteScanTests.test_pause_windows_do_not_copy_neighbour_sequences"
+    , "tests.test_lane_ul_q_arch.QuoteScanTests.test_repeated_initials_and_titles"
+    , "tests.test_lane_ul_q_arch.QuoteVocabularyTests.test_openers_keep_their_different_cue_rules"
+    , "tests.test_lane_ul_q_arch.QuoteVocabularyTests.test_period_and_tag_verbs_preserve_case_and_enclitic_rules"
+    , "tests.test_lane_ul_q_arch.RelocationTests.test_adaptive_split_parent_doubt_still_covers_all_children"
+    , "tests.test_lane_ul_q_arch.RelocationTests.test_closing_a_carried_speech_restores_presegmentation"
+  ]
   , "test_lane_ul_q_edges": [
     "tests.test_lane_ul_q_edges.Issue4777PauseBodyAndSystemShapesTests.test_invalid_system_two_dot_and_swapped_pauses_remain_refused"
     , "tests.test_lane_ul_q_edges.Issue4777PauseBodyAndSystemShapesTests.test_property_swapping_distinct_pauses_across_words_is_refused"

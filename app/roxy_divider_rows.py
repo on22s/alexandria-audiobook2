@@ -782,7 +782,6 @@ def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, un
     def get_line_number(at):
         return bisect.bisect_right(line_starts, at) - 1
 
-    @functools.cache
     def get_typed_pauses(start, end):
         """-> the place of each pause in this part of a reply line."""
         first = bisect.bisect_left(typed, start, key=operator.itemgetter(1))
@@ -791,10 +790,15 @@ def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, un
     def get_line_end(line):
         return line_starts[line + 1] - 1 if line + 1 < len(line_starts) else len(reply)
 
+    @functools.cache
+    def get_line_pauses(line):
+        # Many gaps can share a line. Fragments retained after edits are disjoint
+        # and read only once, so cache only the original line's pause positions.
+        return get_typed_pauses(line_starts[line], get_line_end(line))
+
     def is_typed_pause(pos, left):
         """Tell whether the reply makes a pause at this sign (`[◆]` inside a sentence makes none)."""
-        line = get_line_number(left)
-        return pos in get_typed_pauses(line_starts[line], get_line_end(line))
+        return pos in get_line_pauses(get_line_number(left))
 
     @functools.cache
     def get_pauses_lost_to_rewrites():
@@ -808,7 +812,7 @@ def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, un
         lost = Counter()
         for line, gaps in cuts.items():
             start, end = line_starts[line], get_line_end(line)
-            original = get_typed_pauses(start, end)
+            original = get_line_pauses(line)
             if not original:
                 continue
             retained = Counter()

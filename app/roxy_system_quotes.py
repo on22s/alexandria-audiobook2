@@ -381,7 +381,7 @@ _NEW_ROWS = object()
 
 
 def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=True, bracket_roles=None,
-                              initial_depth=0, initial_outer_opener=None, allow_open_end=False,
+                              initial_depth=0, initial_outer_opener=None, initial_unverified=False, allow_open_end=False,
                               unverified_parent=False, previous_tail="", after_pause=False, earlier_reading=False,
                               style=None, marks=_NEW_ROWS, before_paragraph_join=False, before_label_doubts=False,
                               reading_policy=None):
@@ -390,6 +390,9 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
     `style` is the quotation style of the book (`get_book_style`), or "" for a book without one and for a run that was saved
     without one. If it is None, the chunks are the book. A chunk that the reader reads through an American copy has that
     copy in `marks`.
+
+    `initial_unverified` travels with the initial open speech until it closes.
+    `unverified_parent` applies to every child of an unverified adaptive split.
 
     `after_pause` says that a pause cut by a chunk edge leads into the quotation that is open where the chunks start.
     Only such a single-quoted turn is searched across the chunks. Every other one is carried as it was before, also
@@ -431,7 +434,7 @@ def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=T
         html = get_html_lines(chunks)
     depth = initial_depth
     outer_opener = initial_outer_opener
-    unverified = False
+    unverified = initial_unverified
     offset = 0
     turns = None  # every single-quoted turn of the plan, searched once and only for a chunk that needs it
     doubles = None  # the same for its double-quoted speeches

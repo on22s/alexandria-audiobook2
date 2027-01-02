@@ -581,7 +581,7 @@ def _get_pause_sequence(source, spans, turns, first=0):
             return owner[0] < 0 or owner[0] in cut or (source[owner[0]], source[own[owner[0]]])
         if not owner or owner[0] not in turns:
             return False
-        return "" if source[:owner[0]].endswith("‘") else None
+        return "" if source.endswith("‘", 0, owner[0]) else None
 
     return [(_get_compact_marks(text) or text, name, get_opener(owner)) for text, name, owner in pieces]
 
@@ -1238,14 +1238,14 @@ def _get_printed_pause_mismatch(source, rows, pauses, model_system, regions, *, 
         # A neighbour's ellipsis is a separate source mark beside the
         # pauses. Without one, the attached mark is a pause's own (R45).
         # A reply that matched only through the pauses has none after them.
-        pieces = sequences.get(words, [])[:early.get(words)]
-        if pieces:
-            own = [i for i, (_, _, mine) in enumerate(pieces) if mine]
-            places = [(body, mine) for _, body, mine in pieces if body]
-            beside = (any(body and not mine for _, body, mine in pieces[:own[0]]),
-                      words not in early and any(body and not mine for _, body, mine in pieces[own[-1] + 1:]))
-        else:
-            places, beside = [], (True, True)
+        pieces = sequences.get(words, ())
+        if words in early:
+            pieces = list(itertools.islice(pieces, early[words]))
+        places = [(body, mine) for _, body, mine in pieces if body]
+        # Every owned piece has a body. The first and last bodies therefore tell
+        # whether there is a neighbour outside the owned run, without copying it.
+        beside = (not pieces or not places[0][1],
+                  not pieces or (words not in early and not places[-1][1]))
         least = max(count, sum(mine is not False for _, mine in places))
 
         def take_mark(body, candidates=candidates):
