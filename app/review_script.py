@@ -107,6 +107,7 @@ from diagnostics import (
     get_shareable_text,
 )
 from bracket_roles import SYSTEM_SPEAKER, is_bracket_system_row
+from sara_pov_context import get_pov_windows, get_review_pov_rule, get_saved_row_narrators
 
 from cliff_review_source_order import (
     MAX_REVIEW_JSON_DEPTH,
@@ -480,8 +481,8 @@ def get_review_entry_windows(entries, generation_config):
     """
     from three_pass_generate import iter_entry_windows
     batch_size, target_chars = get_review_batching(generation_config)
-    return [(window[0][0], window[-1][0] + 1)
-            for window in iter_entry_windows(entries, batch_size, target_chars)]
+    return get_pov_windows(((window[0][0], window[-1][0] + 1)
+                            for window in iter_entry_windows(entries, batch_size, target_chars)), entries)
 
 
 def resolve_review_system_prompt(prompts_config, *, source_text=None, cli_language=None,
@@ -634,7 +635,7 @@ def get_review_partial_label_retention(batch_entries, entries, literal):
 
 def review_batch(client, model_name, batch_entries, batch_num, total_batches, params,
                  previous_tail=None, source_context=None, max_retries=2,
-                 attempt_observer=None, retain_partial_labels=False, source_text=None):
+                 attempt_observer=None, retain_partial_labels=False, source_text=None, *, section_pov_speaker=None):
     """Send a batch of script entries through the LLM for review and correction.
 
     Returns the corrected entries, or None if every attempt failed (so the caller
@@ -695,6 +696,8 @@ def review_batch(client, model_name, batch_entries, batch_num, total_batches, pa
         if sys_prompt is None:
             raise RuntimeError("Review system prompt is unavailable")
         sys_prompt += '\n\n' + REVIEW_BRACKET_ROLE_RULE
+    if pov_rule := get_review_pov_rule(batch_entries, section_pov_speaker):
+        sys_prompt = f"{sys_prompt}\n\n{pov_rule}"
 
     candidate = None
     attempts = []
@@ -774,6 +777,10 @@ def review_batch(client, model_name, batch_entries, batch_num, total_batches, pa
         parts = [[{**batch_entries[0], "text": text}] for text in texts]
     else:
         return None
+    if section_pov_speaker is None and pov_rule:
+        saved_narrators = get_saved_row_narrators(batch_entries)
+        section_pov_speaker = saved_narrators[0] if saved_narrators else None
+    pov_kwargs = {"section_pov_speaker": section_pov_speaker} if section_pov_speaker else {}
     combined = []
     failed = False
     for part in parts:
@@ -781,7 +788,7 @@ def review_batch(client, model_name, batch_entries, batch_num, total_batches, pa
             client, model_name, part, batch_num, total_batches, params,
             previous_tail=(list(previous_tail or []) + combined)[-2:],
             source_context=source_context, max_retries=max_retries,
-            attempt_observer=attempt_observer, source_text=source_text)
+            attempt_observer=attempt_observer, source_text=source_text, **pov_kwargs)
         if reviewed is None:
             failed = True
         else:
@@ -1414,6 +1421,13 @@ def main():
         "unreviewed_rows": 0,
     }
     review_windows = get_review_entry_windows(entries, generation_config)
+    row_narrators = get_saved_row_narrators(entries)
+
+    def review_pov_options(start):
+        if row_narrators is not None and row_narrators[start] is not None:
+            return {"section_pov_speaker": row_narrators[start]}
+        return {}
+
     total_batches_estimate = len(review_windows)
     try:
         (all_corrected, total_stats, previous_tail, completed_batches, batch_lengths,
@@ -1582,6 +1596,7 @@ def main():
                 source_context="\n".join(contextual_lines),
                 source_text=review_source_text,
                 attempt_observer=batch_attempts.append, retain_partial_labels=True,
+                **review_pov_options(start),
             )
             source_offsets.append(end)
 
@@ -1700,7 +1715,7 @@ def main():
 
             def _run_one(item, wave_tail=wave_tail):
                 ensure_review_not_cancelled()
-                i, batch = item
+                i, (start, _), batch = item
                 if is_active_llm_on_this_gpu():
                     with vram_lock:
                         if vram_abort.is_set():
@@ -1717,11 +1732,13 @@ def main():
                     source_context=None,  # Mode 2: would pass source text chunk here
                     source_text=review_source_text,
                     attempt_observer=batch_attempts.append, retain_partial_labels=True,
+                    **review_pov_options(start),
                 )
                 return corrected, get_review_batch_status(corrected, batch_attempts)['status']
 
             with ThreadPoolExecutor(max_workers=len(wave_batches)) as executor:
-                wave_results = list(executor.map(bind_startup_trace(_run_one), zip(wave_indices, wave_batches)))
+                wave_tasks = zip(wave_indices, wave_windows, wave_batches, strict=True)
+                wave_results = list(executor.map(bind_startup_trace(_run_one), wave_tasks))
 
             for i, (start, end), batch, result in zip(wave_indices, wave_windows, wave_batches, wave_results):
                 source_offsets.append(end)

@@ -42,6 +42,7 @@ from generation_checkpoint_shards import (
 from utils import file_lock, atomic_json_write
 from review_startup import record_failure, get_safe_file_name, get_safe_error
 from bracket_roles import BRACKET_ROLE_FIELD
+from sara_pov_context import REVIEW_POV_RULE, get_saved_row_narrators
 from voice_config_store import get_voice_config_write_options
 
 from cliff_review_source_order import (
@@ -254,6 +255,10 @@ def get_completed_review_fingerprint(config, llm_config, params, args, client, m
     # books never resume or reuse a pre-fix checkpoint/receipt (#2989).
     if _has_bracket_role_entries(entries):
         identity['review_bracket_role_rule'] = REVIEW_BRACKET_ROLE_RULE
+    # The same for section narrators (#4258). The rows themselves are bound by
+    # the source digest, as a bracket role is.
+    if get_saved_row_narrators(entries) is not None:
+        identity['review_pov_rule'] = REVIEW_POV_RULE
     if prompt_language_pack is not None:
         identity[PROMPT_LANGUAGE_PACK_KEY] = prompt_language_pack
     if not legacy:

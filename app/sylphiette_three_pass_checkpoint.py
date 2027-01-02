@@ -21,7 +21,8 @@ from pathlib import Path
 from llm_provider import get_run_fingerprint_identity
 from bracket_roles import MODEL_SYSTEM_KEY, is_model_system_allowed
 from default_prompts import load_segment_prompts, load_attribute_prompts, load_instruct_prompts
-from narrator_prompt import add_narrator_prior, normalize_narrator_name
+from narrator_prompt import add_narrator_prior, normalize_narrator_name, replace_narrator_prior
+from sara_pov_context import get_pov_identity_fields
 from pass_quality import (
     get_checkpoint_segment_cut,
     is_completed_prefix_matching,
@@ -33,6 +34,8 @@ from roxy_checkpoint_prefix import has_impossible_compact_rows, has_required_llm
 from language_prompt_packs import (
     PROMPT_LANGUAGE_KEY,
     PROMPT_LANGUAGE_PACK_KEY,
+    append_step2_pack,
+    get_language_pack,
     get_language_pack_fingerprint,
     resolve_active_language_pack,
 )
@@ -346,7 +349,7 @@ def three_pass_fingerprint(source_text, model_name, chunk_size, params=None,
                            attribution_votes=1, vote_temperature=0.3,
                            first_person_narrator=None, speaker_traits=False,
                            attribute_target_chars=0, instruct_target_chars=0, instruct_context_chars=0,
-                           keep_scope="line"):
+                           keep_scope="line", pov_map=None):
     digest = hashlib.sha256(source_text.encode("utf-8")).hexdigest()
     # Keep the override in the aggregate hash and expose it for workers that
     # must verify an admitted fingerprint before loading the saved progress.
@@ -392,6 +395,8 @@ def three_pass_fingerprint(source_text, model_name, chunk_size, params=None,
         **({"attribute_prompt_texts": attribute_prompt_texts} if attribute_prompt_texts else {}),
         # a supplied cast changes pass 2's roster and its name check
         **({"cast_sha256": cast_sha256} if cast_sha256 else {}),
+        # Only with section narrators (#4258), so a book without them resumes.
+        **get_pov_identity_fields(pov_map, source_text),
         "default_prompts_sha256": hashlib.sha256("\n".join(
             sum((list(load_segment_prompts()), list(load_attribute_prompts()),
                  list(load_instruct_prompts())), [])).encode("utf-8")).hexdigest(),
@@ -476,6 +481,19 @@ def get_attribution_prompt_params(params, variant, texts, narrator):
         return copy_run_params(params, attribute_system_prompt=texts.get("system") or None,
                                attribute_user_prompt_template=texts.get("user") or None), texts
     return params, texts
+
+
+def get_section_attribution_prompt(params, variant, texts, book_narrator, section_narrator):
+    """The Step 2 system prompt for a section that the book's narrator does not tell (#4258).
+
+    `params` and `texts` are the run's own, after get_attribution_prompt_params."""
+    from attribution_prompt_variants import builtin_texts
+    shared = params.system_prompt if not texts and variant in (None, "default") else None
+    system = (texts or {}).get("system") or params.attribute_system_prompt or shared
+    if not system:
+        system = append_step2_pack(builtin_texts(variant or "default")["system"],
+                                   get_language_pack(params.prompt_language))
+    return replace_narrator_prior(system, book_narrator, section_narrator)
 
 
 def get_native_three_pass_fingerprint(source_text, model_name, chunk_size, params, settings, *,

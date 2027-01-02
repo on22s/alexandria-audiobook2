@@ -3240,6 +3240,15 @@
             "title": "Literal Source Preserving",
             "type": "boolean"
           },
+          "pov_map": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pov Map"
+          },
           "start_over": {
             "default": false,
             "title": "Start Over",
@@ -12723,6 +12732,45 @@
           }
         },
         "summary": "Generate Script Pause"
+      }
+    },
+    "/api/generate_script/pov_sections": {
+      "get": {
+        "description": "List the sections of the active book that a pov_map can name.",
+        "operationId": "get_pov_sections_endpoint_api_generate_script_pov_sections_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "strip_front_matter",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Strip Front Matter",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Pov Sections Endpoint"
       }
     },
     "/api/generate_script/preflight": {

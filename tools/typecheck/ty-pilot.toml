@@ -429,6 +429,7 @@ include = [
     "app/run_spec_receipt.py",
     "app/runtime_estimate.py",
     "app/runtime_info.py",
+    "app/sara_pov_context.py",
     "app/scene_breaks.py",
     "app/script_preflight.py",
     "app/script_recovery_facts.py",

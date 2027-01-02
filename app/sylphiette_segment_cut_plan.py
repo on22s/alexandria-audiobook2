@@ -40,6 +40,8 @@ from quotation_style import get_book_style, is_book_style, QUOTATION_STYLE_KEY
 from lmstudio_settings import TokenBudgetError
 from utils import get_runtime_data_dir
 from review_startup import get_path_free_text, get_safe_file_name
+from narrator_prompt import normalize_narrator_name, replace_narrator_prior
+from sara_pov_context import get_pov_sections, get_row_narrators, iter_pov_batches
 
 from sylphiette_three_pass_settings import (
     BATCH_SIZE,
@@ -1178,13 +1180,16 @@ def iter_planned_attribute_requests(source_text, predicted_entries, params, *,
                                     cast=None, narrator=None, variant="default",
                                     texts=None, attribute_batch_size=BATCH_SIZE,
                                     attribute_context_chars=0, attribute_target_chars=0,
-                                    speaker_traits=False, check_only=False):
+                                    speaker_traits=False, check_only=False, pov_map=None):
     """Yield (system_prompt, user_prompt, output_tokens) for Pass 2 preflight,
     or check singleton admission when check_only=True (shared by preflight and planner)."""
+    book_narrator = normalize_narrator_name(narrator) or None
     resolved = [get_deterministic_named_entry(entry, cast) for entry in predicted_entries]
     initial_names = build_roster((entry for entry in resolved if entry is not None), source_text)
-    established = get_seeded_attribution_roster(initial_names, cast, narrator)
+    established = get_seeded_attribution_roster(initial_names, cast, book_narrator)
     estimated_roster = established
+    sections = get_pov_sections(pov_map, source_text)
+    row_narrators = get_row_narrators(predicted_entries, source_text, sections, book_narrator) if sections else None
     narrator_indices = {index for index, entry in enumerate(resolved)
                         if entry is not None and (entry["speaker"] == "NARRATOR"
                                                   or is_bracket_system_row(entry))}
@@ -1205,6 +1210,17 @@ def iter_planned_attribute_requests(source_text, predicted_entries, params, *,
             estimated_roster if roster is None else roster,
             contexts, surround, variant, texts, cast)
 
+    def build_planned_section(current, roster=None):
+        """The request of build_planned_attribute, for the narrator of these rows (#4258)."""
+        system_prompt, user_prompt = build_planned_attribute(current, roster=roster)
+        section_narrator = row_narrators[current[0][0]] if row_narrators else book_narrator
+        if section_narrator == book_narrator:
+            return system_prompt, user_prompt
+        base_roster = estimated_roster if roster is None else roster
+        _, user_prompt = build_planned_attribute(
+            current, roster=get_seeded_attribution_roster(base_roster, None, section_narrator))
+        return replace_narrator_prior(system_prompt, book_narrator, section_narrator), user_prompt
+
     if check_only:
         singleton_output = max(256, output_per_entry)
         exact_default_template = (
@@ -1212,6 +1228,7 @@ def iter_planned_attribute_requests(source_text, predicted_entries, params, *,
             and not texts
             and not params.attribute_user_prompt_template
             and not params.user_prompt_template
+            and row_narrators is None
         )
         n_entries = len(predicted_entries)
         text_jlen_cache = {}
@@ -1234,12 +1251,13 @@ def iter_planned_attribute_requests(source_text, predicted_entries, params, *,
             return val
 
         best_candidate = None
-        for indexed_batch in iter_unique_entry_batches(predicted_entries, attribute_batch_size, attribute_target_chars):
+        for indexed_batch in iter_pov_batches(iter_unique_entry_batches(
+                predicted_entries, attribute_batch_size, attribute_target_chars), row_narrators):
             if any(resolved[index] is None for index, _ in indexed_batch):
                 pending = get_attribute_pending_entries(indexed_batch, resolved, narrator_indices, [])
                 if not exact_default_template:
                     for index, entry in pending:
-                        system_prompt, user_prompt = build_planned_attribute([(index, entry)], roster=estimated_roster)
+                        system_prompt, user_prompt = build_planned_section([(index, entry)], roster=estimated_roster)
                         if not does_request_fit_context(system_prompt, user_prompt, params, singleton_output,
                                                         allow_retry_growth=True):
                             raise TokenBudgetError("One attribute entry plus context/output does not fit; reduce extra context or use a capable endpoint.")
@@ -1275,7 +1293,8 @@ def iter_planned_attribute_requests(source_text, predicted_entries, params, *,
                 raise TokenBudgetError("One attribute entry plus context/output does not fit; reduce extra context or use a capable endpoint.")
         return
 
-    for indexed_batch in iter_unique_entry_batches(predicted_entries, attribute_batch_size, attribute_target_chars):
+    for indexed_batch in iter_pov_batches(iter_unique_entry_batches(
+            predicted_entries, attribute_batch_size, attribute_target_chars), row_narrators):
         if any(resolved[index] is None for index, _ in indexed_batch):
             # The worker retains deterministic narration as evidence in an
             # attribution window. Use the seeded roster on the first request.
@@ -1283,7 +1302,7 @@ def iter_planned_attribute_requests(source_text, predicted_entries, params, *,
             work = [pending]
             while work:
                 current = work.pop(0)
-                system_prompt, user_prompt = build_planned_attribute(current)
+                system_prompt, user_prompt = build_planned_section(current)
                 output_tokens = max(256, output_per_entry * len(current))
                 if not does_request_fit_context(system_prompt, user_prompt, params, output_tokens,
                                                 allow_retry_growth=True):

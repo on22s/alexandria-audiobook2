@@ -281,12 +281,12 @@ def get_cast_names(speakers, alias_groups):
     return CastNames(speakers, alias_groups)
 
 
-def get_genders(rows, speakers, names):
+def get_genders(rows, speakers, names, *, teller_excluded=()):
     """-> ({person: "he"/"she"}, the first-person teller or None), from titles and the book's own tags."""
     votes = defaultdict(Counter)
     for row in rows:
         tag = (row["tag"] or "").lower()
-        if tag in ("he", "she", "i"):
+        if tag in ("he", "she") or (tag == "i" and row["index"] not in teller_excluded):
             votes[speakers[row["index"]]][tag] += 1
     genders = {}
     for person, titles in names.titles.items():
@@ -336,21 +336,26 @@ def read_tag(tag, speaker, names, genders, teller):
     return "against", next(iter(people)) if len(people) == 1 else None
 
 
-def find_turn_slips(page, speakers, alias_groups=(), narrator=None):
+def find_turn_slips(page, speakers, alias_groups=(), narrator=None, *, teller_excluded=()):
     """Compare one speaker per entry with the page.
 
     -> {"speakers", "cues": {entry index: set of cue names}, "anchors": entry indexes, "names", and
     the rules "read" and "is_brought_in"}.
     `narrator` is the first-person teller the user named; without one the book's own "I said" tags decide.
+    `teller_excluded` are the entries that somebody else tells (#4258): "I" is not the teller there.
     """
     rows, cues, anchors = page["rows"], defaultdict(set), set()
+    excluded = frozenset(teller_excluded)
     groups = tuple(tuple(group) for group in alias_groups or ())
     names = get_cast_names(frozenset(speakers[row["index"]] for row in rows), groups)
-    genders, teller = get_genders(rows, speakers, names)
+    genders, teller = get_genders(rows, speakers, names, teller_excluded=excluded)
     teller = next((person for person, forms in names.forms.items() if narrator in forms), teller)
 
+    def get_teller(k):
+        return None if rows[k]["index"] in excluded else teller
+
     def read(k, speaker):
-        return read_tag(rows[k]["tag"], speaker, names, genders, teller)
+        return read_tag(rows[k]["tag"], speaker, names, genders, get_teller(k))
 
     def is_brought_in(k, speaker, other):
         """Does the narration next to the row speak first of `speaker` and not of `other`? "Nita turned." does."""
@@ -358,7 +363,7 @@ def find_turn_slips(page, speakers, alias_groups=(), narrator=None):
         for text in ([row["beat"]] if row["lead_words"] <= BEAT_WORDS else []) + [row["tail"]] * (row["tag"] is None):
             for word in (match.group(0) for match in _PERSON.finditer(text)):
                 if word.lower() in ("he", "she", "i"):
-                    known = [read_tag(word, who, names, genders, teller)[0] in ("own", "fits") for who in (speaker, other)]
+                    known = [read_tag(word, who, names, genders, get_teller(k))[0] in ("own", "fits") for who in (speaker, other)]
                 else:
                     people = names.get_people(word)
                     known = [who in people for who in (speaker, other)] if people else None
@@ -397,7 +402,7 @@ def find_turn_slips(page, speakers, alias_groups=(), narrator=None):
             for index, verdict in zip(indexes, verdicts, strict=True):
                 if verdict == "against":
                     cues[index].add("tag")
-            likely = [read_tag(rows[k]["likely"], get_speaker(k), names, genders, teller)[0] for k in unit]
+            likely = [read_tag(rows[k]["likely"], get_speaker(k), names, genders, get_teller(k))[0] for k in unit]
             if "own" in verdicts + likely and len({get_speaker(k) for k in unit}) == 1:
                 anchors.update(indexes)
         for unit, following in pairwise(chain):
@@ -409,7 +414,7 @@ def find_turn_slips(page, speakers, alias_groups=(), narrator=None):
                     cues[rows[k]["index"]].add("bounce")
     return {"speakers": speakers, "cues": dict(cues), "anchors": anchors, "read": read,
             "is_brought_in": is_brought_in, "names": names, "genders": genders, "teller": teller,
-            "alias_groups": groups, "narrator": narrator}
+            "alias_groups": groups, "narrator": narrator, "teller_excluded": excluded}
 
 
 def is_joined(before, row):
@@ -506,7 +511,8 @@ def _resolve_split_repairs(page, found, alias_groups=(), narrator=None):
             break
         repairs.update(step)
         repaired = [step.get(index, speaker) for index, speaker in enumerate(current["speakers"])]
-        current = find_turn_slips(page, repaired, alias_groups, narrator)
+        current = find_turn_slips(page, repaired, alias_groups, narrator,
+                                  teller_excluded=found.get("teller_excluded", ()))
     return repairs, current
 
 
@@ -713,19 +719,21 @@ def get_checked_speakers(page, found, piece, answer, roster, alias_groups=(), na
             trial[index] = who
     if trial == found["speakers"]:
         return found
-    after = find_turn_slips(page, trial, alias_groups, narrator)
+    after = find_turn_slips(page, trial, alias_groups, narrator,
+                            teller_excluded=found.get("teller_excluded", ()))
     if _introduces_forbidden_contradiction(page, found, after, piece):
         return found
     return after if count_contradictions(page, after, piece) < count_contradictions(page, found, piece) else found
 
 
-def build_recheck_plan(entries, speakers, source, settled=(), alias_groups=(), narrator=None, *, asks=True):
+def build_recheck_plan(entries, speakers, source, settled=(), alias_groups=(), narrator=None, *,
+                       asks=True, teller_excluded=()):
     """Read the page, repair what its tags settle, and cut the rest into slices (none if nothing may be asked).
 
     -> {"page", "found" (after the repairs), "repairs": {entry index: speaker}, "slices"}.
     """
     page = build_page(entries, source, settled)
-    found = find_turn_slips(page, list(speakers), alias_groups, narrator)
+    found = find_turn_slips(page, list(speakers), alias_groups, narrator, teller_excluded=teller_excluded)
     repairs, found = _resolve_split_repairs(page, found, found["alias_groups"], found["narrator"])
     return {"page": page, "found": found, "repairs": repairs,
             "slices": build_slices(page, found) if asks else []}

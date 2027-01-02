@@ -69,7 +69,8 @@ PATH_WORDS = re.compile(
 )
 # Plain reads that PATH_WORDS would exclude by their path alone ("generat"); the
 # scan still applies to them. score2's red team fuzzed both with no guard refusal.
-PATH_WORD_EXCEPTIONS = {"GET /api/generate_script/bracket_roles", "GET /api/generate_script/preflight/{job_id}"}
+PATH_WORD_EXCEPTIONS = {"GET /api/generate_script/bracket_roles", "GET /api/generate_script/pov_sections",
+                        "GET /api/generate_script/preflight/{job_id}"}
 # Plain reads whose handler mentions a risky name only in a branch they never take.
 # The runtime guard still refuses the risky branch if one is ever taken.
 SAFE_GETS = {"/api/config", "/api/sound_design/candidates"}

@@ -143,8 +143,8 @@ def check_script_routes(direct, registered):
     direct = list(walk_registrations(direct))
     registered = list(walk_registrations(registered))
     keys = {(row['path'], method) for row in direct for method in row['methods']}
-    if len(direct) != 69 or len(keys) != 69 or any(len(row['methods']) != 1 for row in direct):
-        raise AssertionError('Expected 69 distinct script routes')
+    if len(direct) != 70 or len(keys) != 70 or any(len(row['methods']) != 1 for row in direct):
+        raise AssertionError('Expected 70 distinct script routes')
     # A plain route can shadow an operation even if it also serves other
     # methods. Check extra registrations of a script handler at other paths.
     handlers = {row['route'].endpoint for row in direct}
@@ -496,7 +496,7 @@ class RefactorSafetyTests(unittest.TestCase):
                    for row in registered]
         with self.assertRaisesRegex(AssertionError, 'registration'):
             check_script_routes(direct, changed)
-        with self.assertRaisesRegex(AssertionError, '69 distinct'):
+        with self.assertRaisesRegex(AssertionError, '70 distinct'):
             check_script_routes([*direct[:-1], direct[0]], registered)
         with self.assertRaisesRegex(AssertionError, 'registration'):
             check_script_routes(direct, [row for row in registered if get_operation(row) != get_operation(direct[0])])

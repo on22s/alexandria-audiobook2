@@ -588,13 +588,20 @@ def make_provider(variant, alias_groups=None, texts=None):
     run_id = uuid.uuid4().hex
     memory: dict[str, Any] = {"previous": [], "summary": "", "tail": []}
     hold_depth = 0
+    section_system = None
+
+    def apply_section_system(system):
+        """Use this system prompt from now on; None returns to the run's own (#4258)."""
+        nonlocal section_system
+        section_system = system
 
     def build_request(frozen_batch, params, roster=None, neighbor_contexts=None,
                       surround=None, roster_traits=None):
         """Preview the exact next request, including this run's rolling memory."""
         return build_variant_request(
             variant, frozen_batch, params, roster, alias_groups, neighbor_contexts,
-            surround, memory, texts, roster_traits)
+            surround, memory, texts if section_system is None else {**(texts or {}), "system": section_system},
+            roster_traits)
 
     def remember_speakers(frozen_batch, ordered):
         """Keep the whole accepted passage, including speakers settled before the call."""
@@ -735,6 +742,7 @@ def make_provider(variant, alias_groups=None, texts=None):
     entries_provider.commit_memory = commit_memory
     entries_provider.variant = variant
     entries_provider.build_request = build_request
+    entries_provider.apply_section_system = apply_section_system
     return entries_provider
 
 

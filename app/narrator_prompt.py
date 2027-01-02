@@ -54,16 +54,33 @@ def is_narrator_attested(name, source_text, minimum=3):
     return len(re.findall(pattern, source.upper())) >= minimum
 
 
-def add_narrator_prior(base_system, narrator):
-    """Return the attribution prompt with book-level narrator metadata."""
+def get_narrator_prior(narrator, scope="book"):
+    """The prompt text for a first-person narrator; empty without one.
+
+    `scope` is "section" for a chapter that another character tells (#4258)."""
     narrator = get_valid_narrator_name(narrator)
     if narrator is None:
-        return base_system
-    return base_system.rstrip() + (
-        f"\n\nThis book is narrated in the first person by {narrator}. The "
+        return ""
+    return (
+        f"\n\nThis {scope} is narrated in the first person by {narrator}. The "
         f"narration is {narrator}'s own voice, so lines of interior thought or "
         f"unmarked commentary are usually {narrator} speaking. Other characters "
         f"are normally introduced by name or by who is being addressed.")
+
+
+def add_narrator_prior(base_system, narrator):
+    """Return the attribution prompt with book-level narrator metadata."""
+    prior = get_narrator_prior(narrator)
+    return base_system.rstrip() + prior if prior else base_system
+
+
+def replace_narrator_prior(system, book_narrator, section_narrator):
+    """Return the prompt for a section whose narrator is not the book's (#4258)."""
+    book_prior = get_narrator_prior(book_narrator)
+    section_prior = get_narrator_prior(section_narrator, "section")
+    if book_prior and book_prior in system:
+        return system.replace(book_prior, section_prior)
+    return system.rstrip() + section_prior if section_prior else system
 
 
 def add_first_person_awareness(base_system):
