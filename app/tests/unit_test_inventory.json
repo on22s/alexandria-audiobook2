@@ -28602,6 +28602,15 @@
     , "tests.test_shipping_readiness_cohort.ShippingCohortTests.test_incomplete_duplicate_or_unmatched_rows_refuse_without_overwriting_output"
     , "tests.test_shipping_readiness_cohort.ShippingCohortTests.test_one_complete_run_remains_usable_without_selector"
   ]
+  , "test_sieg_chunk_analysis": [
+    "tests.test_sieg_chunk_analysis.ChunkAnalysisTests.test_cache_retains_the_original_carry"
+    , "tests.test_sieg_chunk_analysis.ChunkAnalysisTests.test_every_field_has_a_typed_default_and_round_trips"
+    , "tests.test_sieg_chunk_analysis.ChunkAnalysisTests.test_frozen_rows_and_detached_legacy_reads"
+    , "tests.test_sieg_chunk_analysis.ChunkAnalysisTests.test_nested_inputs_and_legacy_copies_cannot_change_a_reading"
+    , "tests.test_sieg_chunk_analysis.ChunkAnalysisTests.test_older_readings_and_pause_overrides"
+    , "tests.test_sieg_chunk_analysis.ChunkAnalysisTests.test_typos_fail_at_attribute_constructor_and_mapping_boundaries"
+    , "tests.test_sieg_chunk_analysis.ChunkAnalysisTests.test_uses_shared_hypothesis_profile"
+  ]
   , "test_sign_context": [
     "tests.test_sign_context.SavedBreakLayoutTests.test_a_persona_state_is_found_in_takes_with_struck_words"
     , "tests.test_sign_context.SavedBreakLayoutTests.test_a_persona_state_is_found_in_the_former_takes"

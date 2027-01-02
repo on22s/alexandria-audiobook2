@@ -3,6 +3,7 @@
 Extracted from :mod:`script_preflight` (#4261).
 """
 
+from sieg_chunk_analysis import as_chunk_analysis
 import difflib
 import re
 from collections import Counter
@@ -129,7 +130,9 @@ def _iter_seam_source_terms(source_text, quote_analysis):
         yield match.group(1)
     for match in _QUOTED_TERM.finditer(str(source_text or "")):
         yield match.group(1)
-    for region in (quote_analysis or {}).get("regions", []):
+    if not quote_analysis:
+        return
+    for region in as_chunk_analysis(quote_analysis).regions:
         if region.get("quote_role") and region.get("type") == "NARRATOR":
             yield region.get("text")
 

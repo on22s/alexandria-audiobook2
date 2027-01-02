@@ -17,6 +17,7 @@ verbatim and quoted-thought/mimicry contracts.
 
 from __future__ import annotations
 
+from sieg_chunk_analysis import as_chunk_analysis
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -1510,7 +1511,7 @@ def uses_american_copy_payload(
     """
     if not getattr(params, "quotation_style", None):
         return False
-    marks = (quote_analysis or {}).get("marks")
+    marks = as_chunk_analysis(quote_analysis).marks if quote_analysis else None
     if marks is None or marks.copy == marks.text:
         return False
     if payload_text is None:

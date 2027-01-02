@@ -799,10 +799,11 @@ def _get_lexical_speech_ranges(text, normalized_source, raw_offsets, quoted):
     """Locate consecutive spoken regions without guessing across missing text."""
     # pass_quality imports this module for the shared quote and tag rules.
     from pass_quality import analyze_outer_quote_regions
+    from sieg_chunk_analysis import as_chunk_analysis
 
     cursor = 0
     start = None
-    for region in analyze_outer_quote_regions(text)["regions"]:
+    for region in as_chunk_analysis(analyze_outer_quote_regions(text)).region_rows():
         needle = _normalize(region["text"])
         if not needle:
             continue

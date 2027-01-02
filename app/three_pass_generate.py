@@ -1122,7 +1122,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
     # The quotes Auto's parse gate left to the Step 1 model (#2625), for the manifest.
     quote_abstentions = [{"chunk": index + 1, **abstention}
                          for index, analysis in enumerate(quote_analyses)
-                         for abstention in analysis.get("auto_quote_abstentions", ())]
+                         for abstention in analysis.auto_quote_abstentions]
     fingerprint_settings = {
         "attribute_batch_size": attribute_batch_size, "attribute_context_chars": attribute_context_chars,
         "attribute_target_chars": attribute_target_chars, "instruct_target_chars": instruct_target_chars,
@@ -1586,7 +1586,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                                            # first model chunk gets the thinking room
                                            # the attempt before it showed.
                                            attempt_observer=observe_reasoning)
-        if abstained := Counter(item["reason"] for item in quote_analyses[i].get("auto_quote_abstentions", ())):
+        if abstained := Counter(item["reason"] for item in quote_analyses[i].auto_quote_abstentions):
             print(f"Step 1: chunk {i + 1}: Auto left {sum(abstained.values())} quote(s) to the Step 1 model "
                   f"(parse gate: {', '.join(f'{reason} {count}' for reason, count in sorted(abstained.items()))})",
                   flush=True)
@@ -1663,9 +1663,9 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                 "pass": "segment", "chunk": i + 1, "chunks_total": len(chunks),
                 "source": chunks[i],
                 **({MODEL_SYSTEM_KEY: True} if is_model_system_allowed(params) else {}),
-                **({"html_hints": lines} if (lines := quote_analyses[i].get("html_hints")) else {}),
+                **({"html_hints": lines} if (lines := list(quote_analyses[i].html_hints)) else {}),
                 **({"auto_quote_roles": True} if get_segment_auto_quote_policy(params)
-                   and quote_analyses[i].get("auto_quote_spans") else {}),
+                   and quote_analyses[i].auto_quote_spans else {}),
                 "quoted_must_be_spoken": params.quoted_must_be_spoken,
                 "unquoted_must_be_narrator": params.unquoted_must_be_narrator,
                 **details})

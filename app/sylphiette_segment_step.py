@@ -10,6 +10,7 @@ from run_spec_receipt import CHECKPOINT_DIGEST
 import re
 from collections.abc import Mapping
 from dataclasses import replace
+from sieg_chunk_analysis import ChunkAnalysis, as_chunk_analysis
 from llm_provider import apply_script_split_policy
 from chunk_quality import is_segment_near_miss
 from generate_script import (
@@ -49,7 +50,6 @@ from pass_quality import (
     get_earlier_quote_analysis,
     get_lexical_question,
     get_unasked_analysis,
-    UNCLOSED_REGIONS_KEY,
     is_segment_quality_accepted,
     validate_segment_for_controls,
     is_turn_after_pause,
@@ -171,11 +171,12 @@ def get_question_params(chunk, params, analysis):
     return params, analysis
 
 
-def get_segment_analysis(chunk, params, analysis=None):
+def get_segment_analysis(chunk, params, analysis=None) -> ChunkAnalysis:
     """Include bracket context on standalone attempts as well as book runs."""
+    analysis = as_chunk_analysis(analysis) if analysis else None
     roles = getattr(params, "bracket_roles", None)
     if (roles and roles.get("angle", "narration") != "narration" and "<" in chunk
-            and "html_lines" not in (analysis or {}) and not (analysis or {}).get("initial_depth")):
+            and (not analysis or analysis.html_lines is None and not analysis.initial_depth)):
         return next(iter_chunk_quote_analyses([chunk], auto_quote_roles=get_segment_auto_quote_policy(params),
                                               bracket_roles=roles, style=params.quotation_style))
     return analysis or next(iter_chunk_quote_analyses(
@@ -187,7 +188,7 @@ def apply_segment_gate_controls(system_prompt, params, *, chunk=None, quote_anal
     if chunk and getattr(params, "bracket_roles", None):
         quote_analysis = get_segment_analysis(chunk, params, quote_analysis)
     prompt = get_quote_gate_prompt(system_prompt, params, chunk=chunk, quote_analysis=quote_analysis)
-    return prompt + get_html_hint_prompt((quote_analysis or {}).get("html_hints")) + get_model_system_prompt(params)
+    return prompt + get_html_hint_prompt(as_chunk_analysis(quote_analysis).html_hints if quote_analysis else ()) + get_model_system_prompt(params)
 
 
 def get_quote_gate_prompt(system_prompt, params, *, chunk=None, quote_analysis=None):
@@ -195,7 +196,8 @@ def get_quote_gate_prompt(system_prompt, params, *, chunk=None, quote_analysis=N
     if chunk and get_segment_auto_quote_policy(params):
         analysis = quote_analysis or next(iter_chunk_quote_analyses(
             [chunk], auto_quote_roles=params.auto_quote_roles, style=params.quotation_style))
-        if analysis.get("auto_quote_spans"):
+        analysis = as_chunk_analysis(analysis)
+        if analysis.auto_quote_spans or analysis.reserve_auto_note:
             return get_auto_segment_prompt(system_prompt)
     if params.quoted_must_be_spoken and params.unquoted_must_be_narrator:
         return system_prompt
@@ -214,11 +216,12 @@ def get_quote_gate_prompt(system_prompt, params, *, chunk=None, quote_analysis=N
 
 def get_segment_user_prompt(prompt, analysis):
     """Keep reference text outside the target, including for custom templates."""
-    tail = (analysis or {}).get("previous_quote_tail")
-    if not tail:
+    analysis = as_chunk_analysis(analysis) if analysis else None
+    tail = analysis.previous_quote_tail if analysis else None
+    if not analysis or not tail:
         return prompt
     guidance = ("The text may continue it or resume narration after a missing closing mark."
-                if analysis.get("unmarked_start") else "The text continues it.")
+                if analysis.unmarked_start else "The text continues it.")
     return (f"The previous passage ended inside a quotation. {guidance} Use this previous ending "
             "only for context. Do not return it.\n" + tail + "\n\n" + prompt)
 
@@ -294,19 +297,19 @@ def _strip_kept_speech_marks(chunk, entries, reading):
     too, and no speech follows directly. A last mark that can be an apostrophe stays, because the closer can be lost.
     """
     openers, closers, open_ends, open_ranges = set(), set(), {}, []
-    for start, end, reopened in reading.get("single_speeches", ()):
+    for start, end, reopened in reading.single_speeches:
         openers.update((start, *reopened))
         closers.add(end)
-    for start, stop, ends, runs_on, _ in reading.get("open_single_ranges", ()):
+    for start, stop, ends, runs_on, _ in reading.open_single_ranges:
         openers.add(start)
         open_ranges.append((start, stop - 1))
         if runs_on and ends and not chunk[ends[-1] + 1:stop].strip() and is_apostrophe_shaped(chunk, ends[-1]):
             ends = ends[:-1]
         open_ends.update(dict.fromkeys(ends, start))
-    get_reach = get_range_reach((start, end) for start, end, _ in reading.get("single_speeches", ()))
+    get_reach = get_range_reach((start, end) for start, end, _ in reading.single_speeches)
     get_open_reach = get_range_reach(open_ranges)
     later = {}
-    for start, end, reopened in reading.get("outer_quote_pairs", ()):
+    for start, end, reopened in reading.outer_quote_pairs:
         # A quotation inside a longer speech keeps its marks.
         if not is_nonverbal_text(chunk[start + 1:end]) and start >= get_reach(start + 1):
             if start < get_open_reach(start + 1):
@@ -346,7 +349,7 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
     the segment repair transform, the segment fidelity gate (optionally wrapped),
     and trigram-only near-miss capture. Callers build sys_prompt/user_prompt so
     the two paths can't diverge in how they invoke the gate (findings #10, #11)."""
-    marks, first_analysis = (quote_analysis or {}).get("marks"), quote_analysis
+    marks, first_analysis = quote_analysis.marks if quote_analysis else None, quote_analysis
     if validate is None:
         validate = lambda entries: validate_segment_for_params(
             chunk, entries, params, quote_analysis=quote_analysis)
@@ -383,7 +386,7 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
         if not marks:
             return repair_rows(entries)
         chunk, rows, quote_analysis = get_marks_reading(chunk, entries, first_analysis)
-        if quote_analysis.get("wrong_speech_end"):
+        if quote_analysis.wrong_speech_end:
             return {"entries": entries, "changes": []}  # Without its marks this reply would look like a right one.
         repaired = repair_rows(rows)
         repaired.setdefault("changes", []).extend(
@@ -419,7 +422,7 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
         # A truthful model reply can keep the quotation marks on a modifier.
         # Splitting it mechanically would undo the source-grounded role decision.
         policy = get_segment_auto_quote_policy(params)
-        reading = quote_analysis or {}
+        reading = as_chunk_analysis(quote_analysis or {})
         if is_model_system_allowed(params):
             reading = get_system_quote_analysis(chunk, repaired["entries"], reading,
                                                 auto_quote_roles=policy)
@@ -428,29 +431,29 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
             repaired["entries"], stripped = _strip_kept_speech_marks(chunk, repaired["entries"], reading)
             repaired.setdefault("changes", []).extend(
                 {"entry_number": number, "code": "stripped_dialogue_delimiters"} for number in sorted(stripped))
-        spans = get_auto_quote_reply_spans(reading.get("system_masked_source", chunk), reading, policy)
+        spans = get_auto_quote_reply_spans((reading.system_masked_source or chunk), reading, policy)
         if spans and policy and matches_auto_quote_roles(
-                chunk, repaired["entries"], spans, reading.get("auto_quote_continuations", ())):
+                chunk, repaired["entries"], spans, reading.auto_quote_continuations):
             return repaired
         # A spoken row may still carry its outer marks beside a narrated
         # hint. Repair those marks without retyping the narrator's words.
-        keep_roles = (spans and is_attached_auto_quote_policy(policy)) or reading.get("html_attributes")
+        keep_roles = (spans and is_attached_auto_quote_policy(policy)) or reading.html_attributes
         if keep_roles and policy is not True:
             return repaired
-        adopted = [*((start, end) for _, start, end, _ in reading.get("adopted_single_quote_spans", ())),
-                   *((start, end) for start, end, *_ in (*reading.get("single_speeches", ()),
-                                                         *reading.get("open_single_ranges", ())))]
+        adopted = [*((start, end) for _, start, end, _ in reading.adopted_single_quote_spans),
+                   *((start, end) for start, end, *_ in (*reading.single_speeches,
+                                                         *reading.open_single_ranges))]
         # A narrator row can hold a credit and the lines beside it. Its quotation marks belong to the credit.
-        narrator_quote_ranges = list(reading.get("dash_credit_ranges", ()))
+        narrator_quote_ranges = list(reading.dash_credit_ranges)
         # Where a dash turn defers its roles, keep the model's exact narrator marks for validation.
-        if reading.get("unverified_dash"):
+        if reading.unverified_dash:
             narrator_quote_ranges.extend(dash_line_unverified_tails(chunk))
         narrator_quote_ranges.extend(
-            (start, end) for start, end, speech_first in reading.get("reply_ranges", ())
+            (start, end) for start, end, speech_first in reading.reply_ranges
             if not speech_first and chunk.startswith(("—", "–", "--"), start))
         narrator_marks = {at for start, end in narrator_quote_ranges for at in range(start, end)
                           if chunk[at] in QUOTE_MARKS or chunk[at] == "”"}
-        def find_source_span(text, start_at):
+        def find_source_span(text: str, start_at):
             """Locate the earliest match of `text` in `chunk` from `start_at`, across wrapped whitespace (#4779)."""
             parts = text.split()
             if not parts:
@@ -458,7 +461,7 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
             if len(parts) == 1:
                 at = chunk.find(text, start_at)
                 return (at, at + len(text)) if at >= 0 else None
-            found = re.compile(r"\s+".join(map(re.escape, parts))).search(chunk, start_at)
+            found = re.compile(r"\s+".join(re.escape(part) for part in parts)).search(chunk, start_at)
             return (found.start(), found.end()) if found else None
 
         cursor = 0
@@ -486,7 +489,7 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
                     # narrator row (merged or split at a legitimate boundary).
                     # Where Auto could not verify the marks, a split would only guess who speaks (#4250).
                     if (keeps_narrator_marks or is_displayed_object_narrator_row(chunk, text)
-                            or policy and reading.get("auto_quote_unverified")):
+                            or policy and reading.auto_quote_unverified):
                         quote_split.append(entry)
                         continue
                     parts, current, quoted, opener = [], [], False, None
@@ -534,9 +537,9 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
                 # Remove only the visible outer delimiter; the state-aware
                 # fidelity gate still rejects wrong typing or missing words.
                 text = str(entry.get("text") or "").strip()
-                if reading.get("initial_depth") and text.endswith(('”', '"', '」', '』')):
+                if reading.initial_depth and text.endswith(('”', '"', '」', '』')):
                     entry = {**entry, "text": text[:-1]}
-                elif reading.get("final_depth") and text.startswith(('“', '"', '「', '『')):
+                elif reading.final_depth and text.startswith(('“', '"', '「', '『')):
                     entry = {**entry, "text": text[1:]}
             quote_split.append(entry)
         repaired["entries"] = quote_split
@@ -568,7 +571,7 @@ def _reads_copy(step):
         else:
             options["params"] = params
         quote_analysis = get_segment_analysis(chunk, params, quote_analysis)
-        marks = quote_analysis.get("marks")
+        marks = quote_analysis.marks if quote_analysis else None
         if marks is None or chunk == marks.copy:
             return step(client, model_name, chunk, *args, quote_analysis=quote_analysis, **options)
         rows = step(client, model_name, marks.copy, *args, quote_analysis=quote_analysis, **options)
@@ -588,7 +591,7 @@ def segment_chunk(client, model_name, chunk, params, max_retries=4,
     (same mechanism call_llm_for_entries uses for single-pass). Returns [] on
     exhaustion."""
     quote_analysis = get_segment_analysis(chunk, params, quote_analysis)
-    marks = quote_analysis.get("marks")
+    marks = quote_analysis.marks if quote_analysis else None
     payload_text = marks.text if marks else chunk
     sys_prompt, usr_template = get_segment_request_prompts(
         params, chunk=chunk, quote_analysis=quote_analysis, payload_text=payload_text)
@@ -613,7 +616,7 @@ def segment_chunk(client, model_name, chunk, params, max_retries=4,
         max_retries, near_miss_sink, attempt_observer=observe,
         retry_decider=decide, quote_analysis=quote_analysis, piece_start=piece_start,
         validate=lambda candidate: _validate_segment_with_context(
-            chunk, candidate, params, quote_analysis, quote_analysis.get("previous_quote_tail"), ""))
+            chunk, candidate, params, quote_analysis, quote_analysis.previous_quote_tail, ""))
     if not entries and failure_sink is not None and attempts:
         failure_sink[:] = [set(attempts[-1].get("failure_codes") or [])]
     return entries
@@ -676,30 +679,30 @@ def is_single_quote_split_unvouched(analysis):
     adopt, or a single-quote range it could not resolve. Its regions may then
     call real speech narration, so "quotes" mode keeps them `quote_forced`
     (#2331 review 2/3) and Skip refuses to save them (#2700)."""
-    return bool(analysis.get("unadopted_single_quote_spans")
-                or analysis.get("uncertain_single_quoted_speech"))
+    return bool(analysis.unadopted_single_quote_spans
+                or analysis.uncertain_single_quoted_speech)
 
 
 def has_quote_boundaries(analysis):
     """True when the marks split the chunk at a boundary the segment gate can
     check: more than one region, or a quote open at either edge. Without one
     "quotes" mode keeps the marks' split `quote_forced`."""
-    return bool(not analysis.get("unverified_dash") and not analysis.get("unverified_quote_split")
-                and (len(analysis["regions"]) > 1 or analysis.get("initial_depth")
-                     or analysis.get("final_depth")))
+    return bool(not analysis.unverified_dash and not analysis.unverified_quote_split
+                and (len(analysis.regions) > 1 or analysis.initial_depth
+                     or analysis.final_depth))
 
 
 def is_speech_end_doubtful(analysis):
     """True when the book's marks allow more than one end for a speech of the chunk. Only a reply can settle that."""
-    marks = analysis.get("marks")
+    marks = analysis.marks
     return marks is not None and any(doubt.ends or doubt.is_lost for doubt in marks.doubts)
 
 
 def has_voiced_label(analysis):
     """True when the split of a chunk in the book's marks has a quotation as speech that a rule calls narration (a motto)."""
-    marks = analysis.get("marks")
+    marks = analysis.marks
     return marks is not None and any(role == "NARRATOR" and marks.copy[start] == "“"
-                                     for start, _, role in analysis.get("auto_quote_defaults", ()))
+                                     for start, _, role in analysis.auto_quote_defaults)
 
 
 def is_marks_split_unvouched(analysis):
@@ -708,12 +711,12 @@ def is_marks_split_unvouched(analysis):
     `quote_forced` because the split is ambiguous or a stray closer has
     left speech in narration. The gate pins an exact displayed object to
     its own partition."""
-    if analysis.get("unverified_quote_split"):
+    if analysis.unverified_quote_split:
         return True
     if is_single_quote_split_unvouched(analysis):
-        return not analysis.get("exact_displayed_object")
+        return not analysis.exact_displayed_object
     return not has_quote_boundaries(analysis) and any(
-        repair.get("code") == "ignored_unmatched_close_quote" for repair in analysis.get("repairs") or ())
+        repair.get("code") == "ignored_unmatched_close_quote" for repair in analysis.repairs or ())
 
 
 def quote_regions_decision(mode, chunk, analysis, quoted_must_be_spoken=True,
@@ -798,11 +801,12 @@ def _decide_quote_regions(mode, chunk, analysis, quoted_must_be_spoken, unquoted
                           *, title_context, auto_quote_roles):
     if mode == "llm":
         return None, None, "llm_mode"
-    if mode == "quotes" and (regions := analysis.get(UNCLOSED_REGIONS_KEY)):
-        return regions, QUOTE_FORCED, "unclosed_quote"
-    if marks := analysis.get("marks"):
+    analysis = as_chunk_analysis(analysis)
+    if mode == "quotes" and (regions := analysis.unclosed_quote_regions):
+        return [dict(row) for row in regions], QUOTE_FORCED, "unclosed_quote"
+    if marks := analysis.marks:
         chunk = marks.copy  # The regions and the roles of the analysis are those of the copy.
-    if mode != "quotes" and analysis.get("html_hints"):
+    if mode != "quotes" and analysis.html_hints:
         return None, None, "html_or_story"
     if mode == "auto" and not (quoted_must_be_spoken and unquoted_must_be_narrator):
         return None, None, "quote_gate_disabled"
@@ -810,8 +814,8 @@ def _decide_quote_regions(mode, chunk, analysis, quoted_must_be_spoken, unquoted
     spans, question = get_auto_role_question(chunk, analysis, policy) if policy else (None, None)
     if question:
         return None, None, question
-    if mode != "quotes" and (analysis.get("nested_single_quoted_speech")
-                             or analysis.get("uncertain_single_quoted_speech")):
+    if mode != "quotes" and (analysis.nested_single_quoted_speech
+                             or analysis.uncertain_single_quoted_speech):
         # Speech in another convention sits inside matched single-quoted
         # speech (#2331): those marks are inner speech, not this chunk's outer
         # convention, so they do not settle pass 1. Ask the model. The same is
@@ -827,7 +831,7 @@ def _decide_quote_regions(mode, chunk, analysis, quoted_must_be_spoken, unquoted
         # real speech narration, and an unresolved range is equally unvouched
         # for. "quotes" cannot ask a model, so keep what the marks say and
         # record it uncertified: abstain from certification (#2331 review 2/3).
-        regions = analysis["regions"]
+        regions = analysis.region_rows()
         if regions:
             # The fall-through would have run the gate and, when it failed,
             # logged why. Keep that telemetry even though the resolution is
@@ -843,13 +847,13 @@ def _decide_quote_regions(mode, chunk, analysis, quoted_must_be_spoken, unquoted
         if quoted_must_be_spoken and unquoted_must_be_narrator and (asked := get_lexical_question(chunk, analysis)):
             return None, None, asked[-1]
         analysis = classify_lexical_quote_regions(chunk, analysis, title_context=title_context)
-        if analysis.get("nested_single_quoted_speech") or analysis.get("uncertain_single_quoted_speech"):
+        if analysis.nested_single_quoted_speech or analysis.uncertain_single_quoted_speech:
             return None, None, "single_quoted_speech_uncertain"
-    regions = analysis["regions"]
-    html = analysis.get("html_lines")
+    regions = analysis.region_rows()
+    html = analysis.html_lines
     if (html and mode == "auto" and all(value == "markup" for value in html.values())
             and len(html) == sum(bool(line.strip()) for line in chunk.splitlines())
-            and not analysis.get("initial_depth") and not analysis.get("final_depth")
+            and not analysis.initial_depth and not analysis.final_depth
             and not has_quote_boundaries(analysis)):
         if validate_segment_quality(chunk, regions, quote_analysis=analysis)["passed"]:
             return regions, QUOTE_PRESEGMENTED, "html_markup"
@@ -867,9 +871,9 @@ def _decide_quote_regions(mode, chunk, analysis, quoted_must_be_spoken, unquoted
             # quote needed a role other than its default (#2735).
             reason = ("auto_quote_roles_agree" if spans else "auto_quote_roles_skipped_no_auto_quote_spans"
                       if policy else "segment_gate_passed")
-            return regions, (QUOTE_PRESEGMENTED_REPAIRED if analysis["repairs"]
+            return regions, (QUOTE_PRESEGMENTED_REPAIRED if analysis.repairs
                              else QUOTE_PRESEGMENTED_CONTINUATION
-                             if (analysis.get("initial_depth") or analysis.get("final_depth"))
+                             if (analysis.initial_depth or analysis.final_depth)
                              else QUOTE_PRESEGMENTED), reason
         if mode == "quotes":
             _report_quote_gate_not_met(quality)
@@ -878,9 +882,9 @@ def _decide_quote_regions(mode, chunk, analysis, quoted_must_be_spoken, unquoted
         reason = "no_quote_boundaries"
     if mode != "quotes":
         return None, None, reason
-    if regions := regions or analysis.get("tagged_single_regions"):
+    if regions := regions or [dict(row) for row in analysis.tagged_single_regions]:
         return regions, QUOTE_FORCED, reason
-    return [{"type": "SPOKEN" if analysis.get("initial_depth") else "NARRATOR",
+    return [{"type": "SPOKEN" if analysis.initial_depth else "NARRATOR",
              "text": chunk.strip()}], QUOTE_FORCED, reason
 
 
@@ -921,12 +925,14 @@ def _repair_split_join(parts, pieces, analysis, findings):
     """Reconcile slice-local decisions only where the parent can verify them."""
     repaired = []
     crossings = {f["entry_number"] for f in findings if f["code"] == "crosses_quote_boundary"}
-    pairs = {(a, b) for a, b, _ in analysis.get("outer_quote_pairs", ())}
+    analysis = as_chunk_analysis(analysis)
+    pairs = {(a, b) for a, b, _ in analysis.outer_quote_pairs}
     row_start = 0
     for part, (start, reading, rows) in zip(parts, pieces, strict=True):
         first = row_start + 1
         row_start += len(rows)
-        if analysis.get("auto_quote_spans") and not reading.get("auto_quote_spans"):
+        reading = as_chunk_analysis(reading)
+        if analysis.auto_quote_spans and not reading.auto_quote_spans:
             repaired.extend(_restore_split_dividers(part, rows))
             continue
         # An unpaired mark elsewhere can leave the parent with the ordinary
@@ -934,7 +940,7 @@ def _repair_split_join(parts, pieces, analysis, findings):
         # that follows it. Split only a unique, exact pair inside this child.
         for index, row in enumerate(rows, first):
             if index in crossings and row["type"] == "NARRATOR":
-                for a, b, role in reading.get("auto_quote_defaults", ()):
+                for a, b, role in reading.auto_quote_defaults:
                     if role != "SPOKEN" or (start + a, start + b) not in pairs:
                         continue
                     body = part[a + 1:b].strip()
@@ -955,12 +961,13 @@ def get_settled_marks_regions(chunk, analysis):
     There the gate refuses a voiced sign and a narrated `‘Stop!’ Bob said.`, so the marks' own regions can't stand when the
     model fails or the user skips the chunk. An open role keeps the default of its marks.
     """
-    regions = analysis.get("regions") or []
-    if "post_carry_start" not in analysis:
+    analysis = as_chunk_analysis(analysis)
+    regions = analysis.region_rows()
+    if analysis.post_carry_start is None:
         return regions
-    chunk = analysis["marks"].copy if analysis.get("marks") else chunk
+    chunk = analysis.marks.copy if analysis.marks else chunk
     rows, at = [], 0
-    continuations = analysis.get("auto_quote_continuations", ())
+    continuations = analysis.auto_quote_continuations
 
     def emit(spans):
         nonlocal at
@@ -1003,7 +1010,7 @@ def _get_marks_split(chunk, analysis, params):
         return []
     if params.segmentation == "lexical":
         analysis = classify_lexical_quote_regions(chunk, analysis)
-    elif analysis.get("auto_quote_marks_agree"):
+    elif analysis.auto_quote_marks_agree:
         # The marks settled this chunk before #2928. The reply check would ask for the marks inside a speech, which this split drops.
         analysis = get_earlier_quote_analysis(chunk, analysis)
     regions = get_settled_marks_regions(chunk, analysis)
@@ -1025,18 +1032,18 @@ def _does_segment_request_fit(chunk, analysis, params):
 def get_split_part_analyses(chunk, parts, quote_analysis, params):
     """Compute child quote analyses for a runtime or preflight chunk split (Rule 15)."""
     starts = (len(chunk) - len(chunk.lstrip()), len(chunk.rstrip()) - len(parts[1]))
-    marks = quote_analysis.get("marks")
+    marks = quote_analysis.marks if quote_analysis else None
     parts_marks = marks and [
         marks.get_part(start, start + len(part)) for part, start in zip(parts, starts, strict=True)
     ]
     analyses = list(iter_chunk_quote_analyses(
         parts, auto_quote_roles=get_segment_auto_quote_policy(params), style="", marks=parts_marks,
         bracket_roles=getattr(params, "bracket_roles", None),
-        initial_depth=quote_analysis.get("initial_depth", 0),
-        initial_outer_opener=quote_analysis.get("initial_outer_opener"),
-        allow_open_end=bool(quote_analysis.get("final_depth")),
+        initial_depth=quote_analysis.initial_depth,
+        initial_outer_opener=quote_analysis.initial_outer_opener,
+        allow_open_end=bool(quote_analysis.final_depth),
         unverified_parent=is_marks_split_unvouched(quote_analysis),
-        previous_tail=quote_analysis.get("previous_quote_tail", ""),
+        previous_tail=quote_analysis.previous_quote_tail,
         after_pause=is_turn_after_pause(quote_analysis)))
     return starts, analyses
 
@@ -1164,8 +1171,8 @@ def segment_chunk_adaptively(client, model_name, chunk, params,
         return entries
     # The marks settled a chunk that only a hint of #2928 sends here. Their split still stands when the model fails.
     # A chunk that is too long for one request is split first.
-    if (not presplit and (quote_analysis.get("initial_depth") or quote_analysis.get("final_depth")
-            or quote_analysis.get("auto_quote_marks_agree")
+    if (not presplit and (quote_analysis.initial_depth or quote_analysis.final_depth
+            or quote_analysis.auto_quote_marks_agree
             and _does_segment_request_fit(chunk, quote_analysis, params))):
         if regions := _get_marks_split(chunk, quote_analysis, params):
             _record_resolution(resolution_sink, "quote_continuation_fallback")
@@ -1467,7 +1474,7 @@ def segment_chunk_with_context(client, model_name, chunk, before, after, params,
     the output still covers ONLY the target chunk. Captures a trigram-only
     near-miss into near_miss_sink like the normal segment path. Returns
     [{type,text}] or []."""
-    marks = quote_analysis.get("marks")
+    marks = quote_analysis.marks if quote_analysis else None
     payload_text = marks.text if marks else chunk
     sys_prompt, _ = get_segment_request_prompts(
         params, chunk=chunk, quote_analysis=quote_analysis, payload_text=payload_text)

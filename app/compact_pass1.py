@@ -13,6 +13,7 @@ behavior. Experimental presets can replace instructions while code inserts the
 complete numbered source units. Requests go through generate_script.call_llm_for_entries
 (Rule 15: one call path - logging, budgets, attempt telemetry, transports).
 """
+from sieg_chunk_analysis import as_chunk_analysis
 import json
 import math
 import re
@@ -67,7 +68,7 @@ def split_units(chunk):
 
 def get_compact_units(chunk, analysis):
     """Give each recognized angle line a label and keep attribute quotes literal."""
-    lines = (analysis or {}).get("html_lines")
+    lines = as_chunk_analysis(analysis).html_lines if analysis else None
     if not lines:
         return split_units(chunk), set()
     units, tags = [], set()
@@ -93,7 +94,7 @@ COMPACT_USER_TEMPLATE = "Label every line.\n\n{units}"
 def build_compact_prompt(units, system_prompt=None, user_prompt_template=None, *, chunk=None, quote_analysis=None, params=None):
     body = "\n".join(f"N{i}: {u}" for i, u in enumerate(units, 1))
     system = system_prompt if system_prompt is not None else COMPACT_SYSTEM
-    if chunk is not None and (hints := (quote_analysis or {}).get("html_hints")):
+    if chunk is not None and quote_analysis and (hints := as_chunk_analysis(quote_analysis).html_hints):
         from bracket_roles import get_html_hint_prompt
         # Compact labels number the units, not the physical source lines.
         cursor, numbers = 0, []
@@ -199,7 +200,7 @@ def entries_from_labels(units, types, analyze):
     A unit that mixes quoted and unquoted words keeps the quote parser's own regions (the model gave one label for two kinds of text)."""
     entries = []
     for unit, label in zip(units, types, strict=True):
-        regions = analyze(unit)["regions"]
+        regions = as_chunk_analysis(analyze(unit)).region_rows()
         if not regions:
             entries.append({"type": label, "text": unit.strip()})
         elif len({r["type"] for r in regions}) > 1:
@@ -238,8 +239,9 @@ def get_compact_gate_analysis(analysis, params):
     New replies also have to respect tagged single quotes. Older runs could
     save those as narration (#4419). `params` can be a mapping."""
     from three_pass_generate import get_segment_auto_quote_policy
-    return analysis if (get_segment_auto_quote_policy(params) or analysis.get("html_lines")
-                        or analysis.get("initial_depth") or analysis.get("unverified_carried_ranges")) else None
+    analysis = as_chunk_analysis(analysis)
+    return analysis if (get_segment_auto_quote_policy(params) or analysis.html_lines
+                        or analysis.initial_depth or analysis.unverified_carried_ranges) else None
 
 
 def segment_chunk_compact(client, model_name, chunk, params, attempt_sink=None, *, quote_analysis=None):
@@ -295,9 +297,9 @@ def segment_chunk_compact(client, model_name, chunk, params, attempt_sink=None, 
                 else tagged_analysis
             )
             if any(
-                (allow_system and (view.get("tagged_single_regions") or view.get("tagged_single_speech")))
-                or (params.segmentation == "lexical" and view.get("lexical_dash_singles"))
-                or any(mark in view.get("system_masked_source", chunk) for mark in ("«", "»"))
+                (allow_system and (view.tagged_single_regions or view.tagged_single_speech))
+                or (params.segmentation == "lexical" and view.lexical_dash_singles)
+                or any(mark in (view.system_masked_source or chunk) for mark in ("«", "»"))
                 for view in get_system_mask_views(check_analysis)
             ):
                 return TPG.validate_segment_for_params(chunk, entries, params, quote_analysis=check_analysis)

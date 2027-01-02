@@ -642,7 +642,7 @@ def _get_single_turns(chunks, *, before="", opener=None, complete=True, scanned=
 
 def is_turn_after_pause(analysis):
     """True when the chunk holds a single-quoted turn that a cut pause leads into. A split of the chunk needs to know."""
-    return bool((analysis.get("chunk_quote_context") or {}).get("single_turns"))
+    return bool((analysis.chunk_quote_context or {}).get("single_turns"))
 
 
 def _get_chunk_turns(turns, offset, size):
@@ -746,7 +746,7 @@ def _get_unsettled_regions(regions, carried, runs_on):
 def _has_cut_single_turn(analysis):
     """True when a single-quoted turn runs into the chunk or out of it."""
     return not _SINGLE_QUOTE_OPEN_CLOSE.keys().isdisjoint(
-        (analysis.get("initial_outer_opener"), analysis.get("final_outer_opener")))
+        (analysis.initial_outer_opener, analysis.final_outer_opener))
 
 
 def _get_cut_word_regions(text, analysis):
@@ -754,11 +754,11 @@ def _get_cut_word_regions(text, analysis):
 
     Those are the words of `unsettled_regions`, and beside a single-quoted turn also the unverified stretches.
     """
-    unsettled = analysis.get("unsettled_regions", ())
-    ranges = (sorted(analysis.get("unverified_carried_ranges", ()))
-              if analysis.get("check_cut_word_roles") and _has_cut_single_turn(analysis) else ())
+    unsettled = analysis.unsettled_regions
+    ranges = (sorted(analysis.unverified_carried_ranges)
+              if analysis.check_cut_word_roles and _has_cut_single_turn(analysis) else ())
     found, at = [], 0
-    for number, region in enumerate(analysis["regions"]):
+    for number, region in enumerate(analysis.regions):
         start = text.find(region["text"], at)
         if number in unsettled or (ranges and start < 0):
             found.append(dict(region, type=None))

@@ -251,15 +251,18 @@ def classify_lexical_quote_regions(source_text, quote_analysis, *, title_context
     """
     from roxy_quote_vocabulary import _SINGLE_QUOTE_OPEN_CLOSE
 
-    singles = quote_analysis.get("lexical_dash_singles")
+    from dataclasses import replace
+    from sieg_chunk_analysis import as_chunk_analysis
+    quote_analysis = as_chunk_analysis(quote_analysis)
+    singles = quote_analysis.lexical_dash_singles
     if singles:
-        if (quote_analysis.get("lexical_title_context") is title_context
-                and bool(quote_analysis.get("lexical_earlier_reading")) is bool(earlier_reading)):
+        if (quote_analysis.lexical_title_context is title_context
+                and bool(quote_analysis.lexical_earlier_reading) is bool(earlier_reading)):
             return quote_analysis
         from roxy_system_quotes import _analyze_chunk_quotes
         quote_analysis = _analyze_chunk_quotes(
-            source_text, dict(quote_analysis["chunk_quote_context"], lexical_dash_singles=singles), False,
-            quote_analysis.get("html_lines"), quote_analysis.get("html_roles"))
+            source_text, dict(quote_analysis.chunk_quote_context, lexical_dash_singles=singles), False,
+            quote_analysis.html_lines, quote_analysis.html_roles)
     regions = []
     # An opener without a closer is read once, to the end of its line. Each opener after it on that line has none either (#3926).
     quoted = [match for match in re.finditer(r'["“「『]([^"”」』\n]+)(["”」』])?', source_text) if match[2]]
@@ -270,11 +273,11 @@ def classify_lexical_quote_regions(source_text, quote_analysis, *, title_context
     # Only disambiguate words shared by the two families. In particular,
     # keep the saved order of quotes embedded in dash turns (#4466) and
     # every role of a reading that checks a saved cut or a saved row.
-    source_regions = quote_analysis.get("regions", [])
-    is_saved = "before_paragraph_join" in quote_analysis.get("chunk_quote_context", ())
+    source_regions = quote_analysis.region_rows()
+    is_saved = "before_paragraph_join" in quote_analysis.chunk_quote_context
     shared = waiting.keys() & {
         normalize_text(source_text[start + 1:end])
-        for start, end, _ in (() if is_saved else quote_analysis.get("outer_quote_pairs", ()))
+        for start, end, _ in (() if is_saved else quote_analysis.outer_quote_pairs)
         if source_text[start] in _SINGLE_QUOTE_OPEN_CLOSE}
     positions = {}
     if shared:
@@ -294,7 +297,7 @@ def classify_lexical_quote_regions(source_text, quote_analysis, *, title_context
             elif number in positions:
                 # The row of a speech leaves out the marks inside it, so go on behind the speech.
                 first, last = positions[number]
-                cursor = next((end for start, end, _ in quote_analysis["outer_quote_pairs"] if start < first < end), last)
+                cursor = next((end for start, end, _ in quote_analysis.outer_quote_pairs if start < first < end), last)
     quote_cursor = 0
     for number, region in enumerate(source_regions, 1):
         updated = dict(region)
@@ -316,15 +319,16 @@ def classify_lexical_quote_regions(source_text, quote_analysis, *, title_context
                     updated["quote_role"] = quote_role
                 quote_cursor = match.end()
         regions.append(updated)
-    result = {**quote_analysis, "regions": regions, "lexical_title_context": title_context}
+    result = replace(quote_analysis, regions=regions, lexical_title_context=title_context)
     if singles:
-        result["lexical_dash_singles"] = singles
+        result = replace(result, lexical_dash_singles=singles)
         if earlier_reading:
-            result["lexical_earlier_reading"] = True
-    if older := quote_analysis.get("older_tagged_single_regions"):
+            result = replace(result, lexical_earlier_reading=True)
+    if older := quote_analysis.older_tagged_single_regions:
         # Only Lexical treats a title as narration in the saved split.
-        result["older_quote_first_dash_regions"] = classify_lexical_quote_regions(
-            source_text, {"regions": older}, title_context=title_context, earlier_reading=earlier_reading)["regions"]
+        older_reading = classify_lexical_quote_regions(
+            source_text, {"regions": older}, title_context=title_context, earlier_reading=earlier_reading)
+        result = replace(result, older_quote_first_dash_regions=older_reading.regions)
     return result
 _AUTO_LABEL_RELATION = lazy_compile(r"\b(?:marked|labelled|labeled|(?:the|a|an) (?:label|inscription|motto))\s+$", re.I)
 _AUTO_WRITTEN_SUFFIX = lazy_compile(

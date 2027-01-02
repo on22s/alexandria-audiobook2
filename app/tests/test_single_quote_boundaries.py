@@ -1,4 +1,5 @@
 """Single-quote boundaries, reporting tags and repeated titles (#3191, #3245, #4525, #2445)."""
+from dataclasses import replace
 import itertools
 import json
 import unittest
@@ -242,7 +243,7 @@ class SingleQuoteBoundaryTests(unittest.TestCase):
         # A narrated row can omit the marks around a title. Its words still locate the next ellipsis.
         chunk = "It was named “…” once. ‘…’ Bob said. It was named “…”"
         analysis = next(pq.iter_chunk_quote_analyses([chunk], auto_quote_roles=False))
-        analysis["regions"] = _read("-It was named … once.", "+…", "-Bob said. It was named", "+…")
+        analysis = replace(analysis, regions=_read("-It was named … once.", "+…", "-Bob said. It was named", "+…"))
         rows = pq.classify_lexical_quote_regions(chunk, analysis)["regions"]
         self.assertEqual(["NARRATOR", "SPOKEN", "NARRATOR", "NARRATOR"], [row["type"] for row in rows])
 

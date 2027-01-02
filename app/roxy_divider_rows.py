@@ -8,6 +8,8 @@ import re
 import unicodedata
 from collections import Counter, defaultdict
 from difflib import SequenceMatcher
+from collections.abc import Mapping
+from sieg_chunk_analysis import as_chunk_analysis
 from lazy_regex import lazy_compile
 from recall_core import tokens
 from scene_breaks import is_scene_break_ornament
@@ -172,31 +174,32 @@ def _split_spelling_gap(source, start, end, tail, head, silent):
 
 def _get_german_cut_boundary_marks(source, analysis):
     """-> (carried_close, open_marks) offsets of cut German „…“ boundary marks in `source` (#3790)."""
-    if not isinstance(source, str) or not source or not isinstance(analysis, dict):
+    if not isinstance(source, str) or not source or not isinstance(analysis, Mapping):
         return None, ()
-    has_initial = bool(analysis.get("initial_depth")) and analysis.get("initial_outer_opener") == "„"
-    has_final = bool(analysis.get("final_depth")) and analysis.get("final_outer_opener") == "„"
+    analysis = as_chunk_analysis(analysis)
+    has_initial = bool(analysis.initial_depth) and analysis.initial_outer_opener == "„"
+    has_final = bool(analysis.final_depth) and analysis.final_outer_opener == "„"
     if not (has_initial or has_final):
         return None, ()
-    quote_source = analysis.get("system_masked_source", source)
+    quote_source = (analysis.system_masked_source or source)
     if len(quote_source) != len(source):
         quote_source = source
     info = analysis
     if has_initial and "outer_quote_closers" not in analysis and ("“" in quote_source or "”" in quote_source):
         info = analyze_outer_quote_regions(
             quote_source,
-            initial_depth=analysis["initial_depth"],
+            initial_depth=analysis.initial_depth,
             initial_outer_opener="„",
-            allow_open_end=bool(analysis.get("final_depth")),
+            allow_open_end=bool(analysis.final_depth),
             earlier_reading=False,
         )
-    pairs = info.get("outer_quote_pairs") or ()
+    pairs = info.outer_quote_pairs or ()
     paired_closers = {right for _, right, *_ in pairs}
     carried_end = None
     if has_initial:
         # The incoming speech can use a different closer from the outgoing one.
         carried_end = next(
-            (pos for pos in info.get("outer_quote_closers") or ()
+            (pos for pos in info.outer_quote_closers or ()
              if pos not in paired_closers and 0 <= pos < len(source)),
             None,
         )
@@ -358,9 +361,9 @@ def _get_divider_quote_spans(analysis):
     if not analysis:
         return ()
     return (
-        *((left, right) for left, right, *_ in analysis.get("outer_quote_pairs", ())),
-        *((left, right) for _, left, right, _ in analysis.get("adopted_single_quote_spans", ())),
-        *((left, right) for left, right, *_ in analysis.get("single_speeches", ())),
+        *((left, right) for left, right, *_ in analysis.outer_quote_pairs),
+        *((left, right) for _, left, right, _ in analysis.adopted_single_quote_spans),
+        *((left, right) for left, right, *_ in analysis.single_speeches),
     )
 
 
@@ -371,8 +374,8 @@ def _is_span_inside_quote(source_text, start, end, analysis):
     spans = _get_divider_quote_spans(analysis)
     if any(left < start and end <= right for left, right in spans):
         return True
-    if analysis.get("initial_depth") and not _BLANK_LINE.search(source_text, 0, start):
-        closers = analysis.get("outer_quote_closers", ())
+    if analysis.initial_depth and not _BLANK_LINE.search(source_text, 0, start):
+        closers = analysis.outer_quote_closers
         return not closers or start < closers[0]
     return False
 
@@ -388,8 +391,8 @@ def _get_source_divider_lines(source_text, quote_analysis, reply):
         offset += len(line)
     if not candidates:
         return (), set()
-    analysis = quote_analysis
-    if (not analysis or "outer_quote_pairs" not in analysis) and any(
+    analysis = as_chunk_analysis(quote_analysis) if quote_analysis else None
+    if (not quote_analysis or "outer_quote_pairs" not in quote_analysis) and any(
             char in source_text for char in (_QUOTE_CHARS | _SINGLE_QUOTE_MARKS)):
         analysis = analyze_outer_quote_regions(source_text, earlier_reading=False)
     breaks = [item for item in candidates if not _is_span_inside_quote(source_text, item[0], item[1], analysis)]
@@ -715,7 +718,7 @@ def get_divider_reconciled_rows(source_text, entries, quote_analysis=None, *, un
 
     from utils import is_nonverbal_text
 
-    previous_tail = ((quote_analysis or {}).get("chunk_quote_context") or {}).get("previous_tail")
+    previous_tail = as_chunk_analysis(quote_analysis).chunk_quote_context.get("previous_tail") if quote_analysis else None
     starts_after_text = not is_nonverbal_text(previous_tail)
 
     def get_printed_pauses():
@@ -1073,10 +1076,11 @@ def get_book_spelled_rows(source, entries, analysis):
     """
     if not isinstance(entries, list) or any(_is_unreadable_auto_row(row, True) for row in entries):
         return entries
+    analysis = as_chunk_analysis(analysis)
     entries = _get_german_cut_stripped_rows(source, entries, analysis)
     entries = get_divider_reconciled_rows(source, entries, analysis)
-    spans, _ = _get_auto_quote_gate_spans(analysis.get("system_masked_source", source), analysis, True)
-    is_copy = analysis.get("chunk_quote_context", {}).get("is_copy")
+    spans, _ = _get_auto_quote_gate_spans((analysis.system_masked_source or source), analysis, True)
+    is_copy = analysis.chunk_quote_context.get("is_copy")
     if is_copy:
         # The reply can make narration of the only mark, and then the copy has no speech.
         spans = [(match.start(), match.end(1), None) for match in _COPY_SPEECH.finditer(source)]
@@ -1101,7 +1105,7 @@ def get_book_spelled_rows(source, entries, analysis):
                 return at + (at not in lost)
         return stop
 
-    silent = _get_silent_marks(source, spans, analysis.get("auto_quote_continuations", ()), is_in_row)
+    silent = _get_silent_marks(source, spans, analysis.auto_quote_continuations, is_in_row)
     bounds, left_out = [[0, 0] for _ in entries], set()
     start, word, left, tail, wordless = 0, 0, None, "", []
     for right in (*range(len(entries)), None):

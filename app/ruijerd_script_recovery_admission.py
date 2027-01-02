@@ -2345,17 +2345,18 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                 # Skip saves the marks' own split using the full saved or
                 # book-aware chunk_analysis whenever available (#4773), falling
                 # back to standalone analysis only when no analysis exists (#2700).
-                marks = chunk_analysis if chunk_analysis is not None else analyze_outer_quote_regions(failed["source"])
+                from sieg_chunk_analysis import as_chunk_analysis
+                marks = as_chunk_analysis(chunk_analysis if chunk_analysis is not None else analyze_outer_quote_regions(failed["source"]))
                 entries = [{"type": r["type"], "text": r["text"].strip(),
                             **({"source_label": r["source_label"]} if r.get("source_label") else {})}
                            for r in get_settled_marks_regions(failed["source"], marks) if r.get("text", "").strip()]
-                if marks.get("marks"):
+                if marks.marks:
                     entries = respell_marks(entries, failed["source"])
                 # Skip itself authorizes one intact row for unmarked text
                 # (#3267). Never replace a split or a partially answered unit.
-                if (not marks["regions"] and not marks["initial_depth"] and not failed.get("entries")
+                if (not marks.regions and not marks.initial_depth and not failed.get("entries")
                         and (failed["chunk"] > 1 or not checkpoint.get("segmented"))
-                        and not is_marks_split_unvouched(chunk_analysis or marks)
+                        and not is_marks_split_unvouched(marks)
                         and _is_unmarked_skip_source(failed["source"])):
                     entries = [{"type": "NARRATOR", "text": failed["source"]}]
                     unmarked_skip = True

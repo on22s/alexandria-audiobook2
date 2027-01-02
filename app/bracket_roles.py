@@ -15,6 +15,7 @@ Only whole paragraphs count: the paragraph is nothing but spans of one shape
 and punctuation, and it lies outside every quotation. Brackets inside a
 sentence or a quotation keep today's handling. The brackets stay in the text.
 """
+from sieg_chunk_analysis import as_chunk_analysis
 from itertools import pairwise
 from pathlib import Path
 import re
@@ -245,18 +246,18 @@ def _locate_rows(chunk, rows):
 
 
 def _get_narration_and_html(chunk, quote_analysis, *, system_rows=(), auto_quote_roles=False):
-    quote_analysis = quote_analysis or {}
+    quote_analysis = as_chunk_analysis(quote_analysis or {})
     if system_rows:
         from pass_quality import get_system_quote_analysis
         quote_analysis = get_system_quote_analysis(
             chunk, system_rows, quote_analysis, auto_quote_roles=auto_quote_roles)
-    regions = [region for region in quote_analysis.get("regions") or () if isinstance(region, dict)]
+    regions = quote_analysis.region_rows()
     narration = [span for region, span in zip(regions, _locate_rows(chunk, regions))
                  if span is not None and region.get("type") == "NARRATOR"]
-    if not regions and not quote_analysis.get("initial_depth"):
+    if not regions and not quote_analysis.initial_depth:
         # A chunk with no quotation at all is one stretch of narration.
         narration = [(0, len(chunk))]
-    html = quote_analysis.get("html_lines")
+    html = quote_analysis.html_lines
     if html is None:
         html = get_html_lines([chunk])[0] if "<" in chunk else {}
     return narration, html
