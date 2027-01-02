@@ -38,14 +38,14 @@ def survey(name, src, chunk_size=3000):
     codes = collections.Counter()
     for chunk in split_into_chunks(src, max_size=chunk_size):
         qa = analyze_outer_quote_regions(chunk)
-        for r in qa["repairs"]:
+        for r in qa.repairs:
             codes[r.get("code")] += 1
-        regions = qa["regions"]
+        regions = qa.region_rows()
         if len(regions) > 1 and validate_segment_quality(
                 chunk, regions, quote_analysis=qa)["passed"]:
-            if qa["repairs"]:
+            if qa.repairs:
                 counts["repaired"] += 1
-            elif qa.get("initial_depth") or qa.get("final_depth"):
+            elif qa.initial_depth or qa.final_depth:
                 counts["continuation"] += 1
             else:
                 counts["clean"] += 1

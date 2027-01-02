@@ -7,6 +7,8 @@ import re
 import unicodedata
 from collections import Counter, defaultdict, deque
 from typing import NamedTuple
+from dataclasses import replace
+from sieg_chunk_analysis import as_chunk_analysis
 from lazy_regex import lazy_compile
 from recall_core import counter_recall, ngrams, tokens
 from silent_word_characters import remove_silent_word_characters
@@ -109,15 +111,17 @@ def _introduced_character_findings(source_text, output_text, entries, quote_anal
     # compatible whole-source / whole-output counts instead.
     role_specific = quoted_must_be_spoken and unquoted_must_be_narrator
     source_narration_text = None
+    if quote_analysis:
+        quote_analysis = as_chunk_analysis(quote_analysis)
     if role_specific:
-        if (quote_analysis or {}).get("unverified_dash"):
+        if quote_analysis and quote_analysis.unverified_dash:
             quote_regions = []
         else:
-            quote_regions = (quote_analysis or {}).get("regions")
+            quote_regions = quote_analysis.region_rows() if quote_analysis else []
             if not quote_regions and "system_masked_source" not in (quote_analysis or {}):
                 analyzed = analyze_outer_quote_regions(source_text)
-                quote_regions = [] if analyzed.get("unverified_dash") else analyzed.get("regions", [])
-        source_narration_text = " ".join(region["text"] for region in quote_regions
+                quote_regions = [] if analyzed.unverified_dash else analyzed.region_rows()
+        source_narration_text = " ".join(region["text"] for region in quote_regions or ()
                                          if region.get("type") == "NARRATOR") or source_text
     for duplicate in find_seam_duplicate_narration(
             source_text, entries, quote_analysis=quote_analysis,
@@ -350,7 +354,7 @@ def _get_pause_row_marks(texts, label_words, windows, heads, tails, adjacent, se
                 is_single = opener == "‘"
                 is_system_kept = (opener is not None and model_system
                                   and index < len(rows) and is_model_system_row(rows[index], True))
-                kept = ((is_single or is_system_kept)
+                kept = ((is_single or is_system_kept) and closer is not None
                         and re.compile(re.escape(opener) + " ?" + spelled + " ?" + re.escape(closer)).match(literal, pos))
                 if is_single and not kept and (
                         literal[pos] == "‘" or own
@@ -636,9 +640,15 @@ def _get_pause_turn_signs(marks, turns, words, offsets, spoken_signs):
     return found
 
 
+def _get_pause_dots(text):
+    match = _REPLY_ELLIPSIS.search(text)
+    assert match is not None  # The pause scanner already found an ellipsis.
+    return match[0]
+
+
 def _get_pause_dot_length(text):
     """-> how many dots the first ellipsis in `text` prints. `…` and `...` have the same length."""
-    return len(_REPLY_ELLIPSIS.search(_get_compact_marks(text).replace("⋯", "..."))[0])
+    return len(_get_pause_dots(_get_compact_marks(text).replace("⋯", "...")))
 
 
 def _get_joined_turn_owners(quoted, marks):
@@ -648,7 +658,7 @@ def _get_joined_turn_owners(quoted, marks):
     """
     printed, run = "", None
     for mark in marks:
-        printed += (mark.lead if mark.run != run else "") + _REPLY_ELLIPSIS.search(mark.text)[0] + mark.after
+        printed += (mark.lead if mark.run != run else "") + _get_pause_dots(mark.text) + mark.after
         run = mark.run
     whole, printed = (re.sub(_ANY_DELIMITER, "", _get_compact_marks(text))
                       for text in ("".join(text for text, _ in quoted), printed))
@@ -671,7 +681,7 @@ def _get_pause_comparison_items(quoted, before, marks, words, offsets, *, respel
     sizes = [(_get_pause_dot_length(text), _get_pause_dot_length(mark.text))
              for text, mark in zip(quoted, marks, strict=True)]
     if respell_short_leaders:
-        sizes = [(printed if printed == 3 and _REPLY_ELLIPSIS.search(text)[0] == "\u2024\u2024" else size, printed)
+        sizes = [(printed if printed == 3 and _get_pause_dots(text) == "\u2024\u2024" else size, printed)
                  for text, (size, printed) in zip(quoted, sizes, strict=True)]
     return [(old, new, size, printed, mark)
             for old, new, (size, printed), mark in zip(turns, found, sizes, marks, strict=True)]
@@ -811,11 +821,11 @@ def _get_placed_system_marks(source, entries, analysis, *, exact=False):
     That is each spoken or SYSTEM row that is a whole quotation without words (#3357), and a stray closing mark behind
     the last word of a SYSTEM row (#3248).
     """
-    texts, label_words = _get_pause_row_texts(entries, analysis.get("regions") or ())
+    texts, label_words = _get_pause_row_texts(entries, analysis.regions or ())
     scan, starts, ends = _get_folded_word_offsets(source)
     pieces = [(match.group(), starts[match.start()], ends[match.end() - 1], len(tokens(match.group())))
               for match in _AUTO_WORDS.finditer(scan)]
-    pairs = {left: right for left, right, _ in analysis.get("outer_quote_pairs", ())}
+    pairs = {left: right for left, right, _ in analysis.outer_quote_pairs}
     for left, right in _iter_single_pauses(source):
         if left not in pairs and not any(a <= left <= b for a, b in pairs.items()):
             pairs[left] = right
@@ -886,7 +896,7 @@ def _get_placed_system_marks(source, entries, analysis, *, exact=False):
                         left[0] == right[0] for left, right in zip(gap_pieces[-len(own):], own, strict=True)):
                     closed.extendleft(reversed(held))
             elif row.get("type") == "SPOKEN" and at == 0 and own and (
-                    closers := [pos for pos in analysis.get("outer_quote_closers", ())
+                    closers := [pos for pos in analysis.outer_quote_closers
                                 if 0 < pos < (held[0][0] if held else word_starts[cursor])]) and (
                     own == _get_system_pieces(source[:closers[0]])):
                 closed.extendleft(reversed(held))
@@ -914,9 +924,9 @@ def _get_placed_system_marks(source, entries, analysis, *, exact=False):
 
 def _get_silent_turns(source, analysis):
     """-> the (left mark, right mark) places of each quotation without words, in order. -1 is the edge of a cut half."""
-    pairs = [(left, right) for left, right, *_ in analysis.get("outer_quote_pairs", ())]
+    pairs = [(left, right) for left, right, *_ in analysis.outer_quote_pairs]
     closers = {right for _, right in pairs}
-    pairs += [(-1, right) for right in analysis.get("outer_quote_closers", ())[:1] if right not in closers]
+    pairs += [(-1, right) for right in analysis.outer_quote_closers[:1] if right not in closers]
     return sorted((left, right) for left, right in pairs
                   if (body := source[left + 1:right].strip()) and not tokens(body))
 
@@ -935,13 +945,13 @@ def _is_silent_turn_lost(source, entries, analysis):
     ellipsis has only its signs, so beside one, the row prints all the signs in order.
     """
     # A mask can hide the marks between two turns, so read their own pairs.
-    silent = _get_silent_turns(source, analysis.get("unmasked_analysis", analysis))
+    silent = _get_silent_turns(source, (analysis.unmasked_analysis or analysis))
     places = defaultdict(list)
     cuts = [0, *(max(0, left) for left, _ in silent)]
     counts = _get_pause_word_counts([source[a:b] for a, b in itertools.pairwise(cuts)])
     for words, turn in zip(itertools.accumulate(counts), silent, strict=True):
         places[words].append(turn)
-    texts, label_words = _get_pause_row_texts(entries, analysis.get("regions") or ())
+    texts, label_words = _get_pause_row_texts(entries, analysis.regions or ())
     rows, printed, pos = Counter(), defaultdict(str), 0
     for row, text, count in zip(entries, texts, map(operator.add, _get_pause_word_counts(texts), label_words), strict=True):
         start, pos = pos, pos + count
@@ -986,14 +996,14 @@ def _get_system_text_mismatch(source, source_tokens, entries, analysis, *, exact
     if not taken:
         return mismatch
     if _is_silent_turn_lost(source, entries, analysis):
-        unmasked = analysis.get("unmasked_analysis") or analysis
+        unmasked = analysis.unmasked_analysis or analysis
         # `_validate_typed_segment_quality` runs the pause check next. If that finds the lost turn, it names a better row.
         if exact or _get_hidden_pause_mismatch(source, entries, unmasked) is None:
             return mismatch
-    masked = _get_system_masked_source(analysis.get("system_masked_source", source), taken)
+    masked = _get_system_masked_source((analysis.system_masked_source or source), taken)
     rest = _get_model_system_mismatch(
         _get_system_masked_source(source, taken), source_tokens, [row for _, row in kept],
-        {**analysis, "system_masked_source": masked})
+        replace(analysis, system_masked_source=masked))
     if rest is None:
         return None
     # When every row is out, the second check has no row to name.
@@ -1233,7 +1243,8 @@ def _get_printed_pause_mismatch(source, rows, pauses, model_system, regions, *, 
                         return last_row
                     # A joined row can legitimately include the pause before the worded turn.
                     worded = texts[final_row].lstrip().removeprefix(head["next"])
-                    if _get_compact_marks(_LEADING_MARKS.match(worded)[0]) == _get_compact_marks(head["lead"]):
+                    leading = _LEADING_MARKS.match(worded)
+                    if leading and _get_compact_marks(leading[0]) == _get_compact_marks(head["lead"]):
                         return last_row
         # A neighbour's ellipsis is a separate source mark beside the
         # pauses. Without one, the attached mark is a pause's own (R45).
@@ -1392,12 +1403,12 @@ def _get_printed_pause_mismatch(source, rows, pauses, model_system, regions, *, 
 
 def _matches_pause_route(rows, chunk, analysis, model_system):
     """Keep exact text when a pause alone displaced presegmentation (R23/R26)."""
-    if model_system or not (analysis.get("auto_quote_pause_unverified") or (
-            analysis.get("auto_quote_spans") and not analysis.get("auto_quote_literal_cut"))):
+    if model_system or not (analysis.auto_quote_pause_unverified or (
+            analysis.auto_quote_spans and not analysis.auto_quote_literal_cut)):
         return True
     from three_pass_generate import quote_regions_decision
 
-    pauses = analysis["auto_quote_pauses"]
+    pauses = analysis.auto_quote_pauses
     original = _get_original_analysis(analysis)
     regions, resolution = quote_regions_decision("auto", chunk, original)
     if resolution is None:
@@ -1492,7 +1503,7 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
                    source_cut=source_cut, auto_quote_roles=auto_quote_roles, model_system=model_system,
                    check_added_runs=check_added_runs, reading_policy=reading_policy)
     report = _validate_typed_segment_quality(source_text, entries, quote_analysis, **options)
-    if not report["passed"] and (paired := (quote_analysis or {}).get("paired_text")):
+    if not report["passed"] and quote_analysis and (paired := quote_analysis.paired_text):
         # A reply may keep a closer that nothing opened, as the source has it, or leave it out (#3244).
         without_closer = _validate_typed_segment_quality(paired, entries, quote_analysis, **options)
         if without_closer["passed"]:
@@ -1505,12 +1516,12 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
         local_auto = analyze_outer_quote_regions(
             source_text, allow_open_end=True, auto_quote_roles=True,
             **policy.as_standalone_kwargs(default_earlier=True))
-        if _has_model_owned_marks(local_auto) or local_auto.get("released_dash_turns"):
+        if _has_model_owned_marks(local_auto) or local_auto.released_dash_turns:
             auto_report = _validate_typed_segment_quality(
                 source_text, entries, local_auto, **dict(options, auto_quote_roles=True))
             if auto_report["passed"]:
                 return auto_report
-    wrong = (quote_analysis or {}).get("wrong_speech_end")
+    wrong = quote_analysis.wrong_speech_end if quote_analysis else None
     if wrong:
         return {**report, "passed": False, "findings": [*report["findings"], {
             "code": "quote_region_misclassified", "entry_number": wrong,
@@ -1526,8 +1537,8 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
             return without_terms
     raw_analysis = quote_analysis
     if (raw_analysis is not None
-            and ((bool(raw_analysis.get("initial_depth")) and raw_analysis.get("initial_outer_opener") == "„")
-                 or (bool(raw_analysis.get("final_depth")) and raw_analysis.get("final_outer_opener") == "„"))):
+            and ((bool(raw_analysis.initial_depth) and raw_analysis.initial_outer_opener == "„")
+                 or (bool(raw_analysis.final_depth) and raw_analysis.final_outer_opener == "„"))):
         cut_analysis = raw_analysis
         if model_system and isinstance(entries, list) and any(is_model_system_row(row, True) for row in entries):
             cut_analysis = get_system_quote_analysis(
@@ -1589,7 +1600,7 @@ def _get_voiced_retold_tags(source_text, entries, analysis):
     speech goes on in the next paragraph or chunk. The clause is a part of that speech and the narration of the talk in
     it, so the reply decides. In a speech that ends in its paragraph (`“Stop, I said!”`), the marks decide.
     """
-    closed = [(start, end) for start, end, continuations in analysis.get("outer_quote_pairs", ()) if not continuations]
+    closed = [(start, end) for start, end, continuations in analysis.outer_quote_pairs if not continuations]
     rows, speech_end = list(entries), None
     for number, entry, place in _iter_entry_places(source_text, _get_source_spelled_rows(source_text, entries)):
         if not place:
@@ -1637,10 +1648,10 @@ def _get_hidden_pause_mismatch(source, entries, analysis):
     rows = [{**row, "text": re.sub(_ANY_DELIMITER, " ", row["text"]).strip()} if pause else row
             for row, pause in zip(entries, silent, strict=True)]
     for view in get_system_mask_views(get_system_quote_analysis(source, rows, analysis, auto_quote_roles=True)):
-        masked = view.get("system_masked_source", source)
-        pauses = _get_checked_pauses(masked, view["regions"], view.get("auto_quote_pauses") or ())
+        masked = (view.system_masked_source or source)
+        pauses = _get_checked_pauses(masked, view.regions, view.auto_quote_pauses or ())
         mismatch = _get_dot_leader_mismatch(
-            masked, rows, pauses, True, view["regions"], raw_source=source) if pauses else None
+            masked, rows, pauses, True, view.regions, raw_source=source) if pauses else None
         if mismatch is not None:
             return mismatch
     return None
@@ -1665,7 +1676,7 @@ def _validate_typed_segment_quality(source_text, entries, quote_analysis=None, *
                 source_text, entries, analysis, auto_quote_roles=True)
             if analysis is not unmasked:
                 reports = [_validate_typed_segment_quality(
-                    source_text, entries, {**view, "unmasked_analysis": unmasked}, **options)
+                    source_text, entries, replace(view, unmasked_analysis=unmasked), **options)
                     for view in get_system_mask_views(analysis)]
                 report = next((report for report in reports if not report["passed"]), reports[0])
                 mismatch = _get_hidden_pause_mismatch(source_text, entries, unmasked) if report["passed"] else None
@@ -1686,13 +1697,13 @@ def _validate_typed_segment_quality(source_text, entries, quote_analysis=None, *
     report = _validate_segment_quality(source_text, entries, original, **options)
     if original is analysis:
         return check_unmasked_hidden(report)
-    pauses = analysis.get("auto_quote_pauses")
+    pauses = analysis.auto_quote_pauses
     if not pauses:
         # The original partition already checks each neighbour. Apply the
         # same gate with just the pause roles and cut edges bound.
         return check_unmasked_hidden(_validate_segment_quality(source_text, entries, analysis, **options))
-    source = analysis.get("system_masked_source", source_text)
-    if (not report["passed"] and analysis.get("auto_quote_spans")
+    source = (analysis.system_masked_source or source_text)
+    if (not report["passed"] and analysis.auto_quote_spans
             and all(f["code"] in _ROW_QUOTE_CODES or f["code"] == "segment_text_mismatch"
                     for f in report["findings"])):
         # A positional match may establish the spoken pause that the
@@ -1703,7 +1714,7 @@ def _validate_typed_segment_quality(source_text, entries, quote_analysis=None, *
     if any(finding["code"] not in (*_COVERAGE_CODES, "segment_text_mismatch", "invalid_type")
            for finding in report["findings"]):
         return report
-    mismatch = _get_pause_mismatch(source, entries, pauses, model_system, analysis["regions"],
+    mismatch = _get_pause_mismatch(source, entries, pauses, model_system, analysis.regions,
                                    raw_source=source_text)
     if mismatch is None and (not report["passed"] or _matches_pause_route(entries, source, analysis, model_system)):
         return check_unmasked_hidden(report)
@@ -1772,17 +1783,17 @@ def _validate_segment_quality(source_text, entries, quote_analysis=None, *,
                 auto_quote_roles=auto_quote_roles, model_system=model_system,
                 check_added_runs=check_added_runs, reading_policy=reading_policy) for view in views]
             return next((report for report in reports if not report["passed"]), reports[0])
-        gate_source = quote_analysis.get("system_masked_source", source_text)
+        gate_source = (quote_analysis.system_masked_source or source_text)
         # Fail closed: a row whose stray marks cannot be found is never read
         # with its marks as written (#3130).
         findings.extend({"code": "system_marks_unverified", "entry_number": number + 1,
                          "message": "This SYSTEM row has too many unpaired quote marks to check."}
-                        for number in quote_analysis.get("system_unverified_rows", ()))
+                        for number in quote_analysis.system_unverified_rows)
     source_tokens = tokens(source_text)
     label_regions = None
     if any(isinstance(entry, dict) and entry.get("source_label") for entry in entries):
         label_regions = (quote_analysis or analyze_outer_quote_regions(
-            source_text, **standalone_policy)).get("regions", [])
+            source_text, **standalone_policy)).regions
         label_source = _get_label_rewritten_source(entries, label_regions)
         if label_source is not None:
             source_tokens = tokens(label_source)
@@ -1821,14 +1832,16 @@ def _validate_segment_quality(source_text, entries, quote_analysis=None, *,
     else:
         spans = None
     known_evidence = ()
+    continuations = ()
     if spans:
+        assert analysis is not None
         quote_gate = "ran"
-        continuations = analysis.get("auto_quote_continuations", ())
+        continuations = analysis.auto_quote_continuations
         quote_findings = []
         end, stop = _walk_auto_quote_rows(source_text, entries, spans, 0, continuations, model_system=model_system,
                                           freed_speech=freed,
                                           hidden=_get_system_hidden_marks(source_text, gate_source),
-                                          joined_breaks=(analysis.get("chunk_quote_context") or {}).get("joined_breaks", ()))
+                                          joined_breaks=(analysis.chunk_quote_context or {}).get("joined_breaks", ()))
         if end != len(entries):
             # #2759: number the row the rejection evidence (#2758) names, so the
             # warning, the retry and the log name one row. The record is kept
@@ -1849,7 +1862,7 @@ def _validate_segment_quality(source_text, entries, quote_analysis=None, *,
         if not quote_findings:
             # Exact positional matching established the roles of all source
             # occurrences, including repeated terms and model-resolved spans.
-            quote_analysis = {**(quote_analysis or {}), "regions": entries}
+            quote_analysis = replace(as_chunk_analysis(quote_analysis or {}), regions=entries)
     else:
         if system_rows:
             mismatch = _get_system_text_mismatch(source_text, source_tokens, entries, quote_analysis)
@@ -1884,7 +1897,7 @@ def _validate_segment_quality(source_text, entries, quote_analysis=None, *,
     if findings:
         report["rejection_evidence"] = get_segment_rejection_evidence(
             source_text, entries, findings, auto_quote_spans=spans,
-            auto_quote_continuations=analysis.get("auto_quote_continuations", ()) if spans else (),
+            auto_quote_continuations=continuations,
             quote_analysis=quote_analysis, missing_source_spans=missing_runs, known_evidence=known_evidence)
     return report
 
@@ -1979,7 +1992,7 @@ def get_segment_finding_evidence(source_text, entries, finding, *, auto_quote_sp
                 number = end + 1
     elif rule in _CHUNK_QUOTE_RULES:
         walked = True
-        regions = (quote_analysis or analyze_outer_quote_regions(source_text)).get("regions") or []
+        regions = as_chunk_analysis(quote_analysis or analyze_outer_quote_regions(source_text)).region_rows()
         number, offset = _get_first_role_divergence(entries, _get_region_words(source_text, regions))
     elif code == "extra_output_run":
         # The run may repeat words that exist elsewhere. Its output position
@@ -2031,7 +2044,7 @@ def get_segment_finding_evidence(source_text, entries, finding, *, auto_quote_sp
         span = source_text[offset:offset + SEGMENT_EVIDENCE_SPAN_CHARS]
     elif span is None and entry_text is not None:
         span = entry_text[:SEGMENT_EVIDENCE_SPAN_CHARS]
-        if offset is None and not walked:
+        if offset is None and not walked and number is not None:
             # A row walk that names no offset found the row past the source's
             # end. Any other row is placed after the rows before it (#2782),
             # else at its first copy: a repeated row points at the text it repeats.

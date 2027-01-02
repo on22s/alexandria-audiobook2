@@ -2,7 +2,9 @@
 
 import re
 from types import MappingProxyType
+from collections.abc import Mapping
 from typing import NamedTuple
+from sieg_chunk_analysis import ChunkAnalysis
 from lazy_regex import lazy_compile
 from linia_sentence_boundaries import _SENTENCE_STARTERS
 from qwen_align import DOTTED_TITLE_PREFIXES
@@ -1022,19 +1024,22 @@ def normalize_iter_reading_policy(
 
 
 def get_quote_reading_policy(analysis_or_context=None, *, before_paragraph_join: bool = False) -> QuoteReadingPolicy:
-    """Extract the explicit immutable `QuoteReadingPolicy` from an analysis dict or `chunk_quote_context`."""
+    """Extract the reading policy from a chunk analysis or its context."""
     if isinstance(analysis_or_context, QuoteReadingPolicy):
         if before_paragraph_join and not analysis_or_context.before_paragraph_join:
             return analysis_or_context._replace(before_paragraph_join=True, before_settled_marks=True)
         return analysis_or_context
-    analysis = analysis_or_context if isinstance(analysis_or_context, dict) else None
-    context = analysis.get("chunk_quote_context") if analysis and "chunk_quote_context" in analysis else analysis
+    analysis = analysis_or_context if isinstance(analysis_or_context, Mapping) else None
+    if isinstance(analysis, ChunkAnalysis):
+        context = analysis.chunk_quote_context
+    else:
+        context = analysis.get("chunk_quote_context", analysis) if analysis else analysis
     older_auto = bool(
         analysis is not None
         and ("auto_quote_spans" in analysis or "auto_quote_unverified" in analysis)
         and "later_quote_reading" not in analysis
     )
-    if not isinstance(context, dict):
+    if not isinstance(context, Mapping):
         if before_paragraph_join:
             return QuoteReadingPolicy(before_paragraph_join=True, before_settled_marks=True)
         if older_auto:
@@ -1080,7 +1085,7 @@ def resolve_quote_reading_policy(
 
 def get_step1_reading_version(analysis) -> str | None:
     """Return the persisted `step1_reading` version tag for `analysis`, or None if non-current."""
-    if not isinstance(analysis, dict):
+    if not isinstance(analysis, Mapping):
         return None
     policy = get_quote_reading_policy(analysis)
     for version, registered in STEP1_READING_POLICIES.items():

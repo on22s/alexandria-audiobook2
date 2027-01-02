@@ -14,6 +14,7 @@ import os
 import re
 from dataclasses import replace
 from itertools import islice
+from sieg_chunk_analysis import ChunkAnalysis, as_chunk_analysis
 from qwen_align import is_scene_quote_policy
 from generate_script import split_into_chunk_records
 from roxy_quote_vocabulary import STEP1_READING_POLICIES
@@ -437,12 +438,12 @@ def get_context_cut_plan(plan, chunk_size, params):
 _UNSPACED_LETTER = "\u3001-\u30ff\u3400-\u9fff\uac00-\ud7a3"
 
 
-def get_open_speech_marks(style):
+def get_open_speech_marks(style: str):
     """-> the pattern that `get_open_speech` reads a book in `style` with.
 
     The cuts of a saved book depend on it. So it is no part of the marks reader, which can change.
     """
-    opener, closer = map(re.escape, style)
+    opener, closer = (re.escape(char) for char in style)
     if opener == closer:  # Only its place tells what such a mark does.
         opener = rf"(?<![^\s(\[—–\-/_*“‘\"„«‹「'’»›”‚]){opener}(?=\S)"
     else:
@@ -483,10 +484,10 @@ def _iter_with_endings(analyses, chunks, continues, previous="", is_marked=False
         is_marked = is_inside and is_marked
         runs_on, is_open = get_open_speech(chunk, marks, is_open) if marks else (False, False)
         if is_marked or runs_on:
-            analysis = {**analysis, "previous_quote_tail": previous[-240:], "unmarked_start": True}
+            analysis = replace(as_chunk_analysis(analysis), previous_quote_tail=previous[-240:], unmarked_start=True)
         if runs_on:
             # The run asks the model about this chunk, whatever the fixed reading says of its marks.
-            analysis.update(auto_quote_unverified=True, runs_on=True)
+            analysis = replace(analysis, auto_quote_unverified=True, runs_on=True)
         yield analysis
         is_marked = is_marked or _LOOSE_MARK.search(chunk) is not None
         previous = chunk
@@ -502,9 +503,9 @@ def _is_single_speech(text, first, *, before_label_doubts=False):
     whole = analyze_outer_quote_regions(text, earlier_reading=False, before_label_doubts=before_label_doubts)
     # With no Auto overrides the outer pair speaks. Written or disputed
     # words (for example the text on a sign) cannot prove a continuation.
-    return (not whole["repairs"] and not whole.get("unverified_quote_split")
-            and not whole.get("auto_quote_unverified")
-            and whole.get("outer_quote_pairs") == [(marks[0].start(), marks[1].start(), ())]
+    return (not whole.repairs and not whole.unverified_quote_split
+            and not whole.auto_quote_unverified
+            and whole.outer_quote_pairs == ((marks[0].start(), marks[1].start(), ()),)
             and all(role == "SPOKEN" for _, _, role in get_auto_quote_reply_spans(text, whole, True) or ()))
 
 
@@ -645,10 +646,10 @@ def _get_segment_layout(source_text, chunk_size, params, *, relocate_source_cuts
             return None
         # Only a chunk with at least two loose quote marks can hold a paired
         # quotation that triggers auto_quote_spans and the ~119-token note (#4588).
-        if (reserve_auto_note and not analysis.get("auto_quote_spans")
+        if (reserve_auto_note and not (analysis and analysis.auto_quote_spans)
                 and len(list(islice(_LOOSE_MARK.finditer(text), 2))) == 2):
-            return {**analysis, "auto_quote_spans": True}
-        return analysis
+            return replace(as_chunk_analysis(analysis), reserve_auto_note=True)
+        return analysis or None
 
     def fits_context(text, analysis=None, *, context_only=False):
         if not count_tail and not in_note_budget_plan and (not relocate or legacy):
@@ -722,9 +723,9 @@ def _get_segment_layout(source_text, chunk_size, params, *, relocate_source_cuts
             # proposal must leave the next candidate the same previous tail.
             def analyses(group, start, final):
                 return read_quotes(
-                    group, proposal=True, initial_depth=prior_analysis.get("final_depth", 0),
-                    initial_outer_opener=prior_analysis.get("final_outer_opener"),
-                    initial_unverified=prior_analysis.get("unverified_open_end", False),
+                    group, proposal=True, initial_depth=prior_analysis.final_depth,
+                    initial_outer_opener=prior_analysis.final_outer_opener,
+                    initial_unverified=prior_analysis.unverified_open_end,
                     previous_tail=prior_text(start - 1) if start else "", allow_open_end=not final)
 
             while cursor < index:
@@ -751,7 +752,7 @@ def _get_segment_layout(source_text, chunk_size, params, *, relocate_source_cuts
         while cursor < index:
             depth = analyze_outer_quote_regions(prior_text(cursor), initial_depth=depth,
                                                 allow_open_end=True, mixed_siblings=mixed_siblings,
-                                                auto_quote_roles=get_segment_auto_quote_policy(params))['final_depth']
+                                                auto_quote_roles=get_segment_auto_quote_policy(params)).final_depth
             cursor += 1
         piece_depth = depth
         for offset, piece in enumerate(pieces):
@@ -763,7 +764,7 @@ def _get_segment_layout(source_text, chunk_size, params, *, relocate_source_cuts
                 next_head=pieces[offset + 1] if offset + 1 < len(pieces) else "")
             if not fits_pass_one(piece, analysis):
                 return False
-            piece_depth = analysis['final_depth']
+            piece_depth = analysis.final_depth
         return True
 
     def eval_layout(records):
@@ -790,7 +791,7 @@ def _get_segment_layout(source_text, chunk_size, params, *, relocate_source_cuts
         return eval_layout(records) is not None
 
     cursor = depth = 0
-    prior_analysis = {}
+    prior_analysis = ChunkAnalysis()
     last_mark = -1
     is_speech_open = False
     planned = {}
@@ -801,7 +802,7 @@ def _get_segment_layout(source_text, chunk_size, params, *, relocate_source_cuts
         if cached is not None:
             return cached
         cursor = depth = 0
-        prior_analysis = {}
+        prior_analysis = ChunkAnalysis()
         last_mark = -1
         is_speech_open = False
         result = split_into_chunk_records(
@@ -955,7 +956,6 @@ def _get_segment_layout(source_text, chunk_size, params, *, relocate_source_cuts
                     break
 
         main_records = main_metrics['records'] if main_metrics is not None else None
-        main_unresolved = main_metrics['unresolved'] if main_metrics is not None else None
         main_pass2_ok = None
         main_rescue_share = (
             (main_metrics['rescue_cov'], main_metrics['step1_tot'])
@@ -979,7 +979,7 @@ def _get_segment_layout(source_text, chunk_size, params, *, relocate_source_cuts
 
             def consider(candidate_size, metrics):
                 nonlocal best_metrics, best_size
-                if (best_metrics is None
+                if (best_metrics is None or best_size is None
                         or (metrics['unresolved'], len(metrics['records']), -candidate_size)
                         < (best_metrics['unresolved'], len(best_metrics['records']), -best_size)):
                     best_metrics, best_size = metrics, candidate_size
@@ -993,6 +993,7 @@ def _get_segment_layout(source_text, chunk_size, params, *, relocate_source_cuts
                 high = candidate_size
 
             if low is not None:
+                assert best_metrics is not None  # consider() recorded the first fit.
                 step = max(32, low // 32)
                 source_len = len(source_text)
                 while high - low > step:
@@ -1032,11 +1033,11 @@ def _get_segment_layout(source_text, chunk_size, params, *, relocate_source_cuts
                 best_metrics = find_best(False, None)
 
         best_records = best_metrics['records'] if best_metrics is not None else None
-        best_unresolved = best_metrics['unresolved'] if best_metrics is not None else None
         if main_records is not None:
             if (best_records is None
                     or len(best_records) > len(main_records)
-                    or best_unresolved > main_unresolved):
+                    or (best_metrics is not None and main_metrics is not None
+                        and best_metrics['unresolved'] > main_metrics['unresolved'])):
                 if main_pass2_ok is None:
                     main_pass2_ok = get_pass2_ok(main_metrics)
                 if main_pass2_ok:
@@ -1136,7 +1137,7 @@ def _forecast_quote_plan_entries(chunks, params, *, analyses=None, records=None,
             params.quoted_must_be_spoken, params.unquoted_must_be_narrator,
             title_context=title_context,
             auto_quote_roles=params.auto_quote_roles, model_system=is_model_system_allowed(params))
-        if regions is None and not analysis.get("runs_on"):
+        if regions is None and not analysis.runs_on:
             regions = _get_unasked_marks_split(chunk, analysis, params) or None
         if regions is None:
             if on_unresolved is not None and not on_unresolved(index, chunk, analysis):
@@ -1150,18 +1151,18 @@ def _forecast_quote_plan_entries(chunks, params, *, analyses=None, records=None,
             # the quote boundaries, size later passes with those source rows.
             # So does a chunk Auto could not verify: its marks still split it
             # the way the pre-#2690 rule did (#2735).
-            if (mode == "auto" and analysis.get("auto_quote_unverified")
-                    and analysis.get("unverified_quote_split") and params.quoted_must_be_spoken
+            if (mode == "auto" and analysis.auto_quote_unverified
+                    and analysis.unverified_quote_split and params.quoted_must_be_spoken
                     and params.unquoted_must_be_narrator):
                 # A crossed paragraph blocks certification even with roles off.
                 # Keep the marks for sizing only. Pass 1 stays unresolved.
-                regions = analysis["regions"] or None
-            elif mode == "llm" or analysis.get("auto_quote_unverified"):
+                regions = analysis.region_rows() or None
+            elif mode == "llm" or analysis.auto_quote_unverified:
                 regions, _ = quote_regions_decision(
                     "auto", chunk, analysis, params.quoted_must_be_spoken,
                     params.unquoted_must_be_narrator, auto_quote_roles=False)
             elif (_is_grounded_quote_policy(get_segment_auto_quote_policy(asked))
-                  and (spans := analysis.get("auto_quote_spans"))):
+                  and (spans := analysis.auto_quote_spans)):
                 regions = get_forecast_quote_entries(chunk, spans)
         if not collect_entries:
             continue

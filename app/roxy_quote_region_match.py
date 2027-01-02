@@ -5,10 +5,12 @@ import operator
 import re
 import unicodedata
 from collections import Counter, defaultdict
-from collections.abc import Mapping
 from functools import lru_cache
 from types import MappingProxyType
 from typing import NamedTuple
+from collections.abc import Mapping
+from dataclasses import replace
+from sieg_chunk_analysis import as_chunk_analysis
 from lazy_regex import lazy_compile
 from cliff_review_source_order import normalize_text
 from literal_fidelity import _normalized_with_offsets
@@ -69,7 +71,6 @@ from roxy_quote_regions import _iter_single_quote_regions, analyze_outer_quote_r
 from roxy_system_quotes import (
     BEFORE_SETTLED_MARKS,
     LEXICAL_QUESTION_KEY,
-    SETTLED_SINGLE_ROLES_KEY,
     UNCLOSED_REGIONS_KEY,
     _analyze_chunk_quotes,
     _get_carried_paragraph_reading,
@@ -90,9 +91,9 @@ def _split_quote_regions(source_text, *, reading_policy=None):
     policy = coerce_quote_reading_policy(reading_policy)
     analysis = analyze_outer_quote_regions(
         source_text, allow_open_end=True, **policy.as_standalone_kwargs(default_earlier=True))
-    outside = [entry["text"] for entry in analysis["regions"]
+    outside = [entry["text"] for entry in analysis.regions
                if entry["type"] == "NARRATOR"]
-    inside = [entry["text"] for entry in analysis["regions"]
+    inside = [entry["text"] for entry in analysis.regions
               if entry["type"] == "SPOKEN"]
     return analysis, outside, inside
 
@@ -868,7 +869,8 @@ def _get_role_spelled_rows(source_text, entries, quote_analysis, *, reading_poli
     """
     if any(unicodedata.is_normalized(form, source_text) for form in ("NFC", "NFD")):
         return entries
-    regions = (quote_analysis or _split_quote_regions(source_text, reading_policy=reading_policy)[0]).get("regions") or ()
+    reading = quote_analysis or _split_quote_regions(source_text, reading_policy=reading_policy)[0]
+    regions = as_chunk_analysis(reading).regions
     spellers = [(role, _make_row_speller(" ".join(region["text"] for region in regions if region["type"] == role)))
                 for role in ("SPOKEN", "NARRATOR")]
     return _spell_rows(entries, lambda row: next((spell for role, spell in spellers if row.get("type") == role), None))
@@ -1097,14 +1099,14 @@ def _match_quote_region_roles(source_text, source_regions, letter_ranges, items,
 
 def _get_closed_range(text, analysis):
     """-> the range of a chunk behind the end of a speech that runs into it and before the start of one that runs out of it."""
-    pairs = analysis.get("outer_quote_pairs", ())
-    closers = analysis.get("outer_quote_closers", ())
+    pairs = analysis.outer_quote_pairs
+    closers = analysis.outer_quote_closers
     # Without a speech that runs into the chunk, only a closer that nothing opened can end one.
-    ends = (set(closers) - {end for _, end, _ in pairs} if analysis.get("initial_depth") else
-            [repair["offset"] for repair in analysis.get("repairs", ()) if repair["code"] == "ignored_unmatched_close_quote"])
+    ends = (set(closers) - {end for _, end, _ in pairs} if analysis.initial_depth else
+            [repair["offset"] for repair in analysis.repairs if repair["code"] == "ignored_unmatched_close_quote"])
     first = min(ends, default=None)
     if first is None or any(start < first for start, _, _ in pairs):
-        if analysis.get("initial_depth"):
+        if analysis.initial_depth:
             return 0, 0
         first = -1
     behind = max([first, *closers]) + 1
@@ -1133,12 +1135,12 @@ def _iter_term_stretches(source_text, analysis, reading_policy=None):
     options = dict(style="", reading_policy=stretch_policy)
     if _LEADING_PAUSE_HALF.match(source_text.strip()) or _TRAILING_PAUSE_HALF.search(source_text.strip()):
         return  # Beside a pause that a chunk edge cuts, every row keeps its check (#3305, #3358).
-    start, end = _get_closed_range(source_text, analysis)
+    start, end = _get_closed_range(source_text, as_chunk_analysis(analysis))
     if start < end:
         # Without the break behind it, a paragraph hides a single-quoted speech that has no closer.
         text = source_text[start:end].rstrip() + "\n\n"
         reading = next(iter_chunk_quote_analyses([text], **options))
-        if not reading.get("auto_quote_unverified"):
+        if not reading.auto_quote_unverified:
             low, terms = start, []
             for first, last, role in _get_auto_quote_gate_spans(text, reading, True)[0] or ():
                 if is_narrated_term(text[first:last], role):
@@ -1153,10 +1155,10 @@ def _iter_term_stretches(source_text, analysis, reading_policy=None):
     ranges = list(iter_source_paragraph_ranges(source_text))
     readings = iter_chunk_quote_analyses(
         [source_text[start:end].rstrip() + "\n\n" for start, end in ranges], **options,
-        initial_depth=analysis.get("initial_depth", 0), initial_outer_opener=analysis.get("initial_outer_opener"))
+        initial_depth=analysis.initial_depth, initial_outer_opener=analysis.initial_outer_opener)
     for (start, end), reading in zip(ranges, readings, strict=True):
-        spans = reading.get("auto_quote_spans") or ()
-        if spans and not reading.get("auto_quote_unverified") and all(
+        spans = reading.auto_quote_spans or ()
+        if spans and not reading.auto_quote_unverified and all(
                 is_narrated_term(source_text[start + first:start + last], role) for first, last, role in spans):
             yield start, end, [(start + first, start + last) for first, last, _ in spans]
 
@@ -1227,7 +1229,7 @@ def _read_without_term_marks(source_text, analysis, terms, none_voiced, auto_quo
     marks = {**terms.marks, **(terms.dashes if none_voiced else {})}
     masked = _blank_positions(source_text, marks)
     # The credits of this text have no marks left.
-    context = {**analysis.get("chunk_quote_context", {}), "settled_lines": ((), _get_western_line_names(source_text))}
+    context = {**analysis.chunk_quote_context, "settled_lines": ((), _get_western_line_names(source_text))}
     if reading_policy is not None:
         policy = coerce_quote_reading_policy(reading_policy)
         if policy.is_before_settled_marks():
@@ -1236,13 +1238,13 @@ def _read_without_term_marks(source_text, analysis, terms, none_voiced, auto_quo
             context["before_paragraph_join"] = True
         if policy.before_label_doubts:
             context["before_label_doubts"] = True
-    reading = _analyze_chunk_quotes(masked, context, auto_quote_roles, analysis.get("html_lines"), analysis.get("html_roles"))
+    reading = _analyze_chunk_quotes(masked, context, auto_quote_roles, analysis.html_lines, analysis.html_roles)
     if none_voiced and _PAIRED_QUOTE_CHARS.isdisjoint(masked):
-        reading["regions"] = [{"type": "NARRATOR", "text": masked}]
+        reading = replace(reading, regions=[{"type": "NARRATOR", "text": masked}])
     if UNCLOSED_REGIONS_KEY in analysis:
-        reading[UNCLOSED_REGIONS_KEY] = None  # The reply can still end a speech that lost its closer.
+        reading = reading.with_unclosed(None)  # The reply can still end a speech that lost its closer.
     # Without regions or Auto's own roles the gate checks no role, and this reading would let every reply pass.
-    return (marks, masked, reading) if reading.get("regions") or reading.get("auto_quote_spans") else None
+    return (marks, masked, reading) if reading.regions or reading.auto_quote_spans else None
 
 
 def _blank_positions(text, positions):
@@ -1317,7 +1319,7 @@ def _get_narrated_term_dash_index(source_text, reading_policy=DEFAULT_QUOTE_READ
     source_text = unicodedata.normalize("NFC", source_text)
     analysis = analyze_outer_quote_regions(source_text, **policy.as_standalone_kwargs(default_earlier=True))
     # Single-quoted words can hide the dash turns from the gate, which then takes them only beside quoted speech.
-    if any(source_text[start] in _SINGLE_QUOTE_OPEN_CLOSE for start, _, _ in analysis.get("outer_quote_pairs", ())):
+    if any(source_text[start] in _SINGLE_QUOTE_OPEN_CLOSE for start, _, _ in analysis.outer_quote_pairs):
         return None
     terms = _get_dash_turn_terms(source_text, analysis, policy)
     if terms is None:
@@ -1377,6 +1379,8 @@ def _get_typed_quote_region_findings(source_text, entries, quote_analysis, *, qu
     project three separate measurements ([[Rule 8]]).
     """
     policy = resolve_quote_reading_policy(reading_policy, quote_analysis)
+    if quote_analysis:
+        quote_analysis = as_chunk_analysis(quote_analysis)
     unverified_prefixes = None
     unverified_ranges = []
     if quote_analysis is None and _is_local_dash_paste_candidate(source_text):
@@ -1384,15 +1388,15 @@ def _get_typed_quote_region_findings(source_text, entries, quote_analysis, *, qu
         local = analyze_outer_quote_regions(
             source_text, allow_open_end=True, auto_quote_roles=False,
             **policy.as_standalone_kwargs(default_earlier=True))
-        if local.get("dash_quote_marks") or local.get("unverified_quote_ranges") or local.get("reply_ranges"):
+        if local.dash_quote_marks or local.unverified_quote_ranges or local.reply_ranges:
             quote_analysis = local
-    single_roles = quote_analysis and (quote_analysis.get("single_quote_roles") or quote_analysis.get(SETTLED_SINGLE_ROLES_KEY))
+    single_roles = quote_analysis and (quote_analysis.single_quote_roles or quote_analysis.settled_single_roles)
     if single_roles and (wrong := _get_single_role_findings(
             source_text, entries, single_roles, quoted_must_be_spoken=quoted_must_be_spoken,
             unquoted_must_be_narrator=unquoted_must_be_narrator)):
         return wrong, "ran"
-    if quote_analysis and quote_analysis.get("unverified_dash"):
-        unverified_prefixes = (quote_analysis.get("unverified_dash_prefixes")
+    if quote_analysis and quote_analysis.unverified_dash:
+        unverified_prefixes = (quote_analysis.unverified_dash_prefixes
                                or _dash_prefixes(source_text))
         # The downgrade is per LINE, not per chunk: only the ambiguous line's
         # unverified tail is unchecked, and every confident line in the same
@@ -1400,14 +1404,14 @@ def _get_typed_quote_region_findings(source_text, entries, quote_analysis, *, qu
         unverified_ranges = _dash_ranges(source_text)
         # A deferred turn with a quotation has its own reply range, without its reporting clause. A pause dash in
         # another line of the chunk must not hand that clause back to the reply.
-        decided = get_range_reach((start, end) for start, end, _ in (quote_analysis or {}).get("reply_ranges", ()))
+        decided = get_range_reach((start, end) for start, end, _ in (quote_analysis.reply_ranges if quote_analysis else ()))
         unverified_ranges = [(start, end) for start, end in unverified_ranges if decided(end) <= start]
     # Keep the supplied depth and pairing evidence even when it has no regions.
-    if quote_analysis and quote_analysis.get("unverified_carried_ranges"):
+    if quote_analysis and quote_analysis.unverified_carried_ranges:
         quote_analysis = _get_carried_paragraph_reading(
             source_text, quote_analysis, model_system=model_system and any(is_model_system_row(r, True) for r in entries))
     range_analysis = quote_analysis
-    if quote_analysis and not quote_analysis.get("regions"):
+    if quote_analysis and not quote_analysis.regions:
         quote_analysis = None
     if not quote_analysis and unverified_prefixes is None and \
             not any(char in source_text for char in _QUOTE_CHARS):
@@ -1430,10 +1434,10 @@ def _get_typed_quote_region_findings(source_text, entries, quote_analysis, *, qu
                     # convention inside an outer single-quoted speech.
                     single_analysis = analyze_outer_quote_regions(
                         source_text, **policy.as_standalone_kwargs(default_earlier=True))
-                    if (single_analysis.get("adopted_single_quote_spans")
-                            or single_analysis.get("unresolved_single_boundary")
-                            or (single_analysis.get("uncertain_single_quoted_speech")
-                                and single_analysis.get("regions"))):
+                    if (single_analysis.adopted_single_quote_spans
+                            or single_analysis.unresolved_single_boundary
+                            or (single_analysis.uncertain_single_quoted_speech
+                                and single_analysis.regions)):
                         quote_analysis = single_analysis
             except Exception as exc:                        # noqa: BLE001
                 return [], "skipped:error:" + type(exc).__name__
@@ -1464,38 +1468,38 @@ def _get_typed_quote_region_findings(source_text, entries, quote_analysis, *, qu
         source_analysis, outside, inside = _split_quote_regions(source_text, reading_policy=policy)
         adopted_spans = None
     else:
-        source_regions = quote_analysis["regions"]
+        source_regions = quote_analysis.region_rows()
         outside = [entry["text"] for entry in source_regions
                    if entry["type"] == "NARRATOR"]
         inside = [entry["text"] for entry in source_regions
                   if entry["type"] == "SPOKEN"]
-        adopted_spans = quote_analysis.get("adopted_single_quote_spans")
+        adopted_spans = quote_analysis.adopted_single_quote_spans
         source_analysis = quote_analysis
     enforce_both = quoted_must_be_spoken and unquoted_must_be_narrator
-    if enforce_both and source_analysis.get("unresolved_single_boundary"):
+    if enforce_both and source_analysis.unresolved_single_boundary:
         return [{"code": "mixed_quote_region", "entry_number": 1, "rule": "unresolved_single_boundary",
                  "message": "The source does not establish where the single-quoted speech ends."}], "ran"
-    if source_analysis.get("exact_displayed_object"):
+    if source_analysis.exact_displayed_object:
         if _matches_displayed_object_entries(source_text, entries, model_system=model_system):
             return [], "ran"
         if enforce_both:
             return [{"code": "quote_region_misclassified", "entry_number": 1, "rule": "displayed_object",
                      "message": "Keep the displayed quotation in the attribution following the speech."}], "ran"
-    if source_analysis.get("exact_sibling_regions") and enforce_both:
-        if _matches_region_partition(source_analysis["regions"], entries, model_system=model_system):
+    if source_analysis.exact_sibling_regions and enforce_both:
+        if _matches_region_partition(source_analysis.regions, entries, model_system=model_system):
             return [], "ran"
         return [{"code": "quote_region_misclassified", "entry_number": 1, "rule": "sibling_regions",
                  "message": "Preserve the text and roles of the separate quoted speeches."}], "ran"
     if adopted_spans is None:
         # The spans the analyzer actually adopted (Rule 15): a span it could
         # not open is not speech, so its marks are not content either.
-        adopted_spans = source_analysis.get("adopted_single_quote_spans", [])
+        adopted_spans = source_analysis.adopted_single_quote_spans
     if (adopted_spans and enforce_both
             and _matches_nested_narration_reading(source_text, entries, adopted_spans)):
         return findings, "ran"
     # Complete single-quoted speeches the analysis did not adopt (#2331
     # review 2). Only a targeted chunk reports them.
-    unadopted_spans = source_analysis.get("unadopted_single_quote_spans") or []
+    unadopted_spans = source_analysis.unadopted_single_quote_spans or []
     # In a targeted chunk the adopted span's single-quote delimiters are real
     # delimiters. A row that keeps only the nested pair as SPOKEN and puts the
     # span's own words in NARRATOR is inside out (#2331 review 4 finding 3).
@@ -1504,23 +1508,23 @@ def _get_typed_quote_region_findings(source_text, entries, quote_analysis, *, qu
     # Only the supplied analysis knows the run's Auto policy. The fallback
     # walk cannot grant Auto exemptions to a legacy paste (#2993).
     # A narrated row can begin above the dash of such a turn. A spoken one cannot.
-    quote_ranges = source_analysis.get("unverified_quote_ranges", ())
+    quote_ranges = source_analysis.unverified_quote_ranges
     if range_analysis:
-        unverified_ranges = [*unverified_ranges, *range_analysis.get("unverified_carried_ranges", ()),
-                             *((start, stop) for start, stop, *_ in (*range_analysis.get("single_speeches", ()),
-                                                                     *range_analysis.get("open_single_ranges", ())))]
-    speech_starts = {word.start() for start, end, _ in (range_analysis or {}).get("single_speeches", ())
+        unverified_ranges = [*unverified_ranges, *range_analysis.unverified_carried_ranges,
+                             *((start, stop) for start, stop, *_ in (*range_analysis.single_speeches,
+                                                                     *range_analysis.open_single_ranges))]
+    speech_starts = {word.start() for start, end, _ in (range_analysis.single_speeches if range_analysis else ())
                      for word in _ROW_PLACEMENT_WORDS.finditer(source_text, start, end)}
     # A remark can interrupt a speech in guillemets, and a quotation with a stop
     # inside that opens a deferred dash turn cannot become narration.
-    reply_ranges = source_analysis.get("reply_ranges", ())
+    reply_ranges = source_analysis.reply_ranges
     for start, end, speech_first in reply_ranges:
         if speech_first and 0 <= start < end <= len(source_text):
             word = _ROW_PLACEMENT_WORDS.search(source_text, start, end)
             if word:
                 speech_starts.add(word.start())
-    if range_analysis and range_analysis.get("auto_quote_unpaired_ranges"):
-        stretches = range_analysis["auto_quote_unpaired_ranges"]
+    if range_analysis and range_analysis.auto_quote_unpaired_ranges:
+        stretches = range_analysis.auto_quote_unpaired_ranges
         unverified_ranges = [*unverified_ranges, *stretches]
         for (first, stop), (second, end) in zip(stretches, stretches[1:], strict=False):
             if (stop == second and source_text[first] == source_text[second] == "“"
@@ -1531,10 +1535,10 @@ def _get_typed_quote_region_findings(source_text, entries, quote_analysis, *, qu
                     # establish speech in the next plain paragraph (#2901).
                     if word and not _BLANK_LINE.search(source_text, start, word.start()):
                         speech_starts.add(word.start())
-    if range_analysis and range_analysis.get("unverified_quote_split") and range_analysis.get("unverified_carried_ranges") and not range_analysis.get("auto_quote_unpaired_ranges"):
-        paired_marks = {start for start, _end, _conts in range_analysis.get("outer_quote_pairs", ())}
-        paired_marks.update(range_analysis.get("outer_quote_closers", ()))
-        for carried_start, _carried_end in range_analysis["unverified_carried_ranges"]:
+    if range_analysis and range_analysis.unverified_quote_split and range_analysis.unverified_carried_ranges and not range_analysis.auto_quote_unpaired_ranges:
+        paired_marks = {start for start, _end, _conts in range_analysis.outer_quote_pairs}
+        paired_marks.update(range_analysis.outer_quote_closers)
+        for carried_start, _carried_end in range_analysis.unverified_carried_ranges:
             if carried_start <= 0:
                 continue
             para_end = carried_start
@@ -1565,7 +1569,7 @@ def _get_typed_quote_region_findings(source_text, entries, quote_analysis, *, qu
                                                          speech_starts=speech_starts, narrated_ranges=quote_ranges,
                                                          spoken_ranges=[span[:2] for span in reply_ranges])
                           if unverified_ranges or quote_ranges or reply_ranges else set())
-    if range_analysis and range_analysis.get("auto_quote_unverified") and not range_analysis.get("auto_quote_spans"):
+    if range_analysis and range_analysis.auto_quote_unverified and not range_analysis.auto_quote_spans:
         terms = _get_unverified_entry_numbers(
             source_text, entries, (), speech_starts=speech_starts,
             narrated_ranges=_iter_term_paragraphs(source_text, range_analysis, reading_policy=policy))
@@ -1575,22 +1579,24 @@ def _get_typed_quote_region_findings(source_text, entries, quote_analysis, *, qu
             if isinstance(entry, dict) and _ROW_PLACEMENT_WORDS.search(str(entry.get("text") or "")):
                 unverified_numbers.add(number)
     german_inches = {_number_mark_token(source_text, at)
-                     for at in source_analysis.get("carried_german_inches", _classify_german_high_marks(source_text)[2])}
+                     for at in (source_analysis.carried_german_inches
+                                if "carried_german_inches" in source_analysis
+                                else _classify_german_high_marks(source_text)[2])}
     content_ranges = [(start, end) for _, start, end, _ in adopted_spans]
-    content_ranges.extend(source_analysis.get("quoted_term_ranges", ()))
-    for start in source_analysis.get("html_lines", ()):
+    content_ranges.extend(source_analysis.quoted_term_ranges)
+    for start in source_analysis.html_lines or ():
         end = source_text.find("\n", start)
         content_ranges.append((start, len(source_text) if end < 0 else end))
     spoken_ranges = content_ranges
     narrator_ranges = [*content_ranges, *letter_ranges] if letter_ranges else content_ranges
     narrator_outside = (
-        [*outside, *_get_narrator_outside_with_letters(source_text, source_analysis["regions"], letter_ranges)]
+        [*outside, *_get_narrator_outside_with_letters(source_text, source_analysis.regions, letter_ranges)]
         if letter_ranges else outside
     )
-    dash_marks = set(source_analysis.get("dash_quote_marks", ()))
+    dash_marks = set(source_analysis.dash_quote_marks)
     # An identical term elsewhere may carry real outer delimiters, so the
     # place of a row vouches for its marks, never for its role (#3080).
-    inner_marks = {at: term for term, (start, end) in enumerate(source_analysis.get("inner_quote_terms", ()))
+    inner_marks = {at: term for term, (start, end) in enumerate(source_analysis.inner_quote_terms)
                    for at in range(start, end) if source_text[at] in _PAIRED_QUOTE_CHARS}
     inner_counts = Counter(inner_marks.values())
     row_places = {number: place for number, _, place in _iter_entry_places(source_text, entries) if place} if inner_marks else {}
@@ -1646,7 +1652,7 @@ def _get_typed_quote_region_findings(source_text, entries, quote_analysis, *, qu
         role_items.append(_RoleMatchItem(number, text, needle, part, is_spoken, True, is_unadopted))
     role_findings = (
         _match_quote_region_roles(
-            source_text, source_analysis["regions"], letter_ranges, role_items,
+            source_text, source_analysis.regions, letter_ranges, role_items,
             outside, inside, narrator_outside,
         )
         if any(item.enforced for item in role_items)
@@ -1688,7 +1694,6 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
 
 
 # With one of these the marks give the whole chunk one split, or none, so a reply cannot choose another reading of them.
-_FINAL_VERDICTS = "unresolved_single_boundary", "exact_displayed_object", "exact_sibling_regions"
 
 
 def _iter_reply_readings(source_text, entries, analysis, *, reading_policy=None):
@@ -1699,44 +1704,44 @@ def _iter_reply_readings(source_text, entries, analysis, *, reading_policy=None)
         policy = coerce_quote_reading_policy(reading_policy)
         analysis = next(iter_chunk_quote_analyses(
             [source_text], auto_quote_roles=False, style="", reading_policy=policy))
-        if analysis.get("reads_settled_marks"):
+        if analysis.reads_settled_marks:
             yield source_text, analysis
-    context, is_auto = analysis.get("chunk_quote_context"), bool(analysis.get("later_quote_reading"))
+    context, is_auto = analysis.chunk_quote_context, bool(analysis.later_quote_reading)
     policy = resolve_quote_reading_policy(reading_policy, analysis)
     if (not context or policy.is_before_settled_marks() or "system_masked_source" in analysis
             or not is_auto and UNCLOSED_REGIONS_KEY not in analysis):
         return  # A saved reading and an older Auto policy keep their marks.
-    if (not analysis["regions"] or any(analysis.get(key) for key in _FINAL_VERDICTS)
+    if (not analysis.regions or analysis.unresolved_single_boundary or analysis.exact_displayed_object or analysis.exact_sibling_regions
             or not any(isinstance(entry, dict) and entry.get("type") == "SPOKEN" for entry in entries)):
         return  # Without regions, another reading of the marks could free a dash turn. And a reply without speech chooses nothing.
 
     def read(text):
-        return _analyze_chunk_quotes(text, context, is_auto, analysis.get("html_lines"), analysis.get("html_roles"))
+        return _analyze_chunk_quotes(text, context, is_auto, analysis.html_lines, analysis.html_roles)
 
     def get_places(text):
         return [(entries[number - 1].get("type"), *place) for number, _, place in _iter_entry_places(text, entries) if place]
 
-    is_reread = analysis.get("reads_settled_marks") or LEXICAL_QUESTION_KEY in analysis
+    is_reread = analysis.reads_settled_marks or LEXICAL_QUESTION_KEY in analysis
     closed, start = _get_closed_speech_source(source_text, get_places(source_text), analysis)
     if closed is not None:
         reading = read(closed)
         # The marks have to be clear in that text, or the reply still chooses between two readings of them. And in a chunk
         # that begins in a speech, no closer can change the roles of the words before its paragraph.
-        length = sum(map(str.isalnum, source_text[:start])) if reading["initial_depth"] else 0
-        if (reading["regions"] and _get_sign_roles(reading)[:length] == _get_sign_roles(analysis)[:length]
-                and (reading.get("reads_settled_marks") or _is_split_clear(closed, start, reading, is_auto))):
+        length = sum(map(str.isalnum, source_text[:start])) if reading.initial_depth else 0
+        if (reading.regions and _get_sign_roles(reading)[:length] == _get_sign_roles(analysis)[:length]
+                and (reading.reads_settled_marks or _is_split_clear(closed, start, reading, is_auto))):
             source_text, analysis, is_reread = closed, reading, True
             yield source_text, analysis
     # Auto by itself refused such a turn beside marks in doubt, so there it needs a reading that these rules gave the chunk.
     voiced = None if is_paste or is_auto and not is_reread else _get_voiced_single_source(source_text, get_places(source_text), analysis)
     if voiced is not None:
         reading = read(voiced)
-        if reading["regions"] and (analysis.get("unverified_quote_split") or not reading.get("unverified_quote_split")):
+        if reading.regions and (analysis.unverified_quote_split or not reading.unverified_quote_split):
             yield voiced, reading
 
 
 def _get_sign_roles(analysis):
-    return [region["type"] for region in analysis["regions"] for sign in region["text"] if sign.isalnum()]
+    return [region["type"] for region in analysis.regions for sign in region["text"] if sign.isalnum()]
 
 
 def _is_split_clear(text, start, reading, auto_quote_roles):
@@ -1744,13 +1749,13 @@ def _is_split_clear(text, start, reading, auto_quote_roles):
 
     A chunk edge in the middle of a speech leaves a doubt about the words before `start`, so then only the rest counts.
     """
-    if reading["initial_depth"] and start:
+    if reading.initial_depth and start:
         reading = analyze_outer_quote_regions(text[start:], auto_quote_roles=auto_quote_roles, **{
-            **reading["chunk_quote_context"], "initial_depth": 0, "initial_outer_opener": None, "previous_tail": "",
+            **reading.chunk_quote_context, "initial_depth": 0, "initial_outer_opener": None, "previous_tail": "",
             "unverified_continuation": False, "unmarked_start": False, "single_turns": ()})
     # Auto gives no quotation a role beside a speech that a chunk edge cuts, also where no mark is damaged.
-    is_cut = reading["initial_depth"] or reading["final_depth"]
-    return not (reading["repairs"] or reading.get("unverified_quote_split") or reading.get("auto_quote_unverified") and not is_cut)
+    is_cut = reading.initial_depth or reading.final_depth
+    return not (reading.repairs or reading.unverified_quote_split or reading.auto_quote_unverified and not is_cut)
 
 
 def _is_certain_reporting_clause(tail):
@@ -1788,7 +1793,7 @@ def _get_closed_speech_source(source_text, places, analysis):
 
     The next paragraph can go on with such a speech, so the reply decides whether the clause is a part of it.
     """
-    if not analysis.get("unverified_quote_split") or analysis.get("html_lines"):
+    if not analysis.unverified_quote_split or analysis.html_lines:
         return None, 0
     paragraphs = list(iter_source_paragraph_ranges(source_text))
     pieces, done, first, open_speeches, closers = [], 0, 0, {}, {}
@@ -1827,12 +1832,12 @@ def _get_voiced_single_source(source_text, places, analysis):
     marks = next((pair for pair in _DOUBLE_QUOTE_PAIRS if pair[0] != pair[1] and "„" not in pair
                   and not any(mark in source_text for mark in pair)), None)
     if not spoken or marks is None or not any(source_text[start] in _SINGLE_QUOTE_OPEN_CLOSE
-                                              for start, _, _ in analysis.get("outer_quote_pairs", ())):
+                                              for start, _, _ in analysis.outer_quote_pairs):
         return None
-    reading = _analyze_chunk_quotes(source_text, analysis["chunk_quote_context"], True,
-                                    analysis.get("html_lines"), analysis.get("html_roles"))
+    reading = _analyze_chunk_quotes(source_text, analysis.chunk_quote_context, True,
+                                    analysis.html_lines, analysis.html_roles)
     spans = _get_auto_quote_gate_spans(source_text, reading, True)[0] or [
-        (start, end, None) for start, end, _ in analysis["outer_quote_pairs"]]
+        (start, end, None) for start, end, _ in analysis.outer_quote_pairs]
     signs = list(source_text)
     for start, end, role in spans:
         row = bisect.bisect_left(spoken, (end,)) - 1  # the last spoken row that begins before the end of the quotation

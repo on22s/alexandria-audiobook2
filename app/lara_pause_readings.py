@@ -273,17 +273,17 @@ def _get_complete_pause_reading(text, ordinary, singles, before, after):
         return {}
     reading = {}
     positions = {(a, b) for a, b, _ in pauses}
-    spans = ordinary.get("auto_quote_spans")
+    spans = ordinary.auto_quote_spans
     if spans:
         reading["auto_quote_spans"] = _join_pause_spans(text, spans, pauses)
-        defaults = ordinary.get("auto_quote_defaults", ())
+        defaults = ordinary.auto_quote_defaults
         if defaults:
             reading["auto_quote_defaults"] = tuple(
                 span for span in defaults if span[:2] not in positions
                 or _AUTO_ELLIPSIS_BODY.fullmatch(text, span[0] + 1, span[1]))
     else:
         reading["auto_quote_pauses"] = pauses
-        if not ordinary.get("initial_depth") and any(text[a] in _SINGLE_QUOTE_OPEN_CLOSE for a, _, _ in pauses):
+        if not ordinary.initial_depth and any(text[a] in _SINGLE_QUOTE_OPEN_CLOSE for a, _, _ in pauses):
             # A positional reading may prove a stripped pause.
             # It never replaces the ordinary neighbour gate.
             reading["auto_quote_spans"] = [
@@ -294,30 +294,20 @@ def _get_complete_pause_reading(text, ordinary, singles, before, after):
 
 def _get_pause_analysis(text, ordinary, singles, complete, mixed_siblings, before, after, *, open_turn=False):
     """Overlay only proven pauses on the ordinary Auto decision (#3305)."""
+    from dataclasses import replace
     reading = _get_complete_pause_reading(text, ordinary, singles, before, after) if complete else {}
     if before or after:
-        split = _get_split_pause_reading(before, text, after, mixed_siblings, {**ordinary, **reading},
+        split = _get_split_pause_reading(before, text, after, mixed_siblings, replace(ordinary, **reading),
                                          open_turn=open_turn)
-        if split.get("auto_quote_unverified") and not ordinary.get("auto_quote_unverified"):
+        if split.get("auto_quote_unverified") and not ordinary.auto_quote_unverified:
             split["auto_quote_pause_unverified"] = True
         reading.update(split)
-    if all(ordinary.get(key) == value for key, value in reading.items()):
-        return ordinary
-    # Save only the overridden fields. Later HTML and SYSTEM annotations
-    # belong to both readings.
-    return {**ordinary, **reading, "auto_quote_original": {key: ordinary.get(key) for key in reading}}
+    return ordinary.with_pause(reading)
 
 
 def _get_original_analysis(analysis):
-    if not analysis or "auto_quote_original" not in analysis:
-        return analysis
-    result = dict(analysis)
-    for key, value in result.pop("auto_quote_original").items():
-        if value is None:
-            result.pop(key, None)
-        else:
-            result[key] = value
-    return result
+    from sieg_chunk_analysis import as_chunk_analysis
+    return as_chunk_analysis(analysis).before_pause() if analysis else analysis
 
 
 def _get_pause_across_cut(left, right):
@@ -746,7 +736,9 @@ def _get_uncut_reading(text, before, after, leading, trailing, trailing_open, an
     is no quote of the rest. An edge that nothing cuts keeps its neighbour.
     """
     from roxy_quote_regions import analyze_outer_quote_regions  # That module imports this one.
-    context = analysis.get("chunk_quote_context", {})
+    from sieg_chunk_analysis import as_chunk_analysis
+    analysis = as_chunk_analysis(analysis)
+    context = analysis.chunk_quote_context
     # `before_asked_her` comes with #4305. Until then no context has it.
     options = {key: context[key]
                for key in ("mixed_siblings", "earlier_reading", "is_copy", "before_post_carry", "before_asked_her",
@@ -754,8 +746,8 @@ def _get_uncut_reading(text, before, after, leading, trailing, trailing_open, an
                if key in context}
     start, end = len(leading), len(text) - len(trailing)
     if not leading:
-        if analysis.get("initial_depth") and analysis.get("outer_quote_closers"):
-            start = analysis["outer_quote_closers"][0] + 1
+        if analysis.initial_depth and analysis.outer_quote_closers:
+            start = analysis.outer_quote_closers[0] + 1
         else:
             options["previous_tail"] = before
     if trailing_open is not None:
@@ -768,7 +760,7 @@ def _get_uncut_reading(text, before, after, leading, trailing, trailing_open, an
 
 def _get_positional_spans(text, intervals, governed, uncut, edges):
     """-> a role for each quote: its verb's, else the one of the `uncut` reading. Where that has none, the marks decide."""
-    spans = [(a, b, governed.get((a, b), role)) for a, b, role in uncut.get("auto_quote_spans") or ()]
+    spans = [(a, b, governed.get((a, b), role)) for a, b, role in uncut.auto_quote_spans or ()]
     # `‘He met the girls’` in an open speech is no quote of a reading that knows its quotes.
     for a, b in governed if spans else intervals:
         if all(b < start or a > end for start, end, _ in spans):
@@ -786,8 +778,8 @@ def _get_split_pause_reading(before, text, after, mixed_siblings, analysis, *, o
     # Up to its closer, a carried double-quoted speech has no narration for a verb to govern. Without one that is all of
     # the chunk.
     carry_end = 0
-    if analysis.get("initial_depth"):
-        carry_end = next(iter(analysis.get("outer_quote_closers") or ()), len(text)) + 1
+    if analysis.initial_depth:
+        carry_end = next(iter(analysis.outer_quote_closers or ()), len(text)) + 1
     whole = prefix + text + suffix
     # A punctuation-only opener can look like a closer, especially when
     # the next quote touches this one. The cut already gives us the pair.
@@ -823,7 +815,7 @@ def _get_split_pause_reading(before, text, after, mixed_siblings, analysis, *, o
     edges = []
     reading = {}
     if (prefix and trailing_open is not None
-            and (analysis.get("initial_depth") or open_turn and not analysis.get("check_cut_word_roles"))):
+            and (analysis.initial_depth or open_turn and not analysis.check_cut_word_roles)):
         reading["open_turn_after_pause"] = True
     if prefix or trailing.startswith("‘"):
         # A carried opener or unfinished single may leave a pause in narration.
@@ -834,7 +826,7 @@ def _get_split_pause_reading(before, text, after, mixed_siblings, analysis, *, o
         edges.append((len(text) - len(trailing), len(text), "SPOKEN"))
     intervals = [(a - len(prefix), b - len(prefix)) for a, b in outer
                  if len(prefix) <= a and b < len(prefix) + len(text)]
-    spans = analysis.get("auto_quote_spans") or []
+    spans = analysis.auto_quote_spans or []
     unsettled = [(a, b) for a, b in intervals if a >= carry_end and _is_unsettled_pause_neighbor(text, a, b)]
     governed = {(a, b): role for a, b in unsettled if (role := _get_governing_verb_role(text, a, b))}
     if governed:
@@ -846,8 +838,8 @@ def _get_split_pause_reading(before, text, after, mixed_siblings, analysis, *, o
         positional = _get_positional_spans(
             text, intervals, governed, uncut, edges if opens_at is None else [*edges, (opens_at, len(text), "SPOKEN")])
         reading["auto_quote_defaults"] = tuple(
-            span for span in uncut.get("auto_quote_defaults", ()) if span[:2] not in governed)
-        spans = uncut.get("auto_quote_spans")
+            span for span in uncut.auto_quote_defaults if span[:2] not in governed)
+        spans = uncut.auto_quote_spans
         roles = {span[:2]: span[2] for span in positional}
         if spans or any(roles.get(pair) != ("NARRATOR" if text[pair[0]] in _SINGLE_QUOTE_OPEN_CLOSE else "SPOKEN")
                         for pair in intervals):
@@ -863,7 +855,7 @@ def _get_split_pause_reading(before, text, after, mixed_siblings, analysis, *, o
                 # A cut is not evidence for an embedded quote. Keep the original
                 # partition and the original spelling requirement at this boundary.
                 return {**reading, "auto_quote_literal_cut": True, "auto_quote_pauses": edges}
-        elif regions := _get_literal_pause_regions(analysis["regions"], leading, trailing):
+        elif regions := _get_literal_pause_regions(analysis.regions, leading, trailing):
             reading.pop("auto_quote_unverified", None)
             reading["regions"] = regions
             if any(_has_bare_writing_lead(text, a) for a, _ in unsettled):
@@ -871,9 +863,9 @@ def _get_split_pause_reading(before, text, after, mixed_siblings, analysis, *, o
                 # resume keeps the original spelling requirement there.
                 reading["auto_quote_literal_cut"] = True
             # Presegmentation also compares straight quotes positionally.
-            if defaults := analysis.get("auto_quote_straight_defaults"):
+            if defaults := analysis.auto_quote_straight_defaults:
                 reading["auto_quote_straight_defaults"] = sorted([*defaults, *edges])
-    if (spans and not analysis.get("auto_quote_pauses")) or len(leading) + len(trailing) == len(text):
+    if (spans and not analysis.auto_quote_pauses) or len(leading) + len(trailing) == len(text):
         # Extend an existing positional check only. An otherwise literal
         # chunk keeps the same neighbour gate on either side of a cut.
         reading["auto_quote_spans"] = _join_pause_spans(text, spans, edges)
@@ -884,7 +876,7 @@ def _get_split_pause_reading(before, text, after, mixed_siblings, analysis, *, o
         # also certify complete pauses on this side of the cut.
         local = {(a, b, "SPOKEN") for a, b in intervals
                  if _PAUSE_BODY.fullmatch(text, a + 1, b)}
-        reading["auto_quote_pauses"] = sorted(local.union(analysis.get("auto_quote_pauses", ()), edges))
+        reading["auto_quote_pauses"] = sorted(local.union(analysis.auto_quote_pauses or (), edges))
         # Reading the closer as an opener can swallow narration after
         # the pauses. Only offer a partition if every pair is a pause
         # and no other speech runs into, out of or through the chunk.

@@ -265,6 +265,7 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
         changed |= role != ("NARRATOR" if single else "SPOKEN")
         result.append((start, end, role))
     if soft_hints and not changed:
+        assert soft_hint_sink is not None  # Only its branch collects hints.
         soft_hint_sink.extend(soft_hints)
         changed = True
     return result if changed or keeps_defaults else []
@@ -444,7 +445,7 @@ def _is_auto_quote_hint(text, start, end, *, soft_marks=True):
         if (has_comma and (_AUTO_HINT_ANY_SPEECH_VERB.search(sentence) or _AUTO_HINT_INTERRUPTED.search(sentence)
                            or _AUTO_HINT_LATER_SPEECH_VERB.search(sentence) or _AUTO_HINT_FOREIGN_SPEECH_VERB.search(sentence))
                 or _AUTO_HINT_FOREIGN_SPEECH_LEAD.search(sentence)
-                or _AUTO_HINT_FOREIGN_SPEECH_VERB.search(_AUTO_HINT_TAIL_CLAUSE.match(text, end + 1)[0])):
+                or (tail := _AUTO_HINT_TAIL_CLAUSE.match(text, end + 1)) and _AUTO_HINT_FOREIGN_SPEECH_VERB.search(tail[0])):
             return False
     return (has_comma or lead[-1] not in _AUTO_HINT_PHRASE_LEAD_MARKS
             and unicodedata.category(lead[-1]) not in ("Pd", "Ps", "Pe")
@@ -458,11 +459,13 @@ def get_auto_quote_reply_spans(text, analysis, auto_quote_roles):
     rule decisions and other guesses. Older policies keep every role.
     Step 1 validation and resume use `_get_auto_quote_gate_spans` instead.
     """
-    spans = analysis.get("auto_quote_spans")
+    from sieg_chunk_analysis import as_chunk_analysis
+    analysis = as_chunk_analysis(analysis)
+    spans = list(analysis.auto_quote_spans) if analysis.auto_quote_spans else None
     if auto_quote_roles is not True or not spans:
         return spans
-    soft_marks = bool(analysis.get("later_quote_reading"))
-    hints = {(start, end) for start, end, _ in analysis.get("auto_quote_defaults", ())
+    soft_marks = bool(analysis.later_quote_reading)
+    hints = {(start, end) for start, end, _ in analysis.auto_quote_defaults
              if _is_auto_quote_hint(text, start, end, soft_marks=soft_marks)}
     if not hints:
         return spans
@@ -542,20 +545,22 @@ def _get_auto_quote_gate_spans(text, analysis, auto_quote_roles):
     Where only a hint of #2928 sends the chunk to the model, and in an
     American copy, the marks still settle its other speeches.
     """
+    from sieg_chunk_analysis import as_chunk_analysis
+    analysis = as_chunk_analysis(analysis)
     spans = get_auto_quote_reply_spans(text, analysis, auto_quote_roles)
-    if spans and analysis.get("dash_speeches"):
+    if spans and analysis.dash_speeches:
         # The positional walk calls every gap narration. A separate title
         # on another line must not put an entire dash turn in such a gap.
-        spans = _merge_dash_speeches(text, spans, analysis["dash_speeches"])
-    if spans and auto_quote_roles is True and analysis.get("reply_ranges"):
+        spans = _merge_dash_speeches(text, spans, analysis.dash_speeches)
+    if spans and auto_quote_roles is True and analysis.reply_ranges:
         # The marks around these ranges still have their roles.
-        spans = _merge_reply_ranges(spans, analysis["reply_ranges"])
-    if auto_quote_roles is not True or not spans or not analysis.get("auto_quote_defaults"):
+        spans = _merge_reply_ranges(spans, analysis.reply_ranges)
+    if auto_quote_roles is not True or not spans or not analysis.auto_quote_defaults:
         return spans, ()
     # A hint after a cut does not free another, ordinary speech next to it.
-    marks_agree = (analysis.get("auto_quote_marks_agree") or analysis.get("chunk_quote_context", {}).get("is_copy")
+    marks_agree = (analysis.auto_quote_marks_agree or analysis.chunk_quote_context.get("is_copy")
                    or "post_carry_start" in analysis)
-    defaults = {(start, end) for start, end, role in analysis["auto_quote_defaults"]
+    defaults = {(start, end) for start, end, role in analysis.auto_quote_defaults
                 if not (marks_agree and role == "SPOKEN") and not _AUTO_ELLIPSIS_BODY.fullmatch(text, start + 1, end)}
     freed = {(start, end) for start, end, role in spans if role == "SPOKEN" and (start, end) in defaults}
     return [(start, end, None if (start, end) in defaults and not isinstance(role, (ReplyRange, DashSpeech)) else role)

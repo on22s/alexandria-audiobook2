@@ -104,7 +104,7 @@ def main():
 
     score = {"presegmented": [0, 0], "model": [0, 0]}
     for n, job in enumerate(jobs, 1):
-        pre = analyze_outer_quote_regions(job["chunk"])["regions"]
+        pre = analyze_outer_quote_regions(job["chunk"]).region_rows()
         try:
             mod = segment_chunk_adaptively(client, args.model, job["chunk"], params)
         except Exception as exc:

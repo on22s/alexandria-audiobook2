@@ -148,7 +148,7 @@ def quote_aware_chunks(text, max_size=3000, slack=1.5):
 def repairs_for(chunks):
     codes = collections.Counter()
     for c in chunks:
-        for r in analyze_outer_quote_regions(c)["repairs"]:
+        for r in analyze_outer_quote_regions(c).repairs:
             codes[r.get("code")] += 1
     return codes
 
