@@ -4,6 +4,7 @@ import re
 from types import MappingProxyType
 from typing import NamedTuple
 from lazy_regex import lazy_compile
+from linia_sentence_boundaries import _SENTENCE_STARTERS
 from qwen_align import DOTTED_TITLE_PREFIXES
 from silent_word_characters import SILENT_WORD_CHARACTERS
 from zenith_text_normalization import _APOSTROPHE_VARIANTS
@@ -266,6 +267,21 @@ _SENTENCE_OPENING_WORDS = frozenset({
     "and", "but", "or", "however", "still", "yet", "then",
     "therefore", "thus", "meanwhile", "nevertheless", "nonetheless", "otherwise",
 })
+# A colon permits pronoun speakers. Only the narrower set excludes a cue.
+_CUE_OPENING_WORDS = _SENTENCE_OPENING_WORDS | frozenset(("translation", "again", "privately", "seriously"))
+# Common English lead-ins outside the shared sentence opener lists.
+_LINKING_ADVERBS = frozenset({
+    "accordingly", "additionally", "admittedly", "basically", "besides", "consequently", "conversely", "eventually",
+    "finally", "furthermore", "hence", "incidentally", "indeed", "instead", "likewise", "moreover", "namely",
+    "similarly", "specifically", "subsequently", "ultimately",
+})
+
+
+def _is_sentence_opener(word):
+    """Check the case-folded cue against both the sentence splitter and the quote vocabulary."""
+    return word.capitalize() in _SENTENCE_STARTERS or word in _SENTENCE_OPENING_WORDS
+
+
 _NUMBER_WORDS = frozenset({
     "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
     "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen",

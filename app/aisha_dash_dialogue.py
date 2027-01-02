@@ -531,18 +531,20 @@ _DASH_SUBJECT_VERBS = (
     "odpowiedziała|zapytał|zapytała|spytał|spytała|dodał|dodała|wyjaśnił|wyjaśniła|"
     "zawołał|zawołała|szepnął|szepnęła|krzyknął|krzyknęła|rzekł|rzekła"
 )
-_DASH_ENGLISH_VERBS = (
+_DASH_ENGLISH_TAGS = (
     # English (past and 3sg present; bare infinitives omitted so spoken
     # imperatives like "don't ask" do not trigger a split)
-    "said|says|replied|replies|answered|answers|asked|asks|"
-    "whispered|whispers|murmured|murmurs|muttered|mutters|mumbled|mumbles|"
-    "shouted|shouts|yelled|yells|cried|cries|exclaimed|exclaims|"
-    "added|adds|continued|continues|repeated|repeats|responded|responds|"
-    "retorted|retorts|interrupted|interrupts|insisted|insists|"
-    "explained|explains|inquired|inquires|demanded|demands|"
-    "stammered|stammers|snapped|snaps|growled|growls|hissed|hisses|"
-    "screamed|screams|gasped|gasps|sighed|sighs|called|calls"
+    "said", "says", "replied", "replies", "answered", "answers", "asked", "asks",
+    "whispered", "whispers", "murmured", "murmurs", "muttered", "mutters", "mumbled", "mumbles",
+    "shouted", "shouts", "yelled", "yells", "cried", "cries", "exclaimed", "exclaims",
+    "added", "adds", "continued", "continues", "repeated", "repeats", "responded", "responds",
+    "retorted", "retorts", "interrupted", "interrupts", "insisted", "insists",
+    "explained", "explains", "inquired", "inquires", "demanded", "demands",
+    "stammered", "stammers", "snapped", "snaps", "growled", "growls", "hissed", "hisses",
+    "screamed", "screams", "gasped", "gasps", "sighed", "sighs", "called", "calls",
 )
+_DASH_ENGLISH_FORMS = frozenset(_DASH_ENGLISH_TAGS)
+_DASH_ENGLISH_VERBS = "|".join(_DASH_ENGLISH_TAGS)
 _DASH_ANCHOR_VERBS = _DASH_ENGLISH_VERBS + "|" + (
     # Spanish (preterite, imperfect, present)
     # First-person forms are speech in a dash line (`— ..., digo, ...`), so
@@ -605,7 +607,6 @@ _DASH_ANCHOR_VERBS = _DASH_ENGLISH_VERBS + "|" + (
 _DASH_STRONG_VERBS = _DASH_SUBJECT_VERBS + "|mówił|mówiła|mówili"
 _DASH_REPORTING_VERBS = _DASH_STRONG_VERBS + "|" + _DASH_ANCHOR_VERBS
 _DASH_TAG_FORMS = tuple(_DASH_REPORTING_VERBS.split("|"))
-_DASH_ENGLISH_FORMS = frozenset(_DASH_ENGLISH_VERBS.split("|"))
 _DASH_REQUIRES_SUBJECT = frozenset(_DASH_SUBJECT_VERBS.split("|"))
 # Spanish compound tags: auxiliary `ha`/`había` + participle (`ha dicho Ana`)
 # is one verb phrase, not the auxiliary alone (#2390 review 3 finding 5).
@@ -640,12 +641,17 @@ _DASH_FRENCH_COMPOUND_PARTICIPLES = frozenset(
     "soupiré répliqué rétorqué interrompu remarqué conclu avoué continué repris répété".split())
 # One reporting verb as a whole word, with an optional Spanish enclitic
 # pronoun (`preguntóle`, `contestóles`, `díjole`).
+_DASH_TAG_VERB_LIMIT = 4
 _DASH_TAG_TOKEN = lazy_compile(r"[^\W\d_]+")
+# A period continues a name only before a literal, case-sensitive tag.
+# The full tag reader also accepts case variants and Spanish enclitics.
+_DASH_BARE_VERB = rf"(?:{_DASH_REPORTING_VERBS})(?!\w)"
+_DASH_ENCLITIC = r"(?:les|le|me|te|se|lo|la)"
 _WEAK_DASH_VERB = lazy_compile(
-    rf"(?:{_DASH_ANCHOR_VERBS})(?:les|le|me|te|se|lo|la)?(?!\w)",
+    rf"(?:{_DASH_ANCHOR_VERBS}){_DASH_ENCLITIC}?(?!\w)",
     re.IGNORECASE)
 _DASH_VERB = lazy_compile(
-    rf"(?:{_DASH_STRONG_VERBS})(?!\w)|{_WEAK_DASH_VERB.pattern}",
+    rf"{_DASH_BARE_VERB}|(?:{_DASH_ANCHOR_VERBS}){_DASH_ENCLITIC}(?!\w)",
     re.IGNORECASE)
 # Words before a reporting verb may name a subject but never an object,
 # conjunction, relative, adverb or determiner (#2329 review finding 2).
@@ -991,8 +997,8 @@ def _is_dotted_title(word):
 
 # A comma or the reporting verb goes on with the tag, so the period in front of it belongs to a name.
 _DASH_TAG_GOES_ON = lazy_compile(
-    rf"[{HORIZONTAL_SPACE})\]}}]*,|[{HORIZONTAL_SPACE}]+(?:{_DASH_REPORTING_VERBS})(?!\w)")
-_DASH_TAG_VERB = lazy_compile(rf"(?<!\w)(?:{_DASH_REPORTING_VERBS})(?!\w)")
+    rf"[{HORIZONTAL_SPACE})\]}}]*,|[{HORIZONTAL_SPACE}]+{_DASH_BARE_VERB}")
+_DASH_TAG_VERB = lazy_compile(rf"(?<!\w){_DASH_BARE_VERB}")
 # `I` is almost never a surname. Behind a title or an initial it opens a sentence (`said the Prof. I will come.`). Other
 # languages have an `I` too (Polish `powiedział Prof. I wyszedł.`), so the tag needs an English verb.
 _DASH_NEW_SENTENCE = lazy_compile(rf"[{HORIZONTAL_SPACE}]+I(?:[’'][a-z]+)?[{HORIZONTAL_SPACE}]+[a-z]")
@@ -1006,7 +1012,13 @@ def _get_word_start(text, start, end):
     return end
 
 
-def _is_name_period(text, start, begin, end, limit, *, after_quote=None):
+def _get_english_tag_verb_end(text, start, limit):
+    """Return the first English verb end among the four possible tag words, or past the line."""
+    words = itertools.islice(_DASH_TAG_TOKEN.finditer(text, start, limit), _DASH_TAG_VERB_LIMIT)
+    return next((word.end() for word in words if word.group() in _DASH_ENGLISH_FORMS), limit + 1)
+
+
+def _is_name_period(text, start, begin, end, limit, *, after_quote=None, english_verb_end=None):
     """Tell whether the period in front of `end` belongs to the name word at `begin`, in the tag clause at `start`.
 
     An initial or a title has its own (`M. Homais`, `Mr. Power`). Behind any other capital word, only a comma or the
@@ -1017,9 +1029,9 @@ def _is_name_period(text, start, begin, end, limit, *, after_quote=None):
     if _is_initial(word) or _is_dotted_title(word):
         if not _DASH_NEW_SENTENCE.match(text, end, limit):
             return True
-        # The verb of a tag is one of its first four words, as in `_dash_tag_verb`.
-        words = itertools.islice(_DASH_TAG_TOKEN.finditer(text, start, begin), 4)
-        return not any(found.group() in _DASH_ENGLISH_FORMS for found in words)
+        if english_verb_end is None:
+            english_verb_end = _get_english_tag_verb_end(text, start, begin)
+        return english_verb_end > begin
     goes_on = _DASH_TAG_GOES_ON.match(text, end, limit)
     behind_comma = text.endswith(",", 0, _rstrip_index(text, begin, HORIZONTAL_SPACE))
     if not goes_on or not word[:1].isupper() or behind_comma:
@@ -1047,6 +1059,7 @@ def _dash_tag_clause_end(text, start, limit, *, quote=False, after_quote=None):
     """
     after_quote = _get_clause_quote(text, start, limit, after_quote)
     index = start
+    english_verb_end = None
     while index < limit:
         dash_len = get_dash_mark_length(text, index)
         if dash_len:
@@ -1058,8 +1071,12 @@ def _dash_tag_clause_end(text, start, limit, *, quote=False, after_quote=None):
             if text.startswith("...", index):
                 return index + 3, "..."
             begin = _get_word_start(text, start, index)
+            # A long prefix must be tokenized just once, even with many `M. I am` candidates.
+            if not quote and english_verb_end is None and _DASH_NEW_SENTENCE.match(text, index + 1, limit):
+                english_verb_end = _get_english_tag_verb_end(text, start, limit)
             if (_is_initial(text[begin:index].rstrip()) if quote
-                    else _is_name_period(text, start, begin, index + 1, limit, after_quote=after_quote)):
+                    else _is_name_period(text, start, begin, index + 1, limit, after_quote=after_quote,
+                                         english_verb_end=english_verb_end)):
                 index += 1
                 continue
             return index + 1, "."
@@ -1244,7 +1261,7 @@ def _dash_tag_verb(words, *, after_quote=None):
     participle is part of the verb phrase, so the subject starts after both
     (#2390 review 3 finding 5).
     """
-    for index in range(min(len(words), 4)):
+    for index in range(min(len(words), _DASH_TAG_VERB_LIMIT)):
         if _dash_tabled_tag_word(words, index):
             return index, index + 1
         if (words[index].group().lower() in _DASH_COMPOUND_AUXILIARIES

@@ -54,76 +54,12 @@ from sylphiette_cast_context import (
     get_missing_attribute_contexts,
     iter_unique_entry_batches,
 )
+import sylphiette_cut_plan_specs as _plans
 from sylphiette_segment_step import (
-    ADJACENT_NATIVE_QUOTE_PLAN,
-    ADJACENT_QUOTE_CUT_PLAN,
-    ASIDE_SPAN_NATIVE_QUOTE_PLAN,
-    ASIDE_SPAN_QUOTE_CUT_PLAN,
-    ASSERTION_NATIVE_QUOTE_PLAN,
-    ASSERTION_QUOTE_CUT_PLAN,
-    ATTACHED_NATIVE_QUOTE_PLAN,
-    ATTACHED_QUALIFIER_NATIVE_QUOTE_PLAN,
-    ATTACHED_QUALIFIER_QUOTE_CUT_PLAN,
-    ATTACHED_QUOTE_CUT_PLAN,
     AUTO_QUOTE_CUT_PLAN,
-    BINARY_TAIL_AUTO_CUT_PLAN,
-    BOUND_NATIVE_QUOTE_PLAN,
-    BOUND_QUOTE_CUT_PLAN,
-    CLAUSE_NATIVE_QUOTE_PLAN,
-    CLAUSE_QUOTE_CUT_PLAN,
     CONTEXT_BINARY_AUTO_CUT_PLAN,
-    CONTEXT_NATIVE_QUOTE_PLAN,
-    CONTEXT_QUOTE_CUT_PLAN,
-    DEVICE_NATIVE_QUOTE_PLAN,
-    DEVICE_QUOTE_CUT_PLAN,
-    EVENT_NATIVE_QUOTE_PLAN,
-    EVENT_QUOTE_CUT_PLAN,
-    GOVERNING_NATIVE_QUOTE_PLAN,
-    GOVERNING_QUOTE_CUT_PLAN,
-    GROUNDED_NATIVE_QUOTE_PLAN,
-    GROUNDED_QUOTE_CUT_PLAN,
-    HOST_PREDICATE_NATIVE_QUOTE_PLAN,
-    HOST_PREDICATE_QUOTE_CUT_PLAN,
-    MAIN_CLAUSE_NATIVE_QUOTE_PLAN,
-    MAIN_CLAUSE_QUOTE_CUT_PLAN,
-    MATRIX_REPORT_NATIVE_QUOTE_PLAN,
-    MATRIX_REPORT_QUOTE_CUT_PLAN,
-    MIXED_QUOTE_CUT_PLAN,
     NATIVE_AUTO_QUOTE_PLAN,
-    NOTE_BUDGET_CUT_PLANS,
-    OPEN_SPEECH_AUTO_CUT_PLAN,
-    OPEN_SPEECH_CONTEXT_AUTO_PLAN,
-    OPEN_SPEECH_CUT_PLANS,
-    ORDERED_ASIDE_NATIVE_QUOTE_PLAN,
-    ORDERED_ASIDE_QUOTE_CUT_PLAN,
-    PARSE_AGREEMENT_NATIVE_QUOTE_PLAN,
-    PREVIOUS_AUTO_CUT_PLAN,
-    PREVIOUS_CONTEXT_AUTO_PLAN,
-    PREVIOUS_NATIVE_AUTO_PLAN,
-    QUALIFIED_PREDICATE_NATIVE_QUOTE_PLAN,
-    QUALIFIED_PREDICATE_QUOTE_CUT_PLAN,
-    READER_EVENT_NATIVE_QUOTE_PLAN,
-    READER_EVENT_QUOTE_CUT_PLAN,
-    READING_NATIVE_QUOTE_PLAN,
-    READING_QUOTE_CUT_PLAN,
-    REFERENCE_NATIVE_QUOTE_PLAN,
-    REFERENCE_QUOTE_CUT_PLAN,
-    REPORT_SUBJECT_NATIVE_QUOTE_PLAN,
-    REPORT_SUBJECT_QUOTE_CUT_PLAN,
-    SCOPED_NATIVE_QUOTE_PLAN,
-    SCOPED_QUOTE_CUT_PLAN,
-    SPEECH_AUTO_CUT_PLAN,
-    SPEECH_CONTEXT_AUTO_PLAN,
     SPEECH_CUT_PLANS,
-    SPEECH_NATIVE_AUTO_PLAN,
-    TAIL_AUTO_CUT_PLAN,
-    TIMED_QUALIFIER_NATIVE_QUOTE_PLAN,
-    TIMED_QUALIFIER_QUOTE_CUT_PLAN,
-    TIME_NATIVE_QUOTE_PLAN,
-    TIME_QUOTE_CUT_PLAN,
-    UTTERANCE_NATIVE_QUOTE_PLAN,
-    UTTERANCE_QUOTE_CUT_PLAN,
-    _PREVIOUS_OPEN_SPEECH_CUT_PLANS,
     _get_rescue_request_budget,
     _get_unasked_marks_split,
     _is_grounded_quote_policy,
@@ -146,130 +82,121 @@ from sylphiette_annotate_steps import (
 )
 
 
-# True in an older receipt selects its original all-or-nothing relocation.
-# Fresh planners check the provider budget for each proposed move and may split
-# an overflowing right chunk at a safe sentence cut past the opening word.
-LEGACY_CUT_PLAN = 'whole_layout'
-BOUNDED_CUT_PLAN = 'bounded_pairs'
-EXECUTION_CUT_PLAN = 'execution_bounded_pairs'
-EXECUTION_SPLIT_CUT_PLAN = 'execution_bounded_splits'
-VERIFIED_SPLIT_CUT_PLAN = 'verified_bounded_splits'
-TITLE_AWARE_CUT_PLAN = 'title_aware_bounded_splits'
-TERMINAL_RANK_CUT_PLAN = 'terminal_rank_bounded_splits'
-CONTEXTUAL_RANK_CUT_PLAN = 'contextual_rank_bounded_splits'
-APPOINTMENT_RANK_CUT_PLAN = 'appointment_rank_bounded_splits'
-CLAUSE_RANK_CUT_PLAN = 'clause_rank_bounded_splits'
-PREDICATE_RANK_CUT_PLAN = 'predicate_rank_bounded_splits'
-RANK_NAME_CUT_PLAN = 'rank_name_bounded_splits'
-PROGRESSIVE_RANK_CUT_PLAN = 'progressive_rank_bounded_splits'
-GROUNDED_RANK_CUT_PLAN = 'grounded_rank_bounded_splits'
-CONFERRED_RANK_CUT_PLAN = 'conferred_rank_bounded_splits'
-RECIPIENT_RANK_CUT_PLAN = 'recipient_rank_bounded_splits'
-GOAL_RANK_CUT_PLAN = 'goal_rank_bounded_splits'
-ATTACHMENT_RANK_CUT_PLAN = 'attachment_rank_bounded_splits'
-FRONTED_PERSON_CUT_PLAN = 'fronted_person_bounded_splits'
-DIRECTIONAL_RANK_CUT_PLAN = 'directional_rank_bounded_splits'
-HEADED_DATIVE_RANK_CUT_PLAN = 'headed_dative_rank_bounded_splits'
-COMPOUND_DATIVE_RANK_CUT_PLAN = 'compound_dative_rank_bounded_splits'
-POSSESSIVE_DATIVE_RANK_CUT_PLAN = 'possessive_dative_rank_bounded_splits'
-SCULPTURAL_RELIEF_RANK_CUT_PLAN = 'sculptural_relief_rank_bounded_splits'
-RELIEF_COMPLEMENT_RANK_CUT_PLAN = 'relief_complement_rank_bounded_splits'
-ATTACHED_ARTWORK_RANK_CUT_PLAN = 'attached_artwork_rank_bounded_splits'
-SPATIAL_RECIPIENT_RANK_CUT_PLAN = 'spatial_recipient_rank_bounded_splits'
-ROLE_CLAUSE_RANK_CUT_PLAN = 'role_clause_rank_bounded_splits'
-PLACEMENT_RANK_CUT_PLAN = 'placement_rank_bounded_splits'
-COMPLETE_PLACEMENT_RANK_CUT_PLAN = 'complete_placement_rank_bounded_splits'
-TIMED_PLACEMENT_RANK_CUT_PLAN = 'timed_placement_rank_bounded_splits'
-TEMPORAL_HEAD_RANK_CUT_PLAN = 'temporal_head_rank_bounded_splits'
-EVENT_PHRASE_RANK_CUT_PLAN = 'event_phrase_rank_bounded_splits'
-TAIL_RANK_CUT_PLAN = 'tail_event_phrase_rank_bounded_splits'
-BINARY_TAIL_RANK_CUT_PLAN = 'binary_tail_event_phrase_rank_bounded_splits'
-_PREVIOUS_CONTEXT_RANK_PLAN = 'context_binary_tail_event_phrase_rank_bounded_splits'
-CONTEXT_BINARY_RANK_CUT_PLAN = 'speech_context_binary_tail_event_phrase_rank_bounded_splits'
-_INPUT_RANK_PLAN = 'speech_tail_event_phrase_rank_bounded_splits'
 NATIVE_CUT_PLAN_KEY = 'native_cut_plan'
-NATIVE_CONTEXT_CUT_PLAN = 'context_original_cuts'
-NATIVE_QUOTE_PLANS = (PREVIOUS_NATIVE_AUTO_PLAN, GROUNDED_NATIVE_QUOTE_PLAN, ATTACHED_NATIVE_QUOTE_PLAN,
-                      GOVERNING_NATIVE_QUOTE_PLAN, CLAUSE_NATIVE_QUOTE_PLAN,
-                      READING_NATIVE_QUOTE_PLAN, BOUND_NATIVE_QUOTE_PLAN,
-                      READER_EVENT_NATIVE_QUOTE_PLAN, ADJACENT_NATIVE_QUOTE_PLAN, REFERENCE_NATIVE_QUOTE_PLAN, SCOPED_NATIVE_QUOTE_PLAN, CONTEXT_NATIVE_QUOTE_PLAN, UTTERANCE_NATIVE_QUOTE_PLAN, DEVICE_NATIVE_QUOTE_PLAN, EVENT_NATIVE_QUOTE_PLAN, TIME_NATIVE_QUOTE_PLAN, ASSERTION_NATIVE_QUOTE_PLAN, MAIN_CLAUSE_NATIVE_QUOTE_PLAN, ASIDE_SPAN_NATIVE_QUOTE_PLAN, ORDERED_ASIDE_NATIVE_QUOTE_PLAN, HOST_PREDICATE_NATIVE_QUOTE_PLAN, QUALIFIED_PREDICATE_NATIVE_QUOTE_PLAN, ATTACHED_QUALIFIER_NATIVE_QUOTE_PLAN, TIMED_QUALIFIER_NATIVE_QUOTE_PLAN, MATRIX_REPORT_NATIVE_QUOTE_PLAN, REPORT_SUBJECT_NATIVE_QUOTE_PLAN, PARSE_AGREEMENT_NATIVE_QUOTE_PLAN, SPEECH_NATIVE_AUTO_PLAN, NATIVE_AUTO_QUOTE_PLAN)
-NATIVE_CONTEXT_PLANS = (NATIVE_CONTEXT_CUT_PLAN, NATIVE_AUTO_QUOTE_PLAN, SPEECH_NATIVE_AUTO_PLAN, PREVIOUS_NATIVE_AUTO_PLAN)
-_CONTEXT_BINARY_PLANS = (CONTEXT_BINARY_AUTO_CUT_PLAN, OPEN_SPEECH_CONTEXT_AUTO_PLAN, SPEECH_CONTEXT_AUTO_PLAN,
-                         CONTEXT_BINARY_RANK_CUT_PLAN, PREVIOUS_CONTEXT_AUTO_PLAN, _PREVIOUS_CONTEXT_RANK_PLAN)
-_BINARY_CUT_PLANS = (BINARY_TAIL_AUTO_CUT_PLAN, BINARY_TAIL_RANK_CUT_PLAN, *_CONTEXT_BINARY_PLANS)
-_CONTEXT_SIZED_PLANS = (*_CONTEXT_BINARY_PLANS, *NATIVE_CONTEXT_PLANS)
-_RANK_BOUNDARY_POLICIES = {
-    PREVIOUS_AUTO_CUT_PLAN: 'event_phrase',
-    PREVIOUS_CONTEXT_AUTO_PLAN: 'event_phrase',
-    SPEECH_AUTO_CUT_PLAN: 'event_phrase',
-    SPEECH_CONTEXT_AUTO_PLAN: 'event_phrase',
-    OPEN_SPEECH_AUTO_CUT_PLAN: 'event_phrase',
-    OPEN_SPEECH_CONTEXT_AUTO_PLAN: 'event_phrase',
-    _PREVIOUS_CONTEXT_RANK_PLAN: 'event_phrase',
-    _INPUT_RANK_PLAN: 'event_phrase',
-    DEVICE_QUOTE_CUT_PLAN: 'event_phrase',
-    MATRIX_REPORT_QUOTE_CUT_PLAN: 'event_phrase',
-    REPORT_SUBJECT_QUOTE_CUT_PLAN: 'event_phrase',
-    TIMED_QUALIFIER_QUOTE_CUT_PLAN: 'event_phrase',
-    ATTACHED_QUALIFIER_QUOTE_CUT_PLAN: 'event_phrase',
-    QUALIFIED_PREDICATE_QUOTE_CUT_PLAN: 'event_phrase',
-    HOST_PREDICATE_QUOTE_CUT_PLAN: 'event_phrase',
-    ORDERED_ASIDE_QUOTE_CUT_PLAN: 'event_phrase',
-    ASIDE_SPAN_QUOTE_CUT_PLAN: 'event_phrase',
-    MAIN_CLAUSE_QUOTE_CUT_PLAN: 'event_phrase',
-    ASSERTION_QUOTE_CUT_PLAN: 'event_phrase',
-    TIME_QUOTE_CUT_PLAN: 'event_phrase',
-    EVENT_QUOTE_CUT_PLAN: 'event_phrase',
-    UTTERANCE_QUOTE_CUT_PLAN: 'event_phrase',
-    AUTO_QUOTE_CUT_PLAN: 'event_phrase',
-    TAIL_AUTO_CUT_PLAN: 'event_phrase',
-    TAIL_RANK_CUT_PLAN: 'event_phrase',
-    BINARY_TAIL_AUTO_CUT_PLAN: 'event_phrase',
-    BINARY_TAIL_RANK_CUT_PLAN: 'event_phrase',
-    CONTEXT_BINARY_AUTO_CUT_PLAN: 'event_phrase',
-    CONTEXT_BINARY_RANK_CUT_PLAN: 'event_phrase',
-    CONTEXT_QUOTE_CUT_PLAN: 'event_phrase',
-    SCOPED_QUOTE_CUT_PLAN: 'event_phrase',
-    REFERENCE_QUOTE_CUT_PLAN: 'event_phrase',
-    ADJACENT_QUOTE_CUT_PLAN: 'event_phrase',
-    READER_EVENT_QUOTE_CUT_PLAN: 'event_phrase',
-    BOUND_QUOTE_CUT_PLAN: 'event_phrase',
-    READING_QUOTE_CUT_PLAN: 'event_phrase',
-    CLAUSE_QUOTE_CUT_PLAN: 'event_phrase',
-    GOVERNING_QUOTE_CUT_PLAN: 'event_phrase',
-    ATTACHED_QUOTE_CUT_PLAN: 'event_phrase',
-    GROUNDED_QUOTE_CUT_PLAN: 'event_phrase',
-    MIXED_QUOTE_CUT_PLAN: 'event_phrase',
-    TERMINAL_RANK_CUT_PLAN: 'legacy',
-    CONTEXTUAL_RANK_CUT_PLAN: 'contextual',
-    APPOINTMENT_RANK_CUT_PLAN: 'appointment',
-    CLAUSE_RANK_CUT_PLAN: 'clause_v1',
-    PREDICATE_RANK_CUT_PLAN: 'clause',
-    RANK_NAME_CUT_PLAN: 'rank_name',
-    PROGRESSIVE_RANK_CUT_PLAN: 'progressive',
-    GROUNDED_RANK_CUT_PLAN: 'grounded',
-    CONFERRED_RANK_CUT_PLAN: 'conferred',
-    RECIPIENT_RANK_CUT_PLAN: 'recipient',
-    GOAL_RANK_CUT_PLAN: 'goal',
-    ATTACHMENT_RANK_CUT_PLAN: 'attachment',
-    FRONTED_PERSON_CUT_PLAN: 'fronted_person',
-    DIRECTIONAL_RANK_CUT_PLAN: 'directional',
-    HEADED_DATIVE_RANK_CUT_PLAN: 'headed_dative',
-    COMPOUND_DATIVE_RANK_CUT_PLAN: 'compound_dative',
-    POSSESSIVE_DATIVE_RANK_CUT_PLAN: 'possessive_dative',
-    SCULPTURAL_RELIEF_RANK_CUT_PLAN: 'sculptural_relief',
-    RELIEF_COMPLEMENT_RANK_CUT_PLAN: 'relief_complement',
-    ATTACHED_ARTWORK_RANK_CUT_PLAN: 'attached_artwork',
-    SPATIAL_RECIPIENT_RANK_CUT_PLAN: 'spatial_recipient',
-    ROLE_CLAUSE_RANK_CUT_PLAN: 'role_clause',
-    PLACEMENT_RANK_CUT_PLAN: 'placement',
-    COMPLETE_PLACEMENT_RANK_CUT_PLAN: 'complete_placement',
-    TIMED_PLACEMENT_RANK_CUT_PLAN: 'timed_placement',
-    TEMPORAL_HEAD_RANK_CUT_PLAN: 'temporal_head',
-    EVENT_PHRASE_RANK_CUT_PLAN: 'event_phrase',
-}
-_SAVED_CUT_PLANS = (BOUNDED_CUT_PLAN, EXECUTION_CUT_PLAN, EXECUTION_SPLIT_CUT_PLAN,
-                    VERIFIED_SPLIT_CUT_PLAN, TITLE_AWARE_CUT_PLAN, *_RANK_BOUNDARY_POLICIES)
+# Compatibility names. The registry owns the persisted spellings and capabilities.
+CutPlanSpec = _plans.CutPlanSpec
+CUT_PLAN_SPECS = _plans.CUT_PLAN_SPECS
+LEGACY_CUT_PLAN = _plans.LEGACY_CUT_PLAN
+BOUNDED_CUT_PLAN = _plans.BOUNDED_CUT_PLAN
+EXECUTION_CUT_PLAN = _plans.EXECUTION_CUT_PLAN
+EXECUTION_SPLIT_CUT_PLAN = _plans.EXECUTION_SPLIT_CUT_PLAN
+VERIFIED_SPLIT_CUT_PLAN = _plans.VERIFIED_SPLIT_CUT_PLAN
+TITLE_AWARE_CUT_PLAN = _plans.TITLE_AWARE_CUT_PLAN
+TERMINAL_RANK_CUT_PLAN = _plans.TERMINAL_RANK_CUT_PLAN
+CONTEXTUAL_RANK_CUT_PLAN = _plans.CONTEXTUAL_RANK_CUT_PLAN
+APPOINTMENT_RANK_CUT_PLAN = _plans.APPOINTMENT_RANK_CUT_PLAN
+CLAUSE_RANK_CUT_PLAN = _plans.CLAUSE_RANK_CUT_PLAN
+PREDICATE_RANK_CUT_PLAN = _plans.PREDICATE_RANK_CUT_PLAN
+RANK_NAME_CUT_PLAN = _plans.RANK_NAME_CUT_PLAN
+PROGRESSIVE_RANK_CUT_PLAN = _plans.PROGRESSIVE_RANK_CUT_PLAN
+GROUNDED_RANK_CUT_PLAN = _plans.GROUNDED_RANK_CUT_PLAN
+CONFERRED_RANK_CUT_PLAN = _plans.CONFERRED_RANK_CUT_PLAN
+RECIPIENT_RANK_CUT_PLAN = _plans.RECIPIENT_RANK_CUT_PLAN
+GOAL_RANK_CUT_PLAN = _plans.GOAL_RANK_CUT_PLAN
+ATTACHMENT_RANK_CUT_PLAN = _plans.ATTACHMENT_RANK_CUT_PLAN
+FRONTED_PERSON_CUT_PLAN = _plans.FRONTED_PERSON_CUT_PLAN
+DIRECTIONAL_RANK_CUT_PLAN = _plans.DIRECTIONAL_RANK_CUT_PLAN
+HEADED_DATIVE_RANK_CUT_PLAN = _plans.HEADED_DATIVE_RANK_CUT_PLAN
+COMPOUND_DATIVE_RANK_CUT_PLAN = _plans.COMPOUND_DATIVE_RANK_CUT_PLAN
+POSSESSIVE_DATIVE_RANK_CUT_PLAN = _plans.POSSESSIVE_DATIVE_RANK_CUT_PLAN
+SCULPTURAL_RELIEF_RANK_CUT_PLAN = _plans.SCULPTURAL_RELIEF_RANK_CUT_PLAN
+RELIEF_COMPLEMENT_RANK_CUT_PLAN = _plans.RELIEF_COMPLEMENT_RANK_CUT_PLAN
+ATTACHED_ARTWORK_RANK_CUT_PLAN = _plans.ATTACHED_ARTWORK_RANK_CUT_PLAN
+SPATIAL_RECIPIENT_RANK_CUT_PLAN = _plans.SPATIAL_RECIPIENT_RANK_CUT_PLAN
+ROLE_CLAUSE_RANK_CUT_PLAN = _plans.ROLE_CLAUSE_RANK_CUT_PLAN
+PLACEMENT_RANK_CUT_PLAN = _plans.PLACEMENT_RANK_CUT_PLAN
+COMPLETE_PLACEMENT_RANK_CUT_PLAN = _plans.COMPLETE_PLACEMENT_RANK_CUT_PLAN
+TIMED_PLACEMENT_RANK_CUT_PLAN = _plans.TIMED_PLACEMENT_RANK_CUT_PLAN
+TEMPORAL_HEAD_RANK_CUT_PLAN = _plans.TEMPORAL_HEAD_RANK_CUT_PLAN
+EVENT_PHRASE_RANK_CUT_PLAN = _plans.EVENT_PHRASE_RANK_CUT_PLAN
+TAIL_RANK_CUT_PLAN = _plans.TAIL_RANK_CUT_PLAN
+BINARY_TAIL_RANK_CUT_PLAN = _plans.BINARY_TAIL_RANK_CUT_PLAN
+_PREVIOUS_CONTEXT_RANK_PLAN = _plans._PREVIOUS_CONTEXT_RANK_PLAN
+CONTEXT_BINARY_RANK_CUT_PLAN = _plans.CONTEXT_BINARY_RANK_CUT_PLAN
+_INPUT_RANK_PLAN = _plans._INPUT_RANK_PLAN
+NATIVE_CONTEXT_CUT_PLAN = _plans.NATIVE_CONTEXT_CUT_PLAN
+ADJACENT_NATIVE_QUOTE_PLAN = _plans.ADJACENT_NATIVE_QUOTE_PLAN
+ADJACENT_QUOTE_CUT_PLAN = _plans.ADJACENT_QUOTE_CUT_PLAN
+ASIDE_SPAN_NATIVE_QUOTE_PLAN = _plans.ASIDE_SPAN_NATIVE_QUOTE_PLAN
+ASIDE_SPAN_QUOTE_CUT_PLAN = _plans.ASIDE_SPAN_QUOTE_CUT_PLAN
+ASSERTION_NATIVE_QUOTE_PLAN = _plans.ASSERTION_NATIVE_QUOTE_PLAN
+ASSERTION_QUOTE_CUT_PLAN = _plans.ASSERTION_QUOTE_CUT_PLAN
+ATTACHED_NATIVE_QUOTE_PLAN = _plans.ATTACHED_NATIVE_QUOTE_PLAN
+ATTACHED_QUALIFIER_NATIVE_QUOTE_PLAN = _plans.ATTACHED_QUALIFIER_NATIVE_QUOTE_PLAN
+ATTACHED_QUALIFIER_QUOTE_CUT_PLAN = _plans.ATTACHED_QUALIFIER_QUOTE_CUT_PLAN
+ATTACHED_QUOTE_CUT_PLAN = _plans.ATTACHED_QUOTE_CUT_PLAN
+BINARY_TAIL_AUTO_CUT_PLAN = _plans.BINARY_TAIL_AUTO_CUT_PLAN
+BOUND_NATIVE_QUOTE_PLAN = _plans.BOUND_NATIVE_QUOTE_PLAN
+BOUND_QUOTE_CUT_PLAN = _plans.BOUND_QUOTE_CUT_PLAN
+CLAUSE_NATIVE_QUOTE_PLAN = _plans.CLAUSE_NATIVE_QUOTE_PLAN
+CLAUSE_QUOTE_CUT_PLAN = _plans.CLAUSE_QUOTE_CUT_PLAN
+CONTEXT_NATIVE_QUOTE_PLAN = _plans.CONTEXT_NATIVE_QUOTE_PLAN
+CONTEXT_QUOTE_CUT_PLAN = _plans.CONTEXT_QUOTE_CUT_PLAN
+DEVICE_NATIVE_QUOTE_PLAN = _plans.DEVICE_NATIVE_QUOTE_PLAN
+DEVICE_QUOTE_CUT_PLAN = _plans.DEVICE_QUOTE_CUT_PLAN
+EVENT_NATIVE_QUOTE_PLAN = _plans.EVENT_NATIVE_QUOTE_PLAN
+EVENT_QUOTE_CUT_PLAN = _plans.EVENT_QUOTE_CUT_PLAN
+GOVERNING_NATIVE_QUOTE_PLAN = _plans.GOVERNING_NATIVE_QUOTE_PLAN
+GOVERNING_QUOTE_CUT_PLAN = _plans.GOVERNING_QUOTE_CUT_PLAN
+GROUNDED_NATIVE_QUOTE_PLAN = _plans.GROUNDED_NATIVE_QUOTE_PLAN
+GROUNDED_QUOTE_CUT_PLAN = _plans.GROUNDED_QUOTE_CUT_PLAN
+HOST_PREDICATE_NATIVE_QUOTE_PLAN = _plans.HOST_PREDICATE_NATIVE_QUOTE_PLAN
+HOST_PREDICATE_QUOTE_CUT_PLAN = _plans.HOST_PREDICATE_QUOTE_CUT_PLAN
+MAIN_CLAUSE_NATIVE_QUOTE_PLAN = _plans.MAIN_CLAUSE_NATIVE_QUOTE_PLAN
+MAIN_CLAUSE_QUOTE_CUT_PLAN = _plans.MAIN_CLAUSE_QUOTE_CUT_PLAN
+MATRIX_REPORT_NATIVE_QUOTE_PLAN = _plans.MATRIX_REPORT_NATIVE_QUOTE_PLAN
+MATRIX_REPORT_QUOTE_CUT_PLAN = _plans.MATRIX_REPORT_QUOTE_CUT_PLAN
+MIXED_QUOTE_CUT_PLAN = _plans.MIXED_QUOTE_CUT_PLAN
+NOTE_BUDGET_CUT_PLANS = _plans.NOTE_BUDGET_CUT_PLANS
+OPEN_SPEECH_AUTO_CUT_PLAN = _plans.OPEN_SPEECH_AUTO_CUT_PLAN
+OPEN_SPEECH_CONTEXT_AUTO_PLAN = _plans.OPEN_SPEECH_CONTEXT_AUTO_PLAN
+OPEN_SPEECH_CUT_PLANS = _plans.OPEN_SPEECH_CUT_PLANS
+ORDERED_ASIDE_NATIVE_QUOTE_PLAN = _plans.ORDERED_ASIDE_NATIVE_QUOTE_PLAN
+ORDERED_ASIDE_QUOTE_CUT_PLAN = _plans.ORDERED_ASIDE_QUOTE_CUT_PLAN
+PARSE_AGREEMENT_NATIVE_QUOTE_PLAN = _plans.PARSE_AGREEMENT_NATIVE_QUOTE_PLAN
+PREVIOUS_AUTO_CUT_PLAN = _plans.PREVIOUS_AUTO_CUT_PLAN
+PREVIOUS_CONTEXT_AUTO_PLAN = _plans.PREVIOUS_CONTEXT_AUTO_PLAN
+PREVIOUS_NATIVE_AUTO_PLAN = _plans.PREVIOUS_NATIVE_AUTO_PLAN
+QUALIFIED_PREDICATE_NATIVE_QUOTE_PLAN = _plans.QUALIFIED_PREDICATE_NATIVE_QUOTE_PLAN
+QUALIFIED_PREDICATE_QUOTE_CUT_PLAN = _plans.QUALIFIED_PREDICATE_QUOTE_CUT_PLAN
+READER_EVENT_NATIVE_QUOTE_PLAN = _plans.READER_EVENT_NATIVE_QUOTE_PLAN
+READER_EVENT_QUOTE_CUT_PLAN = _plans.READER_EVENT_QUOTE_CUT_PLAN
+READING_NATIVE_QUOTE_PLAN = _plans.READING_NATIVE_QUOTE_PLAN
+READING_QUOTE_CUT_PLAN = _plans.READING_QUOTE_CUT_PLAN
+REFERENCE_NATIVE_QUOTE_PLAN = _plans.REFERENCE_NATIVE_QUOTE_PLAN
+REFERENCE_QUOTE_CUT_PLAN = _plans.REFERENCE_QUOTE_CUT_PLAN
+REPORT_SUBJECT_NATIVE_QUOTE_PLAN = _plans.REPORT_SUBJECT_NATIVE_QUOTE_PLAN
+REPORT_SUBJECT_QUOTE_CUT_PLAN = _plans.REPORT_SUBJECT_QUOTE_CUT_PLAN
+SCOPED_NATIVE_QUOTE_PLAN = _plans.SCOPED_NATIVE_QUOTE_PLAN
+SCOPED_QUOTE_CUT_PLAN = _plans.SCOPED_QUOTE_CUT_PLAN
+SPEECH_AUTO_CUT_PLAN = _plans.SPEECH_AUTO_CUT_PLAN
+SPEECH_CONTEXT_AUTO_PLAN = _plans.SPEECH_CONTEXT_AUTO_PLAN
+SPEECH_NATIVE_AUTO_PLAN = _plans.SPEECH_NATIVE_AUTO_PLAN
+TAIL_AUTO_CUT_PLAN = _plans.TAIL_AUTO_CUT_PLAN
+TIMED_QUALIFIER_NATIVE_QUOTE_PLAN = _plans.TIMED_QUALIFIER_NATIVE_QUOTE_PLAN
+TIMED_QUALIFIER_QUOTE_CUT_PLAN = _plans.TIMED_QUALIFIER_QUOTE_CUT_PLAN
+TIME_NATIVE_QUOTE_PLAN = _plans.TIME_NATIVE_QUOTE_PLAN
+TIME_QUOTE_CUT_PLAN = _plans.TIME_QUOTE_CUT_PLAN
+UTTERANCE_NATIVE_QUOTE_PLAN = _plans.UTTERANCE_NATIVE_QUOTE_PLAN
+UTTERANCE_QUOTE_CUT_PLAN = _plans.UTTERANCE_QUOTE_CUT_PLAN
+_PREVIOUS_OPEN_SPEECH_CUT_PLANS = _plans._PREVIOUS_OPEN_SPEECH_CUT_PLANS
+NATIVE_QUOTE_PLANS = _plans.NATIVE_QUOTE_PLANS
+NATIVE_CONTEXT_PLANS = _plans.NATIVE_CONTEXT_PLANS
+_CONTEXT_BINARY_PLANS = _plans._CONTEXT_BINARY_PLANS
+_BINARY_CUT_PLANS = _plans._BINARY_CUT_PLANS
+_CONTEXT_SIZED_PLANS = _plans._CONTEXT_SIZED_PLANS
+_RANK_BOUNDARY_POLICIES = _plans._RANK_BOUNDARY_POLICIES
+_SAVED_CUT_PLANS = _plans._SAVED_CUT_PLANS
 
 
 def is_spec_literal_source_preserving(spec):
@@ -641,14 +568,13 @@ def _get_segment_chunk_plan(source_text, chunk_size, params, *, relocate_source_
             source_text, chunk_size, params, relocate_source_cuts=plan,
             count_unspaced_scripts=count_unspaced_scripts, context_windows=context_windows)
     except TokenBudgetError:
-        saved_plan = get_saved_cut_plan(plan, params=params)
+        spec = _plans.get_cut_plan_spec(get_saved_cut_plan(plan, params=params))
         has_own_style = bool(_get_own_style(source_text, params))
         can_drop_open = has_own_style and (
-            saved_plan in NOTE_BUDGET_CUT_PLANS
-            or (chunk_size <= 30000 and saved_plan in (*OPEN_SPEECH_CUT_PLANS, *_PREVIOUS_OPEN_SPEECH_CUT_PLANS))
+            spec.counts_whole_request or (chunk_size <= 30000 and spec.counts_open_speech)
         )
         can_drop_note = (
-            saved_plan in NOTE_BUDGET_CUT_PLANS
+            spec.counts_whole_request
             and get_segment_auto_quote_policy(params, plan) is True
             and params.segmentation == "auto"
             and len(list(islice(_LOOSE_MARK.finditer(source_text), 2))) == 2
@@ -680,19 +606,18 @@ def _get_segment_layout(source_text, chunk_size, params, *, relocate_source_cuts
     Plans in NOTE_BUDGET_CUT_PLANS (#4588) also reserve the Auto quoted-words system prompt note (~119 tokens) on quoted
     Auto chunks and extend own-marks repeated-ending accounting to large (>30,000) and native plans, falling back to the
     unpadded layout if reserving them would refuse a book that main accepts. Older plan names keep their exact historical cuts."""
-    binary_search = relocate_source_cuts in _BINARY_CUT_PLANS
-    context_sized_plan = relocate_source_cuts in _CONTEXT_SIZED_PLANS
+    spec = _plans.get_cut_plan_spec(get_saved_cut_plan(relocate_source_cuts, params=params))
+    binary_search = spec.binary_search
+    context_sized_plan = spec.context_sized
     small_target = chunk_size <= 30000
-    saved_plan = get_saved_cut_plan(relocate_source_cuts, params=params)
-    in_note_budget_plan = saved_plan in NOTE_BUDGET_CUT_PLANS
-    check_short = small_target and saved_plan in (*SPEECH_CUT_PLANS, _INPUT_RANK_PLAN, CONTEXT_BINARY_RANK_CUT_PLAN)
-    count_tail = (check_short or binary_search
-                  or relocate_source_cuts in (TAIL_AUTO_CUT_PLAN, TAIL_RANK_CUT_PLAN))
+    in_note_budget_plan = spec.counts_whole_request
+    check_short = small_target and spec.check_short
+    count_tail = check_short or binary_search or spec.counts_tail
     if relocate_source_cuts:
         params = replace(params, auto_quote_roles=get_auto_quote_policy(relocate_source_cuts))
     if context_sized_plan:
         params = replace(params, reasoning_allowance=get_initial_reasoning_allowance(params))
-    if relocate_source_cuts in NATIVE_QUOTE_PLANS or relocate_source_cuts == NATIVE_CONTEXT_CUT_PLAN:
+    if spec.native:
         relocate_source_cuts = False
     relocate = relocate_source_cuts and (params.quoted_must_be_spoken or params.unquoted_must_be_narrator)
     legacy = relocate_source_cuts == LEGACY_CUT_PLAN
@@ -750,7 +675,7 @@ def _get_segment_layout(source_text, chunk_size, params, *, relocate_source_cuts
         return does_request_fit_context(system_prompt, user_prompt, params, output_tokens, allow_retry_growth=fresh)
 
     # Sealed layouts used the quote grammar of their issuing planner.
-    rank_policy = _RANK_BOUNDARY_POLICIES.get(get_saved_cut_plan(relocate_source_cuts))
+    rank_policy = spec.rank_policy
     mixed_siblings = is_scene_quote_policy(rank_policy)
 
     grounded = _is_grounded_quote_policy(get_segment_auto_quote_policy(params))
@@ -763,7 +688,7 @@ def _get_segment_layout(source_text, chunk_size, params, *, relocate_source_cuts
     # A layout from before #4580 has an earlier plan name, and it keeps its cuts.
     speech_marks = (
         get_open_speech_marks(own_style)
-        if own_style and (in_note_budget_plan or saved_plan in (*OPEN_SPEECH_CUT_PLANS, *_PREVIOUS_OPEN_SPEECH_CUT_PLANS)) and count_open_speech
+        if own_style and spec.counts_open_speech and count_open_speech
         else None
     )
 
@@ -799,7 +724,7 @@ def _get_segment_layout(source_text, chunk_size, params, *, relocate_source_cuts
                 return read_quotes(
                     group, proposal=True, initial_depth=prior_analysis.get("final_depth", 0),
                     initial_outer_opener=prior_analysis.get("final_outer_opener"),
-                    unverified_parent=prior_analysis.get("unverified_open_end", False),
+                    initial_unverified=prior_analysis.get("unverified_open_end", False),
                     previous_tail=prior_text(start - 1) if start else "", allow_open_end=not final)
 
             while cursor < index:

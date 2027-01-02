@@ -54,32 +54,7 @@ from pass_quality import (
     validate_segment_for_controls,
     is_turn_after_pause,
     iter_chunk_quote_analyses,
-    LEGACY_AUTO_QUOTE_ROLES,
     GROUNDED_AUTO_QUOTE_ROLES,
-    ATTACHED_AUTO_QUOTE_ROLES,
-    GOVERNING_AUTO_QUOTE_ROLES,
-    CLAUSE_AUTO_QUOTE_ROLES,
-    READING_AUTO_QUOTE_ROLES,
-    BOUND_AUTO_QUOTE_ROLES,
-    READER_EVENT_AUTO_QUOTE_ROLES,
-    ADJACENT_AUTO_QUOTE_ROLES,
-    REFERENCE_AUTO_QUOTE_ROLES,
-    SCOPED_AUTO_QUOTE_ROLES,
-    CONTEXT_AUTO_QUOTE_ROLES,
-    DEVICE_AUTO_QUOTE_ROLES,
-    MATRIX_REPORT_AUTO_QUOTE_ROLES,
-    REPORT_SUBJECT_AUTO_QUOTE_ROLES,
-    TIMED_QUALIFIER_AUTO_QUOTE_ROLES,
-    ATTACHED_QUALIFIER_AUTO_QUOTE_ROLES,
-    QUALIFIED_PREDICATE_AUTO_QUOTE_ROLES,
-    HOST_PREDICATE_AUTO_QUOTE_ROLES,
-    ORDERED_ASIDE_AUTO_QUOTE_ROLES,
-    ASIDE_SPAN_AUTO_QUOTE_ROLES,
-    MAIN_CLAUSE_AUTO_QUOTE_ROLES,
-    ASSERTION_AUTO_QUOTE_ROLES,
-    TIME_AUTO_QUOTE_ROLES,
-    EVENT_AUTO_QUOTE_ROLES,
-    UTTERANCE_AUTO_QUOTE_ROLES,
     is_attached_auto_quote_policy,
     get_auto_quote_gate_policy,
     validate_segment_quality,
@@ -101,6 +76,7 @@ from review_script import normalize_text
 from lmstudio_settings import get_effective_max_tokens, TokenBudgetError
 from utils import is_nonverbal_text
 
+import sylphiette_cut_plan_specs as _plans
 from sylphiette_three_pass_settings import (
     ReasoningAllowance,
     _record_resolution,
@@ -1346,144 +1322,89 @@ def get_context_rescue_settings(generation):
     windows = generation.get("context_rescue_windows")
     return (get_context_rescue_windows(windows) if windows is not None else None,
             generation.get("context_rescue_retries"))
-MIXED_QUOTE_CUT_PLAN = 'auto_quote_roles_bounded_splits'
-GROUNDED_QUOTE_CUT_PLAN = 'grounded_quote_roles_bounded_splits'
-ATTACHED_QUOTE_CUT_PLAN = 'attached_quote_roles_bounded_splits'
-GOVERNING_QUOTE_CUT_PLAN = 'governing_quote_roles_bounded_splits'
-CLAUSE_QUOTE_CUT_PLAN = 'clause_quote_roles_bounded_splits'
-READING_QUOTE_CUT_PLAN = 'reading_quote_roles_bounded_splits'
-BOUND_QUOTE_CUT_PLAN = 'bound_quote_roles_bounded_splits'
-READER_EVENT_QUOTE_CUT_PLAN = 'reader_event_quote_roles_bounded_splits'
-ADJACENT_QUOTE_CUT_PLAN = 'adjacent_clause_quote_roles_bounded_splits'
-REFERENCE_QUOTE_CUT_PLAN = 'grounded_reference_quote_roles_bounded_splits'
-SCOPED_QUOTE_CUT_PLAN = 'scoped_reference_quote_roles_bounded_splits'
-CONTEXT_QUOTE_CUT_PLAN = 'context_reference_quote_roles_bounded_splits'
-UTTERANCE_QUOTE_CUT_PLAN = 'utterance_source_quote_roles_bounded_splits'
-DEVICE_QUOTE_CUT_PLAN = 'grounded_device_quote_roles_bounded_splits'
-EVENT_QUOTE_CUT_PLAN = 'device_event_quote_roles_bounded_splits'
-TIME_QUOTE_CUT_PLAN = 'event_time_quote_roles_bounded_splits'
-ASSERTION_QUOTE_CUT_PLAN = 'assertion_time_quote_roles_bounded_splits'
-MAIN_CLAUSE_QUOTE_CUT_PLAN = 'main_clause_quote_roles_bounded_splits'
-ASIDE_SPAN_QUOTE_CUT_PLAN = 'aside_span_quote_roles_bounded_splits'
-ORDERED_ASIDE_QUOTE_CUT_PLAN = 'ordered_aside_quote_roles_bounded_splits'
-HOST_PREDICATE_QUOTE_CUT_PLAN = 'host_predicate_quote_roles_bounded_splits'
-QUALIFIED_PREDICATE_QUOTE_CUT_PLAN = 'qualified_predicate_quote_roles_bounded_splits'
-ATTACHED_QUALIFIER_QUOTE_CUT_PLAN = 'attached_qualifier_quote_roles_bounded_splits'
-TIMED_QUALIFIER_QUOTE_CUT_PLAN = 'timed_qualifier_quote_roles_bounded_splits'
-MATRIX_REPORT_QUOTE_CUT_PLAN = 'matrix_report_quote_roles_bounded_splits'
-REPORT_SUBJECT_QUOTE_CUT_PLAN = 'report_subject_quote_roles_bounded_splits'
-# #2625: report_subject_v1's grammar, accepted only where a dependency parse
-# picks the same matrix report verb. The parser versions are saved beside it.
-PREVIOUS_AUTO_CUT_PLAN = 'parse_agreement_quote_roles_bounded_splits'
-SPEECH_AUTO_CUT_PLAN = 'speech_parse_agreement_quote_roles_bounded_splits'
-OPEN_SPEECH_AUTO_CUT_PLAN = 'open_speech_parse_agreement_quote_roles_bounded_splits'
-AUTO_QUOTE_CUT_PLAN = 'note_open_speech_parse_agreement_quote_roles_bounded_splits'
-TAIL_AUTO_CUT_PLAN = 'tail_parse_agreement_quote_roles_bounded_splits'
-BINARY_TAIL_AUTO_CUT_PLAN = 'binary_tail_parse_agreement_quote_roles_bounded_splits'
-PREVIOUS_CONTEXT_AUTO_PLAN = 'context_binary_tail_parse_agreement_quote_roles_bounded_splits'
-SPEECH_CONTEXT_AUTO_PLAN = 'speech_context_binary_tail_parse_agreement_quote_roles_bounded_splits'
-OPEN_SPEECH_CONTEXT_AUTO_PLAN = 'open_speech_context_binary_tail_parse_agreement_quote_roles_bounded_splits'
-CONTEXT_BINARY_AUTO_CUT_PLAN = 'note_open_speech_context_binary_tail_parse_agreement_quote_roles_bounded_splits'
-# Native CLI without cut relocation still needs a durable segmentation policy.
-GROUNDED_NATIVE_QUOTE_PLAN = 'grounded_quote_roles_original_cuts'
-ATTACHED_NATIVE_QUOTE_PLAN = 'attached_quote_roles_original_cuts'
-GOVERNING_NATIVE_QUOTE_PLAN = 'governing_quote_roles_original_cuts'
-CLAUSE_NATIVE_QUOTE_PLAN = 'clause_quote_roles_original_cuts'
-READING_NATIVE_QUOTE_PLAN = 'reading_quote_roles_original_cuts'
-BOUND_NATIVE_QUOTE_PLAN = 'bound_quote_roles_original_cuts'
-READER_EVENT_NATIVE_QUOTE_PLAN = 'reader_event_quote_roles_original_cuts'
-ADJACENT_NATIVE_QUOTE_PLAN = 'adjacent_clause_quote_roles_original_cuts'
-REFERENCE_NATIVE_QUOTE_PLAN = 'grounded_reference_quote_roles_original_cuts'
-SCOPED_NATIVE_QUOTE_PLAN = 'scoped_reference_quote_roles_original_cuts'
-CONTEXT_NATIVE_QUOTE_PLAN = 'context_reference_quote_roles_original_cuts'
-UTTERANCE_NATIVE_QUOTE_PLAN = 'utterance_source_quote_roles_original_cuts'
-DEVICE_NATIVE_QUOTE_PLAN = 'grounded_device_quote_roles_original_cuts'
-EVENT_NATIVE_QUOTE_PLAN = 'device_event_quote_roles_original_cuts'
-TIME_NATIVE_QUOTE_PLAN = 'event_time_quote_roles_original_cuts'
-ASSERTION_NATIVE_QUOTE_PLAN = 'assertion_time_quote_roles_original_cuts'
-MAIN_CLAUSE_NATIVE_QUOTE_PLAN = 'main_clause_quote_roles_original_cuts'
-ASIDE_SPAN_NATIVE_QUOTE_PLAN = 'aside_span_quote_roles_original_cuts'
-ORDERED_ASIDE_NATIVE_QUOTE_PLAN = 'ordered_aside_quote_roles_original_cuts'
-HOST_PREDICATE_NATIVE_QUOTE_PLAN = 'host_predicate_quote_roles_original_cuts'
-QUALIFIED_PREDICATE_NATIVE_QUOTE_PLAN = 'qualified_predicate_quote_roles_original_cuts'
-ATTACHED_QUALIFIER_NATIVE_QUOTE_PLAN = 'attached_qualifier_quote_roles_original_cuts'
-TIMED_QUALIFIER_NATIVE_QUOTE_PLAN = 'timed_qualifier_quote_roles_original_cuts'
-MATRIX_REPORT_NATIVE_QUOTE_PLAN = 'matrix_report_quote_roles_original_cuts'
-REPORT_SUBJECT_NATIVE_QUOTE_PLAN = 'report_subject_quote_roles_original_cuts'
-PARSE_AGREEMENT_NATIVE_QUOTE_PLAN = 'parse_agreement_quote_roles_original_cuts'
-PREVIOUS_NATIVE_AUTO_PLAN = 'context_parse_agreement_quote_roles_original_cuts'
-SPEECH_NATIVE_AUTO_PLAN = 'speech_context_parse_agreement_quote_roles_original_cuts'
-NATIVE_AUTO_QUOTE_PLAN = 'note_open_speech_context_parse_agreement_quote_roles_original_cuts'
-# These count the Auto quoted-words prompt note (~119 tokens) and extend
-# own-marks repeated-ending accounting to large and native plans (#4588).
-NOTE_BUDGET_CUT_PLANS = (AUTO_QUOTE_CUT_PLAN, CONTEXT_BINARY_AUTO_CUT_PLAN, NATIVE_AUTO_QUOTE_PLAN)
-# These count a speech that an earlier paragraph leaves open (#4580). SPEECH_AUTO_CUT_PLAN and SPEECH_CONTEXT_AUTO_PLAN
-# do not, so a run saved under them keeps its cuts.
-OPEN_SPEECH_CUT_PLANS = (AUTO_QUOTE_CUT_PLAN, CONTEXT_BINARY_AUTO_CUT_PLAN)
-_PREVIOUS_OPEN_SPEECH_CUT_PLANS = (OPEN_SPEECH_AUTO_CUT_PLAN, OPEN_SPEECH_CONTEXT_AUTO_PLAN)
-SPEECH_CUT_PLANS = (AUTO_QUOTE_CUT_PLAN, CONTEXT_BINARY_AUTO_CUT_PLAN,
-                    OPEN_SPEECH_AUTO_CUT_PLAN, OPEN_SPEECH_CONTEXT_AUTO_PLAN,
-                    SPEECH_AUTO_CUT_PLAN, SPEECH_CONTEXT_AUTO_PLAN,
-                    NATIVE_AUTO_QUOTE_PLAN, SPEECH_NATIVE_AUTO_PLAN)
+
+
+# Keep the plan names imported by three_pass_generate and older callers.
+CutPlanSpec = _plans.CutPlanSpec
+CUT_PLAN_SPECS = _plans.CUT_PLAN_SPECS
+MIXED_QUOTE_CUT_PLAN = _plans.MIXED_QUOTE_CUT_PLAN
+GROUNDED_QUOTE_CUT_PLAN = _plans.GROUNDED_QUOTE_CUT_PLAN
+ATTACHED_QUOTE_CUT_PLAN = _plans.ATTACHED_QUOTE_CUT_PLAN
+GOVERNING_QUOTE_CUT_PLAN = _plans.GOVERNING_QUOTE_CUT_PLAN
+CLAUSE_QUOTE_CUT_PLAN = _plans.CLAUSE_QUOTE_CUT_PLAN
+READING_QUOTE_CUT_PLAN = _plans.READING_QUOTE_CUT_PLAN
+BOUND_QUOTE_CUT_PLAN = _plans.BOUND_QUOTE_CUT_PLAN
+READER_EVENT_QUOTE_CUT_PLAN = _plans.READER_EVENT_QUOTE_CUT_PLAN
+ADJACENT_QUOTE_CUT_PLAN = _plans.ADJACENT_QUOTE_CUT_PLAN
+REFERENCE_QUOTE_CUT_PLAN = _plans.REFERENCE_QUOTE_CUT_PLAN
+SCOPED_QUOTE_CUT_PLAN = _plans.SCOPED_QUOTE_CUT_PLAN
+CONTEXT_QUOTE_CUT_PLAN = _plans.CONTEXT_QUOTE_CUT_PLAN
+UTTERANCE_QUOTE_CUT_PLAN = _plans.UTTERANCE_QUOTE_CUT_PLAN
+DEVICE_QUOTE_CUT_PLAN = _plans.DEVICE_QUOTE_CUT_PLAN
+EVENT_QUOTE_CUT_PLAN = _plans.EVENT_QUOTE_CUT_PLAN
+TIME_QUOTE_CUT_PLAN = _plans.TIME_QUOTE_CUT_PLAN
+ASSERTION_QUOTE_CUT_PLAN = _plans.ASSERTION_QUOTE_CUT_PLAN
+MAIN_CLAUSE_QUOTE_CUT_PLAN = _plans.MAIN_CLAUSE_QUOTE_CUT_PLAN
+ASIDE_SPAN_QUOTE_CUT_PLAN = _plans.ASIDE_SPAN_QUOTE_CUT_PLAN
+ORDERED_ASIDE_QUOTE_CUT_PLAN = _plans.ORDERED_ASIDE_QUOTE_CUT_PLAN
+HOST_PREDICATE_QUOTE_CUT_PLAN = _plans.HOST_PREDICATE_QUOTE_CUT_PLAN
+QUALIFIED_PREDICATE_QUOTE_CUT_PLAN = _plans.QUALIFIED_PREDICATE_QUOTE_CUT_PLAN
+ATTACHED_QUALIFIER_QUOTE_CUT_PLAN = _plans.ATTACHED_QUALIFIER_QUOTE_CUT_PLAN
+TIMED_QUALIFIER_QUOTE_CUT_PLAN = _plans.TIMED_QUALIFIER_QUOTE_CUT_PLAN
+MATRIX_REPORT_QUOTE_CUT_PLAN = _plans.MATRIX_REPORT_QUOTE_CUT_PLAN
+REPORT_SUBJECT_QUOTE_CUT_PLAN = _plans.REPORT_SUBJECT_QUOTE_CUT_PLAN
+PREVIOUS_AUTO_CUT_PLAN = _plans.PREVIOUS_AUTO_CUT_PLAN
+SPEECH_AUTO_CUT_PLAN = _plans.SPEECH_AUTO_CUT_PLAN
+OPEN_SPEECH_AUTO_CUT_PLAN = _plans.OPEN_SPEECH_AUTO_CUT_PLAN
+AUTO_QUOTE_CUT_PLAN = _plans.AUTO_QUOTE_CUT_PLAN
+TAIL_AUTO_CUT_PLAN = _plans.TAIL_AUTO_CUT_PLAN
+BINARY_TAIL_AUTO_CUT_PLAN = _plans.BINARY_TAIL_AUTO_CUT_PLAN
+PREVIOUS_CONTEXT_AUTO_PLAN = _plans.PREVIOUS_CONTEXT_AUTO_PLAN
+SPEECH_CONTEXT_AUTO_PLAN = _plans.SPEECH_CONTEXT_AUTO_PLAN
+OPEN_SPEECH_CONTEXT_AUTO_PLAN = _plans.OPEN_SPEECH_CONTEXT_AUTO_PLAN
+CONTEXT_BINARY_AUTO_CUT_PLAN = _plans.CONTEXT_BINARY_AUTO_CUT_PLAN
+GROUNDED_NATIVE_QUOTE_PLAN = _plans.GROUNDED_NATIVE_QUOTE_PLAN
+ATTACHED_NATIVE_QUOTE_PLAN = _plans.ATTACHED_NATIVE_QUOTE_PLAN
+GOVERNING_NATIVE_QUOTE_PLAN = _plans.GOVERNING_NATIVE_QUOTE_PLAN
+CLAUSE_NATIVE_QUOTE_PLAN = _plans.CLAUSE_NATIVE_QUOTE_PLAN
+READING_NATIVE_QUOTE_PLAN = _plans.READING_NATIVE_QUOTE_PLAN
+BOUND_NATIVE_QUOTE_PLAN = _plans.BOUND_NATIVE_QUOTE_PLAN
+READER_EVENT_NATIVE_QUOTE_PLAN = _plans.READER_EVENT_NATIVE_QUOTE_PLAN
+ADJACENT_NATIVE_QUOTE_PLAN = _plans.ADJACENT_NATIVE_QUOTE_PLAN
+REFERENCE_NATIVE_QUOTE_PLAN = _plans.REFERENCE_NATIVE_QUOTE_PLAN
+SCOPED_NATIVE_QUOTE_PLAN = _plans.SCOPED_NATIVE_QUOTE_PLAN
+CONTEXT_NATIVE_QUOTE_PLAN = _plans.CONTEXT_NATIVE_QUOTE_PLAN
+UTTERANCE_NATIVE_QUOTE_PLAN = _plans.UTTERANCE_NATIVE_QUOTE_PLAN
+DEVICE_NATIVE_QUOTE_PLAN = _plans.DEVICE_NATIVE_QUOTE_PLAN
+EVENT_NATIVE_QUOTE_PLAN = _plans.EVENT_NATIVE_QUOTE_PLAN
+TIME_NATIVE_QUOTE_PLAN = _plans.TIME_NATIVE_QUOTE_PLAN
+ASSERTION_NATIVE_QUOTE_PLAN = _plans.ASSERTION_NATIVE_QUOTE_PLAN
+MAIN_CLAUSE_NATIVE_QUOTE_PLAN = _plans.MAIN_CLAUSE_NATIVE_QUOTE_PLAN
+ASIDE_SPAN_NATIVE_QUOTE_PLAN = _plans.ASIDE_SPAN_NATIVE_QUOTE_PLAN
+ORDERED_ASIDE_NATIVE_QUOTE_PLAN = _plans.ORDERED_ASIDE_NATIVE_QUOTE_PLAN
+HOST_PREDICATE_NATIVE_QUOTE_PLAN = _plans.HOST_PREDICATE_NATIVE_QUOTE_PLAN
+QUALIFIED_PREDICATE_NATIVE_QUOTE_PLAN = _plans.QUALIFIED_PREDICATE_NATIVE_QUOTE_PLAN
+ATTACHED_QUALIFIER_NATIVE_QUOTE_PLAN = _plans.ATTACHED_QUALIFIER_NATIVE_QUOTE_PLAN
+TIMED_QUALIFIER_NATIVE_QUOTE_PLAN = _plans.TIMED_QUALIFIER_NATIVE_QUOTE_PLAN
+MATRIX_REPORT_NATIVE_QUOTE_PLAN = _plans.MATRIX_REPORT_NATIVE_QUOTE_PLAN
+REPORT_SUBJECT_NATIVE_QUOTE_PLAN = _plans.REPORT_SUBJECT_NATIVE_QUOTE_PLAN
+PARSE_AGREEMENT_NATIVE_QUOTE_PLAN = _plans.PARSE_AGREEMENT_NATIVE_QUOTE_PLAN
+PREVIOUS_NATIVE_AUTO_PLAN = _plans.PREVIOUS_NATIVE_AUTO_PLAN
+SPEECH_NATIVE_AUTO_PLAN = _plans.SPEECH_NATIVE_AUTO_PLAN
+NATIVE_AUTO_QUOTE_PLAN = _plans.NATIVE_AUTO_QUOTE_PLAN
+NOTE_BUDGET_CUT_PLANS = _plans.NOTE_BUDGET_CUT_PLANS
+OPEN_SPEECH_CUT_PLANS = _plans.OPEN_SPEECH_CUT_PLANS
+_PREVIOUS_OPEN_SPEECH_CUT_PLANS = _plans._PREVIOUS_OPEN_SPEECH_CUT_PLANS
+SPEECH_CUT_PLANS = _plans.SPEECH_CUT_PLANS
 
 
 def get_auto_quote_policy(plan):
-    """Return the Auto classifier used when this layout was issued."""
-    if plan == MIXED_QUOTE_CUT_PLAN:
-        return LEGACY_AUTO_QUOTE_ROLES
-    if plan in (GROUNDED_QUOTE_CUT_PLAN, GROUNDED_NATIVE_QUOTE_PLAN):
-        return GROUNDED_AUTO_QUOTE_ROLES
-    if plan in (ATTACHED_QUOTE_CUT_PLAN, ATTACHED_NATIVE_QUOTE_PLAN):
-        return ATTACHED_AUTO_QUOTE_ROLES
-    if plan in (GOVERNING_QUOTE_CUT_PLAN, GOVERNING_NATIVE_QUOTE_PLAN):
-        return GOVERNING_AUTO_QUOTE_ROLES
-    if plan in (CLAUSE_QUOTE_CUT_PLAN, CLAUSE_NATIVE_QUOTE_PLAN):
-        return CLAUSE_AUTO_QUOTE_ROLES
-    if plan in (READING_QUOTE_CUT_PLAN, READING_NATIVE_QUOTE_PLAN):
-        return READING_AUTO_QUOTE_ROLES
-    if plan in (BOUND_QUOTE_CUT_PLAN, BOUND_NATIVE_QUOTE_PLAN):
-        return BOUND_AUTO_QUOTE_ROLES
-    if plan in (READER_EVENT_QUOTE_CUT_PLAN, READER_EVENT_NATIVE_QUOTE_PLAN):
-        return READER_EVENT_AUTO_QUOTE_ROLES
-    if plan in (ADJACENT_QUOTE_CUT_PLAN, ADJACENT_NATIVE_QUOTE_PLAN):
-        return ADJACENT_AUTO_QUOTE_ROLES
-    if plan in (REFERENCE_QUOTE_CUT_PLAN, REFERENCE_NATIVE_QUOTE_PLAN):
-        return REFERENCE_AUTO_QUOTE_ROLES
-    if plan in (SCOPED_QUOTE_CUT_PLAN, SCOPED_NATIVE_QUOTE_PLAN):
-        return SCOPED_AUTO_QUOTE_ROLES
-    if plan in (CONTEXT_QUOTE_CUT_PLAN, CONTEXT_NATIVE_QUOTE_PLAN):
-        return CONTEXT_AUTO_QUOTE_ROLES
-    if plan in (DEVICE_QUOTE_CUT_PLAN, DEVICE_NATIVE_QUOTE_PLAN):
-        return DEVICE_AUTO_QUOTE_ROLES
-    if plan in (MATRIX_REPORT_QUOTE_CUT_PLAN, MATRIX_REPORT_NATIVE_QUOTE_PLAN):
-        return MATRIX_REPORT_AUTO_QUOTE_ROLES
-    if plan in (REPORT_SUBJECT_QUOTE_CUT_PLAN, REPORT_SUBJECT_NATIVE_QUOTE_PLAN):
-        return REPORT_SUBJECT_AUTO_QUOTE_ROLES
-    if plan in (TIMED_QUALIFIER_QUOTE_CUT_PLAN, TIMED_QUALIFIER_NATIVE_QUOTE_PLAN):
-        return TIMED_QUALIFIER_AUTO_QUOTE_ROLES
-    if plan in (ATTACHED_QUALIFIER_QUOTE_CUT_PLAN, ATTACHED_QUALIFIER_NATIVE_QUOTE_PLAN):
-        return ATTACHED_QUALIFIER_AUTO_QUOTE_ROLES
-    if plan in (QUALIFIED_PREDICATE_QUOTE_CUT_PLAN, QUALIFIED_PREDICATE_NATIVE_QUOTE_PLAN):
-        return QUALIFIED_PREDICATE_AUTO_QUOTE_ROLES
-    if plan in (HOST_PREDICATE_QUOTE_CUT_PLAN, HOST_PREDICATE_NATIVE_QUOTE_PLAN):
-        return HOST_PREDICATE_AUTO_QUOTE_ROLES
-    if plan in (ORDERED_ASIDE_QUOTE_CUT_PLAN, ORDERED_ASIDE_NATIVE_QUOTE_PLAN):
-        return ORDERED_ASIDE_AUTO_QUOTE_ROLES
-    if plan in (ASIDE_SPAN_QUOTE_CUT_PLAN, ASIDE_SPAN_NATIVE_QUOTE_PLAN):
-        return ASIDE_SPAN_AUTO_QUOTE_ROLES
-    if plan in (MAIN_CLAUSE_QUOTE_CUT_PLAN, MAIN_CLAUSE_NATIVE_QUOTE_PLAN):
-        return MAIN_CLAUSE_AUTO_QUOTE_ROLES
-    if plan in (ASSERTION_QUOTE_CUT_PLAN, ASSERTION_NATIVE_QUOTE_PLAN):
-        return ASSERTION_AUTO_QUOTE_ROLES
-    if plan in (TIME_QUOTE_CUT_PLAN, TIME_NATIVE_QUOTE_PLAN):
-        return TIME_AUTO_QUOTE_ROLES
-    if plan in (EVENT_QUOTE_CUT_PLAN, EVENT_NATIVE_QUOTE_PLAN):
-        return EVENT_AUTO_QUOTE_ROLES
-    if plan in (UTTERANCE_QUOTE_CUT_PLAN, UTTERANCE_NATIVE_QUOTE_PLAN):
-        return UTTERANCE_AUTO_QUOTE_ROLES
-    return plan is True or plan in SPEECH_CUT_PLANS or plan in (
-        PREVIOUS_AUTO_CUT_PLAN, PREVIOUS_CONTEXT_AUTO_PLAN, PREVIOUS_NATIVE_AUTO_PLAN,
-        TAIL_AUTO_CUT_PLAN, BINARY_TAIL_AUTO_CUT_PLAN, PARSE_AGREEMENT_NATIVE_QUOTE_PLAN)
+    """Return the issuing classifier. Unknown string names raise KeyError.
+
+    Only literal True means a fresh layout. Disabled and non-name flags
+    (including the integer 1) must not enable quote roles.
+    """
+    return CUT_PLAN_SPECS[plan].auto_policy if isinstance(plan, str) else plan is True
 
 
 # Short lines such as "Yes." recur in both context and chunk. A match
